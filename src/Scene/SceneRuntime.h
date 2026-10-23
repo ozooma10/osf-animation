@@ -55,7 +55,8 @@ namespace OSF::Scene
         bool GuardPreparation(Preparation::Token, Preparation::Token, std::function<bool(const Preparation::Context&)>, std::function<void(const Preparation::Context&)>);
 		Preparation::Token RegisterPreparer(Preparation::Provider);
 		bool               UnregisterPreparer(Preparation::Token);
-		bool               PlanEquipment(Preparation::Token attempt, Preparation::Token provider, const ActorState::Request&);
+		bool               PlanEquipment(Preparation::Token attempt, Preparation::Token provider, const ActorState::Request&, bool optional = false);
+		std::string ReadPreparedEquipment(Preparation::Token attempt, Preparation::Token provider);
 		bool               ReserveResource(Preparation::Token attempt, Preparation::Token provider, std::string_view key);
 		bool               PreparationFailure(Preparation::Token attempt, Preparation::Token provider, std::string_view reason);
 		std::string        ReadPreparation(std::int32_t scene);
@@ -267,6 +268,11 @@ namespace OSF::Scene
 		bool AdmitTransition(std::int32_t, std::string_view, const std::vector<std::string>&,
 			const ReplaceOptions&, TransitionOrigin, const SlotView* a_expected = nullptr);
 
+		struct PreparedEquipment {
+			ActorState::Request request;
+			bool optional{};
+			std::size_t changeIndex{};
+		};
 		struct PreparedTransition
 		{
 			Preparation::Context                                           context;
@@ -290,7 +296,8 @@ namespace OSF::Scene
 			ActorState::Handle                                             edit{};
             std::map<std::uint32_t, ActorState::Revision> validatedRevisions;
 			std::vector<ActorState::Store::Change>                         changes;
-			std::map<Preparation::Token, std::vector<ActorState::Request>> requests;
+			std::map<Preparation::Token, std::vector<PreparedEquipment>> requests;
+			std::vector<ActorState::Status> equipmentOutcomes;
 			std::map<Preparation::Token, ActorState::Handle>               scopes;
 			std::vector<ActorState::Handle>                                newScopes;
 			std::map<std::string, Preparation::Token>                      resources;

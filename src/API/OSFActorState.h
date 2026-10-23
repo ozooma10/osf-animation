@@ -9,7 +9,8 @@ namespace OSF::API
 	enum class ActorStateStatus : std::uint32_t { Ok, Invalid, Missing, Conflict, Unavailable, Failed };
 	enum ActorEquipmentFlags : std::uint32_t {
 		ActorEquipmentAllowAdd = 1,        // Equip only; add one transient copy only if absent
-		ActorEquipmentReplaceGroup = 2     // Equip only; replace conflicting equip claims in this scope/group
+		ActorEquipmentReplaceGroup = 2,    // Equip only; replace conflicting equip claims in this scope/group
+		ActorEquipmentOptional = 4         // Prepared Equip only, no AllowAdd; Missing/Conflict skip, other failures veto
 	};
 	// Read-only base-form observation; inventory state is not mesh readiness.
 	struct ActorEquipmentState {
@@ -35,6 +36,19 @@ namespace OSF::API
 		std::uint32_t size{sizeof(ActorStateChanges)}, count{}, resnapshot{};
 		std::uint64_t world{}, cursor{};
 		ActorStateChange events[kActorStateChangeLimit]{};
+	};
+	// Copied equipment inventory. No retained pointers or partial snapshots. Read on the verified drain.
+	inline constexpr std::uint32_t kActorInventoryLimit = 2048;
+	enum ActorInventoryFlags : std::uint32_t { InventoryWorn=1, InventorySkin=2, InventoryArmor=4, InventoryWeapon=8 };
+	struct ActorInventoryItem {
+		std::uint32_t object{}, count{};
+		std::uint64_t slots{};
+		std::uint32_t flags{};
+	};
+	struct ActorInventory {
+		std::uint32_t size{sizeof(ActorInventory)}, count{};
+		ActorStateRevision revision;
+		ActorInventoryItem items[kActorInventoryLimit]{};
 	};
 	struct ActorEquipmentRequest {
 		std::uint32_t size{sizeof(ActorEquipmentRequest)};

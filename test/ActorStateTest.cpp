@@ -482,5 +482,27 @@ int main()
 		CHECK(s.Since(latest.cursor+1).resnapshot && s.Since(latest.cursor).events.empty());
 		CHECK(!s.Since(latest.cursor-kNotificationLimit).resnapshot && s.Since(latest.cursor-kNotificationLimit).events.size()==kNotificationLimit);
 	}
+    {
+        Fake f; f.Seed(10,1); f.Seed(10,2,false); Store s(f);
+        auto owner=s.CreateScope("protected",Lifetime::Persistent);
+        auto scene=s.CreateScope("optional",Lifetime::Session,1);
+        CHECK(s.Acquire(owner,Preserve(1)));
+        std::vector<Status> results;
+        std::vector<Store::Change> changes{{scene,{10,2,Operation::Equip,0,false},false,false,true,{}}};
+        CHECK(s.ApplyPlan(changes,&results)==Status::Ok && results==std::vector{Status::Conflict});
+        CHECK(f.Get(10,1).worn && !f.Get(10,2).worn && s.ClaimCount()==1);
+        changes[0].request.object=3;
+        CHECK(s.ApplyPlan(changes,&results)==Status::Ok && results==std::vector{Status::Missing});
+        CHECK(!f.Get(10,3).count);
+        CHECK(s.CloseScope(owner)==Status::Ok);
+        changes[0].request.object=2; f.failWrite=f.writes+1;
+        const auto edit=s.BeginEdit({scene});
+        CHECK(s.ApplyPlan(changes,&results)==Status::Failed && results==std::vector{Status::Failed});
+        CHECK(s.FinishEdit(edit,false)==Status::Ok && f.Get(10,1).worn && !f.Get(10,2).worn);
+        const auto writes=f.writes; const auto inventory=s.InspectInventory(10);
+        CHECK(inventory && inventory->size()==3 && f.writes==writes);
+        f.unavailable=true;
+        CHECK(!s.InspectInventory(10) && s.ApplyPlan(changes,&results)==Status::Unavailable);
+    }
 	return OSF::Test::Finish("actor-state");
 }

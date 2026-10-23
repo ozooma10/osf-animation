@@ -66,7 +66,7 @@ namespace OSF::ActorState
         // Frame-context preparation transactions retain only selected scopes' claims.
         // Rollback never rewinds another owner's state or copies old inventory snapshots.
         Status PreviewPlan(const std::vector<Change>& changes);
-        Status ApplyPlan(const std::vector<Change>& changes);
+        Status ApplyPlan(const std::vector<Change>& changes, std::vector<Status>* outcomes = nullptr);
         Handle BeginEdit(const std::vector<Handle>& scopes);
         Status FinishEdit(Handle edit, bool commit);
 		explicit Store(Backend& backend) : _backend(backend) {}
@@ -84,6 +84,7 @@ namespace OSF::ActorState
 		Revision ReadRevision(Actor actor) const;
 		Notifications Since(std::uint64_t cursor) const;
 		std::optional<EquipmentObservation> InspectEquipment(Actor actor, Object object);
+		std::optional<std::vector<Item>> InspectInventory(Actor actor) { return actor ? ReadInventory(actor) : std::nullopt; }
 		bool HasScope(Handle scope) const { return _scopes.contains(scope); }
 		std::optional<std::uint64_t> SessionOf(Handle scope) const {
 			const auto it = _scopes.find(scope);

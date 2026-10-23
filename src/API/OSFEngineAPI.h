@@ -8,7 +8,7 @@
 namespace OSF::API
 {
 	// Services 4.0 is the complete v2 baseline; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00040000;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00040001;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -221,6 +221,12 @@ namespace OSF::API
 		// It includes every base node ID and clip address; no provider output or presentation data.
 		// UnregisterClipSceneProvider removes either registration kind. Owners share one namespace.
 		bool (*RegisterClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
+		// Services 4.1. Output written only on Ok; overflow fails without a partial inventory.
+		ActorStateStatus (*ReadActorInventory)(RE::Actor*, ActorInventory*);
+		// Provider's active Ready/Validate callback only. JSON array of exact requests with
+		// actor, object, operation, optional, status (ActorStateStatus). Ok means applied,
+		// Missing/Conflict mean skipped optional requests; no result grants mesh readiness.
+		bool (*ReadPreparedEquipment)(std::uint64_t attempt, std::uint64_t provider, TextCallback, void*);
 	};
 
 	inline const OSFEngineAPI* RequestEngineAPI(std::uint32_t version = kOSFEngineAPIVersion) noexcept

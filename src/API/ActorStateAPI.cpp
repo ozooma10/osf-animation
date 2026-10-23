@@ -62,6 +62,24 @@ namespace OSF::API::ActorStateAPI
 			return ActorStateStatus::Ok;
 		} catch (...) { return ActorStateStatus::Failed; }
 	}
+	ActorStateStatus ReadInventory(RE::Actor* actor, ActorInventory* out)
+	{
+		if (!actor || !out || out->size < sizeof(ActorInventory) || !Util::NativeMainThreadQueue::IsDraining()) return ActorStateStatus::Invalid;
+		try {
+			auto& store = ActorState::Get();
+			const auto inventory = store.InspectInventory(actor->GetFormID());
+			if (!inventory) return ActorStateStatus::Unavailable;
+			if (inventory->size() > kActorInventoryLimit) return ActorStateStatus::Failed;
+			auto result = std::make_unique<ActorInventory>();
+			const auto revision = store.ReadRevision(actor->GetFormID());
+			result->revision = {sizeof(ActorStateRevision),revision.world,revision.ownership,revision.equipment};
+			for (const auto& item : *inventory) result->items[result->count++] = {item.object,item.count,item.slots,
+				(item.worn ? InventoryWorn : 0u) | (item.skin ? InventorySkin : 0u) |
+				(item.armor ? InventoryArmor : 0u) | (item.weapon ? InventoryWeapon : 0u)};
+			*out = *result;
+			return ActorStateStatus::Ok;
+		} catch (...) { return ActorStateStatus::Failed; }
+	}
 	ActorStateStatus ReadRevision(std::uint32_t actor, ActorStateRevision* out)
 	{
 		if (!actor || !out || out->size < sizeof(ActorStateRevision) || !Util::NativeMainThreadQueue::IsDraining()) return ActorStateStatus::Invalid;

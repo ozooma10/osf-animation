@@ -11,5 +11,6 @@ namespace OSF::API::ActorStateAPI
 	ActorStateStatus Reconcile(RE::Actor*);
 	ActorStateStatus ReadRevision(std::uint32_t, ActorStateRevision*);
 	ActorStateStatus ReadChanges(std::uint64_t, ActorStateChanges*);
+	ActorStateStatus ReadInventory(RE::Actor*, ActorInventory*);
 	ActorStateStatus ReadEquipment(RE::Actor*, RE::TESBoundObject*, ActorEquipmentState*);
 }

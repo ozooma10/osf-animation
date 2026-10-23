@@ -384,13 +384,17 @@ namespace OSF::ActorState
         preview._claims = _claims;
         return preview.ApplyPlan(changes);
     }
-    Status Store::ApplyPlan(const std::vector<Change>& changes)
+    Status Store::ApplyPlan(const std::vector<Change>& changes, std::vector<Status>* outcomes)
     {
+        if (outcomes) outcomes->clear();
         OSF_PROFILE_SCOPE("ActorState.ApplyPlan");
         for (const auto& c : changes) {
             const auto result = c.releaseGroup ? ReleaseGroup(c.scope, c.request.group) :
                 Acquire(c.scope, c.request, c.replaceGroup, c.replaceFallbackGroup).status;
-            if (result != Status::Ok && !c.optional) return result;
+            if (outcomes) outcomes->push_back(result);
+            // Optional policy may skip absent/conflicting items, never an engine write or
+            // availability failure that could leave unresolved restoration behind.
+            if (result != Status::Ok && !(c.optional && (result == Status::Missing || result == Status::Conflict))) return result;
         }
         return Status::Ok;
     }

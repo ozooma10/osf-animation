@@ -40,7 +40,7 @@ namespace OSF::Scene
         const auto p = it->second;
         return _preparers.Guard(attempt,provider,{[p,acquire=std::move(acquire)] { return acquire(p->context); },[p,release=std::move(release)] { release(p->context); }});
     }
-	bool SceneRuntime::PlanEquipment(Token attempt, Token provider, const ActorState::Request& request)
+	bool SceneRuntime::PlanEquipment(Token attempt, Token provider, const ActorState::Request& request, bool optional)
 	{
 		if (!Util::NativeMainThreadQueue::IsDraining() || _preparers.CurrentProvider(attempt, Phase::Plan) != provider)
 			return false;
@@ -51,9 +51,31 @@ namespace OSF::Scene
 		copy.group = 0;
 		auto& requests = it->second->requests[provider];
 		// Plan may be polled; exact duplicate requirements do not accumulate.
-		if (std::none_of(requests.begin(), requests.end(), [&](const auto& r) { return r.actor == copy.actor && r.object == copy.object && r.operation == copy.operation && r.allowAdd == copy.allowAdd; }))
-			requests.push_back(copy);
+		const auto same = std::find_if(requests.begin(), requests.end(), [&](const auto& entry) {
+			const auto& r = entry.request;
+			return r.actor == copy.actor && r.object == copy.object && r.operation == copy.operation && r.allowAdd == copy.allowAdd;
+		});
+		if (same != requests.end()) return same->optional == optional;
+		if (requests.size() >= 256 || (optional && (copy.allowAdd || copy.operation != ActorState::Operation::Equip))) return false;
+		requests.push_back({copy, optional});
 		return true;
+	}
+	std::string SceneRuntime::ReadPreparedEquipment(Token attempt, Token provider)
+	{
+		if (!Util::NativeMainThreadQueue::IsDraining() ||
+			(_preparers.CurrentProvider(attempt, Phase::Ready) != provider && _preparers.CurrentProvider(attempt, Phase::Validate) != provider)) return {};
+		const auto it = _preparations.find(attempt);
+		if (it == _preparations.end()) return {};
+		const auto& p = *it->second;
+		const auto own = p.requests.find(provider);
+		auto out = nlohmann::json::array();
+		if (own != p.requests.end()) for (const auto& entry : own->second) {
+			if (entry.changeIndex >= p.equipmentOutcomes.size()) return {};
+			const auto& r = entry.request;
+			out.push_back({{"actor",r.actor},{"object",r.object},{"operation",static_cast<unsigned>(r.operation)},
+				{"optional",entry.optional},{"status",static_cast<unsigned>(p.equipmentOutcomes[entry.changeIndex])}});
+		}
+		return out.dump();
 	}
 	bool SceneRuntime::ReserveResource(Token attempt, Token provider, std::string_view key)
 	{
@@ -184,7 +206,7 @@ namespace OSF::Scene
 			if (!p->edit)
 				return false;
 			p->applied = true;
-			const auto result = ActorState::Get().ApplyPlan(p->changes);
+			const auto result = ActorState::Get().ApplyPlan(p->changes, &p->equipmentOutcomes);
 			if (result != ActorState::Status::Ok && p->failureReason.empty())
 				p->failureReason = "equipment application failed (status " + std::to_string(static_cast<unsigned>(result)) + ")";
 			return result == ActorState::Status::Ok;
@@ -325,8 +347,13 @@ namespace OSF::Scene
 			return false;
 		// Required consumer claims precede optional gear and hides. Prior claims are released
 		// only by explicit exit actions or by the same provider's destination replacement.
-		for (const auto& [provider, requests] : p->requests)
-			for (const auto& r : requests) p->changes.push_back({ p->scopes.at(provider), r, false, false, false, {} });
+		const auto addRequests = [&](bool optional) {
+			for (auto& [provider, requests] : p->requests) for (auto& entry : requests) if (entry.optional == optional) {
+				entry.changeIndex = p->changes.size();
+				p->changes.push_back({p->scopes.at(provider), entry.request, false, false, optional, {}});
+			}
+		};
+		addRequests(false);
 		if (p->defaults) {
 			for (std::size_t i = 0; i < p->cast.size(); ++i) {
 				auto*                    actor = p->cast[i];
@@ -359,6 +386,7 @@ namespace OSF::Scene
 		}
 		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
 			return false;
+		addRequests(true); // Authored and required requests always precede optional consumer gear.
 		const auto result = state.PreviewPlan(p->changes);
 		if (result != ActorState::Status::Ok && p->failureReason.empty())
 			p->failureReason = "equipment preflight refused (status " + std::to_string(static_cast<unsigned>(result)) + ")";

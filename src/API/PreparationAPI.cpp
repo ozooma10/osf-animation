@@ -58,11 +58,12 @@ namespace OSF::API::PreparationAPI
 	}
 	bool Equipment(std::uint64_t attempt, std::uint64_t provider, const ActorEquipmentRequest* request)
 	{
-		if (!request || request->size < sizeof(ActorEquipmentRequest) || !request->actor || !request->object || request->operation > ActorEquipmentOperation::HideOptional || (request->flags & ~ActorEquipmentAllowAdd) ||
-			(request->flags && request->operation != ActorEquipmentOperation::Equip))
+		if (!request || request->size < sizeof(ActorEquipmentRequest) || !request->actor || !request->object || request->operation > ActorEquipmentOperation::HideOptional || (request->flags & ~(ActorEquipmentAllowAdd | ActorEquipmentOptional)) ||
+			(request->flags && request->operation != ActorEquipmentOperation::Equip) ||
+            ((request->flags & ActorEquipmentOptional) && (request->flags & ActorEquipmentAllowAdd)))
 			return false;
 		try {
-			return Scene::SceneRuntime::GetSingleton().PlanEquipment(attempt, provider, { request->actor->GetFormID(), request->object->GetFormID(), static_cast<ActorState::Operation>(request->operation), 0, (request->flags & ActorEquipmentAllowAdd) != 0 });
+			return Scene::SceneRuntime::GetSingleton().PlanEquipment(attempt, provider, { request->actor->GetFormID(), request->object->GetFormID(), static_cast<ActorState::Operation>(request->operation), 0, (request->flags & ActorEquipmentAllowAdd) != 0 }, (request->flags & ActorEquipmentOptional) != 0);
 		} catch (...) {
 			return false;
 		}
