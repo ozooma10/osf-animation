@@ -1200,8 +1200,10 @@ namespace OSF::API
 		BrowserSession::RegisterSend("osf.animation.imports.reload", &OnImportsReload);
 		BrowserSession::RegisterSend("osf.animation.imports.copy", &OnImportsCopy);
 		UIBridgeWorld::RegisterCommands();
-		BrowserSession::RegisterSend("osf.animation.anchorMatch", &OnAnchorMatch);
-		BrowserSession::RegisterSend("osf.animation.castMatch", &OnCastMatch);
+		// Read-only readiness queries also run while the host prepares the first
+		// frame. The document can issue these before the shown lifecycle edge.
+		BrowserSession::RegisterSend("osf.animation.anchorMatch", &OnAnchorMatch, false);
+		BrowserSession::RegisterSend("osf.animation.castMatch", &OnCastMatch, false);
 		BrowserSession::RegisterSend("osf.animation.launch", &OnLaunch);
 		BrowserSession::RegisterSend("osf.animation.stop", &OnStop);
 		BrowserSession::RegisterSend("osf.animation.advance", &OnAdvance);
