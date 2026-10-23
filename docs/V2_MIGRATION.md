@@ -73,11 +73,11 @@ that happen before a new preparation attempt has acquired any provisional reserv
 
 ## ABI and spelling changes
 
-Scene ABI 2.0 and services ABI 4.0 each expose one baseline table. Clients and hosts reject the
+Scene ABI 3.0 and services ABI 5.0 each expose one baseline table. Clients and hosts reject the
 previous majors; the special services-3.13 negotiation branch and old prefix table are removed.
 Fields and methods may still append within the new majors under the existing stability policy.
 
-Authoring uses `playerInputLock`, `hideApparel`, `placement`, `sceneControls` and `attachmentNode`.
+Authoring uses `playerInputLock`, `placement`, `sceneControls` and `attachmentNode`.
 Their retired aliases produce migration diagnostics. Browser records use `sourceKind`; the active
 launch event is `osf.animation.activeLaunches`. The `Stage`/`StageData` C++ compatibility aliases
 are removed; playback types use `Segment`/`SegmentData`.

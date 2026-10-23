@@ -539,7 +539,7 @@ revokes every channel; consumers must forget the old handles. Nothing is persist
 Playback currently uses the listener emitter and existing Wwise dialogue bus. This API does not
 promise actor-positioned emitters, separate mixer buses, pool selection, subtitles or prewarming.
 
-Services 4.0 provides `BindActorSoundChannel(actor, channel)` for consumers that must give authored
+Services 5.0 provides `BindActorSoundChannel(actor, channel)` for consumers that must give authored
 sound lanes/actions and generated playback the same lifetime. Call in game context before entry
 sounds (native `NODE_ENTER` runs first). The live owned channel receives subsequent sounds for
 that actor after normal pool resolution. Another live binding cannot be stolen. Closing the
@@ -553,7 +553,7 @@ beat callbacks; posting another frame command would introduce an unnecessary que
 
 ## Optional engine services
 
-Services 4.0 includes `CreateAudioChannelWithOptions`, `AudioClockNs` and `PlayAudioChannelAt`.
+Services 5.0 includes `CreateAudioChannelWithOptions`, `AudioClockNs` and `PlayAudioChannelAt`.
 Options are fixed for a channel's lifetime. `latestPending=1` retains at most one waiting job
 per channel, replacing it in place before checking global queue capacity. Executing older jobs
 recheck supersession before preparation and before submission. An admitted replacement that
@@ -570,7 +570,7 @@ starts age at entry. These are submission limits, not audible-onset or sound-dur
 Detection time is not a reconstructed animation due time. The default `CreateAudioChannel`
 continues without coalescing or expiry, including its existing failed-replacement behavior.
 
-The scene ABI is 2.0. `OSF_RequestEngineAPI` provides services ABI 4.0
+The scene ABI is 3.0. `OSF_RequestEngineAPI` provides services ABI 5.0
 for verified-frame dispatch, lifecycle subscriptions, catalog/import metadata, matching, active state,
 playback controls, owned audio channels, shared camera/input mechanisms, and actor-state scopes. See [BROWSER_ADDON.md](BROWSER_ADDON.md) and
 `src/API/OSFEngineAPI.h` for ownership, callback lifetimes, cancellation, and JSON contracts. Gameplay
@@ -578,15 +578,15 @@ consumers need neither OSF Animation Browser nor OSF UI.
 
 ## Shared actor-state ownership
 
-Services 4.0 includes persistent and session scopes with equipment, preservation, and required
-or optional hiding claims. Scene role equipment, automatic gear, equipment actions and
-stripping use the same service. Release is selective, save suspension retains persistent
+Services 5.0 includes persistent and session scopes with equipment, preservation, and required
+or optional hiding claims. Scene role equipment, explicit actions and Intimacy equipment requests
+use the same service. Release is selective, save suspension retains persistent
 demands, and world replacement revokes runtime-only tokens. See [ACTOR_STATE.md](ACTOR_STATE.md)
 for the native API, conflicts, cleanup retry, and base-form inventory provenance limits.
-Services 4.0 includes read-only `ReadActorEquipment` observations from the shared H2 backend.
-Services 4.0 includes per-actor ownership/equipment revisions and a bounded notification journal; see [actor state](ACTOR_STATE.md).
+Services 5.0 includes read-only `ReadActorEquipment` observations from the shared H2 backend.
+Services 5.0 includes per-actor ownership/equipment revisions and a bounded notification journal; see [actor state](ACTOR_STATE.md).
 
-Services 4.0 includes [shared preparation](PREPARATION.md), including versioned preparers,
+Services 5.0 includes [shared preparation](PREPARATION.md), including versioned preparers,
 equipment plans, exact resource reservations, bounded readiness and selective rollback across
 starts and all runtime transitions. Item-mesh/attachment readiness requires a consumer backend;
 pose-layer composition remains separate work.
@@ -633,7 +633,7 @@ are never removed or re-signatured within a major version (minor versions only *
 callbacks keep working. The native C++ API follows the same additive rule: minor versions append
 vmethods or POD fields, while a major version is required for an incompatible layout change.
 
-Services 4.0 includes `GuardPreparationCommit`, a per-attempt final validation lease after all
+Services 5.0 includes `GuardPreparationCommit`, a per-attempt final validation lease after all
 Validate callbacks and final reconciliation. See [shared preparation](PREPARATION.md).
 
 ## Global node catalog

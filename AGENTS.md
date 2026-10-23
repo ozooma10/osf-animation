@@ -124,7 +124,7 @@ Each entry: **system** (`path`) — role.
   and the load problems attributed to it (`ProblemSink` pairs every problem line with its owning file, so
   attribution never depends on parsing the message text). `LoadErrors()` is unchanged. The browser's
   IMPORTS panel is the consumer, over `osf.animation.imports.get`. Also
-  carries the `stripActors`/`lockPlayer` default-mechanism opt-outs (top-level → per-role). A multi-scene
+  carries `playerInputLock` defaults (file → node); automatic equipment policy belongs to Intimacy. A multi-scene
   file's top-level `roles` is read by JSON type: an ARRAY is a default cast inherited by scenes omitting
   `roles`; an OBJECT is a file-local registry of reusable role TEMPLATES that scene `roles` entries
   reference by exact id — either a bare string (copy as-is) or an `{ "id", ...overrides }` object
@@ -150,11 +150,11 @@ Each entry: **system** (`path`) — role.
 - **SceneRuntime** (`src/Scene/SceneRuntime.*`) - generational handle table, lifecycle (`Fire`), navigation, timed-mark decode (`OnTimedMarks`, lane-ordered action→camera→sound→cue)
   `osf.*` action dispatch (`RunAction`), and the **per-handle undo ledger** (reverses every reversible
   mechanism in reverse order, once, idempotently, on ANY termination). Talks to Layer A only via its public surface, to Layer C via services.
-  **Scene-start defaults**: input lock applies after admission (opt out `lockPlayer:false`).
-  Apparel/held-item clearing, gear and authored equipment are prepared before playback (opt out
-  `stripActors:false`); H2 scopes and the ledger reverse only owned demands on end.
-  The caller resolves each opt-out — from the `SceneDef` for a def scene, the `PackPolicy` for a pack — and
-  passes the booleans in; a files scene has no field, so both stay on.
+  **Scene-start defaults**: input lock applies after admission (opt out `playerInputLock:false`).
+  Playback does not automatically strip, clear held items or select gear. Explicit authored
+  equipment and consumer requests are prepared before playback; H2 scopes and the ledger
+  reverse only owned demands on end. Intimacy owns automatic encounter equipment policy.
+  See `docs/EQUIPMENT_MIGRATION.md` for scene ABI 3, services ABI 5 and motion schema 3.
 - **SceneEventRelay** (`src/Scene/SceneEventRelay.*`) - synchronous native API callback dispatch at
   the authored runtime mark, followed by the existing token registry + async C++->Papyrus dispatch
   of the `OSFEvent:SceneEvent` struct. Native registrations live in
@@ -196,7 +196,7 @@ Each entry: **system** (`path`) — role.
 - (`src/UI/FadeService.*`, `src/Equipment/EquipmentService.*`, `src/Audio/{SoundService,WwiseBackend}.*`, Player/Camera locks) -
   content-neutral *mechanisms* with NO scene knowledge. Typed engine operations use CommonLibSF
   directly; private ABI/layout access (fade posting and free-camera offsets) retains its compatibility gates. Whether a mechanism runs is driven by the scene/API alone — there is no
-  user-settings feature toggle; engine settings (scene bindings, `logLevel`, scene gear) live in OSF Settings's
+  user-settings feature toggle; engine settings (scene bindings and `logLevel`) live in OSF Settings's
   in-game menu (`src/API/EngineSettings.cpp` subscribes to `osf.animation.engine`; Browser owns the
   `osf.animation.browser` hotkey-only schema. Browser preferences live in the SFSE-log-parent
   `OSF/browser-preferences.json`, with defaults when the file is absent.
