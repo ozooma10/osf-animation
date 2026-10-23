@@ -366,7 +366,7 @@ namespace OSF::Testing::D3AudioProbe
                 deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
             }
             API::OSFStartOptions options;
-            options.hideApparelMode = options.playerInputLockMode = options.sceneControlsMode = options.fadeMode = 0;
+            options.playerInputLockMode = options.sceneControlsMode = options.fadeMode = 0;
             options.followActorMode = 1;
             std::memcpy(options.camera,"none",5);
             auto* actor = static_cast<RE::Actor*>(player);

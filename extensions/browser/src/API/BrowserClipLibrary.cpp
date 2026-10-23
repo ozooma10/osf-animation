@@ -69,7 +69,7 @@ namespace OSF::API::BrowserClipLibrary
 			entry.stage = clip->stage; entry.clip = clip->clip;
 			entry.tags = {"scene.clip"};
 			entry.unlisted = entry.library = entry.followActor = entry.clearOffset = true;
-			entry.playerInputLock = entry.hideApparel = entry.fade = false;
+			entry.playerInputLock = entry.fade = false;
 			result.push_back(std::move(entry));
 		}
 		return result;

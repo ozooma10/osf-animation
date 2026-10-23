@@ -17,7 +17,7 @@ describe("scene normalization", () => {
       species: "human",
       actorCount: 1,
       roles: [{ name: "lead", gender: "female" }],
-      policy: { hideApparel: "inherit", playerInputLock: "inherit", fade: "off" },
+      policy: { playerInputLock: "inherit", fade: "off" },
       folder: "Furniture/Seated",
       worldPlacement: "followActor",
     });
@@ -68,13 +68,13 @@ describe("scene normalization", () => {
 
   it("reads canonical placement and policy fields and ignores retired aliases", () => {
     expect(normalizeScene({ placement: "anchorAndPin", inPlace: true,
-      hideApparel: false, stripActors: true, playerInputLock: false, lockPlayer: true })).toMatchObject({
+      stripActors: true, playerInputLock: false, lockPlayer: true })).toMatchObject({
       worldPlacement: "anchorAndPin",
-      policy: { hideApparel: "off", playerInputLock: "off" },
+      policy: { playerInputLock: "off" },
     });
     expect(normalizeScene({ inPlace: true, stripActors: false, lockPlayer: false })).toMatchObject({
       worldPlacement: "anchorAndPin",
-      policy: { hideApparel: "inherit", playerInputLock: "inherit" },
+      policy: { playerInputLock: "inherit" },
     });
   });
 });

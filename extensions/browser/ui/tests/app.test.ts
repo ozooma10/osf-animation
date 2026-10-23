@@ -145,16 +145,16 @@ describe("browser reducer", () => {
   it("applies synchronized browser and launch preferences", () => {
     const state = browserReducer(createInitialState(), {
       type: "settings/received",
-      preferences: { afterLaunch: "stay", libraryDetail: "full", librarySource: "custom", hideApparel: "0", authorDetails: true },
+      preferences: { afterLaunch: "stay", libraryDetail: "full", librarySource: "custom", authorDetails: true },
     });
     expect(state.preferences.afterLaunch).toBe("stay");
-    expect(state).toMatchObject({ libFull: true, libCustomOnly: true, opts: { hideApparel: "0" }, filters: { debugMode: true } });
+    expect(state).toMatchObject({ libFull: true, libCustomOnly: true, opts: { }, filters: { debugMode: true } });
     expect(state.showHidden).toBe(false);
   });
 
   it("keeps launch overrides when a full preference snapshot changes only display settings", () => {
     const initial = createInitialState();
-    const overridden = { ...initial, opts: { hideApparel: "0" as const, playerInputLock: "0" as const, camera: "freefly", speed: "1.7" } };
+    const overridden = { ...initial, opts: { playerInputLock: "0" as const, camera: "freefly", speed: "1.7" } };
     const received = browserReducer(overridden, {
       type: "settings/received", preferences: { ...initial.preferences, authorDetails: true },
     });
@@ -253,7 +253,7 @@ describe("browser settings", () => {
       "launch.camera": "scene_orbit",
       "launch.speed": "2",
     })).toEqual({ afterLaunch: "close", actorLabels: false,
-      hideApparel: "0", playerInputLock: "1", camera: "scene_orbit" });
+      playerInputLock: "1", camera: "scene_orbit" });
     expect(decodePreferences({}).actorLabels).toBeUndefined();
   });
 

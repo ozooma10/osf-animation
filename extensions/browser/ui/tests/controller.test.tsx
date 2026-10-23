@@ -186,7 +186,6 @@ describe("native launch contracts", () => {
     await act(() => result.current.commands.toggleActor(7));
     await act(() => result.current.commands.moveMember(1, -1));
     await act(() => result.current.commands.selectScene("duet", 1));
-    await act(() => result.current.commands.setOption("hideApparel", "0"));
     await act(() => result.current.commands.setOption("playerInputLock", "1"));
     await act(() => result.current.commands.setOption("speed", "1.5"));
     await act(() => result.current.commands.setOption("camera", "scene_orbit"));
@@ -194,7 +193,7 @@ describe("native launch contracts", () => {
     await act(() => result.current.commands.launch());
     expect(host.send).toHaveBeenLastCalledWith("osf.animation.launch", {
       nodeId: "duet", castTokens: [7, -1], roleNames: ["lead", "partner"], singleAnimation: false,
-      opts: { hideApparel: 0, playerInputLock: 1, speed: 1.5, camera: "scene_orbit", stage: 1 },
+      opts: { playerInputLock: 1, speed: 1.5, camera: "scene_orbit", stage: 1 },
       location: { mode: "actor", token: 7 },
     });
   });

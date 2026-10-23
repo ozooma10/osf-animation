@@ -478,7 +478,6 @@ namespace OSF::API
 			for (const char* key : { "strip", "lockPlayer", "playerControl", "inPlace" }) {
 				if (opts.contains(key)) return std::string("Retired launch option: ") + key;
 			}
-			options.hideApparelMode = OptTri(opts, "hideApparel");
 			options.playerInputLockMode = OptTri(opts, "playerInputLock");
 			options.sceneControlsMode = OptTri(opts, "sceneControls");
 			options.fadeMode = OptTri(opts, "fade");
@@ -562,7 +561,6 @@ namespace OSF::API
 			auto& options = a_plan.options;
 			options.followActorMode = 1;
 			options.playerInputLockMode = 0;
-			options.hideApparelMode = 0;
 			options.fadeMode = 0;
 			std::snprintf(options.camera, sizeof(options.camera), "none");
 		}

@@ -1,8 +1,7 @@
 {
-  "schema": 2,
+  "schema": 3,
   "name": "OSF Immersion — Emotes",
   "clipRoot": "meshes/actors/human/animations",
-  "hideApparel": false,
   "playerInputLock": false,
   "camera": "none",
   "placement": "followActor",

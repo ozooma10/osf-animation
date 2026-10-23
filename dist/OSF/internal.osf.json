@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "name": "OSF Internal (system scenes: solo health-check, pair smoke-test)",
   "unlisted": true,
   "nodes": [
@@ -7,7 +7,6 @@
       "id": "solo",
       "name": "solo (base-framework playback check)",
       "tags": ["test"],
-      "hideApparel": false,
       "stages": [
         {
           "loops": 0,

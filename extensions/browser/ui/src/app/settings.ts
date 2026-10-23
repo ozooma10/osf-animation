@@ -9,7 +9,6 @@ export const PREFERENCE_KEYS: { [K in keyof BrowserPreferences]: string } = {
   actorLabels: "browser.actorLabels",
   libraryDetail: "browser.libraryDetail",
   librarySource: "browser.librarySource",
-  hideApparel: "launch.strip",
   playerInputLock: "launch.lock",
   camera: "launch.camera",
   authorDetails: "browser.authorDetails",
@@ -25,7 +24,6 @@ export function decodePreferences(values: Record<string, unknown>): Partial<Brow
   const afterLaunch = oneOf<AfterLaunch>(values[PREFERENCE_KEYS.afterLaunch], ["minimize", "stay", "close"]);
   const libraryDetail = oneOf<BrowserPreferences["libraryDetail"]>(values[PREFERENCE_KEYS.libraryDetail], ["curated", "full"]);
   const librarySource = oneOf<BrowserPreferences["librarySource"]>(values[PREFERENCE_KEYS.librarySource], ["all", "custom"]);
-  const hideApparel = oneOf<BrowserPreferences["hideApparel"]>(values[PREFERENCE_KEYS.hideApparel], ["-1", "0", "1"]);
   const playerInputLock = oneOf<BrowserPreferences["playerInputLock"]>(values[PREFERENCE_KEYS.playerInputLock], ["-1", "0", "1"]);
   const camera = oneOf<BrowserPreferences["camera"]>(values[PREFERENCE_KEYS.camera] === "scene" ? "" : values[PREFERENCE_KEYS.camera], ["", "thirdperson_hold", "scene_orbit", "freefly", "vanity_orbit"]);
   const actorLabels = bool(values[PREFERENCE_KEYS.actorLabels]);
@@ -35,7 +33,6 @@ export function decodePreferences(values: Record<string, unknown>): Partial<Brow
   if (actorLabels !== undefined) preferences.actorLabels = actorLabels;
   if (libraryDetail) preferences.libraryDetail = libraryDetail;
   if (librarySource) preferences.librarySource = librarySource;
-  if (hideApparel) preferences.hideApparel = hideApparel;
   if (playerInputLock) preferences.playerInputLock = playerInputLock;
   if (camera !== undefined) preferences.camera = camera;
   if (authorDetails !== undefined) preferences.authorDetails = authorDetails;

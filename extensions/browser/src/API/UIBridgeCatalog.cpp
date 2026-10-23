@@ -105,7 +105,6 @@ namespace OSF::API::UIBridgeCatalog
 			std::vector<RoleCard>    roles;
 			std::int32_t             priority = 0;
 			std::int32_t             weight = 1;
-			bool                     hideApparel = true;
 			bool                     playerInputLock = true;
 			bool                     fade = false;
 			bool                     requiresFurniture = false;
@@ -136,7 +135,6 @@ namespace OSF::API::UIBridgeCatalog
 				{ "roles", a_card.roles },
 				{ "priority", a_card.priority },
 				{ "weight", a_card.weight },
-				{ "hideApparel", a_card.hideApparel },
 				{ "playerInputLock", a_card.playerInputLock },
 				{ "fade", a_card.fade },
 				{ "requiresFurniture", a_card.requiresFurniture },
@@ -271,7 +269,6 @@ namespace OSF::API::UIBridgeCatalog
 			}
 			c.priority = d.priority;
 			c.weight = d.weight;
-			c.hideApparel = d.hideApparel;
 			c.playerInputLock = d.playerInputLock;
 			c.fade = d.fade;
 			c.requiresFurniture = d.RequiresAnchor();

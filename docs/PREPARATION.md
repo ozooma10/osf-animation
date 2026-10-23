@@ -1,5 +1,12 @@
 # Shared scene preparation (H3)
 
+> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
+> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
+> and gear selection. Animation playback is neutral unless explicit equipment is
+> requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
+> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+
+
 Engine services **4.0** provides a versioned, vetoable preparation boundary before scene-owned
 dependent playback. It uses the [H2 actor-state service](ACTOR_STATE.md). Animation remains
 content-neutral: consumers decide which devices, resources and attachments a destination needs.

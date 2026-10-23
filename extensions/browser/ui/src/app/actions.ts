@@ -62,7 +62,7 @@ export type BrowserAction =
   | { type: "library/group"; key: string; open: boolean }
   | { type: "brief/fullAnimations" }
   | { type: "brief/options" }
-  | { type: "brief/option"; field: "hideApparel" | "playerInputLock" | "camera" | "speed"; value: string }
+  | { type: "brief/option"; field: "playerInputLock" | "camera" | "speed"; value: string }
   | { type: "markers/toggled" }
   | { type: "step/toggled"; step: "cast" | "anchor" }
   | { type: "minimized/changed"; minimized: boolean }

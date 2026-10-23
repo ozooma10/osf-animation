@@ -332,9 +332,9 @@ int main(int argc, char** argv)
 	OSFEngineAPI api{};
 	api.size=sizeof(api); api.version=kOSFEngineAPIVersion+1;
 	Check(EngineClient::Connect(&api), "newer compatible minor accepted");
-	api.version=0x00050000;
+	api.version=0x00060000;
 	Check(!EngineClient::Connect(&api), "different services major refused");
-	for (const auto version : { 0x00030000u, 0x0003000Cu, 0x0003000Du, 0x0003000Eu, 0x00030011u }) {
+	for (const auto version : { 0x00030000u, 0x0003000Cu, 0x0003000Du, 0x0003000Eu, 0x00030011u, 0x00040000u, 0x00040001u }) {
 		api.version = version;
 		Check(!EngineClient::Connect(&api), "all pre-v2 services tables are refused before use");
 		Check(!EngineRequestSupported(version, kOSFEngineAPIVersion), "v2 host refuses every legacy services request");
@@ -385,7 +385,7 @@ int main(int argc, char** argv)
 		const auto file=root / "browser-preferences.json";
 		Preferences preferences(file);
 		std::string error;
-		Check(preferences.Load(error) && preferences.Values().size() == 8 &&
+		Check(preferences.Load(error) && preferences.Values().size() == 7 &&
 			preferences.Values()["browser.afterLaunch"] == "stay" && preferences.Values()["browser.authorDetails"] == false &&
 			preferences.Values()["browser.libraryDetail"] == "curated" && preferences.Values()["browser.actorLabels"] == true &&
 			!std::filesystem::exists(file), "missing preference file uses defaults without writing a file");
@@ -396,7 +396,7 @@ int main(int argc, char** argv)
 			"saved browser choices survive restart");
 		// browser.openTo and browser.unavailableScenes are retired: the browser always reopens
 		// where it was left, and unavailable scenes always expand on request.
-		const json rejected={{"launch.speed","2"},{"browser.rememberBrowsing",false},
+		const json rejected={{"launch.strip","1"},{"launch.speed","2"},{"browser.rememberBrowsing",false},
 			{"logLevel","trace"},{"launch.camera","invalid"},{"browser.actorLabels","false"},
 			{"browser.openTo","last"},{"browser.unavailableScenes","ask"}};
 		for (const auto& [key,value] : rejected.items())
@@ -503,7 +503,7 @@ int main(int argc, char** argv)
 	Check(cards.size() == 1 && cards[0]["id"] == "custom.wave", "catalog uses public copied metadata and excludes missing/library entries");
 	Check(cards[0]["estSec"] == 6.0f && cards[0]["stages"][0]["loopSec"] == 3.0f, "authored loop durations retain presentation estimates");
 	Check(cards[0]["sourceKind"] == "authoredScene" && cards[0]["placement"] == "followActor" &&
-		cards[0]["hideApparel"] == emote.hideApparel && cards[0]["playerInputLock"] == emote.playerInputLock &&
+		!cards[0].contains("hideApparel") && cards[0]["playerInputLock"] == emote.playerInputLock &&
 		!cards[0].contains("stripActors") && !cards[0].contains("lockPlayer") && !cards[0].contains("inPlace") && !cards[0].contains("curated"),
 		"browser catalog publishes canonical policy and source fields only");
 	const auto clips=Catalog::BuildCatalog(true);

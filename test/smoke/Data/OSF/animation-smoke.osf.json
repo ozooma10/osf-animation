@@ -1,12 +1,10 @@
 {
-  "schema": 2,
+  "schema": 3,
   "name": "OSF Animation development smoke fixtures",
   "unlisted": true,
   "camera": "none",
   "placement": "followActor",
   "playerInputLock": false,
-  "hideApparel": false,
-  "clearHeldItems": false,
   "fade": false,
   "sceneControls": false,
   "roles": [

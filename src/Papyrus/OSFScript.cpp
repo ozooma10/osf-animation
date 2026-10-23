@@ -97,9 +97,7 @@ namespace OSF::Papyrus
 			if (const auto* v = member("BlendIn"); v && v->is<float>()) {
 				out.blendIn = RE::BSScript::get<float>(*v);
 			}
-			if (const auto* v = member("HideApparelMode"); v && v->is<std::int32_t>()) {
-				out.hideApparelMode = RE::BSScript::get<std::int32_t>(*v);
-			}
+
 			if (const auto* v = member("PlayerInputLockMode"); v && v->is<std::int32_t>()) {
 				out.playerInputLockMode = RE::BSScript::get<std::int32_t>(*v);
 			}

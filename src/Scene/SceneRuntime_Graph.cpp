@@ -349,14 +349,11 @@ namespace OSF::Scene
 	}
 
 	void SceneRuntime::CompleteStart(std::int32_t a_handle, std::string_view a_node,
-		const std::vector<RE::Actor*>& a_participants, bool a_playerInputLock, bool a_hideApparel,
-		bool a_clearHeldItems, bool a_fade, const StartOverrides& a_over)
+		const std::vector<RE::Actor*>& a_participants, bool a_playerInputLock, bool a_fade, const StartOverrides& a_over)
 	{
 		const std::string_view cameraOverride = a_over.camera ? std::string_view(*a_over.camera) : std::string_view{};
 		EngageDefaultPlayerInputLock(a_handle, a_playerInputLock, a_participants);
 		EngageDefaultCamera(a_handle, a_playerInputLock, cameraOverride, a_participants);
-		(void)a_hideApparel;
-		(void)a_clearHeldItems;  // applied by preparation before playback
 		FadeSceneStart(a_handle, a_fade, a_participants);
 		EngageDefaultSceneControls(a_handle, a_node, a_over.sceneControls, a_participants);
 		REX::INFO("[Scene] start id='{}' handle={:#010x}", a_node.empty() ? "<ad-hoc>" : a_node, a_handle);
@@ -478,7 +475,6 @@ namespace OSF::Scene
 				s->worldPlacement = a_over.worldPlacement;
 				s->cameraOverridden = a_over.camera.has_value();
 				s->playerInputLockOverride = a_over.playerInputLock;
-				s->hideApparelOverride = a_over.hideApparel;
 				s->sceneControlsOverride = a_over.sceneControls;
 			}
 		}
@@ -493,8 +489,6 @@ namespace OSF::Scene
 		p->overrides = a_over;
 		p->defaults = true;
 		p->playerInputLock = a_over.playerInputLock.value_or(definition ? definition->playerInputLock : true);
-		p->hideApparel = a_over.hideApparel.value_or(definition ? definition->hideApparel : true);
-		p->clearHeldItems = definition ? definition->clearHeldItems : true;
 		p->fade = a_over.fade.value_or(definition ? definition->fade : false);
 		if (!QueuePreparation(p)) {
 			ReleaseSlot(handle);
@@ -604,7 +598,6 @@ namespace OSF::Scene
 			s->loopScale = a_over.loopScale;
 			s->cameraOverridden = a_over.camera.has_value();
 			s->playerInputLockOverride = a_over.playerInputLock;
-			s->hideApparelOverride = a_over.hideApparel;
 			s->sceneControlsOverride = a_over.sceneControls;
 			s->worldPlacement = a_over.worldPlacement.value_or(a_plan.anchored ?
 				Animation::WorldPlacementMode::kAnchorAndPin : Animation::WorldPlacementMode::kFollowActor);
@@ -621,7 +614,6 @@ namespace OSF::Scene
 		p->overrides = a_over;
 		p->defaults = true;
 		p->playerInputLock = a_over.playerInputLock.value_or(true);
-		p->hideApparel = a_over.hideApparel.value_or(true);
 		p->fade = a_over.fade.value_or(false);
 		if (!QueuePreparation(p)) {
 			ReleaseSlot(handle);

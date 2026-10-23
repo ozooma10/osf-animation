@@ -40,7 +40,7 @@ namespace OSF::API
 			// camera may lack a NUL terminator.
 			const std::size_t len = ::strnlen(a_opts.camera, sizeof(a_opts.camera));
 			const std::int32_t followActorMode = a_opts.followActorMode;
-			auto over = Scene::MakeOverrides(a_opts.hideApparelMode, a_opts.playerInputLockMode, a_opts.sceneControlsMode,
+			auto over = Scene::MakeOverrides(a_opts.playerInputLockMode, a_opts.sceneControlsMode,
 				a_opts.fadeMode, followActorMode, std::string_view(a_opts.camera, len), a_opts.loopScale);
 			over.anchorRef = a_opts.anchorRef;
 			over.anchorBase = Scene::MakeAnchorAt(a_opts.anchorRef, std::nullopt);
@@ -97,9 +97,9 @@ namespace OSF::API
 		static_assert(std::is_standard_layout_v<OSFStartOptions>, "OSFStartOptions must be standard-layout (POD ABI)");
 		static_assert(sizeof(OSFStartOptions) == 136, "OSFStartOptions layout changed — update the size + version, ship a new header");
 		static_assert(offsetof(OSFStartOptions, size) == 0, "OSFStartOptions.size must be first (cbSize prefix)");
-		static_assert(offsetof(OSFStartOptions, camera) == 20, "OSFStartOptions.camera offset drift");
-		static_assert(offsetof(OSFStartOptions, startStage) == 96, "OSFStartOptions.startStage offset drift");
-		static_assert(offsetof(OSFStartOptions, anchorHeadingRad) == 116, "OSFStartOptions.anchorHeadingRad offset drift");
+		static_assert(offsetof(OSFStartOptions, camera) == 16, "OSFStartOptions.camera offset drift");
+		static_assert(offsetof(OSFStartOptions, startStage) == 92, "OSFStartOptions.startStage offset drift");
+		static_assert(offsetof(OSFStartOptions, anchorHeadingRad) == 112, "OSFStartOptions.anchorHeadingRad offset drift");
 		static_assert(offsetof(OSFStartOptions, anchorRef) == 120, "OSFStartOptions.anchorRef offset drift");
 		static_assert(offsetof(OSFStartOptions, followActorMode) == 128, "OSFStartOptions.followActorMode offset drift");
 		static_assert(sizeof(OSFStartOptions::camera) == 64, "OSFStartOptions.camera buffer size changed");

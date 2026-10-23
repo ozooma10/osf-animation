@@ -39,7 +39,7 @@ export interface BrowserCommands {
   toggleLibraryCustomOnly(): void;
   toggleBriefAnimations(): void;
   toggleOptions(): void;
-  setOption(field: "hideApparel" | "playerInputLock" | "camera" | "speed", value: string): void;
+  setOption(field: "playerInputLock" | "camera" | "speed", value: string): void;
   launch(stage?: number, singleAnimation?: boolean, nodeId?: string): void;
   stop(handle?: number): void;
   stopAll(): void;

@@ -67,7 +67,6 @@ export interface PluginVersion {
 }
 
 export interface LaunchOptions {
-  hideApparel: "-1" | "0" | "1";
   playerInputLock: "-1" | "0" | "1";
   camera: string;
   speed: string;
@@ -102,7 +101,6 @@ export interface BrowserPreferences {
   actorLabels: boolean;
   libraryDetail: "curated" | "full";
   librarySource: "all" | "custom";
-  hideApparel: "-1" | "0" | "1";
   playerInputLock: "-1" | "0" | "1";
   camera: "" | "thirdperson_hold" | "scene_orbit" | "freefly" | "vanity_orbit";
   authorDetails: boolean;
@@ -113,7 +111,6 @@ export const DEFAULT_PREFERENCES: BrowserPreferences = {
   actorLabels: true,
   libraryDetail: "curated",
   librarySource: "all",
-  hideApparel: "-1",
   playerInputLock: "-1",
   camera: "",
   authorDetails: false,
@@ -253,7 +250,7 @@ export function createInitialState(): BrowserState {
     lastHandle: 0,
     lastSceneId: "",
     active: null,
-    opts: { hideApparel: "-1", playerInputLock: "-1", camera: "", speed: "1" },
+    opts: { playerInputLock: "-1", camera: "", speed: "1" },
     optsOpen: false,
     filters: { search: "", debugMode: DEFAULT_PREFERENCES.authorDetails },
     plugin: null,

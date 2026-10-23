@@ -192,7 +192,6 @@ namespace OSF::Registry::ContentRegistryClips
 			definition.curatedClip = true;
 			definition.sourceKind = CatalogSourceKind::kCuratedAnimation;
 			definition.playerInputLock = false;
-			definition.hideApparel = false;
 			definition.fade = false;
 			definition.worldPlacement = Animation::WorldPlacementMode::kFollowActor;
 			definition.tags = { "scene.clip" };

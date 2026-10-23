@@ -13,7 +13,7 @@
 namespace OSF::API
 {
 	// Packed (MAJOR << 16) | MINOR. MINOR bumps append vmethods or OSFStartOptions fields.
-	inline constexpr std::uint32_t kOSFSceneAPIVersion = (2u << 16) | 0u;
+	inline constexpr std::uint32_t kOSFSceneAPIVersion = (3u << 16) | 0u;
 	inline constexpr std::uint32_t kOSFSceneAPIMajor   = kOSFSceneAPIVersion >> 16;
 	inline constexpr std::uint32_t kOSFSceneAPIMinor   = kOSFSceneAPIVersion & 0xFFFFu;
 
@@ -102,7 +102,6 @@ namespace OSF::API
 	{
 		std::uint32_t size = sizeof(OSFStartOptions);  // stamped by your compiler; OSF reads only this many bytes
 
-		std::int32_t hideApparelMode         = -1;    // hide apparel
 		std::int32_t playerInputLockMode    = -1;    // player input lock
 		std::int32_t sceneControlsMode = -1;    // scene controls; 0 = revoke advance/navigate/end
 		std::int32_t fadeMode          = -1;    // screen fade

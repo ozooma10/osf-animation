@@ -70,9 +70,9 @@ foreach ($route in @('lane','beat')) {
     $nodes+=@($node,$authored)
 }
 [IO.File]::WriteAllBytes((Join-Path $assets 'authored.wav'),$tone)
-$nodes+=@{id='osf.d3.silent';tags=@('osf-d3');hideApparel=$false;playerInputLock=$false;placement='followActor';
+$nodes+=@{id='osf.d3.silent';tags=@('osf-d3');playerInputLock=$false;placement='followActor';
     roles=@(@{name='lead';gender='any'});stages=@(@{clips=@('OSF/D3/motion.gltf:d3');loops=0})}
-@{schema=2;name='Private D3 audio comparison';unlisted=$true;camera='none';placement='followActor';
-    playerInputLock=$false;hideApparel=$false;clearHeldItems=$false;fade=$false;sceneControls=$false;
+@{schema=3;name='Private D3 audio comparison';unlisted=$true;camera='none';placement='followActor';
+    playerInputLock=$false;fade=$false;sceneControls=$false;
     roles=@(@{name='lead';gender='any'});tags=@('osf-d3');nodes=$nodes} | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $assets 'd3.osf.json') -Encoding utf8NoBOM
 Write-Output "Generated D3 fixtures in $assets"

@@ -1,6 +1,13 @@
 # OSF node schema (`*.osf.json`)
 
-Animation 2.0 loads schema **2** files recursively below `Data/OSF`, at startup and on
+> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
+> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
+> and gear selection. Animation playback is neutral unless explicit equipment is
+> requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
+> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+
+
+Animation 2.0 loads schema **3** files recursively below `Data/OSF`, at startup and on
 `OSF.ReloadPacks()`. JSON comments are accepted. Invalid entries are diagnosed and skipped.
 Sound pools remain separate `*.sounds.json` schema 1 documents.
 
@@ -19,17 +26,16 @@ Decorative props remain best effort; required attachments need a native readines
 Use a bare node for the shortest form:
 
 ```json
-{ "schema": 2, "id": "author/wave", "clip": "OSF/Anims/Wave.glb" }
+{ "schema": 3, "id": "author/wave", "clip": "OSF/Anims/Wave.glb" }
 ```
 
 Or declare several nodes with file defaults:
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "pack": "My Content Pack",
   "tags": ["my-pack"],
-  "hideApparel": false,
   "roles": [{"name": "player"}],
   "nodes": [
     {"id": "author/intro", "clip": "OSF/Anims/Intro.glb",
@@ -41,7 +47,7 @@ Or declare several nodes with file defaults:
 
 A file may instead contain only `clipLibrary`, or combine it with `nodes`. Node metadata resolves
 file defaults once at load. Scalar values and the role list replace defaults; tags form a stable,
-case-insensitive union. `playerInputLock`, `hideApparel`, `clearHeldItems`, `fade`, `placement`,
+case-insensitive union. `playerInputLock`, `fade`, `placement`,
 `sceneControls`, camera posture, anchor, priority, weight and visibility apply to each resolved node.
 Every node independently participates in matching: put an entry tag only on intended start nodes,
 or select their exact IDs. Pack/folder are presentation groups, not address or inheritance scopes.
@@ -64,7 +70,7 @@ it. A clip-only file needs no dummy scene or `id`:
 
 ```jsonc
 {
-  "schema": 2,
+  "schema": 3,
   "pack": "Moods of Andromas",
   "clipRoot": "OSF/Animations/MoodsOfAndromas",
   "folder": "Standing",
@@ -122,7 +128,7 @@ it. A clip-only file needs no dummy scene or `id`:
 
 ```jsonc
 {
-  "schema": 2,
+  "schema": 3,
   "pack": "My Pack",
   "clipLibrary": [
     { "file": "OSF/Animations/MyPack/pose.glb", "name": "Heroic Pose" }
@@ -145,15 +151,13 @@ index. A timeline stays inside one node; it never generates additional node IDs.
 
 ```jsonc
 {
-  "schema": 2,
+  "schema": 3,
   "id": "author.playthrough",
   "name": "Solo play-through",                 // diagnostics only
   "tags": ["solo"],                            // free-form matchmaking tags
   "priority": 0,                               // matchmaking tier (higher wins); ties broken by "weight"
   "weight": 1,                                 // weighted-random sampling within the top priority tier
   "playerInputLock": true,                     // player input lock while participating (false to opt out)
-  "hideApparel": true,                         // hide every participant's apparel
-  "clearHeldItems": true,                      // temporarily unequip held weapons/items (false to opt out)
   "fade": true,                                // opt into a start fade-to-black curtain when the player participates
   "roles": [                                   // OPTIONAL; else inferred from the first stage's clips
     {},
@@ -415,7 +419,7 @@ entirely.
 
 ```jsonc
 {
-  "schema": 2,
+  "schema": 3,
   "roles": [ { "name": "bottom" }, { "name": "top", "equip": { "male": "...|0x804", "female": "...|0x81D" } } ],
   "nodes": [
     { "id": "author.scene.a", "stages": [ { "clips": ["A0.glb", "A1.glb"] } ] },   // inherits both roles + equip
@@ -438,7 +442,7 @@ track `"role"` refs) works exactly as with inline roles.
 
 ```jsonc
 {
-  "schema": 2,
+  "schema": 3,
   "roles": {
     "m":  { "gender": "male", "equip": { "male": "...|0x804", "female": "...|0x81D" } },
     "f":  {}                                                     // base name defaults to the id: "f"
@@ -694,7 +698,7 @@ In a pool, the `clips` value may be the usual **array**, or — the shorthand fo
 ```jsonc
 // Data/OSF/seduce.sounds.json
 {
-  "schema": 2,
+  "schema": 3,
   "pools": [
     {
       "tags": ["seduce", "female"],
@@ -790,37 +794,16 @@ author `osf.control.lock`. The lock is ledger-tracked, so it auto-releases on ev
 - Authored `osf.control.lock` / `osf.control.release` still work: the lock is idempotent (re-locking is
   a no-op), and an authored release can drop it mid-scene.
 
-### Hide apparel (`hideApparel`, default-on)
+### Equipment
 
-At scene start the runtime hides **every participant's** worn apparel (the base skin/body is always
-kept, so an actor is never made invisible) — you do **not** need to author `osf.equipment.hide`. It is
-owned by the scene scope and reconciled on termination. Active equipment/preserve claims
-are kept; restoration respects current inventory and newer equipment.
+Playback leaves clothing and held items unchanged unless the content or caller
+explicitly requests equipment operations. Literal role `equip`, authored
+`osf.equipment.hide` / `osf.equipment.restore`, H2 ownership and H3 preparation
+remain available. Animation owns cleanup and selective restoration.
 
-- Set **`"hideApparel": false`** to keep actors clothed (then author per-role `osf.equipment.hide` for
-  selective apparel hiding).
-- Unlike the player input lock, this applies to **all** participants, including NPC-only scenes.
-- Authored `osf.equipment.hide` / `osf.equipment.restore` still work.
-
-**User scene gear** (`docs/RFC-scene-gear.md`) composes with apparel hiding: items registered as scene gear
-(via `Data/OSF/**/*.osfgear.json` or the user's `scene-gear.json`) that a participant carries are
-auto-equipped for the scene's duration — a worn one is exempted from default apparel hiding instead. A role's
-authored `equip` wins over user gear for the slot it occupies; gear fills the slots the scene didn't
-touch. Players can disable this globally (settings → Scene gear → Auto-equip scene gear).
-
-### Held-item clear (`clearHeldItems`, default-on)
-
-At scene start the runtime temporarily unequips each participant's equipped **non-apparel** items —
-weapons, slates, tools, consumables, and similar held props — so they cannot remain welded to a hand
-through an unrelated animation. Optional hide claims track these items and reconcile them on
-termination, preserving other owners' equipment claims and newer live inventory changes.
-This policy is independent of `hideApparel`: keeping apparel does not
-implicitly keep held items.
-
-- Set **`"clearHeldItems": false`** for a partial-body or equipment gesture that deliberately needs to
-  preserve the actor's current equipped item.
-- Opting out is safest when the scene or its caller already rejects incompatible states such as a drawn
-  or aimed weapon; OSF will leave those items completely untouched for that scene.
+Automatic stripping, held-item clearing and scene gear selection belong to
+Intimacy semantic `preparation` policy. Motion schema 3 rejects `hideApparel`,
+`stripActors` and `clearHeldItems`; see [Equipment migration](EQUIPMENT_MIGRATION.md).
 
 ### Screen fade (`fade`, default-off)
 
@@ -834,7 +817,7 @@ black until the end.
 - The default never engages for an **NPC-only** scene (the player's screen is never blacked out for a
   scene they're not in), and is a no-op where screen fades are unavailable on the runtime.
 - **Caveat — this is a curtain, not a snap-hider.** The fade is posted to the UI queue (async) while the
-  scene's actor teleport/apparel-hide/camera-cut run synchronously *this* frame, so the initial snap is already
+  scene's actor teleport/authored equipment/camera-cut run synchronously *this* frame, so the initial snap is already
   on screen before black arrives. The default gives a cinematic dip + settle, not a hidden start.
 - Authored `osf.fade.out` / `osf.fade.in` still work (e.g. a held end-fade), independent of this default.
 
@@ -1012,7 +995,7 @@ props **once** at the top level and let each action name one. The registry is a 
 
 ```jsonc
 {
-  "schema": 2,
+  "schema": 3,
   "props": {
     "helmet": {
       "source": { "equippedArmor": { "keyword": ["ArmorTypeSpacesuitHelmet", "ArmorTypeHelmet"] } },

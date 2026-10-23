@@ -185,12 +185,11 @@ namespace OSF::Scene
 		return count;
 	}
 
-	bool SceneRuntime::ApplyEquippedItem(std::int32_t a_handle, RE::Actor* actor, RE::TESBoundObject* object, bool gear)
+	bool SceneRuntime::ApplyEquippedItem(std::int32_t a_handle, RE::Actor* actor, RE::TESBoundObject* object)
 	{
 		const auto scope = EquipmentScope(a_handle);
 		const auto result = ActorState::Acquire(scope, actor, object, ActorState::Operation::Equip,
-			gear ? ActorState::Gear : ActorState::Authored, !gear, !gear,
-			gear ? std::nullopt : std::optional<std::uint32_t>{ActorState::Gear});
+			ActorState::Authored, true, true);
 		if (result) RecordMechanism(a_handle, Mechanism::kEquipItem);
 		return static_cast<bool>(result);
 	}

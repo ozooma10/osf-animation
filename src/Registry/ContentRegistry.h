@@ -26,7 +26,7 @@
 
 namespace OSF::Registry
 {
-	inline constexpr std::int64_t kSchemaVersion = 2;
+	inline constexpr std::int64_t kSchemaVersion = 3;
 
 	enum class RoleGender : std::uint8_t
 	{
@@ -302,8 +302,6 @@ namespace OSF::Registry
 		CatalogSourceKind        sourceKind = CatalogSourceKind::kAuthoredScene;
 		bool                     clipsAvailable = true;  // false: a clip isn't installed; hidden from catalog/matchmaking, direct id still attempts
 		bool                     playerInputLock = true;  // JSON `playerInputLock`
-		bool                     hideApparel = true;      // JSON `hideApparel`; base skin kept
-		bool                     clearHeldItems = true;  // non-apparel; restored on end
 		bool                     fade = false;  // fade-to-black on start when the player participates
 		Animation::WorldPlacementMode worldPlacement = Animation::WorldPlacementMode::kAnchorAndPin;  // JSON `placement`
 		SceneControls            sceneControls;  // JSON `sceneControls`

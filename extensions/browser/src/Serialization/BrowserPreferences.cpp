@@ -21,13 +21,13 @@ namespace OSF::Serialization
 			{ "browser.afterLaunch", "stay" },
 			{ "browser.actorLabels", true }, { "browser.authorDetails", false },
 			{ "browser.libraryDetail", "curated" }, { "browser.librarySource", "all" },
-			{ "launch.strip", "-1" }, { "launch.lock", "-1" }, { "launch.camera", "scene" }
+			{ "launch.lock", "-1" }, { "launch.camera", "scene" }
 		};
 		const json kChoices = {
 			{ "browser.afterLaunch", { "minimize", "stay", "close" } },
 			{ "browser.libraryDetail", { "curated", "full" } },
 			{ "browser.librarySource", { "all", "custom" } },
-			{ "launch.strip", { "-1", "1", "0" } }, { "launch.lock", { "-1", "1", "0" } },
+			{ "launch.lock", { "-1", "1", "0" } },
 			{ "launch.camera", { "scene", "thirdperson_hold", "scene_orbit", "freefly", "vanity_orbit" } }
 		};
 

@@ -9,7 +9,6 @@ Struct SceneOptions
     float BlendIn = 0.4       ; OSFAdvanced dynamic file/stage starts
 
     ; Tri-states: use OSF.INHERIT()/OFF()/ON(); 0 forces off. Default -1 inherits the scene's value.
-    int HideApparelMode = -1        ; scene's strip policy
     int PlayerInputLockMode = -1   ; player movement/combat lock
     int SceneControlsMode = -1 ; director input (advance/navigate/end/freecam); OFF = player can't advance or end
     int FadeMode = -1          ; start fade-to-black

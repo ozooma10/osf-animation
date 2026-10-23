@@ -1,8 +1,7 @@
 {
-  "schema": 2,
+  "schema": 3,
   "name": "OSF Highlights — Curated Vanilla (generated, do not hand-edit)",
   "unlisted": true,
-  "hideApparel": false,
   "clipRoot": "meshes/actors/human/animations",
   "nodes": [
     {

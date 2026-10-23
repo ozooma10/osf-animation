@@ -1,10 +1,8 @@
 {
-  "schema": 2,
+  "schema": 3,
   "name": "OSF private foundation regressions",
   "placement": "anchorAndPin",
-  "hideApparel": false,
   "playerInputLock": false,
-  "clearHeldItems": false,
   "camera": "none",
   "fade": false,
   "sceneControls": false,

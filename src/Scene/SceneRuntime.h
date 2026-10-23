@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ActorState/Service.h"
-#include "Equipment/GearRegistry.h"
 #include "Input/InputTypes.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Preparation/Coordinator.h"
@@ -39,7 +38,6 @@ namespace OSF::Scene
 
 		struct StartOverrides
 		{
-			std::optional<bool> hideApparel;
 			std::optional<bool> playerInputLock;
 			std::optional<bool> fade;
 			std::optional<bool> sceneControls;     // false revokes OSF scene commands
@@ -245,7 +243,7 @@ namespace OSF::Scene
 			std::optional<Animation::WorldPlacementMode> worldPlacement;
 			bool                    autoAdvance = true;
 			bool                    singleStage = false;
-			std::optional<bool>     playerInputLockOverride, hideApparelOverride, sceneControlsOverride;
+			std::optional<bool>     playerInputLockOverride, sceneControlsOverride;
 			bool                    cameraOverridden = false;  // authored node cameras stand down
 			std::vector<Mechanism>  ledger;  // at most one entry per Mechanism
 			std::vector<RE::Actor*> sheathedWeapon;
@@ -288,7 +286,7 @@ namespace OSF::Scene
 			std::string                                                    failureReason;
 			std::atomic<bool>                                              automatic{}, cancelled{}, reset{}, interrupted{};
 			bool                                                           defaults{}, applied{}, exitFired{}, committed{};
-			bool                                                           playerInputLock{ true }, hideApparel{ true }, clearHeldItems{ true }, fade{};
+			bool                                                           playerInputLock{ true }, fade{};
 			Animation::PlaybackId                                          published{};
 			bool covered{}, coverReleased{};
 			std::uint64_t coverToken{};
@@ -400,7 +398,7 @@ namespace OSF::Scene
 		RE::Actor* ResolveRoleActor(std::int32_t a_handle, std::string_view a_role);
 
 		ActorState::Handle EquipmentScope(std::int32_t a_handle);
-		bool ApplyEquippedItem(std::int32_t a_handle, RE::Actor* actor, RE::TESBoundObject* object, bool gear = false);
+		bool ApplyEquippedItem(std::int32_t a_handle, RE::Actor* actor, RE::TESBoundObject* object);
 		std::size_t ApplyHiddenEquipment(std::int32_t a_handle, RE::Actor* actor, std::uint32_t slots, bool held,
 			std::span<RE::TESBoundObject* const> keep = {});
 
@@ -428,8 +426,7 @@ namespace OSF::Scene
 
 		// Post-play commit shared by registry and ad-hoc starts; playback and slot must already be live.
 		void CompleteStart(std::int32_t a_handle, std::string_view a_node,
-			const std::vector<RE::Actor*>& a_participants, bool a_playerInputLock, bool a_hideApparel,
-			bool a_clearHeldItems, bool a_fade, const StartOverrides& a_over);
+			const std::vector<RE::Actor*>& a_participants, bool a_playerInputLock, bool a_fade, const StartOverrides& a_over);
 
 		// NODE_EXIT, then end or play a_newNode + NODE_ENTER. Call outside _lock with a snapshot.
 		void ApplyTransition(std::int32_t a_handle, std::string_view a_oldNode, std::string_view a_newNode, bool a_end, TransitionOrigin a_origin, bool a_covered = false);

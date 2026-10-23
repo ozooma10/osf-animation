@@ -72,7 +72,7 @@ void AdvanceFoundation()
 		API::OSFSceneMatch match;
 		auto options = Options(); options.followActorMode = 0; options.hasAnchor = true;
 		options.anchorX = foundation.baseline[0].x; options.anchorY = foundation.baseline[0].y; options.anchorZ = foundation.baseline[0].z;
-		options.anchorHeadingRad = actor->data.angle.z; options.hideApparelMode = options.playerInputLockMode = 1;
+		options.anchorHeadingRad = actor->data.angle.z; options.playerInputLockMode = 1;
 		std::memcpy(options.camera, "scene_orbit", 12);
 		const bool found = g.sceneAPI->FindSceneByQuery(cast, 2, query, match);
 		g.scene = g.sceneAPI->StartSceneByQuery(cast, 2, query, options);
@@ -90,7 +90,7 @@ void AdvanceFoundation()
 		Phase(201); break;
 	case 201: {
 		if (!WaitFeature("foundation.manual-hold", PoseStamped(actor) && PoseStamped(peer) &&
-			Worn(actor) == WornAfterFullHide(actor) && Worn(actor) != foundation.worn &&
+			Worn(actor) == foundation.worn &&
 			!(InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)), 6, "Anchored cast did not engage playback and policy")) break;
 		const float saved[]{0.125f,0,0,0}, working[]{0.25f,0,0,0};
 		if (!engine->SetSceneAlignment(g.scene, "lead", saved) || !engine->SaveSceneAlignment(g.scene) ||
@@ -143,9 +143,9 @@ void AdvanceFoundation()
 		std::array<RE::Actor*,2> cast{}; const auto controls = SceneControls();
 		if (!Check("foundation.handoff", g.sceneAPI->GetSceneParticipants(g.scene, cast.data(), 2) == 2 && cast[0] == peer && cast[1] == actor &&
 			controls.value("node", "") == "osf.smoke.foundation.target/finish" && !controls.value("automatic", true) &&
-			engine->GetSceneSpeed(g.scene) == 0 && Worn(actor) != foundation.worn &&
+			engine->GetSceneSpeed(g.scene) == 0 && Worn(actor) == foundation.worn &&
 			!(InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)),
-			"Handoff retained handle, pause, manual preference, apparel ownership and input lock while reversing the roster")) return;
+			"Handoff retained handle, pause, manual preference, unchanged equipment and input lock while reversing the roster")) return;
 		bool ordered{};
 		{ std::lock_guard lock(g.eventsMutex);
 			if (g.events.size() >= 3) {

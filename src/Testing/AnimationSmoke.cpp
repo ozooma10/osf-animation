@@ -282,7 +282,7 @@ namespace OSF::Testing::AnimationSmoke
 		API::OSFStartOptions Options()
 		{
 			API::OSFStartOptions options;
-			options.hideApparelMode = options.playerInputLockMode = options.sceneControlsMode = options.fadeMode = 0;
+			options.playerInputLockMode = options.sceneControlsMode = options.fadeMode = 0;
 			options.followActorMode = 1;
 			std::memcpy(options.camera, "none", 5);
 			return options;

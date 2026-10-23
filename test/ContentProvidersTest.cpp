@@ -15,12 +15,12 @@ void CheckContentProviders()
 		API::ClipScene scene;
 		scene.id = "provider.test"; scene.source = "test.bare"; scene.name = "Provided clip";
 		scene.unlisted = scene.library = scene.followActor = scene.clearOffset = true;
-		scene.playerInputLock = scene.hideApparel = false;
+		scene.playerInputLock = false;
 		return std::vector{scene};
 	};
 	Check(registry.RegisterClipProvider("test.provider", provider), "provider registers after the base catalog loads");
 	const auto first = registry.Find("provider.test");
-	Check(first && first->provider == "test.provider" && first->unlisted && !first->playerInputLock && !first->hideApparel &&
+	Check(first && first->provider == "test.provider" && first->unlisted && !first->playerInputLock &&
 		first->worldPlacement == Animation::WorldPlacementMode::kFollowActor && registry.Size() == count,
 		"provided clip scenes resolve by ID with caller-selected policy without inflating authored counts");
 	if (first) {

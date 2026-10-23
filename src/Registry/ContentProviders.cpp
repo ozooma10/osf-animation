@@ -64,7 +64,6 @@ namespace OSF::Registry
 					def.unlisted = entry.unlisted;
 					def.library = entry.library;
 					def.playerInputLock = entry.playerInputLock;
-					def.hideApparel = entry.hideApparel;
 					def.fade = entry.fade;
 					def.worldPlacement = Animation::WorldPlacementFromFollowActor(entry.followActor);
 					def.roles.emplace_back();

@@ -365,7 +365,7 @@ def build_packs(scenes: dict[str, list[Clip]], furn_kw: dict) -> tuple[dict[str,
                 anchor_stats["unmapped:" + cls] += 1
 
         doc = packs.setdefault(top, {
-            "schema": 2,
+            "schema": 3,
             "name": f"OSF Vanilla — {humanize(top)} (generated, do not hand-edit)",
             "section": "library",
             # Browse/play by id only; the matchmaking pool belongs to custom mod scenes.
@@ -496,7 +496,7 @@ def build_creature_packs(species_map: dict[str, dict]) -> dict[str, dict]:
         species_id = "-".join(species_root_low.split("\\")[2:])  # bipeda | sfbgs004-human
         family = sp["family"]
         doc = {
-            "schema": 2,
+            "schema": 3,
             "name": f"OSF Vanilla — {humanize(species_id)} (generated, do not hand-edit)",
             "section": "library",
             "unlisted": True,

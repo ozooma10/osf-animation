@@ -71,7 +71,6 @@ namespace OSF::API::CatalogBuilder
 			scene.library = a_def.library;
 			scene.clipsAvailable = a_def.clipsAvailable;
 			scene.playerInputLock = a_def.playerInputLock;
-			scene.hideApparel = a_def.hideApparel;
 			scene.fade = a_def.fade;
 			scene.tags = a_def.tags;
 			scene.anchorKeywords = a_def.anchorKeywords;

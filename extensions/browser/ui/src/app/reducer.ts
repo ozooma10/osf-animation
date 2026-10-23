@@ -99,7 +99,6 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         libCustomOnly: preferences.librarySource === "custom",
         opts: {
           ...state.opts,
-          hideApparel: preferences.hideApparel !== state.preferences.hideApparel ? preferences.hideApparel : state.opts.hideApparel,
           playerInputLock: preferences.playerInputLock !== state.preferences.playerInputLock ? preferences.playerInputLock : state.opts.playerInputLock,
           camera: preferences.camera !== state.preferences.camera ? preferences.camera : state.opts.camera,
         },

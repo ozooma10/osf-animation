@@ -7,8 +7,6 @@
     "osf.audition.vanilla-pairs"
   ],
   "unlisted": true,
-  "hideApparel": false,
-  "clearHeldItems": true,
   "playerInputLock": true,
   "placement": "anchorAndPin",
   "camera": "scene_orbit",

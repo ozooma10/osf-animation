@@ -196,11 +196,11 @@ int main()
 	opts = {};
 	opts.stage = 1;
 	opts.speed = 1.5f;
-	opts.overrides.hideApparel = false;
+
 	opts.overrides.camera = "none";
 	const std::vector<std::string> roles{ "second", "first" };
 	Check(LaunchDef("demo", cast, opts, tag, &roles) == 42 && calls.path == "roles" && calls.roles == roles &&
-		calls.actors == cast && calls.stage == 1 && calls.overrides.hideApparel == false && calls.overrides.camera == "none",
+		calls.actors == cast && calls.stage == 1 && calls.overrides.camera == "none",
 		"named launch forwards names, cast, stage and overrides to the runtime's role binder");
 	Check(calls.order == std::vector<std::string>{ "start" } && calls.overrides.speed == 1.5f,
 		"native speed seeds the scene before entry playback and callbacks");
@@ -217,14 +217,14 @@ int main()
 	Reset();
 	LaunchOpts papyrus;
 	papyrus.stage = 1; papyrus.speed = 2; papyrus.blendIn = 3; papyrus.anchor = furniture; papyrus.headingDeg = 90;
-	papyrus.hideApparelMode = 0; papyrus.playerInputLockMode = 1; papyrus.sceneControlsMode = 0;
+	papyrus.playerInputLockMode = 1; papyrus.sceneControlsMode = 0;
 	papyrus.fadeMode = 1; papyrus.followActorMode = 1; papyrus.camera = "none"; papyrus.loopScale = 2;
 	const auto launch = MakeDefLaunchOptions(papyrus);
 	Check(LaunchDef("demo", cast, launch, tag) == 42 && calls.stage == 1 &&
 		calls.order == std::vector<std::string>{ "anchor", "start" } && calls.overrides.speed == 2,
 		"Papyrus registered starts honor speed and the requested stage");
 	Check(calls.heading && std::abs(*calls.heading - 90 * OSF::Util::kDegToRadF) < 0.0001f && calls.anchorHud &&
-		calls.overrides.hideApparel == false && calls.overrides.playerInputLock == true && calls.overrides.sceneControls == false &&
+		calls.overrides.playerInputLock == true && calls.overrides.sceneControls == false &&
 		calls.overrides.fade == true && calls.overrides.worldPlacement == OSF::Animation::WorldPlacementMode::kFollowActor &&
 		calls.overrides.camera == "none" && calls.overrides.loopScale == 2,
 		"Papyrus options preserve units, tri-states, placement, camera and loop scaling");

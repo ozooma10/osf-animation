@@ -1,5 +1,12 @@
 # Browser native ownership
 
+> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
+> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
+> and gear selection. Animation playback is neutral unless explicit equipment is
+> requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
+> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+
+
 The repository builds two independently linked SFSE plugins. `src/` builds **OSF Animation.dll**;
 `extensions/browser/src/` builds **OSF Animation Browser.dll**. The addon includes the released companion SDKs
 and Animation's public API headers, with general string helpers under `shared/`. It never compiles
@@ -101,8 +108,8 @@ state. Hiding the view cancels pending transfers. Install the browser DLL and we
 assets from the same archive. Native boundary and browser tests exercise this
 protocol; the live suite also transfers and renders the shipped animation library.
 
-Browser cards use `hideApparel`, `playerInputLock`, `placement`, and explicit `sourceKind` fields.
-Launch options use `hideApparel`, `playerInputLock`, and `sceneControls`. Import problems are
+Browser cards use `playerInputLock`, `placement`, and explicit `sourceKind` fields.
+Launch options use `playerInputLock`, and `sceneControls`. Import problems are
 structured objects with severity, code, message, and repair context. The private web transport
 does not accept older aliases or infer source kinds from IDs. Authored content aliases and the
 public engine APIs retain their compatibility behavior.
@@ -198,7 +205,7 @@ Its `openBrowser`/`openWheel` hotkeys must be rebound once: released Settings 1.
 ControlMap event names from the schema filename and has no binding-migration API. Core-only installation
 contains no browser settings or hotkey declarations.
 
-Core owns two schemas. `osf.animation.engine.json` holds `logLevel`, `gear.autoEquip`, and the six
+Core owns two schemas. `osf.animation.engine.json` holds `logLevel` and the six
 playback bindings; `osf.animation.align.json` holds the twelve scene-author alignment bindings on a
 page of its own, depending on the engine schema without extending it, so the page players read stays
 short. The unused `debugNotifications` setting has been removed, and the former `keys.speedUpAlt` /
@@ -208,7 +215,7 @@ missing the alignment schema logs a warning and keeps its defaults. OSF Settings
 each schema's values under its own mod ID, using schema defaults when unsaved. Browser subscribes
 to the engine's log level separately.
 
-Browser saves its eight preferences in the SFSE-log-parent `OSF/browser-preferences.json` using a
+Browser saves its launch preferences in the SFSE-log-parent `OSF/browser-preferences.json` using a
 versioned JSON file and atomic replacement. A missing file uses defaults; changing a preference
 creates or updates the file. Failed saves do not publish changes, and malformed/unsupported files
 are not overwritten.

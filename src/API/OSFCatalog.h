@@ -1,4 +1,4 @@
-// Schema-4 catalog and schema-2 clip-source input. Serialized to UTF-8 JSON, never passed across a DLL ABI.
+// Schema-5 catalog and schema-2 clip-source input. Serialized to UTF-8 JSON, never passed across a DLL ABI.
 // Parsing produces caller-owned copies; sourcePath is relative to Data/OSF. Unknown fields may be ignored.
 #pragma once
 #include <nlohmann/json.hpp>
@@ -53,7 +53,7 @@ namespace OSF::Catalog
 		std::string id, name, species, pack, folder, sourceFile, sourcePath, sourceKind, placement;
 		std::int32_t priority{}, weight{1};
 		std::uint32_t actorCount{};
-		bool unlisted{}, curatedClip{}, library{}, clipsAvailable{true}, playerInputLock{true}, hideApparel{true}, fade{};
+		bool unlisted{}, curatedClip{}, library{}, clipsAvailable{true}, playerInputLock{true}, fade{};
 		std::vector<std::string> tags;
 		std::vector<Role> roles;
 		std::vector<Stage> stages;
@@ -61,7 +61,7 @@ namespace OSF::Catalog
 		bool RequiresAnchor() const { return !anchorKeywords.empty() || !anchorBaseForms.empty(); }
 		OSF_CATALOG_FIELDS(Node, id, name, species, pack, folder, sourceFile, sourcePath, sourceKind,
 			placement, priority, weight, actorCount, unlisted, curatedClip, library, clipsAvailable,
-			playerInputLock, hideApparel, fade, tags, roles, stages, anchorKeywords, anchorBaseForms, provider)
+			playerInputLock, fade, tags, roles, stages, anchorKeywords, anchorBaseForms, provider)
 	};
 	struct Problem {
 		bool warning{};
@@ -86,7 +86,7 @@ namespace OSF::Catalog
 			species, missingClipExamples, problems)
 	};
 	struct Snapshot {
-		std::uint32_t schema{4};
+		std::uint32_t schema{5};
 		std::vector<File> files;
 		std::vector<std::string> errors;
 		// Unique unmeasured clip references across all nodes.

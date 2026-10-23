@@ -10,15 +10,6 @@
     "osfui": "2.2.0"
   },
   "groups": {
-    "Scenes - Scene gear": [
-      {
-        "key": "gear.autoEquip",
-        "type": "bool",
-        "default": true,
-        "label": "Auto-equip scene gear",
-        "hint": "Equip registered gear (belts, props, etc...) carried by scene participants for the scene's duration. Register items via *.osfgear.json files."
-      }
-    ],
     "Controls - Playback": [
       {
         "key": "keys.advance",

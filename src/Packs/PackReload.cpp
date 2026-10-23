@@ -3,7 +3,6 @@
 
 #include "API/Health.h"
 #include "API/EngineServices.h"
-#include "Equipment/GearRegistry.h"
 #include "Scene/AlignmentStore.h"
 #include "Registry/ContentRegistry.h"
 #include "Registry/SoundRegistry.h"
@@ -22,7 +21,6 @@ namespace OSF::Content
 		auto& registry = Registry::ContentRegistry::GetSingleton();
 		registry.LoadAll();
 		Registry::SoundRegistry::GetSingleton().LoadAll();
-		Equipment::Gear::LoadAll();
 		Scene::Alignment::Load();
 		API::Health::ReportRegistryLoad();
 

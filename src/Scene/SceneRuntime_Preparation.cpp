@@ -293,10 +293,10 @@ namespace OSF::Scene
 		// Release only the previous destination's provider demands, leaving persistent devices intact.
 		for (const auto& [provider, owned] : p->scopes) p->changes.push_back({ owned, { 0, 0, ActorState::Operation::Equip, 0 }, true, false, false, {} });
 
-		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object, bool gear) {
+		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object) {
 			if (!actor || !object)
 				return false;
-			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, gear ? ActorState::Gear : ActorState::Authored, !gear }, false, !gear, gear, gear ? std::nullopt : std::optional<std::uint32_t>{ ActorState::Gear } });
+			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false, {} });
 			return true;
 		};
 		const auto hide = [&](RE::Actor* actor, bool held) {
@@ -331,7 +331,7 @@ namespace OSF::Scene
 						}
 				using K = Registry::ActionKind;
 				if (action.kind == K::kEquipmentEquip) {
-					if (!addEquip(actor, Util::ResolveBoundObject(action.item), false))
+					if (!addEquip(actor, Util::ResolveBoundObject(action.item)))
 						return false;
 				} else if (action.kind == K::kEquipmentHide) {
 					if (!actor || !hide(actor, false))
@@ -347,46 +347,23 @@ namespace OSF::Scene
 			return false;
 		// Required consumer claims precede optional gear and hides. Prior claims are released
 		// only by explicit exit actions or by the same provider's destination replacement.
-		const auto addRequests = [&](bool optional) {
-			for (auto& [provider, requests] : p->requests) for (auto& entry : requests) if (entry.optional == optional) {
+		const auto addRequests = [&](int lane) {
+			for (auto& [provider, requests] : p->requests) for (auto& entry : requests) if ((entry.optional ? 1 : entry.request.operation==ActorState::Operation::HideOptional ? 2 : 0) == lane) {
 				entry.changeIndex = p->changes.size();
-				p->changes.push_back({p->scopes.at(provider), entry.request, false, false, optional, {}});
+				p->changes.push_back({p->scopes.at(provider), entry.request, false, false, entry.optional, {}});
 			}
 		};
-		addRequests(false);
-		if (p->defaults) {
-			for (std::size_t i = 0; i < p->cast.size(); ++i) {
-				auto*                    actor = p->cast[i];
-				std::vector<std::string> taken;
-				RE::TESBoundObject*      authored = nullptr;
-				if (p->target && i < p->target->roles.size()) {
-					const auto& role = p->target->roles[i];
-					const auto& ref = role.equip.ForGender(Matchmaking::ActorGenderTag(actor));
-					if (!ref.empty()) {
-						authored = Util::ResolveBoundObject(ref);
-						if (!authored)
-							return false;
-						const auto gearSlot = Equipment::Gear::SlotOfForm(authored->GetFormID());
-						if (!gearSlot.empty())
-							taken.push_back(gearSlot);
-					}
-				}
-				// Claim gear before optional hides, including pre-worn gear.
-				if (Equipment::Gear::AutoEquip())
-					for (const auto& pick : Equipment::Gear::SelectForActor(actor, taken))
-						if (pick.object)
-							addEquip(actor, pick.object, true);
-				if (authored && !addEquip(actor, authored, false))
-					return false;
-				if (p->clearHeldItems && !hide(actor, true))
-					return false;
-				if (p->hideApparel && !hide(actor, false))
-					return false;
+		addRequests(0);
+		if (p->defaults && p->target) {
+			for (std::size_t i=0;i<p->cast.size() && i<p->target->roles.size();++i) {
+				const auto& ref=p->target->roles[i].equip.ForGender(Matchmaking::ActorGenderTag(p->cast[i]));
+				if(!ref.empty() && !addEquip(p->cast[i],Util::ResolveBoundObject(ref))) return false;
 			}
 		}
 		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
 			return false;
-		addRequests(true); // Authored and required requests always precede optional consumer gear.
+		addRequests(1);
+		addRequests(2);
 		const auto result = state.PreviewPlan(p->changes);
 		if (result != ActorState::Status::Ok && p->failureReason.empty())
 			p->failureReason = "equipment preflight refused (status " + std::to_string(static_cast<unsigned>(result)) + ")";
@@ -503,7 +480,7 @@ namespace OSF::Scene
 			// Pose blending advances independently; hold automatic clip/stage progression until reveal completes.
 			Animation::GraphManager::GetSingleton().HoldForPreparation(p->cast.front(), p->published, p->covered);
 			if (p->context.kind == Kind::Start) {
-				CompleteStart(p->context.scene, p->context.toNode, p->cast, p->playerInputLock, p->hideApparel, p->clearHeldItems, p->fade, p->overrides);
+				CompleteStart(p->context.scene, p->context.toNode, p->cast, p->playerInputLock, p->fade, p->overrides);
 			} else if (p->context.kind != Kind::Stage) {
 				if (p->context.kind == Kind::Transition) {
 					EngageDefaultPlayerInputLock(p->context.scene, p->playerInputLock, p->cast);

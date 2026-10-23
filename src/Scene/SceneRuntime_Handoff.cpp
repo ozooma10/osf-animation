@@ -42,7 +42,6 @@ namespace OSF::Scene
 			p->anchorBase = s->anchorBase;
 			p->anchorRef = s->anchorRef;
 			p->overrides.playerInputLock = s->playerInputLockOverride;
-			p->overrides.hideApparel = s->hideApparelOverride;
 			p->overrides.sceneControls = s->sceneControlsOverride;
 			auto& registry = Registry::ContentRegistry::GetSingleton();
 			// Authored edges stay within the source's immutable publication across reloads.
@@ -84,8 +83,6 @@ namespace OSF::Scene
 					p->target = registry.ResolveLoopGlobals(next);
 					p->defaults = true;
 					p->playerInputLock = p->overrides.playerInputLock.value_or(next->playerInputLock);
-					p->hideApparel = p->overrides.hideApparel.value_or(next->hideApparel);
-					p->clearHeldItems = next->clearHeldItems;
 				}
 			}
 			s->transitioning = true;

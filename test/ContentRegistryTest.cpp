@@ -298,7 +298,7 @@ int main()
 			if (d.name == "Friendly Pose") {
 				friendlyFound = d.folder == "Standing/Heroic" && d.unlisted &&
 					d.worldPlacement == OSF::Animation::WorldPlacementMode::kFollowActor &&
-					!d.playerInputLock && !d.hideApparel &&
+					!d.playerInputLock &&
 					d.tagSet.contains("scene.clip") && d.tagSet.contains("pose") && d.tagSet.contains("standing") &&
 					d.stages.size() == 1 &&
 					d.stages[0].name == "Friendly Pose" &&
@@ -342,7 +342,6 @@ int main()
 			Check(s->roles[0].poseMode == PoseMode::kOverride && s->roles[0].poseWeight == 1.0f,
 				"omitted pose policy defaults to override at full weight");
 		}
-		Check(s->clearHeldItems, "omitted clearHeldItems policy defaults on");
 	} else {
 		Check(false, "test.bare loads");
 	}
@@ -353,13 +352,11 @@ int main()
 			Check(s->roles[1].name == "top" && s->roles[1].equip.any == "Any.esm|0x123",
 				"legacy inherit: role 1 name + equip");
 		}
-		Check(!s->clearHeldItems, "legacy inherit: file-level clearHeldItems default");
 	} else {
 		Check(false, "test.legacy.inherit loads");
 	}
 	if (const auto s = reg.Find("test.legacy.override")) {
 		Check(s->roles.size() == 1 && s->roles[0].name == "only", "scene roles replace the file-level default");
-		Check(s->clearHeldItems, "legacy override: scene-level clearHeldItems wins");
 	} else {
 		Check(false, "test.legacy.override loads");
 	}
@@ -574,8 +571,8 @@ int main()
 	if (const auto s = reg.Find("test.route.compiled.single")) {
 		Check(s->unlisted && s->worldPlacement == OSF::Animation::WorldPlacementMode::kFollowActor,
 			"compiled scene inherits unlisted and canonical followActor placement defaults");
-		Check(!s->playerInputLock && !s->hideApparel,
-			"canonical playerInputLock and hideApparel file defaults propagate");
+		Check(!s->playerInputLock,
+			"canonical playerInputLock file defaults propagate");
 		Check(!s->sceneControls.enabled,
 			"document-level sceneControls:false revokes OSF scene commands for an inheriting scene");
 		Check(s->priority == 3 && s->weight == 7,
@@ -683,8 +680,8 @@ int main()
 		Check(false, "test.route.compiled.two-stage loads");
 	}
 	if (const auto s = reg.Find("test.route.compiled.canonical-vocabulary")) {
-		Check(s->playerInputLock && s->hideApparel,
-			"canonical input and apparel policies override document defaults");
+		Check(s->playerInputLock,
+			"canonical input policy overrides document defaults");
 		Check(s->worldPlacement == OSF::Animation::WorldPlacementMode::kAnchorAndPin,
 			"canonical placement selects anchor-and-pin");
 		Check(s->sceneControls.enabled &&
@@ -977,7 +974,7 @@ int main()
 		"unknown mask diagnostic names the scene, role, and value");
 	CheckError(errors, "scene 'test.err.mask-type': role 'p': 'mask' must be a string",
 		"wrong-type mask diagnostic names the scene, role, and contract");
-	CheckError(errors, "scene 'test.err.clear-held-type': 'clearHeldItems' must be a boolean",
+	CheckError(errors, "scene 'test.err.clear-held-type': retired automatic equipment policy",
 		"wrong-type clearHeldItems diagnostic names the scene and contract");
 	CheckError(errors, "sound 'Sound/OSF/test.wem' has unknown 'emitter' value 'actor'",
 		"unknown sound emitter diagnostic names the scene, node, cue, and value");
@@ -991,7 +988,7 @@ int main()
 		"compiled-route cue diagnostic states the fraction range");
 	CheckError(errors, "retired key 'lockPlayer'; use 'playerInputLock'",
 		"retired player-input-lock keys cannot silently disagree");
-	CheckError(errors, "retired key 'stripActors'; use 'hideApparel'",
+	CheckError(errors, "retired automatic equipment policy",
 		"retired apparel keys cannot silently disagree");
 	CheckError(errors, "retired key 'playerControl'; use 'sceneControls'",
 		"retired scene-control keys cannot silently disagree");
@@ -1278,7 +1275,7 @@ int main()
 			}
 			for (const auto& scene : { linear, graph }) {
 				Check(scene && scene->roles.size() == 1 && scene->roles[0].name == "player" &&
-					!scene->playerInputLock && !scene->hideApparel && !scene->clearHeldItems &&
+					!scene->playerInputLock &&
 					!scene->fade && !scene->sceneControls.enabled && scene->unlisted,
 					"live smoke scenes preserve the explicit minimal player policy");
 			}
@@ -1301,8 +1298,7 @@ int main()
 			Check(reg.LoadErrors().empty(), "published author example parses without diagnostics");
 			for (const auto* id : {"osf.example.handoff.start", "osf.example.handoff.target"}) {
 				const auto example = reg.Find(id);
-				Check(example && example->roles.size() == 2 && example->roles[0].name == "lead" && example->roles[1].name == "partner" &&
-					!example->hideApparel && !example->playerInputLock && example->worldPlacement == OSF::Animation::WorldPlacementMode::kAnchorAndPin,
+				Check(example && example->roles.size() == 2 && example->roles[0].name == "lead" && example->roles[1].name == "partner" && !example->playerInputLock && example->worldPlacement == OSF::Animation::WorldPlacementMode::kAnchorAndPin,
 					"author example exposes the documented cast and explicit anchored opt-out policy");
 			}
 		} catch (const std::exception& error) {

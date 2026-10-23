@@ -453,7 +453,6 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
     const effectiveStage = Number.isInteger(stageIndex) ? Number(stageIndex) : nodeId ? null : current.selectedStage;
     const stageOnly = singleAnimation || (!!scene.library && effectiveStage != null);
     const options: Record<string, unknown> = {
-      hideApparel: Number(current.opts.hideApparel),
       playerInputLock: Number(current.opts.playerInputLock),
       camera: current.opts.camera,
       speed: Number(current.opts.speed),

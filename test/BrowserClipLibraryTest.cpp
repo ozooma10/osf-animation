@@ -19,7 +19,7 @@ void RunBrowserClipLibraryTests()
 	Check(initial[0].id == "osf.scene-clip/0faf6e8d04dd8e88", "browser preserves the legacy generated ID");
 	Check(initial[0].name == "wave.glb · wave" && initial[0].tags == std::vector<std::string>{"scene.clip"} &&
 		initial[0].unlisted && initial[0].library && initial[0].followActor && initial[0].clearOffset &&
-		!initial[0].playerInputLock && !initial[0].hideApparel && !initial[0].fade,
+		!initial[0].playerInputLock && !initial[0].fade,
 		"inspection labels and playback defaults belong to Browser");
 	const auto checkJson = [](const Catalog::ClipSourceSnapshot& value) {
 		const auto text = nlohmann::json(value).dump();

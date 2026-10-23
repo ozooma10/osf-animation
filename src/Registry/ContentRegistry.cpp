@@ -1167,8 +1167,6 @@ namespace OSF::Registry
 		{
 			std::string              name;
 			bool                     playerInputLock = true;
-			bool                     hideApparel = true;
-			bool                     clearHeldItems = true;
 			bool                     fade = false;
 			bool                     unlisted = false;
 			Animation::WorldPlacementMode worldPlacement = Animation::WorldPlacementMode::kAnchorAndPin;
@@ -1195,10 +1193,8 @@ namespace OSF::Registry
 			scene.Read("unlisted", def.unlisted);
 			def.playerInputLock = ReadContentBool(a_json, "playerInputLock", "lockPlayer",
 				a_defaults.playerInputLock, sceneContext);
-			def.hideApparel = ReadContentBool(a_json, "hideApparel", "stripActors",
-				a_defaults.hideApparel, sceneContext);
-			def.clearHeldItems = a_defaults.clearHeldItems;
-			scene.Read("clearHeldItems", def.clearHeldItems);
+			for(const char* key:{"hideApparel","stripActors","clearHeldItems"})
+				if(a_json.contains(key)) throw std::runtime_error(sceneContext+": retired automatic equipment policy; move to Intimacy preparation");
 			def.fade = a_defaults.fade;
 			scene.Read("fade", def.fade);
 			def.worldPlacement = ReadWorldPlacement(a_json, a_defaults.worldPlacement, sceneContext);
@@ -1714,7 +1710,10 @@ namespace OSF::Registry
 				}
 			}
 
-			for (const char* key : { "clearHeldItems", "fade", "unlisted" }) {
+			for(const char* key:{"hideApparel","stripActors","clearHeldItems"}) if(a_json.contains(key)) {
+				a_reject("'"+a_fileName+"': retired automatic equipment policy; move to Intimacy preparation"); return false;
+			}
+			for (const char* key : { "fade", "unlisted" }) {
 				if (const auto value = a_json.find(key); value != a_json.end() && !value->is_boolean()) {
 					a_reject("'" + a_fileName + "': '" + std::string(key) + "' must be true or false");
 					return false;
@@ -1723,7 +1722,6 @@ namespace OSF::Registry
 			const std::string fileContext = "'" + a_fileName + "'";
 			try {
 				a_out.scene.playerInputLock = ReadContentBool(a_json, "playerInputLock", "lockPlayer", true, fileContext);
-				a_out.scene.hideApparel = ReadContentBool(a_json, "hideApparel", "stripActors", !a_out.library, fileContext);
 				a_out.scene.worldPlacement = ReadWorldPlacement(a_json,
 					Animation::WorldPlacementMode::kAnchorAndPin, fileContext);
 			} catch (const std::exception& e) {
@@ -1731,7 +1729,6 @@ namespace OSF::Registry
 				return false;
 			}
 			a_out.scene.name = a_json.value("name", std::string{});
-			a_out.scene.clearHeldItems = a_json.value("clearHeldItems", true);
 			a_out.scene.fade = a_json.value("fade", false);
 			a_out.scene.unlisted = a_json.value("unlisted", false);
 			try {

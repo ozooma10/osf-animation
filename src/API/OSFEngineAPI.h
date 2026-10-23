@@ -8,7 +8,7 @@
 namespace OSF::API
 {
 	// Services 4.0 is the complete v2 baseline; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00040001;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00050000;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -221,7 +221,7 @@ namespace OSF::API
 		// It includes every base node ID and clip address; no provider output or presentation data.
 		// UnregisterClipSceneProvider removes either registration kind. Owners share one namespace.
 		bool (*RegisterClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
-		// Services 4.1. Output written only on Ok; overflow fails without a partial inventory.
+		// Services 5.0. Output written only on Ok; overflow fails without a partial inventory.
 		ActorStateStatus (*ReadActorInventory)(RE::Actor*, ActorInventory*);
 		// Provider's active Ready/Validate callback only. JSON array of exact requests with
 		// actor, object, operation, optional, status (ActorStateStatus). Ok means applied,

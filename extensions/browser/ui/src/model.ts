@@ -39,7 +39,6 @@ export interface SceneModel {
   sourcePath: string;
   sourceKind: CatalogSourceKind;
   policy: {
-    hideApparel: "on" | "off" | "inherit";
     playerInputLock: "on" | "off" | "inherit";
     fade: "on" | "off";
   };
@@ -165,7 +164,6 @@ function policyText(value: unknown, empty: "inherit" | "off"): "on" | "off" | "i
 
 function normalizePolicy(raw: Raw): SceneModel["policy"] {
   return {
-    hideApparel: policyText(raw.hideApparel, "inherit"),
     playerInputLock: policyText(raw.playerInputLock, "inherit"),
     fade: policyText(raw.fade, "off") as "on" | "off",
   };

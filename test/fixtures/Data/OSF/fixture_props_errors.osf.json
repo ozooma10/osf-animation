@@ -4,7 +4,7 @@
   // A typo'd prop id with no inline source names the registry instead of just "requires source".
   // `use` is only meaningful on osf.prop.attach.
   // ...while its file's other scenes still load.
-  "schema": 2,
+  "schema": 3,
   "name": "fixture props reference error cases",
   "props": {
     "helmet": {

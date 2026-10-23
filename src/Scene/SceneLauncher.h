@@ -19,7 +19,6 @@ namespace OSF::Scene
 		std::int32_t       stage = 0;
 		float              speed = 1.0f;
 		float              blendIn = 0.4f;
-		std::int32_t       hideApparelMode = -1;     // tri-state: -1 inherit, 0 off, 1 on
 		std::int32_t       playerInputLockMode = -1;
 		std::int32_t       sceneControlsMode = -1;
 		std::int32_t       fadeMode = -1;
@@ -35,7 +34,7 @@ namespace OSF::Scene
 
 	// Tri-states: 1 on, 0 off, else inherit. loopScale <= 0 or NaN -> 1.0, clamped to kLoopScaleMax.
 	SceneRuntime::StartOverrides MakeOverrides(const LaunchOpts& a_opts);
-	SceneRuntime::StartOverrides MakeOverrides(std::int32_t a_hideApparelMode, std::int32_t a_playerInputLockMode,
+	SceneRuntime::StartOverrides MakeOverrides(std::int32_t a_playerInputLockMode,
 		std::int32_t a_sceneControlsMode, std::int32_t a_fadeMode, std::int32_t a_followActorMode,
 		std::string_view a_camera, float a_loopScale);
 

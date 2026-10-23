@@ -469,10 +469,10 @@ void AdvanceFeatures()
 		if (feature.worn == feature.retainedWorn || !(feature.inputFlags & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement))) {
 			Finish("blocked","Default policy checks require worn apparel and initially enabled movement"); return;
 		}
-		auto options=Options(); options.hideApparelMode=options.playerInputLockMode=-1;
+		auto options=Options(); options.playerInputLockMode=-1;
 		// The first two inherit content policy; the latter two explicitly reverse it.
 		const bool optOut = feature.policyIndex == 1 || feature.policyIndex == 3;
-		if (feature.policyIndex >= 2) options.hideApparelMode=options.playerInputLockMode=optOut ? 1 : 0;
+		if (feature.policyIndex >= 2) options.playerInputLockMode=optOut ? 1 : 0;
 		g.scene=g.sceneAPI->StartScene(&actor,1,optOut ? "osf.smoke.optout" : "osf.smoke.defaults",options);
 		constexpr const char* names[]{"policy.defaults","policy.opt-outs","policy.override-off","policy.override-on"};
 		if (!g.scene) { Check(names[feature.policyIndex],false,"Policy fixture could not start"); return; }
@@ -482,7 +482,7 @@ void AdvanceFeatures()
 		constexpr const char* names[]{"policy.defaults","policy.opt-outs","policy.override-off","policy.override-on"};
 		const bool expectEngaged = feature.policyIndex == 0 || feature.policyIndex == 3;
 		const bool matched = expectEngaged ?
-			!(InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)) && Worn(actor) == feature.retainedWorn :
+			!(InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)) && Worn(actor) == feature.worn :
 			InputFlags() == feature.inputFlags && Worn(actor) == feature.worn;
 		if (!WaitFeature(names[feature.policyIndex],matched && PoseStamped(actor) && PhaseSeconds() >= 0.3f,6,
 			"Live input mask/equipped inventory did not match the inherited or overridden start policy")) break;
@@ -511,9 +511,9 @@ void AdvanceFeatures()
 		feature.persistenceRegistered=feature.persistence && feature.persistence->IsReady(feature.persistence) && feature.persistence->RegisterClient(feature.persistence,&client);
 		if (!Check("persistence.save",feature.persistenceRegistered,"Private acceptance persistence client registered with the live host")) return;
 		feature.worn=Worn(actor); feature.retainedWorn=WornAfterFullHide(actor); feature.inputFlags=InputFlags();
-		auto options=Options(); options.hideApparelMode=options.playerInputLockMode=1;
+		auto options=Options(); options.playerInputLockMode=1;
 		std::memcpy(options.camera,"scene_orbit",12);
-		g.scene=g.sceneAPI->StartScene(&actor,1,"osf.smoke.defaults",options);
+		g.scene=g.sceneAPI->StartScene(&actor,1,"osf.smoke.mechanisms",options);
 		if (!g.scene) { Check("persistence.save-reengage",false,"Could not start a locked, stripped scene before saving"); return; }
 		feature.beforeLoadScene=g.scene; Phase(175); break;
 	}

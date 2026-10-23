@@ -20,7 +20,7 @@ namespace
 		const auto expected = json(snapshot).dump(-1, ' ', false, json::error_handler_t::replace);
 		const auto actual = API::CatalogJson::Serialize(snapshot);
 		Check(actual.size() == expected.size() && json::parse(actual) == json::parse(expected),
-			"streamed schema-4 JSON preserves every value, array order, encoding policy and compact payload size");
+			"streamed schema-5 JSON preserves every value, array order, encoding policy and compact payload size");
 	}
 
 	Registry::NodeDef MakeNode()
@@ -37,7 +37,7 @@ namespace
 		def.priority = -2;
 		def.weight = 7;
 		def.unlisted = def.curatedClip = def.library = def.fade = true;
-		def.clipsAvailable = def.playerInputLock = def.hideApparel = false;
+		def.clipsAvailable = def.playerInputLock = false;
 		def.tags = { "Greeting", "seated" };
 		def.anchorKeywords = { 0x123, 0x456 };
 		def.anchorBaseForms = { 0x789 };
@@ -75,7 +75,7 @@ namespace
 			result.sourceClips[2].stage == 1 && result.sourceClips[2].clip == 0 &&
 			result.sourceClips[2].animId == "named" && result.sourceClips[2].available && !result.sourceClips[0].available,
 			"source metadata preserves exact inline clip addresses and per-clip availability even in a partially unavailable scene");
-		if (!Check(result.schema == 4 && result.nodes.size() == 1, "builder preserves schema and all registered scenes")) return;
+		if (!Check(result.schema == 5 && result.nodes.size() == 1, "builder preserves schema and all registered scenes")) return;
 		const auto& scene = result.nodes.front();
 		auto metadata = json(scene);
 		metadata.erase("stages");
@@ -84,11 +84,11 @@ namespace
 			"sourceFile":"scenes.osf.json", "sourcePath":"Demo/scenes.osf.json", "sourceKind":"curatedAnimation",
 			"placement":"followActor", "priority":-2, "weight":7, "actorCount":3,
 			"unlisted":true, "curatedClip":true, "library":true, "clipsAvailable":false,
-			"playerInputLock":false, "hideApparel":false, "fade":true, "tags":["Greeting","seated"],
+			"playerInputLock":false, "fade":true, "tags":["Greeting","seated"],
 			"roles":[{"name":"lead","gender":"female"},{"name":"partner","gender":"male"},{"name":"extra","gender":"any"}],
 			"anchorKeywords":[291,1110], "anchorBaseForms":[1929]
 		})");
-		Check(metadata == expected, "schema-4 scene fields preserve authored identities, flags, roles and anchors without presentation filtering");
+		Check(metadata == expected, "schema-5 scene fields preserve authored identities, flags, roles and anchors without presentation filtering");
 		auto expectedStages = json::parse(R"([
 			{"index":0,"clipCount":2,"loopCount":88,"name":"Authored duration","loopMode":"count","tags":["loop-tag"],"loopSec":2,"timerSec":99,"hold":0.25,"resolved":true},
 			{"index":1,"clipCount":1,"loopCount":0,"name":"Cached duration","loopMode":"hold","tags":[],"loopSec":4.25,"timerSec":0,"hold":-1,"resolved":true},
@@ -196,7 +196,7 @@ namespace
 		const auto callback = [](const char* input, API::TextCallback emit, void* output, void* context) {
 			const auto& state = *static_cast<State*>(context);
 			const auto data = json::parse(input);
-			Check(data.at("schema") == (state.compact ? 2 : 4) && data.contains("files") != state.compact,
+			Check(data.at("schema") == (state.compact ? 2 : 5) && data.contains("files") != state.compact,
 				"registration kind selects its documented input schema");
 			Check(data.at("nodes").size() == 2, "the production bridge supplies the entire base scene namespace");
 			API::ClipScene entry; entry.id = "provided"; entry.source = "Demo.Scene";
@@ -247,7 +247,7 @@ namespace
 		registry.loadErrors = { "first error", "second error" };
 		const auto result = Builder::Build(registry, kRoot);
 		if (!Check(result.files.size() == 3 && result.nodes.empty(), "files survive even when no scenes were accepted")) return;
-		Check(json(result.files.front()) == expected, "schema-4 file statistics and structured problem fields are preserved");
+		Check(json(result.files.front()) == expected, "schema-5 file statistics and structured problem fields are preserved");
 		Check(result.files[1].Rejected() && result.files[1].problems.size() == 13 &&
 			result.files[1].problems.back().message == "Problem 12", "engine export never applies the browser's diagnostic truncation");
 		Check(result.files[2].path.empty() && result.files[2].errors == 1, "cross-file diagnostics keep their empty path and ordering");
@@ -256,7 +256,7 @@ namespace
 		registry = {};
 		Check(json(result) == owned, "file diagnostics and error text are owned by the returned catalog");
 		const auto roundTrip = json::parse(owned.dump()).get<Catalog::Snapshot>();
-		Check(json(roundTrip) == owned, "the exported snapshot round-trips through the released schema-4 value types");
+		Check(json(roundTrip) == owned, "the exported snapshot round-trips through the released schema-5 value types");
 		CheckSerialized(result);
 	}
 
@@ -324,8 +324,8 @@ namespace
 
 void CheckCatalogBuilder()
 {
-	Check(json(Builder::Build({}, {})) == json::parse(R"({"schema":4,"files":[],"errors":[],"clips":[],"sourceClips":[],"nodes":[]})"),
-		"empty registries still produce the complete schema-4 envelope");
+	Check(json(Builder::Build({}, {})) == json::parse(R"({"schema":5,"files":[],"errors":[],"clips":[],"sourceClips":[],"nodes":[]})"),
+		"empty registries still produce the complete schema-5 envelope");
 	CheckNodesAndStages();
 	CheckActorCountsAndPaths();
 	CheckRepeatedClips();

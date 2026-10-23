@@ -25,8 +25,8 @@ OUT = os.path.join(REPO, "extensions", "browser", "ui", "fixtures", "live", "lib
 HOLD_LOOP_ESTIMATE = 2.0
 
 # Modeled keys; anything else aborts.
-POLICY_KEYS = {"hideApparel", "stripActors", "playerInputLock", "lockPlayer", "placement", "inPlace", "fade"}
-POLICY_DEFAULTS = {"hideApparel": True, "playerInputLock": True, "placement": "anchorAndPin", "fade": False}
+POLICY_KEYS = {"playerInputLock", "lockPlayer", "placement", "inPlace", "fade"}
+POLICY_DEFAULTS = {"playerInputLock": True, "placement": "anchorAndPin", "fade": False}
 SCENE_KEYS = {"id", "name", "tags", "stages", "anchor", "clipRoot", "unlisted"} | POLICY_KEYS
 STAGE_KEYS = {"name", "tags", "loops", "timer", "clips"}
 CLIP_KEYS = {"file", "sec", "anim", "offset"}
@@ -37,7 +37,7 @@ FILE_KEYS = {"schema", "name", "pack", "section", "unlisted", "clipRoot", "scene
 def read_policy(owner, defaults=None):
     """Content aliases remain supported; Browser cards always use canonical fields."""
     if defaults is None:
-        defaults = {**POLICY_DEFAULTS, "hideApparel": str(owner.get("section", "")).lower() != "library"}
+        defaults = dict(POLICY_DEFAULTS)
 
     def value(canonical, alias):
         if canonical in owner and alias in owner:
@@ -48,7 +48,6 @@ def read_policy(owner, defaults=None):
     if "inPlace" in owner:
         placement = "followActor" if placement else "anchorAndPin"
     return {
-        "hideApparel": value("hideApparel", "stripActors"),
         "playerInputLock": value("playerInputLock", "lockPlayer"),
         "placement": placement,
         "fade": owner.get("fade", defaults["fade"]),

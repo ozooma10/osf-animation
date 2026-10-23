@@ -7,7 +7,6 @@
 #include "API/EngineSettings.h"
 #include "Animation/GraphManager.h"
 #include "Camera/CameraService.h"
-#include "Equipment/GearRegistry.h"
 #include "Input/InputService.h"
 #include "Maintenance/FrameMaintenance.h"
 #include "Papyrus/OSFScript.h"
@@ -53,7 +52,6 @@ namespace
 			OSF::API::Health::ReportRegistryLoad();
 			{
 				OSF_PROFILE_SCOPE("Boot.Gear");
-				OSF::Equipment::Gear::LoadAll();
 			}
 			{
 				OSF_PROFILE_SCOPE("Boot.Alignment");

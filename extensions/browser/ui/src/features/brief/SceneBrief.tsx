@@ -97,14 +97,12 @@ function AnimationList({ state, scene, canPlay, focusStage, commands }: { state:
 function Overrides({ state, commands }: { state: BrowserState; commands: BrowserCommands }) {
   const options = state.opts;
   const tweaks: string[] = [];
-  if (options.hideApparel !== "-1") tweaks.push(`apparel ${options.hideApparel === "1" ? "hidden" : "shown"}`);
   if (options.playerInputLock !== "-1") tweaks.push(`input lock ${options.playerInputLock === "1" ? "on" : "off"}`);
   if (options.camera) tweaks.push(`cam ${options.camera.replace("thirdperson_hold", "3rd person").replace("scene_orbit", "orbit").replace("freefly", "free fly").replace("vanity_orbit", "vanity")}`);
   if (Number(options.speed) !== 1) tweaks.push(`${Number(options.speed).toFixed(1)}x`);
   return <div class={`overrides ${state.optsOpen ? "open" : ""}`}>
     <button class="overrides-head" title={`${state.optsOpen ? "Collapse" : "Expand"} start overrides`} onClick={commands.toggleOptions}><span class="chev">{state.optsOpen ? "▾" : "▸"}</span><span class="lbl">START OVERRIDES</span>{!state.optsOpen && <span class={`overrides-sum mono ${tweaks.length ? "hot" : ""}`}>{tweaks.length ? tweaks.join(" · ") : "defaults"}</span>}</button>
     {state.optsOpen && <div class="override-grid">
-      <Segmented label="HIDE APPAREL" value={options.hideApparel} onSelect={(value) => commands.setOption("hideApparel", value)} options={[{ value: "-1", label: "Inherit" }, { value: "1", label: "On" }, { value: "0", label: "Off" }]}/>
       <Segmented label="PLAYER INPUT LOCK" value={options.playerInputLock} onSelect={(value) => commands.setOption("playerInputLock", value)} options={[{ value: "-1", label: "Inherit" }, { value: "1", label: "On" }, { value: "0", label: "Off" }]}/>
       <Segmented label="CAMERA" wide value={options.camera} onSelect={(value) => commands.setOption("camera", value)} options={[{ value: "", label: "Inherit" }, { value: "thirdperson_hold", label: "3rd", title: "Third person" }, { value: "scene_orbit", label: "Orbit", title: "Scene orbit" }, { value: "freefly", label: "Free", title: "Free fly" }, { value: "vanity_orbit", label: "Vanity", title: "Vanity orbit" }]}/>
       <label class="override wide"><span class="lbl">SPEED <b>{Number(options.speed).toFixed(1)}x</b></span><input class="range" type="range" min="0.1" max="3" step="0.1" value={options.speed} onInput={(event) => commands.setOption("speed", event.currentTarget.value)}/></label>
@@ -117,7 +115,7 @@ function Diagnostics({ scene, evaluation }: { scene: SceneModel; evaluation: Sce
     ["weight · priority", `${scene.weight} · ${scene.priority}`],
     ["anchor", `${scene.requiresFurniture ? anchorFull(scene) || "required" : "free-space"} · ${evaluation.anchorGate ? "pass" : "fail"}`],
     ["stages", String(scene.stages.length)],
-    ["policies", `apparel ${scene.policy.hideApparel} · input lock ${scene.policy.playerInputLock} · fade ${scene.policy.fade}`],
+    ["policies", `input lock ${scene.policy.playerInputLock} · fade ${scene.policy.fade}`],
     ["est duration", formatEstimate(scene) || "unmeasured"],
   ];
   return <div class="info-box hud"><div class="lbl">DIAGNOSTICS</div><div class="kv-list">{rows.map(([key, value]) => <div class="kv" key={key}><span class="k">{key}</span><span class="v">{value}</span></div>)}</div></div>;

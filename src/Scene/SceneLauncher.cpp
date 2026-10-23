@@ -54,14 +54,14 @@ namespace OSF::Scene
 
 	SceneRuntime::StartOverrides MakeOverrides(const LaunchOpts& a_opts)
 	{
-		auto over = MakeOverrides(a_opts.hideApparelMode, a_opts.playerInputLockMode, a_opts.sceneControlsMode,
+		auto over = MakeOverrides(a_opts.playerInputLockMode, a_opts.sceneControlsMode,
 			a_opts.fadeMode, a_opts.followActorMode, a_opts.camera, a_opts.loopScale);
 		over.anchorRef = a_opts.anchor;
 		over.anchorBase = MakeAnchor(a_opts);
 		return over;
 	}
 
-	SceneRuntime::StartOverrides MakeOverrides(std::int32_t a_hideApparelMode, std::int32_t a_playerInputLockMode,
+	SceneRuntime::StartOverrides MakeOverrides(std::int32_t a_playerInputLockMode,
 		std::int32_t a_sceneControlsMode, std::int32_t a_fadeMode, std::int32_t a_followActorMode,
 		std::string_view a_camera, float a_loopScale)
 	{
@@ -75,7 +75,6 @@ namespace OSF::Scene
 			}
 			return std::nullopt;
 		};
-		over.hideApparel = triState(a_hideApparelMode);
 		over.playerInputLock = triState(a_playerInputLockMode);
 		over.sceneControls = triState(a_sceneControlsMode);
 		over.fade = triState(a_fadeMode);

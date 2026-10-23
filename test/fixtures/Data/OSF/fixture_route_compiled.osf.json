@@ -1,11 +1,10 @@
 {
-  "schema": 2,
+  "schema": 3,
   "name": "compiled route contract fixture",
   "unlisted": true,
   "camera": "none",
   "placement": "followActor",
   "playerInputLock": false,
-  "hideApparel": false,
   "sceneControls": false,
   "priority": 3,
   "weight": 7,
@@ -222,7 +221,6 @@
     {
       "id": "test.route.compiled.canonical-vocabulary",
       "playerInputLock": true,
-      "hideApparel": true,
       "placement": "anchorAndPin",
       "sceneControls": {
         "enabled": true,

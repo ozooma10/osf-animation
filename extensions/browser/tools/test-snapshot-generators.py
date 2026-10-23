@@ -19,19 +19,17 @@ RETIRED = {"stripActors", "lockPlayer", "inPlace", "curated"}
 
 
 class SnapshotTests(unittest.TestCase):
-    def test_library_defaults_keep_apparel_unless_explicitly_overridden(self):
-        self.assertFalse(library.read_policy({"section": "library"})["hideApparel"])
-        self.assertTrue(library.read_policy({})["hideApparel"])
-        self.assertTrue(library.read_policy({"section": "library", "hideApparel": True})["hideApparel"])
+    def test_library_defaults_have_no_apparel_policy(self):
+        self.assertNotIn("hideApparel",library.read_policy({"section":"library"}))
 
     def test_library_content_aliases_produce_canonical_cards(self):
         defaults = {"clipRoot": "", "unlisted": False, "anchor": None, "pack": "Test",
                     "sourceFile": "test.osf.json", "sourceKind": "referenceAnimation",
                     **library.POLICY_DEFAULTS}
         scene = {"id": "test", "stages": [{"loops": 0, "clips": [{"file": "test.glb", "sec": 2}]}]}
-        canonical = library.build_card({**scene, "hideApparel": False, "playerInputLock": False,
+        canonical = library.build_card({**scene, "playerInputLock": False,
                                         "placement": "followActor"}, defaults, {})
-        aliased = library.build_card({**scene, "stripActors": False, "lockPlayer": False,
+        aliased = library.build_card({**scene, "lockPlayer": False,
                                       "inPlace": True}, defaults, {})
         self.assertEqual(canonical, aliased)
         self.assertFalse(RETIRED.intersection(aliased))
@@ -42,8 +40,8 @@ class SnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "pack.osf.json"
             for defaults, overrides in (
-                ({"stripActors": False, "lockPlayer": False, "inPlace": True}, {"playerInputLock": True}),
-                ({"hideApparel": False, "playerInputLock": False, "placement": "followActor"}, {"lockPlayer": True}),
+                ({"lockPlayer": False, "inPlace": True}, {"playerInputLock": True}),
+                ({"playerInputLock": False, "placement": "followActor"}, {"lockPlayer": True}),
             ):
                 with self.subTest(defaults=defaults):
                     path.write_text(json.dumps({"schema": 1, **defaults, "scenes": [
@@ -52,13 +50,13 @@ class SnapshotTests(unittest.TestCase):
                     self.assertEqual(catalog.build_file(str(path), {}, cards, set()), 1)
                     self.assertFalse(RETIRED.intersection(cards[0]))
                     self.assertEqual(cards[0]["sourceKind"], "authoredScene")
-                    self.assertFalse(cards[0]["hideApparel"])
+                    self.assertNotIn("hideApparel",cards[0])
                     self.assertTrue(cards[0]["playerInputLock"])
                     self.assertEqual(cards[0]["placement"], "followActor")
 
     def test_conflicting_content_spellings_are_rejected(self):
         with self.assertRaises(ValueError):
-            library.read_policy({"hideApparel": True, "stripActors": False})
+            library.read_policy({"playerInputLock": True, "lockPlayer": False})
 
     def test_committed_snapshots_use_current_browser_fields(self):
         fixtures = Path(__file__).resolve().parents[1] / "ui/fixtures/live"
@@ -71,7 +69,7 @@ class SnapshotTests(unittest.TestCase):
                     self.assertFalse(RETIRED.intersection(card))
                     self.assertIn(card["sourceKind"], kinds)
                     self.assertIn(card["placement"], ("anchorAndPin", "followActor"))
-                    self.assertIsInstance(card["hideApparel"], bool)
+                    self.assertNotIn("hideApparel",card)
                     self.assertIsInstance(card["playerInputLock"], bool)
 
 

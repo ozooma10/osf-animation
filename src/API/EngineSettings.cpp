@@ -1,6 +1,5 @@
 #include "API/EngineSettings.h"
 #include "API/OSFSettings.h"
-#include "Equipment/GearRegistry.h"
 #include "Input/SceneKeymap.h"
 
 #include <spdlog/spdlog.h>
@@ -55,11 +54,7 @@ namespace OSF::API
 					std::string level;
 					if (g_settings.GetEnum(kModId, "logLevel", level) == Status::Ok) SetLogLevel(level);
 				}
-				bool enabled{};
-				if ((everyKey || a_key == "gear.autoEquip") &&
-					g_settings.GetBool(kModId, "gear.autoEquip", &enabled) == Status::Ok) {
-					Equipment::Gear::SetAutoEquip(enabled);
-				}
+
 			}
 			for (std::size_t i = 0; i < Input::kSceneKeys.size(); ++i) {
 				const auto& key = Input::kSceneKeys[i];

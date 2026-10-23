@@ -13,8 +13,8 @@ namespace OSF::API
 		std::string id, source, name;
 		std::uint32_t stage{}, clip{};
 		std::vector<std::string> tags;
-		bool unlisted{}, library{}, followActor{}, playerInputLock{true}, hideApparel{true}, fade{}, clearOffset{};
+		bool unlisted{}, library{}, followActor{}, playerInputLock{true}, fade{}, clearOffset{};
 		NLOHMANN_DEFINE_TYPE_INTRUSIVE(ClipScene, id, source, name, stage, clip, tags,
-			unlisted, library, followActor, playerInputLock, hideApparel, fade, clearOffset)
+			unlisted, library, followActor, playerInputLock, fade, clearOffset)
 	};
 }

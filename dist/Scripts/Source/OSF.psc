@@ -214,7 +214,7 @@ int Function EVENT_ALL() Global
     return 65535
 EndFunction
 
-; SceneOptions tri-state values (HideApparelMode / PlayerInputLockMode / FadeMode); 0 forces off, it doesn't inherit.
+; SceneOptions tri-state values (PlayerInputLockMode / FadeMode); 0 forces off, it doesn't inherit.
 int Function INHERIT() Global
     return -1
 EndFunction

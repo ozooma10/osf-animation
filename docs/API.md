@@ -1,5 +1,12 @@
 # OSF APIs
 
+> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
+> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
+> and gear selection. Animation playback is neutral unless explicit equipment is
+> requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
+> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+
+
 Animation **2.0.0** uses scene ABI **2.0** and engine-services ABI **4.0**. Rebuild consumers and
 update their scripts/content together. Earlier majors and short pre-v2 option structs are rejected.
 New fields/methods may append within these majors; callers check version and table/struct size.
@@ -326,7 +333,6 @@ JSON keys:
 |---|---|---|---|
 | `Anchor` | `ObjectReference` | option-bearing registered and advanced starts | use a world anchor at a ref (furniture/bed/marker) instead of co-locating at `actors[0]` |
 | `HeadingDeg` | `Float` | (with `Anchor`) | world-anchor facing in degrees; `< 0` = the ref's own heading |
-| `HideApparelMode` | `Int` | all option-bearing starts | override for JSON `hideApparel`: override with `OSF.INHERIT()`/`OFF()`/`ON()` |
 | `PlayerInputLockMode` | `Int` | all option-bearing starts | override for JSON `playerInputLock`: override with `OSF.INHERIT()`/`OFF()`/`ON()` |
 | `SceneControlsMode` | `Int` | all option-bearing starts | override for JSON `sceneControls`: inherit, revoke, or grant the scene-control channel wholesale |
 | `FadeMode` | `Int` | all option-bearing starts | override the optional start fade-to-black curtain: `OSF.INHERIT()`/`OFF()`/`ON()` |

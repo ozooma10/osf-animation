@@ -8,7 +8,7 @@
   // an object carrying both `form` and `equippedArmor`.
   // A partial template completed by the action's own node.
   // A prop id matching no template is an ordinary fully-inline attach (back-compat).
-  "schema": 2,
+  "schema": 3,
   "name": "fixture props registry",
   "props": {
     "helmet": {
