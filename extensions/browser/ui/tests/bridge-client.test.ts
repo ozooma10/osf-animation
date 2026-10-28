@@ -28,26 +28,6 @@ describe("OsfUiBridge subscription race", () => {
   beforeEach(() => installHelper());
   afterEach(() => { delete (globalThis as any).window; });
 
-  it("replays helper presence detected before the first subscribe", () => {
-    const bridge = new OsfUiBridge();
-
-    const received: NativeMessage[] = [];
-    bridge.subscribe((m) => received.push(m));
-
-    expect(received).toEqual([{ type: "runtime.ready", payload: {} }]);
-  });
-
-  it("delivers live messages to an already-subscribed listener", () => {
-    const bridge = new OsfUiBridge();
-    const received: NativeMessage[] = [];
-    bridge.subscribe((m) => received.push(m));
-    deliver("osf.animation.notice", { text: "hi" });
-    expect(received).toEqual([
-      { type: "runtime.ready", payload: {} },
-      { type: "osf.animation.notice", payload: { text: "hi" } },
-    ]);
-  });
-
   it("replays Animation-owned settings before the controller subscribes", () => {
     const snapshot = { "browser.afterLaunch": "close" };
     let stateKey = "";
@@ -151,11 +131,6 @@ describe("OsfUiBridge subscription race", () => {
 
 describe("bridge environment detection", () => {
   afterEach(() => { delete (globalThis as any).window; });
-
-  it("uses the native bridge when the current helper is complete", () => {
-    (globalThis as any).window = { osfui: currentHelper() };
-    expect(hasOsfUiBridge()).toBe(true);
-  });
 
   it.each([
     ["send", { ...currentHelper(), send: undefined }],

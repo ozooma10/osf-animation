@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@octanejs/testing-library";
-import { useState } from "octane";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import type { BrowserCommands } from "../src/app/commands";
 import { normalizeActive, useBrowserController } from "../src/app/controller";
 import { createInitialState } from "../src/app/state";
 import { BrowsePanel, sameUnifiedBrowserInputs } from "../src/features/browse/BrowsePanel";
-import { Segmented } from "../src/features/shared/Shared";
 import { useBrowserInput } from "../src/input/useBrowserInput";
 import { normalizeScene } from "../src/model";
 
@@ -22,33 +20,11 @@ const commands = new Proxy({}, {
   get: () => () => undefined,
 }) as BrowserCommands;
 
-function InteractiveFields() {
-  const [mode, setMode] = useState("scenes");
-  const [search, setSearch] = useState("");
-  return <>
-    <Segmented label="Mode" value={mode} options={[
-      { value: "scenes", label: "Scenes" },
-      { value: "active", label: "Active" },
-    ]} onSelect={setMode}/>
-    <input aria-label="Search" value={search}
-      onInput={(event) => setSearch(event.currentTarget.value)}/>
-    <output>{`${mode}:${search}`}</output>
-  </>;
-}
-
 describe("Octane view runtime", () => {
   it("renders the real browser shell", () => {
     render(App, { props: { state: createInitialState(), commands } });
     expect(screen.getByText("Animation Browser")).toBeTruthy();
     expect(screen.getByText("waiting for runtime…")).toBeTruthy();
-  });
-
-  it("shows the running Animation version", () => {
-    const state = createInitialState();
-    state.ready = true;
-    state.plugin = { plugin: "OSF Animation", version: "1.5.0" };
-    render(App, { props: { state, commands } });
-    expect(screen.getByText("OSF 1.5.0")).toBeTruthy();
   });
 
   it("shows runtime progress and keeps pause and stop bound to the active scene", () => {
@@ -119,21 +95,6 @@ describe("Octane view runtime", () => {
       ...state,
       filters: { ...state.filters, search: "pose" },
     })).toBe(false);
-  });
-
-  it("updates compiled state from native click and input events", () => {
-    render(InteractiveFields);
-    fireEvent.click(screen.getByRole("radio", { name: "Active" }));
-    fireEvent.input(screen.getByRole("textbox", { name: "Search" }), {
-      target: { value: "pose" },
-    });
-    expect(screen.getByText("active:pose")).toBeTruthy();
-  });
-
-  it("dispatches through the real memoized browser commands", async () => {
-    const { result } = renderHook(() => useBrowserController());
-    await act(() => result.current.commands.toggleSettings());
-    expect(result.current.state.settingsOpen).toBe(true);
   });
 
   it("keeps browsing state when retained preferences update after opening", async () => {

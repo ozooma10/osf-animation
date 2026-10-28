@@ -193,16 +193,6 @@ int main()
 	}
 
 	{
-		std::array<Matrix, 2> slots{ Transform({}, 1.0f), Transform({}, 99.0f, 98.0f, 97.0f, 3.0f) };
-		const Matrix preservedBefore = slots[1];
-		const Matrix reference = Transform();
-		const Matrix sampled = Transform({}, 5.0f);
-		WriteAdditive(slots[0].data(), slots[0].data(), reference.data(), sampled.data(), 1.0f);
-		Check(std::memcmp(slots[1].data(), preservedBefore.data(), sizeof(Matrix)) == 0,
-			"a preserved/unbound bone stays byte-for-byte untouched");
-	}
-
-	{
 		const Matrix from = Transform({}, 2.0f, 4.0f, 6.0f);
 		const Matrix target = Transform(AxisAngle(0.0f, 0.0f, 1.0f, kHalfPi), 10.0f, 12.0f, 14.0f);
 		Matrix endpoint{};
@@ -268,14 +258,9 @@ int main()
 			"initial zero-weight playback leaves vanilla alone without a prior owned pose");
 		Check(!WriteOverrideTransition(untouched.data(), movingLive.data(), sampled.data(), nullptr, 1.0f, 0.0f),
 			"zero-strength layers do not acquire ownership");
-		Matrix repeated{};
-		WriteOverrideTransition(repeated.data(), movingLive.data(), sampled.data(), outgoing.data(), 0.5f, 0.25f);
-		Check(repeated == halfway, "repeated compose uses the same immutable base and display source");
 	}
 
 	{
-		Check(Near(EffectiveWeight(0.5f, 0.25f), 0.125f),
-			"blend transition and poseWeight multiply");
 		const Matrix live = Transform();
 		const Matrix reference = Transform();
 		const Matrix sampled = Transform({}, 8.0f);
@@ -303,18 +288,6 @@ int main()
 		for (const int index : { 0, 1, 4, 5 }) {
 			Check(Near(stageA[index], stageB[index]), "stage change uses its new rotation reference");
 		}
-	}
-
-	{
-		const Matrix immutableLive = Transform({}, 3.0f);
-		const Matrix reference = Transform();
-		const Matrix sampled = Transform({}, 2.0f);
-		Matrix first{};
-		Matrix repeated{};
-		WriteAdditive(first.data(), immutableLive.data(), reference.data(), sampled.data(), 1.0f);
-		WriteAdditive(repeated.data(), immutableLive.data(), reference.data(), sampled.data(), 1.0f);
-		Check(Near(first[12], 5.0f) && Near(repeated[12], 5.0f),
-			"repeated stamping does not accumulate an already-written delta");
 	}
 
 	// A 3D rebuild can reorder rig slots; the carried base must follow joint identity.

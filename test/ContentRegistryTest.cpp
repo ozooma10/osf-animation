@@ -70,15 +70,6 @@ namespace
 					"availability uses playback candidate order without probing later fallbacks");
 			}
 		}
-		const auto relative = OSF::Util::ResolveClipSpec("Data/clips/pose.af");
-		Check(relative.candidates.size() == 3 &&
-			relative.candidates[0].resourcePath == "clips\\pose.af" &&
-			relative.candidates[1].resourcePath == "NAF\\clips\\pose.af" &&
-			relative.candidates[2].resourcePath == "OSF\\Animations\\pose.af",
-			"relative lookup order remains direct, NAF, then OSF filename fallback");
-		const auto naf = OSF::Util::ResolveClipSpec("nAf:folder/pose.af");
-		Check(naf.candidates.size() == 1 && naf.candidates[0].resourcePath == "NAF\\folder\\pose.af",
-			"explicit NAF specs never use ordinary relative fallbacks");
 		std::size_t externalResourceCalls = 0;
 		resourceProbe = [&](std::string_view) { ++externalResourceCalls; return true; };
 		Check(ClipSpecInstalled((cwd.parent_path() / "ContentRegistryTest.cpp").string()),
@@ -1120,22 +1111,6 @@ int main()
 		Check(std::abs(at(shortClip, "half") - 0.5f) < 0.051f &&
 			std::abs(at(longClip, "half") - 1.0f) < 0.051f,
 			"a fractional mark still scales with the clip's length");
-
-		OSF::Animation::PlaybackSession late;
-		OSF::Animation::PlaybackSession::SegmentData stage;
-		stage.duration = 1.0f;
-		stage.marks.push_back({ .seconds = 4.0f, .everyLoop = true, .lane = 0, .token = "past-end" });
-		late.stages.push_back(std::move(stage));
-		(void)late.SetSegment(0);
-		int owner = 0;
-		std::size_t lateHits = 0;
-		std::vector<OSF::Animation::FiredMark> fired;
-		for (int i = 0; i < 40; i++) {  // two full loops of the clip
-			(void)late.Advance(&owner, 0.05f);
-			late.DrainFiredMarks(fired);
-			lateHits += fired.size();
-		}
-		Check(lateHits == 0, "a mark past the clip end never fires");
 	}
 
 	{

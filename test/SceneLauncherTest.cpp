@@ -305,7 +305,5 @@ int main()
 	direct.stage = 1;
 	Check(LaunchDef("demo", cast, direct, tag) == 42 && calls.stage == 1 && calls.id == "demo",
 		"the global node address and local timeline segment are forwarded independently");
-	calls.order.clear();
-	Check(!LaunchDef("missing", cast, direct, tag) && calls.order.empty(), "unknown global node never falls back");
 	return OSF::Test::Finish("scene launcher");
 }

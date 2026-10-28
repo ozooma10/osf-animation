@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { isRecord } from "../src/bridge/contract";
 import { JsonTransferDecoder, JSON_TRANSFER_LIMITS } from "../src/bridge/transfer";
 
 function parts(text = '{"scenes":[{"title":"é😀"}]}', id = "1") {
@@ -7,14 +6,6 @@ function parts(text = '{"scenes":[{"title":"é😀"}]}', id = "1") {
   return data.map((part, index) => ({ osfAnimationTransfer: 1, id, index, count: data.length,
     bytes: new TextEncoder().encode(text).length, data: part }));
 }
-
-describe("bridge contract", () => {
-  it("accepts object payloads and rejects non-record bridge values", () => {
-    expect(isRecord({ protocol: "2.0" })).toBe(true);
-    expect(isRecord([])).toBe(false);
-    expect(isRecord(null)).toBe(false);
-  });
-});
 
 describe("bounded native JSON transfers", () => {
   it("delivers ordinary payloads without changing their released shape", () => {

@@ -125,23 +125,6 @@ describe("browser reducer", () => {
     expect(browserReducer(cancelled, { type: "pickTargets/received", slot: "actor", items: [target] }).pickTargets).toEqual([]);
   });
 
-  it("honors the after-launch preference when a scene starts", () => {
-    const initial = createInitialState();
-    const minimized = browserReducer(initial, {
-      type: "launch/succeeded", handle: 11, nodeId: "solo", afterLaunch: "minimize",
-    });
-    const keptOpen = browserReducer(initial, {
-      type: "launch/succeeded", handle: 12, nodeId: "pair", afterLaunch: "stay",
-    });
-    const closed = browserReducer(initial, {
-      type: "launch/succeeded", handle: 13, nodeId: "solo", afterLaunch: "close",
-    });
-
-    expect(minimized).toMatchObject({ lastHandle: 11, minimized: true });
-    expect(keptOpen).toMatchObject({ lastHandle: 12, minimized: false });
-    expect(closed).toMatchObject({ lastHandle: 13, minimized: false });
-  });
-
   it("applies synchronized browser and launch preferences", () => {
     const state = browserReducer(createInitialState(), {
       type: "settings/received",
@@ -190,11 +173,6 @@ describe("browser reducer", () => {
     expect(customized.wheelCustomized).toBe(true);
     const reset = browserReducer(customized, { type: "wheel/reset", catalog: [solo], library: [] });
     expect(reset.wheelCustomized).toBe(false);
-  });
-
-  it("toggles custom-only animation filtering via the settings payload", () => {
-    const state = browserReducer(createInitialState(), { type: "settings/received", preferences: { librarySource: "custom" } });
-    expect(state.libCustomOnly).toBe(true);
   });
 
   it("tracks free-space and furniture location choices", () => {

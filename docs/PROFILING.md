@@ -160,6 +160,10 @@ gzip directly; `chrome://tracing` also works). Tracks:
 
 ### Measuring the profiler's own overhead
 
+For an engine-free scope microbenchmark, run `xmake run osf-profiler-test --overhead-bench`
+after building the tests. It prints measurements for off, stats and trace modes and is excluded
+from the default test run because it has no pass/fail criterion.
+
 Play the same scenario three times with `start -Mode stats`, `start -Mode trace` and `stop` (off),
 dump each, and compare frame times with `Show-ProfileStats -Compare`. The off capture still records
 frame times. For a comparison against the shipping DLL, use the WPR/WPA workflow below on both DLLs.

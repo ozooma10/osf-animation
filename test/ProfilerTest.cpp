@@ -652,8 +652,12 @@ namespace
 	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	if (argc == 2 && std::string_view(argv[1]) == "--overhead-bench") {
+		OverheadReport();
+		return 0;
+	}
 	NoopContract();
 	Registration();
 	OffRecordsNothing();
@@ -668,7 +672,6 @@ int main()
 	CountersAndGauges();
 	Dump();
 	ResetSemantics();
-	OverheadReport();
 	RegistryCap();
 	return OSF::Test::Finish("profiler");
 }

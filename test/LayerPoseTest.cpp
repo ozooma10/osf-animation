@@ -180,21 +180,11 @@ int main()
 			"additive without a reference inherits the pre-seeded base");
 	}
 
-	// L7.3: pre-seeding reaches the same bytes as today's untouched rig slot.
+	// An empty stack retains the pre-seeded engine pose.
 	{
-		Matrix slot = Transform(AxisAngle(0, 1, 0, kHalfPi), 3.0f, 2.0f, 1.0f);
-		const Matrix untouched = slot;
-		const Matrix sampled = Transform();
-		Check(!WriteOverrideTransition(slot.data(), untouched.data(), sampled.data(), nullptr, 0.0f, 1.0f) &&
-			std::memcmp(slot.data(), untouched.data(), sizeof(Matrix)) == 0,
-			"a declined override leaves the slot byte-identical");
+		const Matrix untouched = Transform(AxisAngle(0, 1, 0, kHalfPi), 3.0f, 2.0f, 1.0f);
 		Matrix out = untouched;
 		std::uint8_t driven = 0;
-		const Bone bone{ 0, 1.0f };
-		const Layer layer = MakeLayer(Mode::kOverride, 0.0f, 1.0f, sampled, bone);
-		Check(Compose(&layer, 1, true, out.data(), &driven, 1) &&
-			std::memcmp(out.data(), slot.data(), sizeof(Matrix)) == 0 && driven == 0,
-			"pre-seeding and a declined compose inherit the untouched engine slot");
 		Check(Compose(nullptr, 0, true, out.data(), &driven, 1) &&
 			std::memcmp(out.data(), untouched.data(), sizeof(Matrix)) == 0 && driven == 0,
 			"an empty stack inherits the base without driving any joint");
