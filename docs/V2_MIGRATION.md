@@ -8,9 +8,14 @@
 
 
 Implemented for the unpublished 2.0 candidate. The registry, runtime transitions, public adapters,
-Browser, Intimacy and Seduce consumers use global node IDs. Production and private probe builds
+Browser, Intimacy and Seduce source consumers use global node IDs. Installed consumers still need
+matching builds; the November audit in the acceptance record describes a separate deployed snapshot. Production and private probe builds
 and the offline suites pass; live qualification remains open. This records the choices for
 V2_SCOPE A-C. See [verification and acceptance](RELEASE_2.0.0_ACCEPTANCE.md).
+
+Published 1.4 clients have a [bounded compatibility adapter](COMPATIBILITY_1.4.md).
+The rules below describe canonical schema-2 content and current APIs. Legacy imports
+retain container stage mappings and Papyrus local callback names; no second runtime is used.
 
 ## Registry and addresses
 
@@ -74,7 +79,8 @@ that happen before a new preparation attempt has acquired any provisional reserv
 ## ABI and spelling changes
 
 Scene ABI 3.0 and services ABI 5.0 each expose one baseline table. Clients and hosts reject the
-previous majors; the special services-3.13 negotiation branch and old prefix table are removed.
+unpublished previous majors; the special services-3.13 negotiation branch and old prefix table are removed.
+A separate published scene-1.2 adapter accepts its 1.0/1.1 prefixes, subject to retired equipment-policy limits.
 Fields and methods may still append within the new majors under the existing stability policy.
 
 Authoring uses `playerInputLock`, `placement`, `sceneControls` and `attachmentNode`.
@@ -92,5 +98,6 @@ The engine-free depth-1 composer delegates to the existing pose helpers and refu
 without writing. Its suite compares exact bytes, including additive pads and scale. The runtime
 stamp hook and live-base capture remain unchanged; multiple simultaneous layers are a later 2.x task.
 
-Acceptance for this change is builds and the pure suites. No MO2 deployment, game launch, visual
-acceptance, audio/controller acceptance, or fresh save/load qualification is implied by those checks.
+Builds and pure suites establish the offline implementation boundary. Subsequent live runs are
+recorded separately in [candidate acceptance](RELEASE_2.0.0_ACCEPTANCE.md) and qualify only their
+recorded binaries. Visual, audio/controller, upgrade and current-candidate live gates remain open.
