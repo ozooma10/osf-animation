@@ -12,6 +12,7 @@ target("OSF Animation Browser")
     add_headerfiles("src/**.h")
     add_includedirs("src", "sdk", "../../src/API")
     set_pcxxheader("src/pch.h")
+    add_installfiles("../../dist/OSF/vanilla/vanilla-photomode.osf.json", { prefixdir = "OSF/vanilla" })
     add_installfiles("dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json", {
         prefixdir = "SFSE/Plugins/OSF/Settings/schemas"
     })

@@ -51,7 +51,8 @@ Key Features:
 
 Install **OSF Animation v2.0.0.zip** for the engine. For the browser and wheel, also
 install **OSF Animation Browser v2.0.0.zip** and OSF UI 2.0.0+. The Browser installer
-offers the optional vanilla/creature library and emote content. OSF Settings 1.0.0+
+includes Starfield's Photo Mode poses. The full vanilla and creature animation library and
+the wheel emotes are optional. OSF Settings 1.0.0+
 provides engine settings, hotkeys, and the launcher. Configure Browser preferences inside the Browser.
 
 Replace the old Animation mod files instead of merging; preserve custom content

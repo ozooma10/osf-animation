@@ -11,12 +11,12 @@
         <group name="Animation Library" type="SelectExactlyOne">
           <plugins order="Explicit">
             <plugin name="Install Vanilla + Creature Animation Library">
-              <description>Adds Starfield's built-in animation catalog to the browser.</description>
+              <description>Adds the full human and creature animation library alongside the included Photo Mode poses.</description>
               <files><folder source="Library" destination="" priority="1"/></files>
               <typeDescriptor><type name="Recommended"/></typeDescriptor>
             </plugin>
-            <plugin name="Skip">
-              <description>Install the browser without the vanilla animation catalog.</description>
+            <plugin name="Photo Mode Only">
+              <description>Keep the Photo Mode poses included with the browser. You can install other animation packs separately.</description>
               <typeDescriptor><type name="Optional"/></typeDescriptor>
             </plugin>
           </plugins>

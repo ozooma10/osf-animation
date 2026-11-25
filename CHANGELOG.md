@@ -23,7 +23,7 @@ Offline and historical live passes do not imply acceptance of the final candidat
 
 - Install **OSF Animation 2.0.0** for the engine and, optionally, the separate
   **OSF Animation Browser 2.0.0** archive for the Browser and emote wheel. The Browser installer
-  owns optional vanilla/creature library and emote content. Replace old payloads rather than
+  includes Photo Mode poses with every install and offers the full vanilla/creature library and wheel emotes as options. Replace old payloads rather than
   merging incompatible files; preserve custom content, saves and user data.
 - **OSF Settings 1.0.0+** owns engine settings, hotkeys, launchers and Mod Issues.
   The optional Browser additionally requires **OSF UI 2.0.0+**. Engine playback and native/Papyrus

@@ -343,7 +343,7 @@ function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash) {
                 else { @('Browser/SFSE/Plugins/OSF Animation Browser.dll','Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
                     'Browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json',
                     'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/manifest.json',
-                    'Immersion/OSF/immersion/emotes.osf.json','fomod/ModuleConfig.xml') }
+                    'Browser/OSF/vanilla/vanilla-photomode.osf.json','Immersion/OSF/immersion/emotes.osf.json','fomod/ModuleConfig.xml') }
             foreach ($name in $required) { if ($name -cnotin $names) { throw "[failed] Archive is missing $name." } }
             if ($engine) {
                 if (@($names | Where-Object { $_ -like '*UI/views/*' -or $_ -like '*OSF Animation Browser.dll' -or $_ -like '*/schemas/osf.animation.browser.json' }).Count) { throw '[failed] Browser leaked into engine archive.' }

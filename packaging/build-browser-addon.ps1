@@ -52,7 +52,13 @@ foreach ($name in 'LICENSE', 'EXCEPTIONS', 'THIRD_PARTY.md') {
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $docs }
 }
 
-$packs = @(Get-ChildItem (Join-Path $repo 'dist\OSF\vanilla') -Filter '*.osf.json' -File)
+$vanilla = Join-Path $repo 'dist\OSF\vanilla'
+$photoMode = Get-Item -LiteralPath (Join-Path $vanilla 'vanilla-photomode.osf.json')
+$starter = Join-Path $stage 'Browser\OSF\vanilla'
+New-Item -ItemType Directory -Force -Path $starter | Out-Null
+Copy-Item -LiteralPath $photoMode.FullName -Destination $starter
+
+$packs = @(Get-ChildItem -LiteralPath $vanilla -Filter '*.osf.json' -File | Where-Object Name -ne $photoMode.Name)
 if ($packs.Count -lt 20) { throw "Vanilla animation library is incomplete ($($packs.Count) packs)." }
 $library = Join-Path $stage 'Library\OSF\vanilla'
 New-Item -ItemType Directory -Force -Path $library | Out-Null
