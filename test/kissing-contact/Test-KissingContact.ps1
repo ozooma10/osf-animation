@@ -131,11 +131,11 @@ function Initialize-KissProfile {
     $bodyFiles = @()
     $textureEvidence = @()
     if ($Body -eq 'Custom') {
-        $custom = Install-KissingFixture $private $FixtureOptions
-        $enabled += @($custom.mods)
-        $bodyPlugins += @($custom.plugins)
-        $bodyFiles += @($custom.bodyFiles)
-        $textureEvidence += @($custom.textures)
+        $customFixture = Install-KissingFixture $private $FixtureOptions
+        $enabled += @($customFixture.mods)
+        $bodyPlugins += @($customFixture.plugins)
+        $bodyFiles += @($customFixture.bodyFiles)
+        $textureEvidence += @($customFixture.textures)
     }
     if ($ChargenTextures -and $Body -ne 'SFF-Haters') { throw '-ChargenTextures applies to the SFF-Haters fixture.' }
     if ($Body -eq 'SFF-Haters') {
@@ -242,7 +242,7 @@ function Initialize-KissProfile {
         settingsHost=Get-FileEvidence $settingsHost; probe=Get-FileEvidence (Join-Path $PSScriptRoot 'OSFKissProbe.psc'); runner=Get-FileEvidence $PSCommandPath
         sffTextureArchives=@($textureEvidence)
         clips=$clipFiles; bodyFiles=@($bodyFiles); bodyPlugins=$bodyPlugins; saveDirectory=$script:SaveRoot
-        femaleRig=$(if ($Body -eq 'Custom') {$custom.femaleRig} elseif ($Body -eq 'SFF-Haters') {'SFF bundled'} else {'vanilla'}); sceneCaller=$sceneCaller; actorA='Starfield.esm|0x5986';actorB='Starfield.esm|0x5788'
+        femaleRig=$(if ($Body -eq 'Custom') {$customFixture.femaleRig} elseif ($Body -eq 'SFF-Haters') {'SFF bundled'} else {'vanilla'}); sceneCaller=$sceneCaller; actorA='Starfield.esm|0x5986';actorB='Starfield.esm|0x5788'
     }
 }
 
