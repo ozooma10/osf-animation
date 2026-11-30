@@ -377,6 +377,11 @@ try {
     $outcome = 'failed'
     if ($Body -eq 'Custom' -and (Get-Command Initialize-KissingFixtureCast -ErrorAction SilentlyContinue)) {
         Initialize-KissingFixtureCast $FixtureOptions
+        if ($FixtureOptions.ContainsKey('appearanceOnly') -and $FixtureOptions.appearanceOnly) {
+            $outcome = 'passed'
+            $message = 'The pre-playback idle reference was captured. Inspect the images for appearance.'
+            return
+        }
     }
     $results = foreach ($caseSpec in @(@{id='kiss2';scaled=$false},@{id='kiss3';scaled=$false},@{id='kiss2';scaled=$true})) {
         $motion = $caseSpec.id
