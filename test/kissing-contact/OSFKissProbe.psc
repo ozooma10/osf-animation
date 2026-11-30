@@ -134,8 +134,13 @@ Function FrameWide(string token) Global
         return
     endif
     observer.MoveTo(partnerA, -3.8, 0.0, 0.0, false)
+    ; The player's asynchronous move can briefly restore the previous camera
+    ; heading. Set the side view after the loading transition has completed.
+    Utility.Wait(1.5)
     observer.SetAngle(11.0, 0.0, 90.0)
-    Debug.TraceUser("OSFKissProbe", "WIDE|" + token)
+    Utility.Wait(0.25)
+    observer.SetAngle(11.0, 0.0, 90.0)
+    Debug.TraceUser("OSFKissProbe", "WIDE|" + token + "|" + observer.GetAngleZ())
 EndFunction
 
 Function FrameIdle(string token, bool close) Global
