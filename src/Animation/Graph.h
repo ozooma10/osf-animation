@@ -61,6 +61,28 @@ namespace OSF::Animation
 		// Stage placement copied under stateLock so the compose hook never reads the scene's (data race).
 		ParticipantPlacement scenePlacement{};
 		ParticipantPlacement alignDelta{};
+		ContactBones contactBones;
+		struct LegBinding
+		{
+			std::array<std::uint16_t, 3> rig{UINT16_MAX, UINT16_MAX, UINT16_MAX};
+			std::array<std::uint16_t, 3> joints{UINT16_MAX, UINT16_MAX, UINT16_MAX};
+		};
+		std::array<LegBinding, 2> contactLegs;
+		struct ContactFrame
+		{
+			PlaybackId playback{};
+			std::uint32_t stage{};
+			std::uint64_t binding{};
+			std::uint32_t beforeCompose{};
+			float phase{};
+			RE::NiPoint3 applied{};
+			struct FootTarget { std::uint16_t rig = UINT16_MAX; RE::NiPoint3 world{}; };
+			std::array<FootTarget, 2> feet{};
+		};
+		ContactFrame PrepareContact(const RE::BGSModelNode& model);
+		void PlantContactFeet(const RE::BGSModelNode& model, const RE::NiTransform& root,
+			const RE::NiPoint3& logicalWorld, ContactFrame& frame);
+		void ObserveContact(const RE::BGSModelNode& model, const ContactFrame& frame);
 		uint32_t appliedStage = 0;
 
 		// Blend-out keeps sampling while weight ramps to 0 (lands on the live pose), then queues RemoveFadedGraph.
@@ -103,7 +125,7 @@ namespace OSF::Animation
 
 		// BGSModelNode::Update (vfunc 2) pre-hook: samples and stamps into the rig local buffer the same
 		// call then composes. No-op until a_modelNode matches the cached binding.
-		void StampPose(const RE::BGSModelNode* a_modelNode);
+		bool StampPose(const RE::BGSModelNode* a_modelNode);
 
 		// Non-null a_expectedModelNode: bind only if it is the actor's current node (compose-time recovery).
 		bool ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode = nullptr);

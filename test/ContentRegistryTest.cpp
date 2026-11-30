@@ -277,6 +277,55 @@ namespace
 		});
 	}
 
+	void CheckContactAlignmentNodes()
+	{
+		using namespace OSF::Registry;
+		struct RestoreDirectory {
+			std::filesystem::path previous = std::filesystem::current_path();
+			~RestoreDirectory() { std::filesystem::current_path(previous); }
+		} restore;
+		std::filesystem::current_path(restore.previous.parent_path() / "contact-alignment");
+		auto& reg = ContentRegistry::GetSingleton();
+		reg.LoadAll();
+		const auto plan = reg.BuildNodePlan(reg.Find("contact/paired"), 2);
+		if (Check(plan && plan->stages.size() == 3, "paired contact fixture builds an ordered plan")) {
+			const auto& contact = plan->stages[0].contactAlignment;
+			Check(contact && contact->reference.role == 0 && contact->moving.role == 1 &&
+				contact->reference.bone == "Head" && contact->moving.offset.y == 2 &&
+				contact->reference.midpointBones[0] == "Left" && contact->reference.midpointBones[1] == "Right" &&
+				contact->moving.midpointBones[0].empty() && contact->start == 0.25f && contact->end == 0.75f &&
+				contact->targetOffset.z == -0.5f && contact->maxDistance == 1.5f,
+				"validated contact windows, role-local landmarks, and anchor-space target reach the production plan");
+			Check(plan->stages[1].contactAlignment && plan->stages[1].contactAlignment->maxDistance == 0,
+				"an explicitly authored zero limit preserves observation mode");
+			if (contact) {
+				Check(contact->plantedFeet.size() == 2 && contact->plantedFeet[0].thigh == "L_Thigh" &&
+					contact->plantedFeet[0].calf == "L_Calf" && contact->plantedFeet[0].foot == "L_Foot" &&
+					contact->plantedFeet[1].thigh == "R_Thigh" && contact->plantedFeet[1].foot == "R_Foot",
+					"the moving participant's ordered foot chains reach the playback plan");
+				const auto middle = contact->TargetAt(0.5f), between = contact->TargetAt(0.75f);
+				Check(contact->targetSamples.size() == 3 && middle.x == 2 && middle.y == 4 && middle.z == 6 &&
+					between.x == 4 && between.y == 2 && between.z == 4,
+					"samples are interpolated linearly across the entire normalized stage");
+				Check(contact->TargetAt(0).x == 0 && contact->TargetAt(-1).x == 0 &&
+					contact->TargetAt(1).x == 6 && contact->TargetAt(2).x == 6,
+					"phase endpoints and out-of-range phases select the nearest endpoint");
+			}
+			const auto& observed = plan->stages[1].contactAlignment;
+			Check(observed && observed->TargetAt(0.5f).z == -0.5f && observed->plantedFeet.size() == 1,
+				"an observation-only contact can also declare a single foot chain and a constant target");
+			Check(!plan->stages[2].contactAlignment, "the following unannotated stage has no alignment correction");
+		}
+		constexpr const char* invalid[]{ "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
+			"missing-offset", "vector-size", "bad-number", "window-order", "window-range", "negative-cap", "unknown-key",
+			"one-sample", "many-samples", "invalid-sample-shape", "nonfinite-sample",
+			"feet-not-array", "feet-empty", "feet-over-limit", "feet-missing-joint", "feet-bad-name",
+			"feet-duplicate", "feet-overlap", "feet-unknown-key" };
+		for (const auto* name : invalid)
+			Check(!reg.Find(std::string("invalid/") + name), std::string("bad contact data is refused: ") + name);
+		Check(reg.LoadErrors().size() == std::size(invalid), "each malformed contact definition produces one diagnostic");
+	}
+
 	void CheckCanonicalNodes()
 	{
 		using namespace OSF::Registry;
@@ -1416,6 +1465,7 @@ int main(int argc, char** argv)
 
 	CheckContentProviders();
 	CheckLoopGlobals();
+	CheckContactAlignmentNodes();
 	CheckCanonicalNodes();
 	CheckLegacy14();
 	return Finish("Scene registry");

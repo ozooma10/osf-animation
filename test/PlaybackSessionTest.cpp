@@ -3,6 +3,8 @@
 #include "Animation/Scene.h"
 #include "Scene/SceneFoundation.h"
 #include "Scene/AlignmentState.h"
+#include "Scene/ContactAlignment.h"
+#include "Animation/FootPlant.h"
 #include "Matchmaking/RoleBinding.h"
 #include "Preparation/Coordinator.h"
 
@@ -74,6 +76,69 @@ namespace
 
 int main()
 {
+	Run("foot planting retains ankle position, limb lengths and foot orientation under a scaled, rotated parent", [] {
+		namespace F = OSF::Animation::FootPlant;
+		using F::Float3;
+		using F::Quaternion;
+		F::Transform actor{Quaternion::FromAxisAngle(Float3::z_axis(), 1.08f), {19, 42, 3}, 1.05f};
+		F::Transform thigh{Quaternion::FromAxisAngle(Float3::x_axis(), 0.16f), {0.2f, 0.1f, 0.9f}, 1.02f};
+		F::Transform calf{Quaternion::FromAxisAngle(Float3::x_axis(), -0.36f), {0, 0, -0.48f}, 0.98f};
+		F::Transform foot{Quaternion::FromAxisAngle(Float3::y_axis(), 0.25f), {0, 0, -0.43f}, 1};
+		const auto beforeKnee = F::Compose(thigh, calf);
+		const auto beforeAnkle = F::Compose(beforeKnee, foot);
+		const Float3 shift{0.04f, 0.06f, -0.16f};
+		const auto planted = F::Solve(thigh, calf, foot, actor.InverseDirection(-shift), Float3::y_axis());
+		Check(planted.has_value(), "bent limb solves");
+		if (!planted) return;
+		const auto checkLengthsAndOrientation = [&](const F::Transform& knee, const F::Transform& ankle) {
+			Near(Length(knee.position - thigh.position), Length(beforeKnee.position - thigh.position), "upper leg length unchanged");
+			Near(Length(ankle.position - knee.position), Length(beforeAnkle.position - beforeKnee.position), "lower leg length unchanged");
+			Near(Length(TransformVector(ankle.rotation, Float3::x_axis()) -
+				TransformVector(beforeAnkle.rotation, Float3::x_axis())), 0, "ankle X orientation preserved");
+			Near(Length(TransformVector(ankle.rotation, Float3::z_axis()) -
+				TransformVector(beforeAnkle.rotation, Float3::z_axis())), 0, "ankle Z orientation preserved");
+		};
+		const auto apply = [&](const F::Result& result) {
+			auto solvedThigh = thigh, solvedCalf = calf, solvedFoot = foot;
+			solvedThigh.rotation = result.rotations[0];
+			solvedCalf.rotation = result.rotations[1];
+			solvedFoot.rotation = result.rotations[2];
+			const auto knee = F::Compose(solvedThigh, solvedCalf);
+			const auto ankle = F::Compose(knee, solvedFoot);
+			checkLengthsAndOrientation(knee, ankle);
+			return ankle;
+		};
+		const auto afterAnkle = apply(*planted);
+		Near(Length(actor.Point(afterAnkle.position) + shift - actor.Point(beforeAnkle.position)), 0,
+			"world-space planted foot retains its authored target after actor translation in three axes");
+		const auto far = F::Solve(thigh, calf, foot, {0, 0, -4}, Float3::y_axis());
+		Check(far.has_value(), "unreachable ankle still has bounded result");
+		if (far) Near(Length(apply(*far).position - thigh.position),
+			Length(beforeKnee.position - thigh.position) + Length(beforeAnkle.position - beforeKnee.position),
+			"unreachable leg extends only to sum of original links");
+		Check(!F::Solve(thigh, calf, foot, Float3::zero(), Float3::y_axis()), "zero correction writes no foot pose");
+		foot.position = Float3::zero();
+		Check(!F::Solve(thigh, calf, foot, shift, Float3::y_axis()), "zero-length calf leaves existing pose intact");
+	});
+
+	Run("foot planting rejects invalid actor transforms and uses a forward bending pole for straight legs", [] {
+		namespace F = OSF::Animation::FootPlant;
+		RE::NiTransform slot;
+		slot.MakeIdentity();
+		Check(F::Read(slot).has_value(), "identity rig slot is accepted");
+		slot.rotate.entry[0].x = -1;
+		Check(!F::Read(slot), "reflected base is rejected");
+		slot.MakeIdentity();
+		slot.scale = std::numeric_limits<float>::quiet_NaN();
+		Check(!F::Read(slot), "invalid scale cannot reach IK");
+		const F::Transform thigh{}, calf{F::Quaternion::identity(), {0, 0, -0.5f}, 1};
+		const auto solved = F::Solve(thigh, calf, calf, {0, 0, 0.15f}, F::Float3::y_axis());
+		Check(solved.has_value(), "straightened legs can bend at a specified forward pole");
+		Check(!F::Solve(thigh, calf, calf, {0, 1, 1}, F::Float3::y_axis()),
+			"collinear target and sole available pole conservatively preserve the authored chain");
+		if (solved) Check(TransformVector(solved->rotations[0], calf.position).y > 0.2f,
+			"knee bends forward from the singular source pose");
+	});
 	Run("resource preparation precedes effects and survives pending readiness without reloading", [] {
 		using namespace OSF::Preparation;
 		for (bool missing : { false, true }) {
@@ -298,6 +363,76 @@ int main()
 			std::abs(actual.y - 2142.662109375f) < 0.0005f &&
 			std::abs(actual.z - 8.510310173f) < 0.0005f,
 			"local placement follows the rendered COM within one millimeter");
+	});
+	Run("prepared contact windows follow annotated anchored stages", [] {
+		PlaybackPlan plan;
+		plan.stages.resize(2);
+		for (auto& stage : plan.stages) stage.files = { "a.glb", "b.glb" };
+		auto& spec = plan.stages[0].contactAlignment.emplace();
+		spec.reference.bone = "Head";
+		spec.moving.role = 1;
+		spec.moving.bone = "Head";
+		spec.start = 0.25f;
+		spec.maxDistance = 1.5f;
+		const auto clip = DecodedClip(1);
+		const auto loader = [&](const AnimationClipSpec&) { return std::optional{ clip }; };
+		auto stages = PreparePlaybackStages(plan, 2, loader);
+		Check(stages && stages->size() == 2 && (*stages)[0].contactAlignment &&
+			(*stages)[0].contactAlignment->moving.role == 1 && (*stages)[0].contactAlignment->start == 0.25f &&
+			(*stages)[0].contactAlignment->maxDistance == 1.5f && !(*stages)[1].contactAlignment,
+			"prepared playback retains stage-local settings and clears them on an unannotated stage");
+		plan.SetWorldPlacementMode(WorldPlacementMode::kFollowActor);
+		stages = PreparePlaybackStages(plan, 2, loader);
+		Check(stages && !(*stages)[0].contactAlignment, "follow-actor placement leaves live actors in control of their positions");
+	});
+	Run("contact alignment targets the authored separation in the scene anchor basis", [] {
+		using OSF::Scene::SolveContactAlignment;
+		const RE::NiPoint3 fixed{ 143, -90, 8 };
+		const RE::NiPoint3 moving{ 140, -95, 2 };
+		const RE::NiPoint3 gap{ -0.25f, 0.5f, 1 };
+		const float heading = 90 * OSF::Util::kDegToRadF;
+		const auto correction = SolveContactAlignment(fixed, moving, gap, heading, 20);
+		Check(correction.has_value(), "finite markers produce a correction");
+		if (!correction) return;
+		const auto corrected = PlacementToWorld(moving, heading, { correction->x, correction->y, correction->z });
+		Near(corrected.x, fixed.x + 0.5f, "anchor-local positive Y gap is kept along world X");
+		Near(corrected.y, fixed.y + 0.25f, "anchor-local negative X gap is kept along world Y");
+		Near(corrected.z, fixed.z + 1, "requested vertical separation survives correction");
+		const auto repeat = SolveContactAlignment(fixed, corrected, gap, heading, 20, *correction);
+		Check(repeat.has_value(), "already corrected markers can be resampled");
+		if (!repeat) return;
+		Near(repeat->x, correction->x, "resampling returns the absolute X correction");
+		Near(repeat->y, correction->y, "resampling returns the absolute Y correction");
+		Near(repeat->z, correction->z, "resampling returns the absolute Z correction");
+	});
+	Run("contact correction is bounded across all axes and repeated samples", [] {
+		using OSF::Scene::SolveContactAlignment;
+		const RE::NiPoint3 fixed{ 6, 8, 0 };
+		const auto first = SolveContactAlignment(fixed, {}, {}, 0, 5);
+		Check(first.has_value(), "large corrections are bounded");
+		if (!first) return;
+		Near(first->x, 3, "clamp preserves direction along X");
+		Near(first->y, 4, "clamp preserves direction along Y");
+		const auto again = SolveContactAlignment(fixed, *first, {}, 0, 5, *first);
+		Check(again.has_value(), "clamped correction can be measured again");
+		if (!again) return;
+		Near(again->x, 3, "repeated solve cannot walk past the distance limit on X");
+		Near(again->y, 4, "repeated solve cannot walk past the distance limit on Y");
+		const auto disabled = SolveContactAlignment(fixed, {}, {}, 0, 0);
+		Check(disabled && disabled->x == 0 && disabled->y == 0 && disabled->z == 0, "zero limit keeps authored placement");
+		const auto coincident = SolveContactAlignment(fixed, fixed, {}, 0, 0);
+		Check(coincident && coincident->x == 0, "zero error and zero limit do not divide by zero");
+	});
+	Run("invalid contact data falls back to authored placement", [] {
+		using OSF::Scene::SolveContactAlignment;
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float inf = std::numeric_limits<float>::infinity();
+		Check(!SolveContactAlignment({ nan, 0, 0 }, {}, {}, 0, 1), "invalid fixed marker rejected");
+		Check(!SolveContactAlignment({}, { 0, inf, 0 }, {}, 0, 1), "invalid moving marker rejected");
+		Check(!SolveContactAlignment({}, {}, { 0, 0, nan }, 0, 1), "invalid target separation rejected");
+		Check(!SolveContactAlignment({}, {}, {}, nan, 1), "invalid anchor heading rejected");
+		Check(!SolveContactAlignment({}, {}, {}, 0, -1) && !SolveContactAlignment({}, {}, {}, 0, inf), "invalid bounds rejected");
+		Check(!SolveContactAlignment({}, {}, {}, 0, 1, { 0, nan, 0 }), "invalid prior correction rejected");
 	});
 	Run("alignment persistence and working-copy ownership", [] {
 		using namespace OSF::Scene::Alignment;

@@ -217,6 +217,7 @@ namespace OSF::Registry
 		// JSON `hold`: freeze at a normalized clip position (`true` = 1.0); < 0 = not frozen. Never loops.
 		float                    hold = -1.0f;
 		std::vector<StageClip>   clips;         // one per role, role order
+		std::optional<Animation::ContactAlignmentSpec> contactAlignment;
 	};
 
 	// Equipped at scene start, removed on every end path (kEquipItem ledger). "<Plugin>|0xLOCAL" refs

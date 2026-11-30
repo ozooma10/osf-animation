@@ -176,7 +176,7 @@ index. A timeline stays inside one node; it never generates additional node IDs.
 
 - **`clip`** (an animation clip spec string) is sugar for a single one-clip stage with one inferred role:
   `clip: "X.glb"` ≡ `roles: [{}], stages: [{ clips: ["X.glb"] }]`. A bare `clip` plays once, then completes.
-- **`stages[]`**: one or more stages, each `{ timer?, loops?, hold?, clips[] }`.
+- **`stages[]`** contains one or more stages, each `{ timer?, loops?, hold?, clips[], contactAlignment? }`.
 - Holding belongs to caller policy. `SetSceneAutoAdvance(false)` suppresses automatic boundaries
   while sampling and cues continue. Explicit navigation and stop remain available.
 - **`clips`** entries are animation clip specs: either a bare Data-relative resource-path string, or
@@ -296,6 +296,64 @@ index. A timeline stays inside one node; it never generates additional node IDs.
   stage jumps.
 
 ---
+
+### Pair contact alignment
+
+A stage using `anchorAndPin` can name one contact between two different roles. Animation
+keeps the reference role at its authored placement and translates the moving role. The
+movement is limited to `maxDistance` game units and blends in during the declared window.
+
+```json
+{
+  "clips": ["A.glb", "B.glb"],
+  "contactAlignment": {
+    "reference": { "role": 0, "bone": "C_Head", "offset": [0, 0.08, 0] },
+    "moving": { "role": 1, "bone": "C_Head", "offset": [0, 0.08, 0] },
+    "window": [0.25, 0.75],
+    "targetOffset": [0, 0.01, 0],
+    "targetSamples": [[0, 0.08, 0], [0, 0.01, 0], [0, 0.08, 0]],
+    "plantedFeet": [
+      { "thigh": "L_Thigh", "calf": "L_Calf", "foot": "L_Foot" },
+      { "thigh": "R_Thigh", "calf": "R_Calf", "foot": "R_Foot" }
+    ],
+    "maxDistance": 0.12
+  }
+}
+```
+
+Choose `role` by its zero-based cast index. Calibrate the example offsets against your
+actual rig and motion. Each marker uses a named bone and a three-component offset in
+the bone's local axes. A marker may also supply `midpointBones` with two distinct names.
+If both bones resolve uniquely, their world-position midpoint supplies that marker. The
+named bone and offset provide the fallback. Both roles need a usable marker for a solve.
+
+Specify the desired position of the moving marker relative to the reference marker in
+**scene-anchor axes**, including the separation the animator intended. A constant
+`targetOffset` is sampled near the middle of the window. Optional `targetSamples` give
+the same separation at 2–65 equally spaced phases across the **whole stage**, including
+0 and 1. The runtime interpolates between consecutive samples and can acquire its
+correction from the first usable, fully blended pair of poses inside the window. A
+sampled target should describe the clip's authored approach, contact and release.
+The acquired translation stays fixed while its influence follows the window. This
+allows motion between contacts without pulling the two actors together every frame.
+
+Standing motions can optionally declare one or two leg chains under `plantedFeet`.
+Each chain names the moving participant's upper leg, lower leg and ankle. All joint
+names must be distinct across the chains. Choose joints for the rig used by the
+motion. The authored ankle trajectory supplies the planting target through the loop,
+so a grounded foot retains the clearance and movement in the source pose. Use this
+field for motions whose moving role is meant to keep its feet planted.
+The leg solve counters the automatic translation on all three axes and preserves the
+ankle's authored orientation. Each leg must resolve to an intact thigh–calf–foot
+chain. Invalid chains keep their sampled pose. Targets beyond reach move the ankle
+as far as the two segment lengths allow. A zero distance limit keeps the authored
+leg pose for comparison runs.
+
+Use `0 <= start < end <= 1` for the window and a finite, nonnegative `maxDistance`.
+A zero limit observes marker error at authored placement. Stages using `followActor`
+retain actor-driven placement. A nonzero manual or saved alignment for either contact
+role takes precedence over automatic alignment. Clearing the manual corrections allows
+automatic alignment to acquire a fresh measurement.
 
 ## Roles & filters
 

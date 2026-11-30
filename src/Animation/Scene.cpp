@@ -30,6 +30,7 @@ namespace OSF::Animation
 			stage.poseModes = source.poseModes.empty() ? (plan.poseModes.empty() ? std::vector<PoseMode>(actorCount, PoseMode::kOverride) : plan.poseModes) : source.poseModes;
 			stage.poseWeights = source.poseWeights.empty() ? (plan.poseWeights.empty() ? std::vector<float>(actorCount, 1.0f) : plan.poseWeights) : source.poseWeights;
 			stage.marks = source.marks;
+			if (plan.anchored) stage.contactAlignment = source.contactAlignment;
 			stage.participants.reserve(actorCount);
 			for (std::size_t i = 0; i < actorCount; ++i) {
 				const AnimationClipSpec spec{ source.files[i], source.animIds.empty() ? std::string{} : source.animIds[i] };

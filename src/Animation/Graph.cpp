@@ -446,12 +446,12 @@ namespace OSF::Animation
 		// the binding warm.
 	}
 
-	void Graph::StampPose(const RE::BGSModelNode* a_modelNode)
+	bool Graph::StampPose(const RE::BGSModelNode* a_modelNode)
 	{
 		if (a_modelNode != cachedModelNode.load(std::memory_order_relaxed) ||
 			binding.empty() || !anim || !skeleton ||
 			outputPose.size() != referencePose.size()) {
-			return;
+			return false;
 		}
 		// Helmet/prop patches mutate the node table (and may remap rig slots) at the same address before
 		// Sample notices; stamping the old binding would scramble the frame, so re-bind now.
@@ -467,7 +467,7 @@ namespace OSF::Animation
 				if (!ResolveAndBind(a_modelNode)) {
 					REX::TRACE("[Anim] stamp SKIPPED — node-table mutation and re-bind failed (actor {:08X}, mutation #{}, nodes {} -> {})",
 						target ? target->formID : 0, staleStampRebindCount, prevNodes, a_modelNode->nodes.size());
-					return;
+					return false;
 				}
 				REX::TRACE("[Anim] compose re-bound after node-table mutation — actor {:08X}, mutation #{}, nodes {} -> {}, {} driven bone(s)",
 					target ? target->formID : 0, staleStampRebindCount, prevNodes, cachedBoneCount, binding.size());
@@ -481,12 +481,12 @@ namespace OSF::Animation
 		} else if (blendPhase == BlendPhase::kOut) {
 			weight = blendDuration > 0.0f ? 1.0f - std::min(blendClock.time / blendDuration, 1.0f) : 0.0f;
 			if (weight <= 0.0f) {
-				return;
+				return false;
 			}
 		}
 		const float duration = anim->data->duration();
 		if (duration <= 0.0f) {
-			return;
+			return false;
 		}
 		ozz::animation::SamplingJob job;
 		job.animation = anim->data.get();
@@ -500,7 +500,7 @@ namespace OSF::Animation
 				REX::ERROR("[Anim] ozz SamplingJob failed validation (anim tracks={}, context max={}, output soa={})",
 					anim->data->num_tracks(), samplingContext.max_tracks(), localPose.size());
 			}
-			return;
+			return false;
 		}
 		{
 			OSF_PROFILE_SCOPE("Anim.Stamp.Unpack");
@@ -509,13 +509,13 @@ namespace OSF::Animation
 
 		auto* rig = a_modelNode->rig;
 		if (!rig || !rig->local || !rig->local->data) {
-			return;
+			return false;
 		}
 		float* buf = reinterpret_cast<float*>(rig->local->data);
 
 		// Bound every write: the rig can shrink between bind and stamp.
 		const uint16_t rigBoneCount = GetRigBoneCount(a_modelNode);
-		if (buf != cachedLocalData || rigBoneCount != cachedRigBoneCount) return;
+		if (buf != cachedLocalData || rigBoneCount != cachedRigBoneCount) return false;
 		// Read the evaluated rig before writing any joints. Repeated composes in one update
 		// always use the same base, including handoffs that rebind before the next evaluation.
 		if (basePoseRevision != enginePoseRevision) {
@@ -590,5 +590,6 @@ namespace OSF::Animation
 			loggedFirstApply = true;
 			REX::TRACE("[Anim] first pose stamped pre-compose ({} bones)", binding.size());
 		}
+		return hasPose;
 	}
 }

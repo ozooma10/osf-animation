@@ -1,0 +1,49 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <vector>
+#include "RE/N/NiPoint.h"
+
+namespace OSF::Animation
+{
+	struct ContactMarker
+	{
+		std::size_t role = 0;
+		std::string bone;
+		RE::NiPoint3 offset{};  // bone-local fallback when the optional midpoint cannot be resolved
+		std::array<std::string, 2> midpointBones{};
+	};
+
+	struct PlantedFoot
+	{
+		std::string thigh, calf, foot;
+	};
+
+	struct ContactAlignmentSpec
+	{
+		ContactMarker reference;
+		ContactMarker moving;
+		float start = 0.0f, end = 1.0f;  // normalized phase in the stage
+		RE::NiPoint3 targetOffset{};     // desired moving minus reference, in anchor-local game units
+		float maxDistance = 0.0f;
+		std::vector<RE::NiPoint3> targetSamples;  // equally spaced from phase 0 to 1, including both endpoints
+		std::vector<PlantedFoot> plantedFeet;     // named leg chains on the moving participant
+
+		RE::NiPoint3 TargetAt(float phase) const
+		{
+			if (targetSamples.empty() || !std::isfinite(phase)) return targetOffset;
+			if (phase <= 0.0f) return targetSamples.front();
+			if (phase >= 1.0f) return targetSamples.back();
+			const double index = static_cast<double>(phase) * (targetSamples.size() - 1);
+			const auto left = static_cast<std::size_t>(index);
+			const auto& a = targetSamples[left];
+			const auto& b = targetSamples[std::min(left + 1, targetSamples.size() - 1)];
+			const float t = static_cast<float>(index - left);
+			return { std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t) };
+		}
+	};
+}

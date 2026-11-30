@@ -4,6 +4,8 @@
 // regardless of job-thread order. All segment clips are preloaded at start.
 
 #include "Animation/BoneMask.h"
+#include "Animation/ContactMarkers.h"
+#include "Animation/ContactTracking.h"
 #include "Animation/FrameClock.h"
 #include "Animation/OzzTypes.h"
 #include "Util/MonotonicClock.h"
@@ -138,6 +140,7 @@ namespace OSF::Animation
 			float hold = -1.0f;                            // freeze at this clip position [0,1]; < 0 = play normally
 			float blendIn = -1.0f;                         // secs; < 0 = use plan blendIn
 			std::vector<TimedMark> marks;
+			std::optional<ContactAlignmentSpec> contactAlignment;
 		};
 		std::vector<Segment> stages;
 		std::vector<std::vector<std::string>> preserveBones;
@@ -230,6 +233,7 @@ namespace OSF::Animation
 			std::vector<float> poseWeights;
 			float blendIn = 0.4f;
 			std::vector<TimedMark> marks;
+			std::optional<ContactAlignmentSpec> contactAlignment;
 		};
 
 		struct Tick
@@ -274,6 +278,7 @@ namespace OSF::Animation
 		};
 
 		std::mutex lock;
+		ContactTracking contactTracking;
 		float duration = 0.0f;
 		// Written from Papyrus (under a graph lock), read under the scene lock.
 		std::atomic<float> speed{ 1.0f };

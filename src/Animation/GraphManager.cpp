@@ -1611,6 +1611,9 @@ namespace OSF::Animation
 	uint64_t GraphManager::Hook_ModelNodeUpdate(
 		RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 	{
+		std::shared_ptr<Graph> contactGraph;
+		RE::TESObjectREFR* contactOwner = nullptr;
+		Graph::ContactFrame contactFrame;
 		{
 			// Stamp right before the engine's compose+commit; managed graph counts are small, so scan linearly.
 			auto& gm = GetSingleton();
@@ -1638,9 +1641,10 @@ namespace OSF::Animation
 							REX::TRACE("[Anim] compose recovered rig binding — actor {:08X}, modelNode {}",
 								refr ? refr->formID : 0, static_cast<const void*>(a_this));
 						}
+						bool stamped = false;
 						{
 							OSF_PROFILE_SCOPE("Anim.Compose.StampPose");
-							g->StampPose(a_this);
+							stamped = g->StampPose(a_this);
 						}
 						if (g->playbackSession && spdlog::should_log(spdlog::level::trace)) {
 							const auto stampMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1649,20 +1653,31 @@ namespace OSF::Animation
 						}
 						// Pin the compose root (a_parentTransform = &fadeNode->local, NiTransform). Overriding the compose
 						// input pins the rendered skeleton without fighting physics (capsules sit ~0.3 m off).
-						RE::NiPoint3 pinWorld{};
+						RE::NiPoint3 pinWorld{}, logicalWorld{};
 						bool doPin = false;
 						// Radians; only known for session participants (solo anchors keep no heading).
 						float pinHeading = 0.0f;
 						bool hasPinHeading = false;
 						if (g->playbackSession && g->playbackSession->anchored && g->participantIndex >= 0) {
-							pinWorld = PlacementToWorld(g->playbackSession->anchorPos, g->playbackSession->anchorHeading,
-								g->scenePlacement);
+							logicalWorld = PlacementToWorld(g->playbackSession->anchorPos, g->playbackSession->anchorHeading, g->scenePlacement);
+							auto placement = g->scenePlacement;
+							if (stamped && a_parentTransform && g->playbackSession->stages[g->appliedStage].contactAlignment) {
+								contactFrame = g->PrepareContact(*a_this);
+								if (contactFrame.playback) {
+									contactGraph = g;
+									contactOwner = refr;
+									placement.x += contactFrame.applied.x;
+									placement.y += contactFrame.applied.y;
+									placement.z += contactFrame.applied.z;
+								}
+							}
+							pinWorld = PlacementToWorld(g->playbackSession->anchorPos, g->playbackSession->anchorHeading, placement);
 							pinHeading = g->playbackSession->anchorHeading +
 								g->scenePlacement.heading;
 							hasPinHeading = true;
 							doPin = true;
 						} else if (!g->playbackSession && g->hasAnchor && g->rootMode != RootMode::kFollow) {
-							pinWorld = g->anchorPos;
+							pinWorld = logicalWorld = g->anchorPos;
 							doPin = true;
 						}
 						if (doPin && a_parentTransform) {
@@ -1672,7 +1687,7 @@ namespace OSF::Animation
 							root[13] = pinWorld.y;
 							root[14] = pinWorld.z;
 
-							refr->data.location = pinWorld;
+							refr->data.location = logicalWorld;
 
 							// Pin root rotation (overrides player camera heading / NPC look-at). NiMatrix3 rows at +0x00: root[r*4 + c].
 							if (hasPinHeading) {
@@ -1681,6 +1696,11 @@ namespace OSF::Animation
 								root[0] = c;    root[1] = -s;   root[2] = 0.0f;
 								root[4] = s;    root[5] = c;    root[6] = 0.0f;
 								root[8] = 0.0f; root[9] = 0.0f; root[10] = 1.0f;
+
+								if (contactFrame.playback && (contactFrame.applied.x != 0.0f ||
+									contactFrame.applied.y != 0.0f || contactFrame.applied.z != 0.0f)) {
+									g->PlantContactFeet(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), logicalWorld, contactFrame);
+								}
 
 								// Logical heading too (root only affects rendering).
 								refr->data.angle.z = pinHeading;
@@ -1705,6 +1725,16 @@ namespace OSF::Animation
 			}
 		}
 
-		return (*g_modelNodeUpdateHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+		const auto result = (*g_modelNodeUpdateHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+		if (contactGraph) {
+			auto& gm = GetSingleton();
+			std::shared_lock mapLock(gm.stateLock);
+			const auto found = gm.graphs.find(contactOwner);
+			if (found != gm.graphs.end() && found->second == contactGraph) {
+				std::scoped_lock graphLock(contactGraph->stateLock);
+				contactGraph->ObserveContact(*a_this, contactFrame);
+			}
+		}
+		return result;
 	}
 }
