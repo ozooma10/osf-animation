@@ -379,7 +379,7 @@ try {
         $motion = $caseSpec.id
         $baseline = Measure-Node ('osf_kiss_control/'+$motion) $caseSpec.scaled
         $aligned = Measure-Node ('osf_snusnu/'+$motion) $caseSpec.scaled
-        if ($Body -eq 'SFF-Haters' -and $motion -eq 'kiss3') {
+        if (($Body -eq 'SFF-Haters' -or $Body -eq 'Custom') -and $motion -eq 'kiss3') {
             foreach ($view in @('side','close')) {
                 $token = [guid]::NewGuid().ToString('N')
                 $null = Invoke-ConsoleCommand ('cgf "OSFKissProbe.FrameIdle" '+$token+' '+[int]($view -eq 'close'))
