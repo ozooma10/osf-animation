@@ -15,7 +15,7 @@ EndFunction
 
 ; Known adult Starfield.esm refs from the private baseline. The player observes
 ; from the side in first person, clear of both actors and their head models.
-Function Begin(string token, string node, bool replacers, bool scaled) Global
+bool Function StageCast(string token, bool sff, bool haters, bool scaled) Global
     string logName = "OSFKissProbe"
     Debug.OpenUserLog(logName)
     Actor partnerA = Game.GetFormFromFile(0x5986, "Starfield.esm") as Actor
@@ -23,19 +23,19 @@ Function Begin(string token, string node, bool replacers, bool scaled) Global
     Actor observer = Game.GetPlayer()
     if !OSF.IsReady() || partnerA == None || partnerB == None || partnerA.IsChild() || partnerB.IsChild()
         Debug.TraceUser(logName, "REFUSED|" + token + "|actors-or-engine")
-        return
+        return false
     endif
-    if Game.IsPluginInstalled("SFF_Body_Replacer.esm") != replacers || Game.IsPluginInstalled("Haters Body.esm") != replacers
+    if Game.IsPluginInstalled("SFF_Body_Replacer.esm") != sff || Game.IsPluginInstalled("Haters Body.esm") != haters
         Debug.TraceUser(logName, "REFUSED|" + token + "|wrong-body-plugins")
-        return
+        return false
     endif
     if partnerA.GetLeveledActorBase().GetSex() != 1 || partnerB.GetLeveledActorBase().GetSex() != 0
         Debug.TraceUser(logName, "REFUSED|" + token + "|unexpected-sex")
-        return
+        return false
     endif
     if OSF.IsPlaying(partnerA) || OSF.IsPlaying(partnerB)
         Debug.TraceUser(logName, "REFUSED|" + token + "|occupied")
-        return
+        return false
     endif
     Game.ForceFirstPerson()
     partnerA.Enable()
@@ -53,7 +53,7 @@ Function Begin(string token, string node, bool replacers, bool scaled) Global
         Utility.Wait(0.5)
         if Math.Abs(partnerA.GetScale() - 0.95) > 0.011 || Math.Abs(partnerB.GetScale() - 1.05) > 0.011
             Debug.TraceUser(logName, "REFUSED|" + token + "|scale|" + partnerA.GetScale() + "|" + partnerB.GetScale())
-            return
+            return false
         endif
     endif
     ; Expose each profile's winning base bodies for the visual comparison, including
@@ -61,23 +61,34 @@ Function Begin(string token, string node, bool replacers, bool scaled) Global
     Outfit emptyOutfit = Game.GetFormFromFile(0x3B38F2, "Starfield.esm") as Outfit
     if emptyOutfit == None
         Debug.TraceUser(logName, "REFUSED|" + token + "|missing-empty-outfit")
-        return
+        return false
     endif
     ShowBaseBody(partnerA, emptyOutfit)
     ShowBaseBody(partnerB, emptyOutfit)
     int waits = 0
-    while !partnerA.Is3DLoaded() && waits < 100
+    while (!partnerA.Is3DLoaded() || !partnerB.Is3DLoaded()) && waits < 100
         Utility.Wait(0.1)
         waits += 1
     endwhile
     if !partnerA.Is3DLoaded() || !partnerB.Is3DLoaded()
         Debug.TraceUser(logName, "REFUSED|" + token + "|no-3d")
+        return false
+    endif
+    Debug.TraceUser(logName, "CAST|" + token + "|" + partnerA.GetFormID() + "|" + partnerB.GetFormID() + "|" + partnerA.GetScale() + "|" + partnerB.GetScale() + "|" + sff)
+    return true
+EndFunction
+
+Function Begin(string token, string node, bool replacers, bool scaled) Global
+    if !StageCast(token, replacers, replacers, scaled)
         return
     endif
+    Actor partnerA = Game.GetFormFromFile(0x5986, "Starfield.esm") as Actor
+    Actor partnerB = Game.GetFormFromFile(0x5788, "Starfield.esm") as Actor
     Actor[] actors = new Actor[2]
     actors[0] = partnerA
     actors[1] = partnerB
-    Debug.TraceUser(logName, "CAST|" + token + "|" + partnerA.GetFormID() + "|" + partnerB.GetFormID() + "|" + partnerA.GetScale() + "|" + partnerB.GetScale() + "|" + replacers)
+    string logName = "OSFKissProbe"
+    int waits
     OSFTypes:SceneOptions opts = new OSFTypes:SceneOptions
     opts.Camera = "none"
     opts.PlayerInputLockMode = OSF.OFF()

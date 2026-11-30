@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Vanilla','SFF-Haters')][string]$Body,
+    [Parameter(Mandatory)][ValidateSet('Vanilla','SFF-Haters','Custom')][string]$Body,
     [Parameter(Mandatory)][string]$AnimationDll,
     [string]$Harness = 'C:\Modding\Starfield\OSF Test Harness',
     [string]$Animation = 'C:\Modding\Starfield\OSF Animation',
@@ -11,6 +11,8 @@ param(
     [string]$Output,
     [double]$Tolerance = 0.015,
     [double]$FootTolerance = 0.010,
+    [string]$FixtureScript,
+    [hashtable]$FixtureOptions,
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +23,19 @@ $Scenario = 'KissingContact'
 if (!$Output) { $Output = Join-Path $Animation 'build/kissing-contact' }
 $script:ArtifactRoot = [IO.Path]::GetFullPath($Output)
 $AnimationDll = (Resolve-Path -LiteralPath $AnimationDll).Path
+$profileLabel = $Body
+$probeScript = 'OSFKissProbe'
+$probeFlags = [int]($Body -eq 'SFF-Haters')
+$sceneCaller = 'OSF.StartScene'
+if ($Body -eq 'Custom') {
+    if (!$FixtureScript -or $FixtureOptions.label -notmatch '^[A-Za-z0-9-]{1,60}$' -or
+        $FixtureOptions.probe -notmatch '^[A-Za-z][A-Za-z0-9_]+$') { throw 'Invalid custom kissing fixture.' }
+    . (Resolve-Path -LiteralPath $FixtureScript).Path
+    $profileLabel = $FixtureOptions.label
+    $probeScript = $FixtureOptions.probe
+    $probeFlags = [int]$FixtureOptions.flags
+    $sceneCaller = $FixtureOptions.sceneCaller
+}
 
 function Get-FileEvidence([string]$Path) {
     $item = Get-Item -LiteralPath $Path
@@ -60,7 +75,7 @@ function Get-TextureMembers([string]$Path) {
 }
 
 function Initialize-KissProfile {
-    $script:Config.TestProfile = "Kiss $Body $($script:Run.id)"
+    $script:Config.TestProfile = "Kiss $profileLabel $($script:Run.id)"
     $name = $script:Config.TestProfile
     $script:StateRoot = Join-Path $script:Run.path 'state'
     $profileBase = Join-Path $script:Config.MO2 'profiles'
@@ -115,6 +130,13 @@ function Initialize-KissProfile {
     $bodyPlugins = @()
     $bodyFiles = @()
     $textureEvidence = @()
+    if ($Body -eq 'Custom') {
+        $custom = Install-KissingFixture $private $FixtureOptions
+        $enabled += @($custom.mods)
+        $bodyPlugins += @($custom.plugins)
+        $bodyFiles += @($custom.bodyFiles)
+        $textureEvidence += @($custom.textures)
+    }
     if ($ChargenTextures -and $Body -ne 'SFF-Haters') { throw '-ChargenTextures applies to the SFF-Haters fixture.' }
     if ($Body -eq 'SFF-Haters') {
         # SFF supplies its own female rig. Haters uses the extended male rig.
@@ -220,7 +242,7 @@ function Initialize-KissProfile {
         settingsHost=Get-FileEvidence $settingsHost; probe=Get-FileEvidence (Join-Path $PSScriptRoot 'OSFKissProbe.psc'); runner=Get-FileEvidence $PSCommandPath
         sffTextureArchives=@($textureEvidence)
         clips=$clipFiles; bodyFiles=@($bodyFiles); bodyPlugins=$bodyPlugins; saveDirectory=$script:SaveRoot
-        femaleRig=$(if ($Body -eq 'SFF-Haters') {'SFF bundled'} else {'vanilla'}); sceneCaller='OSF.StartScene'; actorA='Starfield.esm|0x5986';actorB='Starfield.esm|0x5788'
+        femaleRig=$(if ($Body -eq 'Custom') {$custom.femaleRig} elseif ($Body -eq 'SFF-Haters') {'SFF bundled'} else {'vanilla'}); sceneCaller=$sceneCaller; actorA='Starfield.esm|0x5986';actorB='Starfield.esm|0x5788'
     }
 }
 
@@ -291,10 +313,9 @@ function Save-RenderedCapture([string]$Name) {
 
 function Measure-Node([string]$Node,[bool]$Scaled) {
     $token = [guid]::NewGuid().ToString('N')
-    $replace = [int]($Body -eq 'SFF-Haters')
     $log = Join-Path $script:Run.logs 'OSF Animation.log'
     $offset = (Get-Item -LiteralPath $log).Length
-    $null = Invoke-ConsoleCommand ('cgf "OSFKissProbe.Begin" '+$token+' "'+$Node+'" '+$replace+' '+[int]$Scaled)
+    $null = Invoke-ConsoleCommand ('cgf "'+$probeScript+'.Begin" '+$token+' "'+$Node+'" '+$probeFlags+' '+[int]$Scaled)
     try {
         Wait-ProbeToken $token 'ACTIVE'
         $pattern = '\[ContactObserved\] node='+[regex]::Escape($Node)+' playback=(\d+) phase=([\d.]+) error=([\d.]+) unaidedError=([\d.]+)(?: feet=(\d+) footMaxError=([\d.]+))?'
@@ -315,6 +336,7 @@ function Measure-Node([string]$Node,[bool]$Scaled) {
         $castLine = [regex]::Match((Get-ProbeLog),'CAST\|'+$token+'\|[^\r\n]+').Value
         if (!$castLine) { throw "Missing actor/scale evidence for $Node" }
         $result = @{node=$Node; cast=$castLine; scaled=$Scaled; samples=$samples; worst=($samples.error | Measure-Object -Maximum).Maximum}
+        if ($Body -eq 'Custom') { $result.admission = Read-KissingFixtureAdmission $token $Node $FixtureOptions }
         Write-JsonFile (Join-Path $script:Run.path ($capture+'.json')) $result
         return $result
     } catch {
@@ -322,7 +344,7 @@ function Measure-Node([string]$Node,[bool]$Scaled) {
         try { $null = Save-Capture ($Node.Replace('/','-')+'-failed') } catch { Write-Warning "Failure capture: $_" }
         throw $failure
     } finally {
-        $null = Invoke-ConsoleCommand ('cgf "OSFKissProbe.EndCase" '+$token)
+        $null = Invoke-ConsoleCommand ('cgf "'+$probeScript+'.EndCase" '+$token)
         Wait-ProbeToken $token 'RELEASED'
         [IO.File]::WriteAllText((Join-Path $script:Run.path 'papyrus.log'),(Get-ProbeLog))
     }
@@ -333,7 +355,7 @@ $outcome = 'blocked'
 $message = 'Setup did not complete.'
 try {
     if (@(Get-GameProcess).Count -or (Get-Process ModOrganizer -ErrorAction SilentlyContinue)) { throw 'Another game or MO2 session is in use.' }
-    $null = Start-RunArtifacts "Kiss-$Body"
+    $null = Start-RunArtifacts "Kiss-$profileLabel"
     Initialize-KissProfile
     if ($PrepareOnly) {
         $outcome = 'passed'
