@@ -25,11 +25,12 @@ namespace OSF::Preparation
         for (auto id : cancel) Cancel(id, Outcome::OwnerWithdrawn);
         return true;
     }
-    Token Coordinator::Begin(Context context, Hooks hooks, std::uint64_t nowMs)
+    Token Coordinator::Begin(Context context, Hooks hooks)
     {
         if (_resetting || !context.scene || context.actors.empty() || !hooks.valid || !hooks.preflight ||
             !hooks.apply || !hooks.ready || !hooks.commit || !hooks.finish) return 0;
         if (std::any_of(_attempts.begin(), _attempts.end(), [&](const auto& e) { return e.second->context.scene == context.scene; })) return 0;
+        const auto now = _nowMs();
         const auto id = Next();
         if (!id) return 0;
         auto a = std::make_shared<Attempt>();
@@ -44,7 +45,7 @@ namespace OSF::Preparation
             return x.provider.order < y.provider.order;
         });
         a->entered.resize(a->providers.size());
-        a->deadline = nowMs + timeout;
+        a->deadline = now + timeout;
         _attempts.emplace(id, a);
         return id;
     }
@@ -123,19 +124,25 @@ namespace OSF::Preparation
         _resetting = false;
         // Registrations survive; attempt tokens never recycle.
     }
-    void Coordinator::Pump(const std::shared_ptr<Attempt>& a, std::uint64_t nowMs)
+    bool Coordinator::CanContinue(const std::shared_ptr<Attempt>& a)
+    {
+        if (!Valid(a)) return false;
+        if (_nowMs() < a->deadline) return true;
+        a->cancelled = Outcome::TimedOut;
+        return false;
+    }
+    void Coordinator::Pump(const std::shared_ptr<Attempt>& a)
     {
         OSF_PROFILE_SCOPE("Prep.Coordinator.Pump");
         a->pumping = true;
         try {
-            if (nowMs >= a->deadline) a->cancelled = Outcome::TimedOut;
-            while (Valid(a)) {
+            while (CanContinue(a)) {
                 if (a->index < a->providers.size()) {
                     const auto i = a->index;
                     a->entered[i] = true; a->calling = a->providers[i].token;
                     const auto decision = OSF_PROFILE_CALL("Prep.Provider", a->providers[i].provider.invoke(a->context, a->phase));
                     a->calling = 0;
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     if (decision == Decision::Pending && (a->phase == Phase::Plan || a->phase == Phase::Ready)) break;
                     if (decision != Decision::Approve) { a->cancelled = a->applied ? Outcome::Failed : Outcome::Vetoed; break; }
                     ++a->index;
@@ -143,37 +150,38 @@ namespace OSF::Preparation
                 }
                 if (a->phase == Phase::Plan) {
                     const bool accepted = a->hooks.preflight();
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     if (!accepted) { a->cancelled = Outcome::Vetoed; break; }
                     a->applied = true;
                     const bool applied = OSF_PROFILE_CALL("Prep.Phase.Apply", a->hooks.apply());
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     if (!applied) { a->cancelled = Outcome::Failed; break; }
                     a->phase = Phase::Apply; a->index = 0;
                 } else if (a->phase == Phase::Apply) {
                     a->phase = Phase::Ready; a->index = 0;
                 } else if (a->phase == Phase::Ready) {
                     const auto ready = OSF_PROFILE_CALL("Prep.Phase.Ready", a->hooks.ready());
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     if (ready == Decision::Pending) break;
                     if (ready != Decision::Approve) { a->cancelled = Outcome::Failed; break; }
                     a->phase = Phase::Validate; a->index = 0;
                 } else {
                     a->sealing = true;
                     const bool reconciled = OSF_PROFILE_CALL("Prep.Phase.BeforeCommit", !a->hooks.beforeCommit || a->hooks.beforeCommit());
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     if (!reconciled) { a->cancelled = Outcome::Failed; break; }
                     for (auto& entry : a->guards) {
                         entry.entered = true; a->calling = entry.provider;
                         const bool acquired = OSF_PROFILE_CALL("Prep.Phase.Guard", entry.guard.acquire());
                         a->calling = 0;
-                        if (!Valid(a)) break;
+                        if (!CanContinue(a)) break;
                         if (!acquired) { a->cancelled = Outcome::Failed; break; }
                     }
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     const bool current = OSF_PROFILE_CALL("Prep.Phase.CheckCommit", !a->hooks.checkCommit || a->hooks.checkCommit());
-                    if (!Valid(a)) break;
+                    if (!CanContinue(a)) break;
                     if (!current) { a->cancelled = Outcome::Failed; break; }
+                    // Publication is indivisible. Once it starts on time, only ownership can invalidate it.
                     const bool committed = a->hooks.commit();
                     if (!Valid(a)) break;
                     if (!committed) { a->cancelled = Outcome::Failed; break; }
@@ -185,7 +193,7 @@ namespace OSF::Preparation
         a->calling = 0; a->pumping = false;
         if (Contains(a->context.attempt) && a->cancelled) Finish(a, *a->cancelled);
     }
-    void Coordinator::Tick(std::uint64_t nowMs)
+    void Coordinator::Tick()
     {
         OSF_PROFILE_SCOPE("Prep.Coordinator.Tick");
         if (_ticking) return;
@@ -197,6 +205,6 @@ namespace OSF::Preparation
 		} guard{ _ticking };
 		std::vector<std::shared_ptr<Attempt>> batch;
         for (const auto& [id, a] : _attempts) batch.push_back(a);
-        for (const auto& a : batch) if (Contains(a->context.attempt)) Pump(a, nowMs);
+        for (const auto& a : batch) if (Contains(a->context.attempt)) Pump(a);
     }
 }

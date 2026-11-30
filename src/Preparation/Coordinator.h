@@ -1,11 +1,14 @@
 #pragma once
 
+#include "Util/MonotonicClock.h"
+
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace OSF::Preparation
@@ -52,10 +55,11 @@ namespace OSF::Preparation
     // reset, unregister, or enqueue other attempts. Tick never recursively pumps new work.
     class Coordinator {
     public:
+        explicit Coordinator(std::function<std::uint64_t()> nowMs = Util::MonotonicMs) : _nowMs(std::move(nowMs)) {}
         Token Register(Provider provider);
         bool Unregister(Token provider);
-        Token Begin(Context context, Hooks hooks, std::uint64_t nowMs);
-        void Tick(std::uint64_t nowMs);
+        Token Begin(Context context, Hooks hooks);
+        void Tick();
         bool Cancel(Token attempt, Outcome reason = Outcome::Cancelled);
         void Reset();
         bool Guard(Token attempt, Token provider, CommitGuard guard);
@@ -83,8 +87,10 @@ namespace OSF::Preparation
         };
         Token Next();
         bool Valid(const std::shared_ptr<Attempt>&);
-        void Pump(const std::shared_ptr<Attempt>&, std::uint64_t nowMs);
+        bool CanContinue(const std::shared_ptr<Attempt>&);
+        void Pump(const std::shared_ptr<Attempt>&);
         void Finish(const std::shared_ptr<Attempt>&, Outcome);
+        std::function<std::uint64_t()> _nowMs;
         Token _next{1};
         bool _ticking{}, _resetting{};
         std::map<Token, Provider> _providers;

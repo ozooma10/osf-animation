@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "id": "bad/empty-stages",
+  "roles": [{}],
+  "nodes": [{ "id": "empty-entry", "stages": [] }]
+}

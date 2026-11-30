@@ -107,8 +107,7 @@ namespace OSF::Animation
 
 		// Non-null a_expectedModelNode: bind only if it is the actor's current node (compose-time recovery).
 		bool ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode = nullptr);
-		// a_preserveLiveBase keeps the last proven engine base (by skeleton joint) across the rebind.
-		void InvalidateBinding(bool a_preserveLiveBase = false);
+		void InvalidateBinding();
 
 		ozz::animation::SamplingJob::Context samplingContext;
 		std::vector<ozz::math::SoaTransform> localPose;
@@ -141,29 +140,24 @@ namespace OSF::Animation
 		};
 		std::vector<BoundBone> binding;
 		std::vector<std::uint16_t> rigIndexByJoint;
-		// Additive stamps over an immutable engine base, snapshotted once per enginePoseRevision so
-		// repeated composes never layer OSF over itself.
-		std::vector<float> liveBasePose;  // binding order, 16 floats per entry
-		bool liveBaseValid = false;
+		// Sized at clip setup and rig bind. Ordinary captures and stamps never allocate.
 		LiveBasePose::Cache liveBaseCache;
 		std::uint64_t enginePoseRevision = 1;
 		std::uint64_t basePoseRevision = 0;
 		std::uint64_t bindingRevision = 0;
 		LiveBasePose::Evaluation evaluatedBinding;
-		// First slot bytes of the last stamp. enginePoseRevision counts update calls, not engine writes:
-		// if the slot still holds our write, the engine hasn't re-evaluated and the old base is kept.
+#ifdef OSF_ANIMATION_SMOKE
+		// The private smoke harness observes an actual sample of the last write to this binding.
 		std::array<float, 16> stampProbe{};
-		uint16_t stampProbeRigIdx = 0;
 		bool stampProbeValid = false;
+#endif
 		// glitch-frame diagnostics (guarded by stateLock)
-		std::uint32_t captureGateCount = 0;
 		std::uint32_t rebindBaseCarryCount = 0;
 		std::uint32_t staleStampRebindCount = 0;
 		std::uint32_t composeResolveFailCount = 0;
 
-		// One-shot final stage: clamp at the last frame instead of wrapping. Survives DetachAndFadeOut
-		// so the fade-out doesn't snap to frame 0.
-		bool holdClipAtEnd = false;
+		// Retains the authored sample position and wrap/clamp policy through the exit blend.
+		PlaybackSession::Tick lastSessionTick{};
 
 		FrameClock blendClock;  // owner-token gated
 

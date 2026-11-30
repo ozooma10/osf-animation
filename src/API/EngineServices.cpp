@@ -101,9 +101,12 @@ namespace OSF::API::EngineServices
 				for (const auto& s : rt.ListScenes()) {
 					json participants=json::array();
 					for (auto* actor : s.participants) if (actor) participants.push_back(actor->GetFormID());
-					json value={{"handle",s.handle},{"node",s.node},{"stage",rt.GetStage(s.handle)},{"participants",participants}};
-					if (!s.participants.empty()) {
-						if (const auto p=Animation::GraphManager::GetSingleton().GetScenePlayback(s.participants.front())) {
+					json value={{"handle",s.handle},{"node",s.node},{"stage",rt.GetStage(s.handle)},{"participants",participants},
+						{"playing",s.playbackId != 0},{"canAdvance",false}};
+					if (s.playbackId && !s.participants.empty()) {
+						if (const auto p=Animation::GraphManager::GetSingleton().GetScenePlayback(s.participants.front(), s.playbackId)) {
+							value["segment"]=p->stage;
+							value["canAdvance"]=rt.CanAdvanceToNext(s.handle, s.playbackId, p->stage, p->stageCount);
 							value["time"]=p->time; value["duration"]=p->duration; value["speed"]=p->speed;
 						}
 					}

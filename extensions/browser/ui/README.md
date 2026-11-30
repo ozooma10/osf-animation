@@ -31,6 +31,8 @@ extensions/browser/ui/src/ ── Vite ──► build/osfui-animation-browser/.
   under OSF Animation in OSF Settings.
 - **Contract (`osf.animation.*`):**
   `catalog.get`→`catalog.data`, `library.get`→`library.data`,
+  each returning `{revision,scenes}`. A retained view compares each received
+  revision with the one replayed on open and fetches any missed publication.
   `imports.get`→`imports.data` (the per-file registry-load report behind the
   IMPORTS panel: one record per `*.osf.json` the engine scanned — counts, timing,
   size, and the load problems attributed to it, plus rolled-up `totals`. Fetched
@@ -47,6 +49,7 @@ extensions/browser/ui/src/ ── Vite ──► build/osfui-animation-browser/.
   geometry the view both renders and resolves clicks against), `pickScreen {slot,token}`→`pick`
   (validation only — the token is the hot marker's), `scanNearby`→`scanResults`,
   `anchorMatch`→`anchorMatch` (reply), `launch`→`launchResult`, `stop`.
+  The launch result acknowledges the engine's scene-begin or preparation refusal.
   A launch may carry additive `singleAnimation:true`; after entering the requested
   `opts.stage`, any scene edge out ends playback instead of continuing through the
   parent registry definition.
@@ -57,7 +60,7 @@ extensions/browser/ui/src/ ── Vite ──► build/osfui-animation-browser/.
   `orbit {dx,dy,wheel}` (world-drag steers the native orbit camera; no reply),
   `opened`/`closed` (visibility reports off the `ui.visibility` relay), and
   `requestClose` (view asks the host to hide it — used by the animation wheel).
-  Native→web `activeLaunches {scenes:[{handle, sceneId, stage, player,
+  Native→web `activeLaunches {scenes:[{handle, nodeId, stage, canAdvance, player,
   cast:[{token,name,player}]}]}` is the frozen bridge event carrying the authoritative active-launch
   list of runtime scene instances. It is pushed on `opened`, after a launch, and
   on every relevant lifecycle change (stage advance or any termination, including natural ends).

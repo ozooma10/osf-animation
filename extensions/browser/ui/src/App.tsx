@@ -1,6 +1,6 @@
 import { useEffect, useState } from "octane";
 import type { BrowserCommands } from "./app/commands";
-import { activeLaunches, hottestPickTarget, labeledCast, labeledFurniture, playableSceneTitle, sceneById, sceneTitle, selectedPlayable, stageLabel } from "./app/selectors";
+import { activeLaunches, hasNext, hottestPickTarget, labeledCast, labeledFurniture, playableSceneTitle, sceneById, sceneTitle, selectedPlayable, stageLabel } from "./app/selectors";
 import type { BrowserState } from "./app/state";
 import { LiveBar } from "./components/LiveBar";
 import { AnchorPanel } from "./features/anchor/AnchorPanel";
@@ -25,7 +25,7 @@ function RunningSummary({ state, commands }: { state: BrowserState; commands: Br
   if (launches.length > 1) return <div class="take-chip live"><span class="live-dot"/><button class="take-body take-open" onClick={() => commands.setMode("active")}><span class="lbl">ACTIVE · {launches.length}</span><strong>{launches.map((launch) => sceneTitle(state, launch.nodeId)).join(" · ")}</strong><span class="take-cast mono">manage in ACTIVE ▸</span></button></div>;
   const active = launches[0];
   const scene = sceneById(state, active.nodeId);
-  return <div class="take-chip live"><span class="live-dot"/><button class="take-body take-open" onClick={() => commands.setMode("active")}><span class="lbl">RUNNING · #{active.handle}{active.player ? " · YOU" : ""}</span><strong>{sceneTitle(state, active.nodeId)}</strong>{!!active.cast.length && <span class="take-cast mono">{active.cast.map((member) => member.name).join(" + ")}</span>}</button>{(scene?.stages.length ?? 0) > 1 && <button class="next-mini" title="Advance to the next stage (Space)" onClick={() => commands.advance(active.handle)}>NEXT ▸</button>}<button class="stop-mini" onClick={() => commands.stop(active.handle)}>■ STOP</button></div>;
+  return <div class="take-chip live"><span class="live-dot"/><button class="take-body take-open" onClick={() => commands.setMode("active")}><span class="lbl">RUNNING · #{active.handle}{active.player ? " · YOU" : ""}</span><strong>{sceneTitle(state, active.nodeId)}</strong>{!!active.cast.length && <span class="take-cast mono">{active.cast.map((member) => member.name).join(" + ")}</span>}</button>{hasNext(active, scene) && <button class="next-mini" title="Advance scene (Space)" onClick={() => commands.advance(active.handle)}>NEXT ▸</button>}<button class="stop-mini" onClick={() => commands.stop(active.handle)}>■ STOP</button></div>;
 }
 
 function Header({ state, commands }: { state: BrowserState; commands: BrowserCommands }) {
@@ -39,8 +39,8 @@ function MinimizedBar({ state, commands }: { state: BrowserState; commands: Brow
   const scene = sceneById(state, state.lastSceneId);
   const active = activeLaunches(state).find((candidate) => candidate.handle === state.lastHandle);
   const stages = scene?.stages ?? [];
-  const canAdvance = stages.length > 1;
-  const stage = scene && active && canAdvance && active.stage >= 0 && active.stage < stages.length ? { current: active.stage + 1, total: stages.length, name: stageLabel(scene, active.stage), nextName: active.stage + 1 < stages.length ? stageLabel(scene, active.stage + 1) : undefined } : null;
+  const canAdvance = hasNext(active, scene);
+  const stage = scene && active && stages.length > 1 && active.stage >= 0 && active.stage < stages.length ? { current: active.stage + 1, total: stages.length, name: stageLabel(scene, active.stage), nextName: active.stage + 1 < stages.length ? stageLabel(scene, active.stage + 1) : undefined } : null;
   return <LiveBar running={!!state.lastHandle} handle={state.lastHandle} title={scene ? playableSceneTitle(scene) : state.lastSceneId} stage={stage} canAdvance={canAdvance} onAdvance={() => commands.advance()} onStop={() => commands.stop()} onExpand={() => commands.setMinimized(false)}/>;
 }
 

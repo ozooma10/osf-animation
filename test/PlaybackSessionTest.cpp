@@ -91,7 +91,7 @@ int main()
 			int loads = 0, effects = 0, guards = 0, commits = 0, readyCalls = 0;
 			Outcome outcome = Outcome::Failed;
 			PlaybackSession session;
-			Coordinator coordinator;
+			Coordinator coordinator{ [] { return 0; } };
 			Token provider{};
 			provider = coordinator.Register({ 0, 100,
 				[&](const Context& context, Phase phase) {
@@ -123,8 +123,8 @@ int main()
 				CHECK(guards == 1 && loads == 2 && effects == 1);
 				++commits;
 				return session.SetSegment(0);
-			}, [&](Outcome result, bool applied) { outcome = result; CHECK(applied == !missing); } }, 0);
-			coordinator.Tick(1);
+			}, [&](Outcome result, bool applied) { outcome = result; CHECK(applied == !missing); } });
+			coordinator.Tick();
 			// Loading has finished before any pending provider Ready callback. The session
 			// owns the decoded assets even if the loader drops its references meanwhile.
 			first = {}; last = {};
@@ -134,7 +134,7 @@ int main()
 				CHECK(firstLifetime.expired()); // partial preparation released its loaded resources
 			} else {
 				CHECK(coordinator.PendingCount() == 1 && !commits && !guards);
-				coordinator.Tick(2);
+				coordinator.Tick();
 				CHECK(outcome == Outcome::Committed && commits == 1 && !guards && loads == 2);
 				CHECK(!firstLifetime.expired());
 				CHECK(session.stages[0].participants[0].anim.get() == expectedFirst);
@@ -630,6 +630,32 @@ int main()
 			Check(session.ended, "held timer completed");
 			checkPose(session.Advance(&owner, 1));
 		}
+	});
+	Run("exit blend clocks preserve held samples while ordinary clips keep playing", [] {
+		int owner = 0;
+		for (float hold : { 0.0f, 0.5f, 1.0f }) {
+			PlaybackSession session;
+			auto stage = Segment(2, 0, 0.5f);
+			stage.hold = hold;
+			session.stages = { stage };
+			Check(session.SetSegment(0), "held segment initialized for exit blend");
+			const auto manualStop = session.Advance(&owner, 0.25f);
+			const auto timerStop = session.Advance(&owner, 0.25f);
+			for (const auto& parked : { manualStop, timerStop }) {
+				for (const float duration : { 0.75f, 2.0f, 2.5f }) {
+					const float lastSample = parked.SampleTime(duration);
+					Near(parked.SampleTime(duration, lastSample + 0.016f), lastSample,
+						"first detached fade sample retains the participant's held position");
+					Near(parked.SampleTime(duration, lastSample + 0.4f), lastSample,
+						"the whole exit blend keeps sampling the same frame");
+				}
+			}
+		}
+		const PlaybackSession::Tick normal{ .time = 1.99f };
+		Near(normal.SampleTime(2.0f, 2.006f), 0.006f, "unheld exit blends continue through a clip wrap");
+		const PlaybackSession::Tick countedEnd{ .time = 2.0f, .holdEnd = true };
+		Near(countedEnd.SampleTime(2.0f, 2.016f), 2.0f, "loop completion keeps its end clamp during the blend");
+		Near(countedEnd.SampleTime(2.5f, 2.016f), 2.016f, "longer unheld participants finish against their own duration");
 	});
 	Run("leaving a hold restores independent participant wrapping", [] {
 		PlaybackSession session;

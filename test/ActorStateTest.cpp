@@ -249,7 +249,8 @@ int main()
 		Fake f;
 		f.Seed(10, 1);
 		Store       store(f);
-		Coordinator coordinator;
+		std::uint64_t now = 0;
+		Coordinator coordinator{ [&] { return now; } };
 		auto        scene = store.CreateScope("scene", Lifetime::Session, 9);
 		auto        device = store.CreateScope("device", Lifetime::Persistent);
 		CHECK(store.Acquire(scene, Equip(2)));
@@ -292,20 +293,20 @@ int main()
 					if (o != Outcome::WorldReset)
 						CHECK(store.FinishEdit(edit, o == Outcome::Committed) == Status::Ok);
 				},
-				[] { return Outcome::WorldReset; } },
-			0);
-		coordinator.Tick(1);
+				[] { return Outcome::WorldReset; } });
+		coordinator.Tick();
 		CHECK(commits == 0 && coordinator.PendingCount() == 1 && f.Get(10, 1).worn);
 		CHECK(store.Acquire(device, Equip(3)));  // unrelated persistent change while waiting
 		if (outcome == Outcome::WorldReset) {
 			auto writes = f.writes;
 			world = false;
 			store.Reset();
-			coordinator.Tick(2);
+			coordinator.Tick();
 			CHECK(f.writes == writes && store.ClaimCount() == 0);
 		} else {
 			ready = outcome != Outcome::TimedOut;
-			coordinator.Tick(ready ? 2 : 100);
+			now = ready ? 2 : 100;
+			coordinator.Tick();
 			CHECK(f.Get(10, 3).worn && f.Get(10, 3).count == 1);
 			CHECK(f.Get(10, outcome == Outcome::Committed ? 1 : 2).worn);
 		}

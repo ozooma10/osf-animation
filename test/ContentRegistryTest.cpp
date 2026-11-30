@@ -3,6 +3,7 @@
 
 #include "Registry/ContentRegistry.h"
 #include "Registry/ContentRegistryClips.h"
+#include "Scene/SceneNavigation.h"
 
 #include "Animation/Scene.h"
 #include "Animation/PlaybackAdmission.h"
@@ -179,6 +180,8 @@ namespace
 	void CheckLegacy14()
 	{
 		using namespace OSF::Registry;
+		using OSF::Scene::AdvanceTarget;
+		using OSF::Scene::SelectAdvanceTarget;
 		struct Restore
 		{
 			std::filesystem::path old = std::filesystem::current_path();
@@ -197,8 +200,34 @@ namespace
 			Check(reg.Find((*linear->legacyStages)[1], linear).get() == tail.get(), "legacy stage map pins old publication across reload");
 		}
 		if (Check(graph && graph->legacyNode == "start" && graph->legacyStages->empty(), "graph entry retains scene launch ID")) {
-			auto finish = reg.Find(graph->edges.front().to, graph);
+			const auto advance = SelectAdvanceTarget(graph.get(), 0, static_cast<std::int32_t>(graph->stages.size()), false);
+			Check(graph->stages.size() == 2 && advance.kind == AdvanceTarget::DefaultEdge && advance.edge &&
+				advance.edge->id == "next", "1.4 advance takes the default edge even with a second local segment remaining");
+			const auto finish = advance.edge ? reg.Find(advance.edge->to, graph) : NodeRef{};
 			Check(finish && finish->legacyNode == "finish" && finish->unlisted, "local graph targets translated without exposing internal matches");
+			if (finish) {
+				Check(SelectAdvanceTarget(finish.get(), 0, 1, false).kind == AdvanceTarget::None &&
+					SelectAdvanceTarget(finish.get(), 0, 1, true).kind == AdvanceTarget::None,
+					"advance on a 1.4 holding node without a default edge leaves the scene running");
+			}
+		}
+		{
+			NodeDef current;
+			current.edges.push_back({ .to = "$end", .isDefault = true });
+			Check(SelectAdvanceTarget(&current, 0, 2, false).kind == AdvanceTarget::NextSegment,
+				"current scenes advance local segments before the default edge");
+			const auto terminal = SelectAdvanceTarget(&current, 1, 2, false);
+			Check(terminal.kind == AdvanceTarget::DefaultEdge && terminal.edge == &current.edges.front(),
+				"the last current segment follows its explicit default edge to $end");
+			current.edges.front().isDefault = false;
+			Check(SelectAdvanceTarget(&current, 1, 2, false).kind == AdvanceTarget::None,
+				"a nondefault edge stays a named choice");
+			current.edges.clear();
+			Check(SelectAdvanceTarget(&current, 0, 1, false).kind == AdvanceTarget::Finish &&
+				SelectAdvanceTarget(nullptr, 0, 1, false).kind == AdvanceTarget::Finish,
+				"current edgeless nodes and ad-hoc timelines still finish on advance");
+			Check(SelectAdvanceTarget(&current, 0, 1, true).kind == AdvanceTarget::Stop,
+				"advance on a current single-stage emote still stops it");
 		}
 		const auto published = reg.Find("test.tpl.mmf");
 		Check(published && published->roles.size() == 3 && published->roles[0].name == "m" && published->roles[1].name == "m2", "unchanged published 1.4 fixtures preserve template expansion and automatic names");
@@ -208,6 +237,9 @@ namespace
 			const auto held = reg.Find((*shorthand->legacyStages)[1], shorthand);
 			Check(held && held->loopMode == LoopMode::kHold, "explicit zero timer preserves the old indefinite hold");
 			Check(shorthand->edges[0].id.empty() && shorthand->edges[0].label.empty(), "synthetic advance does not become an authored menu choice");
+			const auto next = SelectAdvanceTarget(shorthand.get(), 0, 1, false);
+			Check(held && next.kind == AdvanceTarget::DefaultEdge && next.edge && next.edge->to == held->id,
+				"an unnamed default edge advances a translated linear scene with one local segment");
 		}
 		const auto once = reg.Find("old/once");
 		Check(once && once->loopMode == LoopMode::kTimeline && once->stages.back().loops == 1 && once->timerSec == 0, "omitted legacy graph loops finishes once even if terminal stage holds");
@@ -234,7 +266,11 @@ namespace
 		}
 		std::filesystem::current_path(restore.old.parent_path() / "compat14-invalid");
 		reg.LoadAll();
-		Check(!reg.Find("bad/missing") && !reg.Find("bad/chain") && !reg.Find("bad/cast") && reg.LoadErrors().size() == 3, "missing, chained and mismatched legacy use targets are rejected before publication");
+		Check(!reg.Find("bad/missing") && !reg.Find("bad/chain") && !reg.Find("bad/cast"), "missing, chained and mismatched legacy use targets are rejected before publication");
+		Check(!reg.Find("bad/empty-stages") && reg.Find("good") && reg.LoadErrors().size() == 4,
+			"empty graph stages reject the malformed file while unrelated content loads");
+		CheckError(reg.LoadErrors(), "legacy node 'empty-entry' requires a nonempty stages array",
+			"the empty-stage diagnostic identifies the bad node");
 		reg.ForEachDef([&](const NodeDef& def) {
 			for (const auto& stage : def.stages)
 				for (const auto& clip : stage.clips) Check(clip.file.find("__compat_pending__") == std::string::npos, "unresolved legacy placeholder never publishes");

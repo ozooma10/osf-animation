@@ -290,33 +290,65 @@ int main()
 		}
 	}
 
-	// A 3D rebuild can reorder rig slots; the carried base must follow joint identity.
+	// The engine can refresh one bound joint while a neighbour still contains OSF's stamp.
 	{
-		struct Binding
-		{
-			std::uint16_t rigIndex;
-			std::uint16_t jointIndex;
-		};
-		const std::array oldBinding{ Binding{ 8, 2 }, Binding{ 3, 5 } };
-		const auto joint2 = Transform({}, 2.0f);
-		const auto joint5 = Transform({}, 5.0f);
-		std::array<float, 32> oldBase{};
-		std::copy(joint2.begin(), joint2.end(), oldBase.begin());
-		std::copy(joint5.begin(), joint5.end(), oldBase.begin() + 16);
-		OSF::Animation::LiveBasePose::Cache cache;
-		cache.Store(std::span{ oldBinding }, std::span<const float>{ oldBase }, 8);
+		namespace LiveBase = OSF::Animation::LiveBasePose;
+		struct Binding { std::uint16_t rigIndex, jointIndex; };
+		const std::array binding{ Binding{ 0, 2 }, Binding{ 1, 5 } };
+		LiveBase::Cache cache;
+		cache.ResetJoints(6);
+		std::array<float, 32> rig{};
+		float* root = rig.data();
+		float* arm = root + 16;
+		cache.BindRig(rig.data(), 2);
+		const Matrix rest = Transform();
+		std::memcpy(root, rest.data(), sizeof(Matrix));
+		std::memcpy(arm, rest.data(), sizeof(Matrix));
+		cache.CaptureEvaluated(binding);
 
-		const std::array rebound{ Binding{ 11, 5 }, Binding{ 1, 2 } };
-		std::array<float, 32> restored{};
-		const bool complete = cache.Restore(std::span{ rebound }, std::span<float>{ restored });
-		Check(complete && std::memcmp(restored.data(), joint5.data(), sizeof(Matrix)) == 0 &&
-			std::memcmp(restored.data() + 16, joint2.data(), sizeof(Matrix)) == 0,
-			"rig rebind restores the live base by joint identity, not old slot order");
+		const Matrix delta = Transform({}, 2.0f);
+		WriteAdditive(root, cache.Base(2), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(0, root);
+		WriteAdditive(arm, cache.Base(5), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(1, arm);
+		arm[12] = 5.0f;  // an engine write on the second joint only
+		cache.CaptureEvaluated(binding);
+		Check(Near(cache.Base(2)[12], 0.0f) && Near(cache.Base(5)[12], 5.0f),
+			"an unchanged first stamp keeps its own base while a moving neighbour refreshes");
 
-		const std::array missing{ Binding{ 4, 7 } };
-		std::array<float, 16> missingPose{};
-		Check(!cache.Restore(std::span{ missing }, std::span<float>{ missingPose }),
-			"rig rebind refuses an incomplete carried base");
+		WriteAdditive(root, cache.Base(2), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(0, root);
+		WriteAdditive(arm, cache.Base(5), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(1, arm);
+		Check(Near(root[12], 2.0f) && Near(arm[12], 7.0f),
+			"additive re-stamp preserves the engine movement without doubling its own delta");
+		cache.CaptureEvaluated(binding);
+		Check(Near(cache.Base(2)[12], 0.0f) && Near(cache.Base(5)[12], 5.0f),
+			"an engine update leaving both OSF stamps in place cannot feed either stamp back");
+
+		arm[12] = 8.0f;
+		cache.CaptureEvaluated(binding);
+		Check(WriteOverrideTransition(arm, cache.Base(5), rest.data(), nullptr, 1.0f, 0.25f) &&
+			Near(arm[12], 6.0f), "a partially weighted override follows the fresh second joint");
+
+		cache.RecordWrite(1, arm);
+		const std::array rebound{ Binding{ 1, 2 }, Binding{ 0, 5 } };
+		cache.BindRig(rig.data(), 2);
+		cache.CaptureEvaluated(rebound);
+		Check(Near(cache.Base(2)[12], 0.0f) && Near(cache.Base(5)[12], 8.0f),
+			"a remap keeps bases by joint while both physical slots still hold previous writes");
+		const std::array handoff{ Binding{ 1, 1 } };
+		cache.CaptureEvaluated(handoff);
+		Check(!cache.Base(1), "a handoff stamp alone cannot prove a newly bound joint's base");
+		arm[12] = 4.0f;
+		cache.CaptureEvaluated(handoff);
+		Check(Near(cache.Base(1)[12], 4.0f), "a newly evaluated slot supplies the missing base");
+
+		std::array<float, 32> newRig = rig;
+		cache.BindRig(newRig.data(), 2);
+		cache.CaptureEvaluated(rebound);
+		Check(Near(cache.Base(2)[12], arm[12]) && Near(cache.Base(5)[12], root[12]),
+			"a replacement rig accepts evaluated bytes even when they match the old rig's stamp");
 	}
 
 	// A compose-time rebind must invalidate even before the engine revision counter advances.

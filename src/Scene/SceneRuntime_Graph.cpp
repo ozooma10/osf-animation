@@ -6,6 +6,7 @@
 #include "Matchmaking/Matchmaker.h"
 #include "Registry/ContentRegistry.h"
 #include "Scene/SceneEventRelay.h"
+#include "Scene/SceneNavigation.h"
 #include "Scene/SceneTiming.h"
 #include "UI/FadeService.h"
 #include "UI/HudMessage.h"
@@ -699,6 +700,17 @@ namespace OSF::Scene
 		return true;
 	}
 
+	bool SceneRuntime::CanAdvanceToNext(std::int32_t a_scene, Animation::PlaybackId a_playback,
+		std::int32_t a_stage, std::int32_t a_stageCount)
+	{
+		std::lock_guard l{ _lock };
+		const auto* slot = Resolve(a_scene);
+		if (!slot || !a_playback || slot->playbackId != a_playback || slot->transitioning || slot->singleStage)
+			return false;
+		const auto target = SelectAdvanceTarget(slot->definition.get(), a_stage, a_stageCount, false);
+		return target.kind == AdvanceTarget::NextSegment || target.kind == AdvanceTarget::DefaultEdge;
+	}
+
 	bool SceneRuntime::Advance(std::int32_t a_scene)
 	{
 		SlotView view;
@@ -706,22 +718,24 @@ namespace OSF::Scene
 		{
 			std::lock_guard l{ _lock };
 			const auto* s = Resolve(a_scene);
-			if (!s || s->transitioning || s->participants.empty()) return false;
+			if (!s || s->transitioning || !s->playbackId || s->participants.empty()) return false;
 			view = { s->node, s->participants, s->playbackId, s->definition, s->cameraOverridden };
 			singleStage = s->singleStage;
 		}
 		auto& gm = Animation::GraphManager::GetSingleton();
 		const auto current = gm.GetScenePlayback(view.participants.front(), view.playbackId);
 		if (!current) return false;
-		if (singleStage) return Stop(a_scene);
-		if (current->stage + 1 < current->stageCount)
+		const auto target = SelectAdvanceTarget(view.definition.get(), current->stage, current->stageCount, singleStage);
+		switch (target.kind) {
+		case AdvanceTarget::None: return false;
+		case AdvanceTarget::Stop: return Stop(a_scene);
+		case AdvanceTarget::NextSegment:
 			return gm.SetSceneStage(view.participants.front(), current->stage + 1, view.playbackId);
-		if (view.definition && !view.definition->edges.empty()) {
-			return TakeEdge(a_scene, [](const Registry::NodeDef& node) -> const Registry::SceneEdge* {
-				for (const auto& edge : node.edges)
-					if (edge.when == Registry::EdgeWhen::kAdvance && edge.isDefault) return &edge;
-				return nullptr;
+		case AdvanceTarget::DefaultEdge:
+			return TakeEdge(a_scene, [&](const Registry::NodeDef& node) {
+				return &node == view.definition.get() ? target.edge : nullptr;
 			});
+		case AdvanceTarget::Finish: break;
 		}
 		{
 			std::lock_guard l{ _lock };

@@ -21,6 +21,25 @@ const commands = new Proxy({}, {
 }) as BrowserCommands;
 
 describe("Octane view runtime", () => {
+  it("uses the engine's Next capability for each handle and for the minimized scene", () => {
+    const advance = vi.fn();
+    const state = createInitialState();
+    state.mode = "active";
+    state.catalog = [normalizeScene({ id: "routed", stages: [{ name: "Hold" }] }),
+      normalizeScene({ id: "ended", stages: [{ name: "First" }, { name: "Last" }] })];
+    state.active = normalizeActive([{ handle: 41, nodeId: "routed", canAdvance: true },
+      { handle: 42, nodeId: "ended", stage: 1, canAdvance: false }]);
+    const controls = { ...commands, advance } as BrowserCommands;
+    const card = render(BrowsePanel, { props: { state, commands: controls } });
+    fireEvent.click(screen.getByRole("button", { name: "NEXT ▸" }));
+    expect(advance).toHaveBeenCalledWith(41);
+    card.unmount();
+    state.minimized = true;
+    state.lastHandle = 41;
+    state.lastSceneId = "routed";
+    render(App, { props: { state, commands: controls } });
+    expect(screen.getByTitle("Next animation (Space)")).toBeTruthy();
+  });
   it("renders the real browser shell", () => {
     render(App, { props: { state: createInitialState(), commands } });
     expect(screen.getByText("Animation Browser")).toBeTruthy();

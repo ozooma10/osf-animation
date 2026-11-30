@@ -118,8 +118,11 @@ namespace OSF::Scene
 		// Actual timeline segment in either a registered node or an ad-hoc plan.
 		bool SetStage(std::int32_t a_scene, std::int32_t a_stage);
 
-		// Advance within the current timeline, then take its default edge or finish an edge-free node.
+		// Published 1.4 nodes follow their default edge. Current nodes advance segments first.
 		bool Advance(std::int32_t a_scene);
+		// Whether a playback snapshot offers a next segment or an explicit edge in the Browser.
+		bool CanAdvanceToNext(std::int32_t a_scene, Animation::PlaybackId a_playback,
+			std::int32_t a_stage, std::int32_t a_stageCount);
 
 		bool Navigate(std::int32_t a_scene, std::string_view a_edgeId);
 

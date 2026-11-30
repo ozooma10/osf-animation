@@ -48,6 +48,30 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-01-01T00:
 afterEach(() => { cleanup(); delete window.osfui; vi.useRealTimers(); document.body.className = ""; });
 
 describe("native browser startup and lifetime", () => {
+  it("refreshes only missed catalog publications when a retained document reopens", async () => {
+    const { host, result } = await browser();
+    await host.emit("osf.animation.catalog.data", { revision: 1, scenes: [{ id: "old" }] });
+    await host.emit("osf.animation.library.data", { revision: 1, scenes: [] });
+    await host.emit("ui.visibility", { visible: false });
+    await host.emit("ui.visibility", { visible: true });
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 1 });
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(0);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(0);
+
+    await host.emit("ui.visibility", { visible: false });
+    await host.emit("ui.visibility", { visible: true });
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 3 });
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 3 });
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(1);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(1);
+    await host.emit("osf.animation.catalog.data", { revision: 3, scenes: [{ id: "new" }] });
+    await host.emit("osf.animation.library.data", { revision: 3, scenes: [{ id: "new.lib" }] });
+    expect(result.current.state.catalog.map((scene) => scene.id)).toEqual(["new"]);
+    expect(result.current.state.library.map((scene) => scene.id)).toEqual(["new.lib"]);
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 3 });
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(1);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(1);
+  });
   it.each(["actor", "furniture"] as const)("retains picked cast and %s placement across reopening and rescanning", async (mode) => {
     const { host, result } = await browser([{ id: "duet", actorCount: 2, requiresFurniture: mode === "furniture" }]);
     const actors = [{ token: 7, name: "Sarah", isActor: true }];

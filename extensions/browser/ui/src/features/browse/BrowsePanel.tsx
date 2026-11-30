@@ -2,6 +2,7 @@ import type { BrowserCommands } from "../../app/commands";
 import { memo } from "octane";
 import {
   activeLaunches,
+  hasNext,
   anchorShort,
   authorDetailsVisible,
   comparePlayableGroupKeys,
@@ -251,7 +252,7 @@ function ActiveBrowser({ state, commands }: { state: BrowserState; commands: Bro
           {stages.length > 1 && active.stage >= 0 && active.stage < stages.length && <div class="active-stage mono">STAGE {active.stage + 1}/{stages.length} · {stageLabel(scene!, active.stage).toUpperCase()}</div>}
           {!!active.cast.length && <div class="active-cast">{active.cast.map((member) => <span class={`active-actor ${member.player ? "player" : ""}`} key={member.token}>{member.name}{member.player ? " · YOU" : ""}</span>)}</div>}
         </button>
-        {stages.length > 1 && <button class="next-mini" title="Advance to the next stage (Space)" onClick={() => commands.advance(active.handle)}>NEXT ▸</button>}
+        {hasNext(active, scene) && <button class="next-mini" title="Advance scene (Space)" onClick={() => commands.advance(active.handle)}>NEXT ▸</button>}
         <button class="stop-mini" onClick={() => commands.stop(active.handle)}>■ STOP</button>
         <div class="active-timeline">
           <button class={`play-toggle ${active.speed > 0 ? "" : "paused"}`} title={active.speed > 0 ? "Pause" : "Resume runtime playback"} onClick={() => commands.setPlayback(active.handle, active.speed > 0)}>{active.speed > 0 ? "Ⅱ" : "▶"}</button>

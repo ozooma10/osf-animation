@@ -111,9 +111,10 @@ publication. Readiness waiting does not consume the new playback's watchdog budg
 Callbacks run outside runtime/manager locks; scene identity and cancellation are checked after
 each callback. Work queued by a callback waits for a later finite frame batch.
 
-A whole attempt has a monotonic deadline: the minimum provider timeout, from 1 through 5000 ms;
-5000 ms without providers. Paused game updates do not run callbacks. Expiry is processed on the
-next drain. Native callbacks must return promptly; the host cannot preempt a blocked callback.
+A whole attempt uses the shortest registered provider timeout (1 through 5000 ms), or 5000 ms
+without providers. The frame drain checks the monotonic deadline before starting each attempt,
+after preparation callbacks return, and immediately before entering the playback commit. A callback
+already in progress runs to completion. Paused game updates resume these checks on the next drain.
 Plan/Ready approval is retained while later providers wait, so Validate must recheck anything
 that could have changed in the meantime.
 

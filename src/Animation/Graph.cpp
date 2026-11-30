@@ -61,6 +61,7 @@ namespace OSF::Animation
 		}
 		if (!sameJointLayout) {
 			preparedBlendSource.Clear();  // joint indices must retain their meaning, not just their count
+			liveBaseCache.ResetJoints(nextJointCount);
 		}
 		// Crossfade from the on-screen pose: prepared before teardown on replacement, else captured live.
 		if (preparedBlendSource.Consume(nextJointCount, blendFromPose, blendFromDriven)) {
@@ -85,7 +86,7 @@ namespace OSF::Animation
 		currentFile = std::move(a_file);
 		localTime = 0.0f;
 		hasPose = blendFromValid;
-		holdClipAtEnd = false;
+		lastSessionTick = {};
 		if (!playbackSession) {
 			syncGroup = std::make_shared<SyncGroup>();	// new clip owns the clock if not in a scene
 		}
@@ -118,10 +119,10 @@ namespace OSF::Animation
 			}
 		}
 
-		InvalidateBinding(sameJointLayout);
+		InvalidateBinding();
 	}
 
-	void Graph::InvalidateBinding(bool a_preserveLiveBase)
+	void Graph::InvalidateBinding()
 	{
 		cachedModelNode.store(nullptr, std::memory_order_relaxed);
 		cachedRig = nullptr;
@@ -129,14 +130,11 @@ namespace OSF::Animation
 		cachedLocalData = nullptr;
 		cachedRigBoneCount = 0;
 		binding.clear();
-		liveBasePose.clear();
-		liveBaseValid = false;
 		basePoseRevision = 0;
 		evaluatedBinding.Clear();
+#ifdef OSF_ANIMATION_SMOKE
 		stampProbeValid = false;
-		if (!a_preserveLiveBase) {
-			liveBaseCache.Clear();
-		}
+#endif
 	}
 
 	void Graph::SetPosePolicy(PoseMode a_mode, float a_weight, std::string a_roleName)
@@ -159,7 +157,7 @@ namespace OSF::Animation
 		}
 
 		// The binding is the write policy; rebuild even if the rig is unchanged.
-		InvalidateBinding(true);
+		InvalidateBinding();
 	}
 
 	void Graph::SetBoneMask(const std::string& a_maskName)
@@ -174,24 +172,14 @@ namespace OSF::Animation
 		}
 		boneMask = next;
 		loggedMaskBind = false;
-		InvalidateBinding(true);
+		InvalidateBinding();
 	}
 
 	bool Graph::ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode)
 	{
 		// cachedModelNode is the stamp hook's match key; once the chain stops resolving the address may be reused.
 		const auto fail = [this, a_expectedModelNode]() {
-			cachedModelNode.store(nullptr, std::memory_order_relaxed);
-			cachedRig = nullptr;
-			cachedBoneCount = 0;
-			cachedLocalData = nullptr;
-			cachedRigBoneCount = 0;
-			binding.clear();
-			liveBasePose.clear();
-			liveBaseValid = false;
-			basePoseRevision = 0;
-			evaluatedBinding.Clear();
-			stampProbeValid = false;
+			InvalidateBinding();
 			// Compose hook expected this node: composes run unstamped (a visible vanilla-pose frame).
 			if (a_expectedModelNode) {
 				composeResolveFailCount++;
@@ -262,6 +250,7 @@ namespace OSF::Animation
 		cachedBoneCount = modelNode->nodes.size();
 		cachedLocalData = rig->local->data;
 		cachedRigBoneCount = GetRigBoneCount(modelNode);
+		liveBaseCache.BindRig(reinterpret_cast<const float*>(cachedLocalData), cachedRigBoneCount);
 		binding.clear();
 		binding.reserve(cachedBoneCount);
 		std::fill(rigIndexByJoint.begin(), rigIndexByJoint.end(), UINT16_MAX);
@@ -317,14 +306,12 @@ namespace OSF::Animation
 		if (++bindingRevision == 0) {
 			++bindingRevision;
 		}
-		// Seed the live base from the last proven base by skeleton joint; a compose-time rebind may run
-		// before the engine evaluates the new rig.
-		liveBasePose.assign(binding.size() * 16, 0.0f);
-		liveBaseValid = liveBaseCache.Restore(
-			std::span{ binding }, std::span{ liveBasePose });
+		// A compose-time rebind may precede evaluation. Keep each joint's last proven base.
 		basePoseRevision = 0;
 		evaluatedBinding.Clear();
+#ifdef OSF_ANIMATION_SMOKE
 		stampProbeValid = false;
+#endif
 
 		if (!loggedBind) {
 			loggedBind = true;
@@ -359,7 +346,7 @@ namespace OSF::Animation
 			std::chrono::steady_clock::now().time_since_epoch()).count();
 		// Drop the node cache: if sampling stops mid-fade, a stale cachedModelNode could match a reused
 		// address and stamp a foreign rig. A live fade re-binds on the next Sample.
-		InvalidateBinding(true);
+		InvalidateBinding();
 	}
 
 	void Graph::DetachAndFadeOut()
@@ -422,8 +409,7 @@ namespace OSF::Animation
 				appliedStage = tick.stage;
 			}
 			localTime = tick.time;
-			// Sticks through DetachAndFadeOut so the fade-out also samples the end pose.
-			holdClipAtEnd = tick.holdEnd;
+			lastSessionTick = tick;
 			// Bound the sample to this participant's clip rather than the stage's reference duration.
 			if (anim && anim->data && anim->data->duration() > 0.0f) {
 				localTime = tick.SampleTime(anim->data->duration());
@@ -453,16 +439,7 @@ namespace OSF::Animation
 			if (clk.ShouldAdvance(a_token, nowMs)) {
 				clk.time += a_deltaTime * syncGroup->speed.load(std::memory_order_relaxed);
 			}
-			if (holdClipAtEnd) {
-				localTime = std::min(clk.time, duration);
-			} else {
-				float t = clk.time;
-				t = std::fmod(t, duration);
-				if (t < 0.0f) {
-					t += duration;
-				}
-				localTime = t;
-			}
+			localTime = lastSessionTick.SampleTime(duration, clk.time);
 		}
 
 		// Sampling is deferred to StampPose (once per frame); this only advances time/stage/cues and keeps
@@ -538,136 +515,74 @@ namespace OSF::Animation
 
 		// Bound every write: the rig can shrink between bind and stamp.
 		const uint16_t rigBoneCount = GetRigBoneCount(a_modelNode);
-		// Capture engine-evaluated slots once per enginePoseRevision; repeated composes reuse that base rather
-		// than read our own write (additive and sub-unity override weights would converge on themselves).
-		const auto captureLiveBase = [&]() -> bool {
+		if (buf != cachedLocalData || rigBoneCount != cachedRigBoneCount) return;
+		// Read the evaluated rig before writing any joints. Repeated composes in one update
+		// always use the same base, including handoffs that rebind before the next evaluation.
+		if (basePoseRevision != enginePoseRevision) {
 			OSF_PROFILE_SCOPE("Anim.Stamp.LiveBase");
-			if (liveBasePose.size() != binding.size() * 16) {
-				return false;  // never allocate from the stamp hook
+			if (evaluatedBinding.IsCurrent(enginePoseRevision, bindingRevision)) {
+				liveBaseCache.CaptureEvaluated(binding);
+			} else {
+				++rebindBaseCarryCount;
+				if (rebindBaseCarryCount == 1 || (rebindBaseCarryCount & 63u) == 0) {
+					REX::TRACE("[Anim] live-base capture deferred — binding has no post-engine evaluation (actor {:08X}, #{})",
+						target ? target->formID : 0, rebindBaseCarryCount);
+				}
 			}
-			if (basePoseRevision != enginePoseRevision) {
-				if (!evaluatedBinding.IsCurrent(enginePoseRevision, bindingRevision)) {
-					if (!liveBaseValid) {
-						return false;
-					}
-					basePoseRevision = enginePoseRevision;
-					rebindBaseCarryCount++;
-					if (rebindBaseCarryCount == 1 || (rebindBaseCarryCount & 63u) == 0) {
-						REX::TRACE("[Anim] live-base capture deferred — binding has no post-engine evaluation; reusing prior base (actor {:08X}, #{})",
-							target ? target->formID : 0, rebindBaseCarryCount);
-					}
-					return true;
-				}
-				// If the probe slot still holds our last write, the engine hasn't re-applied its pose; adopting it
-				// would poison the base (spine pops). A handoff can have stamped a held snapshot
-				// before the first capture, so the probe also gates that first capture.
-				if (stampProbeValid && stampProbeRigIdx < rigBoneCount &&
-					std::memcmp(buf + static_cast<std::size_t>(stampProbeRigIdx) * 16,
-						stampProbe.data(), 16 * sizeof(float)) == 0) {
-					if (liveBaseValid) {
-						basePoseRevision = enginePoseRevision;
-					}
-					captureGateCount++;
-					if (captureGateCount == 1 || (captureGateCount & 63u) == 0) {
-						REX::TRACE("[Anim] live-base capture gated — buffer unchanged since our stamp (actor {:08X}, #{})",
-							target ? target->formID : 0, captureGateCount);
-					}
-					return liveBaseValid;
-				}
-				bool capturedAll = true;
-				for (std::size_t i = 0; i < binding.size(); ++i) {
-					const auto rigIdx = binding[i].rigIndex;
-					if (rigIdx < rigBoneCount) {
-						std::memcpy(liveBasePose.data() + i * 16,
-							buf + static_cast<std::size_t>(rigIdx) * 16, 16 * sizeof(float));
-					} else {
-						capturedAll = false;
-					}
-				}
-				if (!capturedAll) {
-					liveBaseValid = false;
-					return false;
-				}
-				liveBaseValid = true;
-				liveBaseCache.Store(std::span{ binding }, std::span{ liveBasePose },
-					outputPose.size());
-				basePoseRevision = enginePoseRevision;
-			}
-			return liveBaseValid;
-		};
+			basePoseRevision = enginePoseRevision;
+		}
 
-		// Probe for the next capture: the bytes we leave in the first written slot.
-		bool probeRecorded = false;
-		const auto recordProbe = [&](const float* a_slot, uint16_t a_rigIdx) {
-			std::memcpy(stampProbe.data(), a_slot, 16 * sizeof(float));
-			stampProbeRigIdx = a_rigIdx;
-			stampProbeValid = true;
-			probeRecorded = true;
-		};
 		std::fill(displayedDriven.begin(), displayedDriven.end(), 0);
 		hasPose = false;
-		const auto recordDisplay = [&](const float* a_slot, const BoundBone& a_bound) {
-			std::memcpy(&displayedPose[a_bound.jointIndex], a_slot, 16 * sizeof(float));
-			displayedDriven[a_bound.jointIndex] = 1;
-			hasPose = true;
-			if (!probeRecorded) {
-				recordProbe(a_slot, a_bound.rigIndex);
+#ifdef OSF_ANIMATION_SMOKE
+		stampProbeValid = false;
+#endif
+		const auto recordWrite = [&](const float* a_slot, const BoundBone& a_bound, bool a_driven) {
+			liveBaseCache.RecordWrite(a_bound.rigIndex, a_slot);
+			if (a_driven) {
+				std::memcpy(&displayedPose[a_bound.jointIndex], a_slot, 16 * sizeof(float));
+				displayedDriven[a_bound.jointIndex] = 1;
+				hasPose = true;
 			}
+#ifdef OSF_ANIMATION_SMOKE
+			if (!stampProbeValid) {
+				std::memcpy(stampProbe.data(), a_slot, sizeof(stampProbe));
+				stampProbeValid = true;
+			}
+#endif
 		};
 
 		OSF_PROFILE_SCOPE("Anim.Stamp.Write");
-		if (poseMode == PoseMode::kAdditive) {
-			if (!captureLiveBase()) {
-				return;
+		bool allHaveBase = true;
+		const float effectiveWeight = PoseMath::EffectiveWeight(weight, poseWeight);
+		const bool hasSnapshot = blendPhase == BlendPhase::kIn && blendFromValid;
+		for (const auto& bound : binding) {
+			if (bound.rigIndex >= rigBoneCount) {
+				allHaveBase = false;
+				continue;
 			}
-			const float effectiveWeight = PoseMath::EffectiveWeight(weight, poseWeight);
-			for (std::size_t i = 0; i < binding.size(); ++i) {
-				const auto& bound = binding[i];
-				if (bound.rigIndex >= rigBoneCount) {
-					continue;
-				}
-				float* slot = buf + static_cast<std::size_t>(bound.rigIndex) * 16;
-				PoseMath::WriteAdditive(slot, liveBasePose.data() + i * 16,
-					reinterpret_cast<const float*>(&referencePose[bound.jointIndex]),
-					reinterpret_cast<const float*>(&outputPose[bound.jointIndex]),
-					effectiveWeight * bound.weight);
-				if (effectiveWeight * bound.weight > 0.0f) {
-					recordDisplay(slot, bound);
-				}
-			}
-		} else {
-			// Capture before any writes. If a rebind precedes the next engine evaluation, each outgoing
-			// joint can still hold its displayed snapshot; newly included joints wait for a proven base.
-			const bool haveBase = captureLiveBase();
-			const bool hasSnapshot = blendPhase == BlendPhase::kIn && blendFromValid;
-			for (std::size_t i = 0; i < binding.size(); ++i) {
-				const auto& bound = binding[i];
-				if (bound.rigIndex >= rigBoneCount) {
-					continue;
-				}
-				float* slot = buf + static_cast<std::size_t>(bound.rigIndex) * 16;
-				// Only joints the outgoing stage stamped have a valid snapshot; newly masked-in joints blend from live.
-				const bool fromSnapshot = hasSnapshot && bound.jointIndex < blendFromDriven.size() &&
-				                          blendFromDriven[bound.jointIndex] != 0;
+			const float* base = liveBaseCache.Base(bound.jointIndex);
+			if (!base) allHaveBase = false;
+			float* slot = buf + static_cast<std::size_t>(bound.rigIndex) * 16;
+			const float* sample = reinterpret_cast<const float*>(&outputPose[bound.jointIndex]);
+			if (poseMode == PoseMode::kAdditive) {
+				if (!base) continue;
+				const float strength = effectiveWeight * bound.weight;
+				PoseMath::WriteAdditive(slot, base,
+					reinterpret_cast<const float*>(&referencePose[bound.jointIndex]), sample, strength);
+				recordWrite(slot, bound, strength > 0.0f);
+			} else {
+				// A snapshot can hold an outgoing joint before the new binding is evaluated.
+				const bool fromSnapshot = hasSnapshot && blendFromDriven[bound.jointIndex];
 				const float strength = poseWeight * bound.weight;
-				if (!PoseMath::WriteOverrideTransition(slot,
-					haveBase ? liveBasePose.data() + i * 16 : nullptr,
-					reinterpret_cast<const float*>(&outputPose[bound.jointIndex]),
+				if (PoseMath::WriteOverrideTransition(slot, base, sample,
 					fromSnapshot ? reinterpret_cast<const float*>(&blendFromPose[bound.jointIndex]) : nullptr,
 					weight, strength, &overrideBlendStates[bound.jointIndex])) {
-					continue;
-				}
-				if (strength > 0.0f || (fromSnapshot && (weight < 1.0f || !haveBase))) {
-					recordDisplay(slot, bound);
-				} else if (!probeRecorded) {
-					recordProbe(slot, bound.rigIndex);
+					recordWrite(slot, bound, strength > 0.0f || (fromSnapshot && (weight < 1.0f || !base)));
 				}
 			}
 		}
-		if (!probeRecorded) {
-			stampProbeValid = false;
-		}
-		if (blendPhase == BlendPhase::kIn && weight >= 1.0f && liveBaseValid) {
+		if (blendPhase == BlendPhase::kIn && weight >= 1.0f && allHaveBase) {
 			blendPhase = BlendPhase::kNone;
 		}
 

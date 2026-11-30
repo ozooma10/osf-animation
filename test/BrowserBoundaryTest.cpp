@@ -98,6 +98,33 @@ namespace
 	{
 		using OSF::Test::Check;
 		using Sequence = OSF::API::BrowserLaunchSequence;
+		{
+			Sequence::Requests requests;
+			std::vector<bool> replies;
+			const auto reply = [&](bool admitted) { replies.push_back(admitted); };
+			const auto first = requests.SupersedeReplies();
+			requests.AwaitAdmission(first, 41, reply);
+			requests.FinishAdmission(99, true);
+			Check(replies.empty(), "a reservation or another scene beginning never acknowledges Browser playback");
+			requests.FinishAdmission(41, false);
+			const auto second = requests.SupersedeReplies();
+			requests.AwaitAdmission(second, 42, reply);
+			requests.FinishAdmission(42, true);
+			requests.FinishAdmission(42, false);
+			Check(replies == std::vector<bool>({false, true}), "end before begin refuses, begin admits, each reservation completes once");
+			const auto ordinary = requests.SupersedeReplies();
+			requests.AwaitAdmission(ordinary, 41, reply);
+			const auto wheel = requests.SupersedeReplies();
+			requests.FinishAdmission(41, true);
+			requests.AwaitAdmission(wheel, 43, reply);
+			const auto newerWheel = requests.SupersedeReplies();
+			requests.AwaitAdmission(newerWheel, 44, reply);
+			requests.AwaitAdmission(wheel, 43, reply);
+			requests.FinishAdmission(44, false);
+			requests.FinishAdmission(43, true);
+			Check(!requests.IsCurrent(ordinary) && replies == std::vector<bool>({false, true, false}),
+				"an older ordinary launch or wheel choice cannot close the new wheel, including late reservations");
+		}
 		namespace Queue = OSF::Util::NativeMainThreadQueue;
 		struct Fixture
 		{

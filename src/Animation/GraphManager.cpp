@@ -476,6 +476,11 @@ namespace OSF::Animation
 		if (sink) scene->prepareStages = static_cast<bool>(sink->prepareStage);
 
 		const auto startSegment = static_cast<uint32_t>(a_startSegment);
+		// A stop can detach a participant before its first animation update.
+		const PlaybackSession::Tick initialTick{
+			.time = scene->GetPlaybackSnapshot().time, .stage = startSegment,
+			.holding = scene->stages[startSegment].hold >= 0.0f
+		};
 		std::vector<std::function<void()>> deferred;
 		{
 			OSF_PROFILE_LOCK(std::unique_lock, l, "Lock.GM.state.unique", stateLock);
@@ -549,6 +554,8 @@ namespace OSF::Animation
 					slot->SetPreserveBones(a_plan.preserveBones.empty() ? kNoPreservedBones : a_plan.preserveBones[i]);
 					slot->SetBoneMask(scene->stages[startSegment].masks[i]);
 					slot->SetAnimation(startSlot.skeleton, startSlot.anim, startSlot.file);
+					slot->lastSessionTick = initialTick;
+					slot->localTime = initialTick.SampleTime(startSlot.anim->data->duration());
 					slot->blendDuration = scene->stages[startSegment].blendIn;
 					slot->playbackSession = scene.get();
 					slot->participantIndex = static_cast<int>(i);

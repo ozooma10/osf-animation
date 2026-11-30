@@ -13,10 +13,6 @@
 namespace OSF::Scene
 {
 	using namespace Preparation;
-	namespace
-	{
-		std::uint64_t NowMs() { return Util::MonotonicNs() / 1000000; }
-	}
 	Token SceneRuntime::RegisterPreparer(Provider provider) { return Util::NativeMainThreadQueue::IsDraining() ? _preparers.Register(std::move(provider)) : 0; }
 	bool  SceneRuntime::UnregisterPreparer(Token provider)
 	{
@@ -148,7 +144,7 @@ namespace OSF::Scene
 				if (!p->coverToken) {
 					p->failureReason = "transition-cover-unavailable";
 				} else {
-					p->coverState.started = NowMs();
+					p->coverState.started = Util::MonotonicMs();
 					s->cover = p;
 				}
 			}
@@ -174,7 +170,7 @@ namespace OSF::Scene
 			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->failureReason == "transition-cover-timeout" ? Outcome::TimedOut : Outcome::Cancelled, false);
 			return;
 		}
-		if (p->covered && !p->coverState.PreparationReady(NowMs())) {
+		if (p->covered && !p->coverState.PreparationReady(Util::MonotonicMs())) {
 			Util::NativeMainThreadQueue::Post([this,p] { StartPreparation(p); });
 			return;
 		}
@@ -242,7 +238,7 @@ namespace OSF::Scene
         };
 		hooks.commit = [this, p] { return CommitPreparation(p); };
 		hooks.finish = [this, p](Outcome outcome, bool applied) { FinishPreparation(p, outcome, applied); };
-		const auto id = _preparers.Begin(p->context, std::move(hooks), NowMs());
+		const auto id = _preparers.Begin(p->context, std::move(hooks));
 		if (!id) {
 			FinishPreparation(p, Outcome::Failed, false);
 			return;
@@ -260,7 +256,7 @@ namespace OSF::Scene
 		Util::NativeMainThreadQueue::Post([this] {
 			_preparationPollQueued = false;
 			if (!_preparationSaving)
-				_preparers.Tick(NowMs());
+				_preparers.Tick();
 			PollPreparation();
 		});
 	}
@@ -379,7 +375,7 @@ namespace OSF::Scene
 		OSF_PROFILE_SCOPE("Prep.Commit");
 		if (!PreparationValid(p))
 			return false;
-		if (p->covered && (p->coverState.Expired(NowMs()) || !UI::FadeService::GetSingleton().OwnsTransition(p->coverToken))) {
+		if (p->covered && (p->coverState.Expired(Util::MonotonicMs()) || !UI::FadeService::GetSingleton().OwnsTransition(p->coverToken))) {
 			p->failureReason = "transition-cover-expired";
 			return false;
 		}
@@ -481,7 +477,10 @@ namespace OSF::Scene
 			Animation::GraphManager::GetSingleton().HoldForPreparation(p->cast.front(), p->published, p->covered);
 			if (p->context.kind == Kind::Start) {
 				CompleteStart(p->context.scene, p->context.toNode, p->cast, p->playerInputLock, p->fade, p->overrides);
-			} else if (p->context.kind != Kind::Stage) {
+			} else if (p->context.kind == Kind::Stage) {
+				// An internal segment has no node-enter event to refresh the scene controls.
+				if (!p->covered) NotifySceneObserver();
+			} else {
 				if (p->context.kind == Kind::Transition) {
 					EngageDefaultPlayerInputLock(p->context.scene, p->playerInputLock, p->cast);
 					if (!p->old.cameraOverridden) {
@@ -532,6 +531,7 @@ namespace OSF::Scene
 			ReleaseSlot(p->context.scene);
 		} else {
 			EndTransition(p->context.scene);
+			NotifySceneObserver();
 		}
 	}
 	bool SceneRuntime::OnPlaybackStage(Animation::PlaybackId playback, std::int32_t stage, bool automatic)

@@ -182,7 +182,10 @@ namespace OSF::Registry::Legacy14
 						node["timer"] = 0;
 				}
 				if (graph && !node.contains("loops")) {
-					auto& terminal = node["stages"].back();
+					const auto stages = node.find("stages");
+					if (stages == node.end() || !stages->is_array() || stages->empty())
+						throw std::runtime_error("legacy node '" + node.at("id").get<std::string>() + "' requires a nonempty stages array");
+					auto& terminal = stages->back();
 					if (terminal.is_array())
 						terminal = Json{ { "clips", terminal } };
 					terminal["loops"] = 1;  // 1.4 omitted node loops means once, regardless of terminal stage budget.

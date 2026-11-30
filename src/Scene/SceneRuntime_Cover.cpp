@@ -19,7 +19,10 @@ namespace OSF::Scene {
                 resume = p->committed && !p->reset && s->playbackId == p->published;
             }
         }
-        if (resume) Animation::GraphManager::GetSingleton().HoldForPreparation(p->cast.front(),p->published,false);
+        if (resume) {
+            Animation::GraphManager::GetSingleton().HoldForPreparation(p->cast.front(),p->published,false);
+            if (!p->cancelled) NotifySceneObserver();
+        }
     }
     void SceneRuntime::PollCover(const std::shared_ptr<PreparedTransition>& p) {
         Util::NativeMainThreadQueue::Post(OSF_PROFILE_TASK("Scene.PollCover", [this,p] {

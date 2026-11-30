@@ -42,7 +42,7 @@ function pieces(text: string, id = "1") {
 describe("private live browser observer", () => {
   it("requires a complete decoded library and separate rendered application evidence", () => {
     const probe = observer();
-    const chunks = pieces(JSON.stringify([{ id: "large-library", name: "Café" }]));
+    const chunks = pieces(JSON.stringify({ revision: 3, scenes: [{ id: "large-library", name: "Café" }] }));
     probe.emit("library.data", chunks[1]);
     expect(probe.last().library).toBe(false);
     probe.emit("library.data", chunks[0]);

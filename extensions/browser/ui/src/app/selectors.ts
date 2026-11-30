@@ -313,6 +313,10 @@ export function activeLaunches(state: BrowserState): ActiveLaunch[] {
     : [];
 }
 
+export function hasNext(active: ActiveLaunch | undefined, scene: SceneModel | null): boolean {
+  return active?.canAdvance ?? ((scene?.stages.length ?? 0) > 1);
+}
+
 export function busyTokens(state: BrowserState): ReadonlySet<number> {
   const tokens = new Set<number>();
   for (const launch of activeLaunches(state)) {

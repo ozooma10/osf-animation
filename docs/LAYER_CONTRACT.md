@@ -21,34 +21,29 @@ The contract is stated against the current code so each point is checkable:
 This is the prerequisite for every other point, and the reason a retrofit would be ugly.
 
 Today the rig slot array (`rig->local->data`) is simultaneously **the engine-base source** and
-**the output**. `StampPose` captures the engine's evaluated pose out of those slots once per
-`enginePoseRevision`, guarded by `stampProbe`: if the probe slot still holds the bytes OSF last
-wrote, the engine has not re-evaluated, so the capture is skipped rather than poisoning the base
-with our own output.
+**the output**. Once per `enginePoseRevision`, `StampPose` checks each evaluated slot against
+the bytes OSF last wrote there. A matching slot keeps its joint's previously proven engine
+base. Other slots capture their fresh transforms independently.
 
-Layer *N* must read what layer *N-1* wrote this frame. Through the rig buffer that is
-indistinguishable from the case the probe exists to reject — our own write from last frame — so a
-layered stack that round-trips through the rig buffer would have to weaken the one guard that
-keeps the base honest.
+Layer *N* must read what layer *N-1* wrote this frame. Keeping that intermediate pose in OSF
+memory preserves the distinction between an evaluated engine base and a layer's output.
 
 **Contract.** The stack composes into OSF's own per-joint buffer and the rig slots are written
 once, at the end of the frame's compose:
 
-1. capture `base(0)` from the rig slots exactly as today (probe-gated, once per
-   `enginePoseRevision`);
+1. capture `base(0)` from the rig slots once per `enginePoseRevision`, checking prior writes per slot;
 2. compose layers bottom-up in OSF memory;
 3. write each driven joint to its rig slot once;
-4. record the probe from that final write.
+4. record the bytes written to each slot.
 
-`displayedPose` and `displayedDriven` are already this buffer, with a per-joint driven flag, so
-the structure exists. Engine-base capture semantics, `basePoseRevision`, `enginePoseRevision`,
-`LiveBasePose::Evaluation` and the probe keep their current meaning and now guard **only** the
-engine base. The probe stops being load-bearing for composite correctness, which is a net
-robustness gain even at depth 1.
+`displayedPose` and `displayedDriven` store the result and its per-joint driven flags.
+`basePoseRevision`, `enginePoseRevision`, `LiveBasePose::Evaluation` and the saved rig-slot
+writes guard capture of the engine base.
 
-Allocation rule, inherited from today's discipline (`captureLiveBase` refuses to allocate and
-returns false instead): **no layer buffer is ever allocated from the stamp hook.** Buffers size at
-bind and stage switch, for the declared maximum depth.
+Allocate layer buffers for the declared maximum depth at bind or stage setup, outside the
+stamp hook. **No layer buffer is ever allocated from the stamp hook.** Ordinary capture and
+stamp use preallocated storage. The current graph's exceptional compose-time rig rebind
+can resize its rig-binding data when the engine replaces the local transform buffer.
 
 ---
 

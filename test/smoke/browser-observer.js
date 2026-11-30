@@ -34,7 +34,10 @@
       try { payload = JSON.parse(Array.from({ length: count }, (_, i) => transfer.chunks.get(i)).join("")); }
       catch { return; }
     }
-    if ((name === "catalog" || name === "library") && !Array.isArray(payload)) return;
+    if (name === "catalog" || name === "library") {
+      if (Array.isArray(payload?.scenes)) payload = payload.scenes;
+      if (!Array.isArray(payload)) return;
+    }
     if (!payload || typeof payload !== "object") return;
     counts[name] = Array.isArray(payload) ? payload.length : null;
     seen.add(name);

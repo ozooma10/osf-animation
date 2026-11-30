@@ -245,7 +245,17 @@ namespace OSF::Animation
 			// Holds clamp to each clip's end; normal playback wraps. Caller supplies a positive duration.
 			float SampleTime(float a_duration) const
 			{
-				return holding || holdEnd ? std::min(time, a_duration) : std::fmod(time, a_duration);
+				return SampleTime(a_duration, time);
+			}
+
+			// The solo clock resumes on detach. An authored hold keeps sampling the session's
+			// parked time while the blend clock advances independently.
+			float SampleTime(float a_duration, float a_clockTime) const
+			{
+				if (holding) return std::min(time, a_duration);
+				if (holdEnd) return std::min(a_clockTime, a_duration);
+				const float wrapped = std::fmod(a_clockTime, a_duration);
+				return wrapped < 0.0f ? wrapped + a_duration : wrapped;
 			}
 		};
 		struct DiagnosticSnapshot

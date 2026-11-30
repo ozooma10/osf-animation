@@ -74,7 +74,8 @@ export function normalizeActive(payload: unknown): ActiveLaunch[] {
   return payload.filter(isRecord).map((scene): ActiveLaunch => ({
     handle: Number(scene.handle) || 0,
     nodeId: String(scene.nodeId || ""),
-    stage: Number.isInteger(scene.stage) ? scene.stage : 0,
+    stage: Number.isInteger(scene.segment) ? scene.segment : Number.isInteger(scene.stage) ? scene.stage : 0,
+    canAdvance: typeof scene.canAdvance === "boolean" ? scene.canAdvance : undefined,
     player: !!scene.player,
     time: Math.max(0, Number(scene.time) || 0),
     duration: Math.max(0, Number(scene.duration) || 0),
@@ -140,6 +141,8 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
   const wheelTimer = useRef<number | undefined>(undefined);
   const catalogTries = useRef(0);
   const libraryTries = useRef(0);
+  const catalogRevision = useRef(0);
+  const libraryRevision = useRef(0);
   const importsTries = useRef(0);
   const lastAdvance = useRef(0);
 
@@ -204,6 +207,11 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
         if (Number.isSafeInteger(record.generation) && record.generation > 0) {
           dispatch({ type: "world/received", generation: record.generation });
         }
+        // Reopen replays the current publication. Only request documents the view missed.
+        if (Number.isSafeInteger(record.catalogRevision) && record.catalogRevision > 0) {
+          if (stateRef.current.catalogReceived && catalogRevision.current !== record.catalogRevision && !catalogTimer.current) requestCatalog(true);
+          if (stateRef.current.libraryReceived && libraryRevision.current !== record.catalogRevision && !libraryTimer.current) requestLibrary(true);
+        }
         break;
       case "settings.data": {
         const preferences = decodePreferences(record);
@@ -222,11 +230,15 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
       }
       case "osf.animation.catalog.data":
         if (catalogTimer.current) clearTimeout(catalogTimer.current);
-        dispatch({ type: "catalog/received", scenes: normalizeCatalog(payload) });
+        catalogTimer.current = undefined;
+        catalogRevision.current = Number(record.revision) || 0;
+        dispatch({ type: "catalog/received", scenes: normalizeCatalog(record.scenes ?? payload) });
         break;
       case "osf.animation.library.data":
         if (libraryTimer.current) clearTimeout(libraryTimer.current);
-        dispatch({ type: "library/received", scenes: normalizeCatalog(payload, true) });
+        libraryTimer.current = undefined;
+        libraryRevision.current = Number(record.revision) || 0;
+        dispatch({ type: "library/received", scenes: normalizeCatalog(record.scenes ?? payload, true) });
         break;
       case "osf.animation.imports.data": {
         if (importsTimer.current) clearTimeout(importsTimer.current);

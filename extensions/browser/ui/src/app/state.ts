@@ -44,6 +44,7 @@ export interface ActiveLaunch {
   handle: number;
   nodeId: string;
   stage: number;
+  canAdvance?: boolean;
   player: boolean;
   cast: ActiveCastMember[];
   time: number;

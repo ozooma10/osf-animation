@@ -20,6 +20,35 @@ namespace OSF::API
 		{
 			friend class BrowserLaunchSequence;
 			std::vector<std::weak_ptr<BrowserLaunchSequence>> pending;
+			std::uint64_t latestRequest{};
+			std::int32_t awaitingHandle{};
+			std::function<void(bool)> admissionReply;
+
+		public:
+			// Active scenes are published independently. Only the newest launch in
+			// the current browser/wheel presentation can change that presentation.
+			std::uint64_t SupersedeReplies()
+			{
+				awaitingHandle = 0;
+				admissionReply = {};
+				return ++latestRequest;
+			}
+			bool IsCurrent(std::uint64_t request) const { return request == latestRequest; }
+
+			// A nonzero start reserves a handle. Only its first begin/end acknowledges admission.
+			void AwaitAdmission(std::uint64_t request, std::int32_t handle, std::function<void(bool)> reply)
+			{
+				if (IsCurrent(request)) {
+					awaitingHandle = handle;
+					admissionReply = std::move(reply);
+				}
+			}
+			void FinishAdmission(std::int32_t handle, bool began)
+			{
+				if (handle != awaitingHandle || !admissionReply) return;
+				awaitingHandle = 0;
+				std::exchange(admissionReply, {})(began);
+			}
 		};
 		struct Hooks
 		{

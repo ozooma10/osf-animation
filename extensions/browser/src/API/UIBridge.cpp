@@ -55,6 +55,7 @@ namespace OSF::API
 
 		auto& g_ui = BrowserSession::Views();
 		std::uint32_t g_worldGeneration = 1;
+		std::uint64_t g_catalogRevision = 1;
 		BrowserJsonTransport g_jsonTransport(
 			[](const std::string& view, const std::string& type, const std::string& text) {
 				return g_ui && g_ui.EmitEvent(view.c_str(), type.c_str(), text.c_str());
@@ -148,6 +149,7 @@ namespace OSF::API
 		{
 			json scenes = json::array();
 			for (auto item : EngineClient::ActiveScenes()) {
+				if (!item.value("playing", true)) continue;
 				json cast = json::array();
 				bool hasPlayer = false;
 				for (const auto& id : item["participants"]) {
@@ -291,6 +293,13 @@ namespace OSF::API
 		}
 
 		// Command handlers run on the game main thread.
+		void SendCatalog(const char* view, bool library)
+		{
+			json payload = { { "revision", g_catalogRevision } };
+			payload["scenes"] = BuildCatalog(library);
+			SendJson(view, library ? "osf.animation.library.data" : "osf.animation.catalog.data", payload);
+		}
+
 		void OnCatalogGet(const char*, const char*, const char* a_srcView, void*) noexcept
 		{
 			SendJson(a_srcView, "osf.animation.version", json{
@@ -301,13 +310,13 @@ namespace OSF::API
 				// The view never scans the player; this is its only sex-badge channel.
 				{ "playerSex", RefSexTag(RE::PlayerCharacter::GetSingleton()) },
 			});
-			SendJson(a_srcView, "osf.animation.catalog.data", BuildCatalog(false));
+			SendCatalog(a_srcView, false);
 		}
 
 		// The view caches this; metadata publication also refreshes an already-visible library.
 		void OnLibraryGet(const char*, const char*, const char* a_srcView, void*) noexcept
 		{
-			SendJson(a_srcView, "osf.animation.library.data", BuildCatalog(true));
+			SendCatalog(a_srcView, true);
 		}
 
 		void OnImportsGet(const char*, const char*, const char* a_srcView, void*) noexcept
@@ -591,9 +600,8 @@ namespace OSF::API
 				a_plan.nodeId.c_str(), a_plan.options);
 		}
 
-		bool RecordLaunchSuccess(const BrowserLaunchPlan& a_plan, std::int32_t a_handle)
+		bool RecordLaunchReservation(const BrowserLaunchPlan& a_plan, std::int32_t a_handle)
 		{
-			g_lastHandle = a_handle;
 			// Stage rows and wheel entries play one animation, not the parent collection.
 			if (a_plan.wheel || a_plan.singleAnimation) {
 				EngineClient::Get().SetSingleStage(a_handle);
@@ -609,8 +617,25 @@ namespace OSF::API
 			return castHasPlayer;
 		}
 
+		void OnLaunchLifecycle(const OSFSceneEvent* event, void*) noexcept
+		{
+			try {
+				const auto handle = event->sceneHandle;
+				const bool began = event->eventType == SceneEventType::kSceneBegin;
+				BrowserSession::Post([handle, began] {
+					if (!began) {
+						std::erase(g_closeStops, handle);
+						g_resumeSpeeds.erase(handle);
+						if (g_lastHandle == handle) g_lastHandle = 0;
+					}
+					g_launchRequests.FinishAdmission(handle, began);
+				});
+			} catch (...) { REX::ERROR("[UI] Could not queue launch acknowledgement"); }
+		}
+
 		void OnLaunch(const char*, const char* a_payload, const char* a_srcView, void*) noexcept
 		{
+			const auto request = g_launchRequests.SupersedeReplies();
 			const json j = ParsePayload(a_payload);
 			BrowserLaunchPlan plan;
 			plan.nodeId = (j.is_object() && j.contains("nodeId") && j["nodeId"].is_string())
@@ -662,7 +687,8 @@ namespace OSF::API
 			if (plan.options.anchorRef) plan.pins.emplace_back(plan.options.anchorRef);
 			auto pending = std::make_shared<BrowserLaunchPlan>(std::move(plan));
 			const std::string sourceView = a_srcView ? a_srcView : "";
-			const auto failPending = [pending, sourceView](const char* reason) {
+			const auto failPending = [pending, sourceView, request](const char* reason) {
+				if (!g_launchRequests.IsCurrent(request)) return;
 				REX::WARN("[UI] osf.animation.launch '{}' refused: {}", pending->nodeId, reason);
 				SendJson(sourceView.c_str(), "osf.animation.launchResult",
 					json{ { "nodeId", pending->nodeId }, { "ok", false }, { "handle", 0 }, { "error", reason } });
@@ -681,19 +707,28 @@ namespace OSF::API
 					REX::DEBUG("[UI] osf.animation.launch '{}' waiting for scene {:#010x} to release its cast", pending->nodeId, busy);
 					return true;
 				},
-				.start = [pending, api, sourceView, failPending] {
+				.start = [pending, api, sourceView, failPending, request] {
 					const auto handle = StartBrowserLaunch(*pending, *api);
 					if (handle == 0) {
 						failPending(LaunchError(pending->nodeId, pending->actors.size(), pending->furniture != nullptr).c_str());
 						return;
 					}
-					const bool castHasPlayer = RecordLaunchSuccess(*pending, handle);
+					const bool castHasPlayer = RecordLaunchReservation(*pending, handle);
 					REX::DEBUG("[UI] osf.animation.launch '{}' -> handle {} ({} cast{}{})",
 						pending->nodeId, handle, pending->actors.size(), pending->furniture ? ", anchored" : "",
 						castHasPlayer ? "" : ", NPC-only — outlives the browser");
-					SendJson(sourceView.c_str(), "osf.animation.launchResult",
-						json{ { "nodeId", pending->nodeId }, { "ok", true }, { "handle", handle } });
-					PushActiveScenes();
+					g_launchRequests.AwaitAdmission(request, handle, [sourceView, nodeId = pending->nodeId, handle](bool began) {
+						json reply = { { "nodeId", nodeId }, { "ok", began }, { "handle", began ? handle : 0 } };
+						if (began) {
+							g_lastHandle = handle;
+						} else {
+							json preparation = json::object();
+							EngineClient::Get().ReadScenePreparation(handle, EngineClient::ReadJson, &preparation);
+							const auto reason = preparation.is_object() ? preparation.value("reason", std::string{}) : std::string{};
+							reply["error"] = reason.empty() ? "The scene ended before playback began." : reason;
+						}
+						SendJson(sourceView.c_str(), "osf.animation.launchResult", reply);
+					});
 				},
 				.fail = failPending,
 				.post = [](std::function<void()> task) { BrowserSession::Post(std::move(task)); }
@@ -911,7 +946,7 @@ namespace OSF::API
 		{
 			if (!g_viewVisible) return;
 			// Replay before any tokens, including when the document missed a reset while hidden.
-			SendJson(a_srcView, "osf.animation.world", json{ { "generation", g_worldGeneration } });
+			SendJson(a_srcView, "osf.animation.world", json{ { "generation", g_worldGeneration }, { "catalogRevision", g_catalogRevision } });
 			if (g_wheel.active) {
 				SendWheelMode();
 			}
@@ -955,6 +990,7 @@ namespace OSF::API
 		void OnHidden()
 		{
 			g_viewVisible = false;
+			g_launchRequests.SupersedeReplies();
 			g_jsonTransport.Clear();
 			g_relativePointerTraceActive = false;
 			BrowserInput::SetVisible(EngineClient::Get(), false);
@@ -1093,7 +1129,7 @@ namespace OSF::API
 			return;  // the next document fetches current data on init
 		}
 		REX::DEBUG("[UI] clip durations updated — re-pushing catalog to view '{}'", kViewId);
-		SendJson(kViewId, "osf.animation.catalog.data", BuildCatalog(false));
+		SendCatalog(kViewId, false);
 	}
 
 	bool BrowserVisible() { return g_viewVisible.load(); }
@@ -1107,6 +1143,7 @@ namespace OSF::API
 		// UIMessageQueue is main-thread-only and callers may be on a Papyrus VM thread.
 		BrowserSession::Post([]() {
 			if (g_wheel.active) {
+				g_launchRequests.SupersedeReplies();
 				g_wheel = {};
 				SendJson(kViewId, "osf.animation.mode", json{ { "mode", "browser" } });
 			}
@@ -1142,6 +1179,7 @@ namespace OSF::API
 		}
 		// Settings hotkeys and Papyrus may run on workers.
 		BrowserSession::Post([prefix = std::string{ a_tagPrefix }]() {
+			g_launchRequests.SupersedeReplies();
 			g_wheel = {};
 			g_wheel.active = true;
 			g_wheel.tagPrefix = prefix.empty() ? std::string{ "player.emote." } : prefix;
@@ -1216,13 +1254,14 @@ namespace OSF::API
 		BrowserSession::RegisterSend("osf.animation.requestClose", &OnRequestClose);
 
 		EngineClient::CatalogData::GetSingleton().Initialize([](bool ok) {
+			if (ok) ++g_catalogRevision;
 			if (auto finish = std::exchange(g_finishImportReload, {})) {
 				finish(ok);
 				return; // reloadResult already makes the document request the fresh catalog/library.
 			}
 			if (!ok || !g_viewVisible) return;
 			PushCatalogUpdate();
-			SendJson(kViewId, "osf.animation.library.data", BuildCatalog(true));
+			SendCatalog(kViewId, true);
 			SendJson(kViewId, "osf.animation.imports.data", BuildFileReport());
 			if (g_wheel.active) SendJson(kViewId, "osf.animation.wheel.data", BuildWheelData(g_wheel.tagPrefix));
 		}, &PushCatalogUpdate);
@@ -1248,7 +1287,10 @@ namespace OSF::API
 				}
 			} catch (...) { REX::ERROR("[UI] Could not queue engine notification"); }
 		}, nullptr);
-		BrowserSession::FinishRegistration(subscription != 0);
+		auto* api = SceneAPI();
+		const auto admissionSubscription = api ? api->RegisterSceneEventCallback(OnLaunchLifecycle, nullptr, 0,
+			SceneEventType::kSceneBegin | SceneEventType::kSceneEnd) : 0;
+		BrowserSession::FinishRegistration(subscription != 0 && admissionSubscription != 0);
 		if (!BrowserSession::Available()) return;
 		EngineClient::CatalogData::GetSingleton().Invalidate(true);
 		REX::INFO("[Feature] OSF UI connected (API {}.{}); relative pointer {}",
