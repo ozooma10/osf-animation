@@ -15,7 +15,7 @@ EndFunction
 
 ; Known adult Starfield.esm refs from the private baseline. The player observes
 ; from the side in first person, clear of both actors and their head models.
-bool Function StageCast(string token, bool sff, bool haters, bool scaled) Global
+bool Function StageCast(string token, bool sff, bool haters, bool scaled, bool refreshAppearance = true) Global
     string logName = "OSFKissProbe"
     Debug.OpenUserLog(logName)
     Actor partnerA = Game.GetFormFromFile(0x5986, "Starfield.esm") as Actor
@@ -63,8 +63,10 @@ bool Function StageCast(string token, bool sff, bool haters, bool scaled) Global
         Debug.TraceUser(logName, "REFUSED|" + token + "|missing-empty-outfit")
         return false
     endif
-    ShowBaseBody(partnerA, emptyOutfit)
-    ShowBaseBody(partnerB, emptyOutfit)
+    if refreshAppearance
+        ShowBaseBody(partnerA, emptyOutfit)
+        ShowBaseBody(partnerB, emptyOutfit)
+    endif
     int waits = 0
     while (!partnerA.Is3DLoaded() || !partnerB.Is3DLoaded()) && waits < 100
         Utility.Wait(0.1)

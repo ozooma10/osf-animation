@@ -375,6 +375,9 @@ try {
         Get-Content -Raw -LiteralPath (Join-Path $script:Run.logs 'OSF Animation.log')
     } { param($logText) $logText -and $logText.Contains("[Config] log level set to 'debug'") } 15
     $outcome = 'failed'
+    if ($Body -eq 'Custom' -and (Get-Command Initialize-KissingFixtureCast -ErrorAction SilentlyContinue)) {
+        Initialize-KissingFixtureCast $FixtureOptions
+    }
     $results = foreach ($caseSpec in @(@{id='kiss2';scaled=$false},@{id='kiss3';scaled=$false},@{id='kiss2';scaled=$true})) {
         $motion = $caseSpec.id
         $baseline = Measure-Node ('osf_kiss_control/'+$motion) $caseSpec.scaled
