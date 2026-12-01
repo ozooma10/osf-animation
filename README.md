@@ -42,17 +42,17 @@ Key Features:
 
 - **SFSE** matching your game version.
 - **Address Library for SFSE Plugins**
-- **OSF Settings 1.0.0+** — owns engine settings, diagnostics, and hotkeys.
-- **OSF UI 2.0.0+ and OSF Animation Browser** — optional, together provide the in-game browser and wheel. Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
+- **OSF Settings 1.2.0+** — owns engine settings, diagnostics, and hotkeys.
+- **OSF UI 2.1.0+ and OSF Animation Browser** — optional, together provide the in-game browser and wheel. Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
   Playback and the native/Papyrus APIs remain available with both Browser and OSF UI absent.
   See [native addon ownership and public services](docs/BROWSER_ADDON.md).
 
 ## Installing or upgrading to 2.0.0
 
 Install **OSF Animation v2.0.0.zip** for the engine. For the browser and wheel, also
-install **OSF Animation Browser v2.0.0.zip** and OSF UI 2.0.0+. The Browser installer
+install **OSF Animation Browser v2.0.0.zip** and OSF UI 2.1.0+. The Browser installer
 includes Starfield's Photo Mode poses. The full vanilla and creature animation library and
-the wheel emotes are optional. OSF Settings 1.0.0+
+the wheel emotes are optional. OSF Settings 1.2.0+
 provides engine settings, hotkeys, and the launcher. Configure Browser preferences inside the Browser.
 
 Replace the old Animation mod files instead of merging; preserve custom content

@@ -62,6 +62,9 @@ namespace OSF::API::Health
 				} else if (a_op.code == "compat.needs-newer-osf-animation") {
 					title = "A mod requires a newer OSF Animation";
 					next = "Update OSF Animation to the version required by this mod.";
+				} else if (a_op.code == "boot.host-requirements") {
+					title = "OSF Animation needs attention";
+					next = "Enable or update the listed mods in your mod manager. Check which files win conflicts, then restart Starfield.";
 				} else if (a_op.code == "fade.disabled") {
 					title = "Scene screen fades are unavailable";
 					next = "Update OSF Animation for this Starfield version.";

@@ -598,7 +598,7 @@ pose-layer composition remains separate work.
 ## In-game UI, hotkeys, and the wheel tag contract
 
 The optional **OSF Animation Browser** addon provides the scene browser, animation wheel,
-vanilla library, and emote pack; **OSF UI 2.0** renders the view. **OSF Settings 1.0**
+vanilla library, and emote pack. **OSF UI 2.1.0+** renders the view. **OSF Settings 1.2.0+**
 owns engine settings on **OSF Animation** and hotkeys on **OSF Animation Browser**. Browser preferences
 are edited and saved by the Browser itself. Both hotkeys ship unbound; the browser
 is also available from the OSF Settings Launcher tab. `OSF.OpenBrowser()` remains available to

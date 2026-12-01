@@ -179,7 +179,9 @@ Each entry: **system** (`path`) — role.
   OSF UI consumer. Native shown/hidden callbacks own browser lifetime; copied commands and
   pointer input drain on the frame queue with a generation check. Hide/world replacement
   invalidate pending work. `UIBridge` owns game behavior; document initialization replays data.
-  Missing addon or OSF UI is normal; an incompatible installed UI or invalid assets reports through Mod Issues.
+  Engine-only installs have no UI requirement. Startup checks the OSF Settings release (1.2.0+)
+  and, when Browser is loaded, OSF UI 2.1.0+ with API 2.0. Affected hosts share one native
+  gameplay HUD warning and are reported to Mod Issues when available.
 - **Derived clip library** (`extensions/browser/src/API/BrowserClipLibrary.*`) — Browser chooses
   inspection entries, stable IDs, emote exclusions and launch defaults. Core retains authored
   `clipLibrary` registrations and a generic provider mechanism (`src/Registry/ContentProviders.cpp`,

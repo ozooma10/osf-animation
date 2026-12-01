@@ -1,5 +1,6 @@
 #include "Maintenance/FrameMaintenance.h"
 
+#include "API/HostRequirements.h"
 #include "Animation/GraphManager.h"
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
@@ -36,6 +37,7 @@ namespace OSF::Maintenance
 				{
 					OSF_PROFILE_SCOPE("Frame.Drain");
 					Util::NativeMainThreadQueue::Drain();
+					API::HostRequirements::Tick();
 					Audio::SoundService::GetSingleton().TickRoleEmitters();
 				}
 				// Playback time and pose stamping live in the AnimationManager/BGSModelNode::Update hooks.

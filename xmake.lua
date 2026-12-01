@@ -140,6 +140,7 @@ target("osf-browser-boundary-test")
     add_deps("commonlibsf")
     add_packages("nlohmann_json")
     add_files("test/BrowserBoundaryTest.cpp", "test/LegacySceneAdapterTest.cpp", "src/Util/NativeMainThreadQueue.cpp",
+              "src/API/HostRequirements.cpp", "test/HostRequirementsTest.cpp",
               "extensions/browser/src/API/EngineClient.cpp", "extensions/browser/src/API/UIBridgeCatalog.cpp",
               "extensions/browser/src/API/BrowserClipLibrary.cpp", "test/BrowserClipLibraryTest.cpp",
               "extensions/browser/src/Serialization/BrowserPreferences.cpp",

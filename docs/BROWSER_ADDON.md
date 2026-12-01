@@ -196,9 +196,11 @@ has no browser cursor state, LMB gesture policy, or CSS-pixel scale. Core scenes
 
 `OSF.OpenBrowser()` remains bound in the engine. It looks up `OSFBrowser_Open` in the optional addon
 DLL and returns false when absent/unavailable. The addon also exports `OSFBrowser_OpenWheel(const char*)`
-and `OSFBrowser_IsVisible()` for native callers; these do not add Papyrus functions. Missing Browser or
-OSF UI is an inactive, supported configuration. An installed incompatible UI or corrupt addon assets
-produce addon-owned diagnostics. The engine never registers views/hotkeys or scans browser durations
+and `OSFBrowser_IsVisible()` for native callers; these do not add Papyrus functions. Engine-only
+installs have no UI requirement. With Browser installed, OSF Animation checks the loaded OSF UI
+release (2.1.0+) and Browser's ability to acquire API 2.0. UI and Settings problems share one
+startup HUD warning. An incompatible UI API or corrupt addon assets also produce addon-owned
+diagnostics. The engine never registers views/hotkeys or scans browser durations
 merely because it is installed. The addon binds at PostPostDataLoad regardless of DLL enumeration order.
 
 Browser owns `extensions/browser/dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json`,

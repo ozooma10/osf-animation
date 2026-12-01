@@ -45,6 +45,10 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
     }
     $coreSchema = Get-Content (Join-Path $repo 'dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json') -Raw | ConvertFrom-Json
     $browserSchema = Get-Content (Join-Path $repo 'extensions/browser/dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json') -Raw | ConvertFrom-Json
+    if ($coreSchema.dependencies.osfsettings -ne '1.2.0' -or $coreSchema.dependencies.PSObject.Properties['osfui'] -or
+        $browserSchema.dependencies.osfui -ne '2.1.0' -or $browserSchema.dependencies.osfsettings -ne $coreSchema.dependencies.osfsettings) {
+        throw 'Both components require Settings 1.2.0. Only Browser requires UI 2.1.0.'
+    }
     $coreKeys = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
     $browserKeys = @(foreach ($group in $browserSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
     $coreHotkeys = $coreSchema.PSObject.Properties['hotkeys']

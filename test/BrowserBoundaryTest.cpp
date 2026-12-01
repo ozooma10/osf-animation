@@ -1,5 +1,6 @@
 #include "Check.h"
 void RunLegacySceneAdapterTests();
+void RunHostRequirementsTests();
 #include "Util/KeywordLabel.h"
 void RunBrowserClipLibraryTests();
 void RunBrowserCatalogJsonTests();
@@ -237,6 +238,7 @@ int main(int argc, char** argv)
 		return OSF::Test::Finish("catalog parse benchmark");
 	}
 	RunBrowserCatalogJsonTests();
+	RunHostRequirementsTests();
 	RunBrowserClipLibraryTests();
 	RunCatalogRefreshTests();
 	RunBrowserLaunchSequenceTests();

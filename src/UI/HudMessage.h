@@ -12,6 +12,9 @@ namespace OSF::UI::HudMessage
 	// Without the "OSF error" prefix.
 	void Warning(std::string_view a_text);
 
+	// False until the game can receive the notification.
+	bool TryUnthrottledWarning(std::string_view a_text);
+
 	// Always shown; prefixed "OSF error: ".
 	void Error(std::string_view a_text);
 }

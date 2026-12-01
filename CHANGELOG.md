@@ -25,8 +25,9 @@ Offline and historical live passes do not imply acceptance of the final candidat
   **OSF Animation Browser 2.0.0** archive for the Browser and emote wheel. The Browser installer
   includes Photo Mode poses with every install and offers the full vanilla/creature library and wheel emotes as options. Replace old payloads rather than
   merging incompatible files; preserve custom content, saves and user data.
-- **OSF Settings 1.0.0+** owns engine settings, hotkeys, launchers and Mod Issues.
-  The optional Browser additionally requires **OSF UI 2.0.0+**. Engine playback and native/Papyrus
+- **OSF Settings 1.2.0+** owns engine settings, hotkeys, launchers and Mod Issues.
+  A native HUD warning names missing or outdated hosts once per launch, including when Settings itself is unavailable.
+  The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus
   consumers do not require Browser or UI. Rebind the two Browser hotkeys after leaving the combined
   settings provider; old combined settings are not imported.
 - **Schema 2:** each registry entry is one globally named node with one clip timeline.

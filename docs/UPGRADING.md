@@ -27,8 +27,8 @@ For current development consumers and schema-3 authoring:
   choices for removed content remain unavailable until their IDs are updated.
 
 When installing the candidate, replace old engine/Browser payloads rather than merging incompatible
-files. Preserve custom content, saves and user preferences first. OSF Settings 1.0.0+ provides engine
-settings. Browser remains optional and additionally needs OSF UI 2.0.0+; Settings owns its hotkeys
+files. Preserve custom content, saves and user preferences first. OSF Settings 1.2.0+ provides engine
+settings. Browser remains optional and additionally needs OSF UI 2.1.0+; Settings owns its hotkeys
 and launcher. Install matching engine/Browser 2.0.0 archives and rebind the two Browser hotkeys when
 coming from the former combined settings provider.
 
@@ -60,6 +60,13 @@ folder, or use defaults when that file is absent. Changes are saved there.
 
 ## First launch
 
+- After gameplay starts, Animation shows one HUD warning per launch naming each host that needs attention.
+  Install or enable OSF Settings 1.2.0+. If you installed Browser, also install or enable
+  OSF UI 2.1.0+. Restart Starfield after changing either mod.
+- Playback can continue with legacy scene input. Missing Settings leaves engine values at defaults
+  and removes the Settings launcher and Browser hotkeys. Browser and wheel need a compatible UI API.
+  The SFSE log `OSF Animation.log` records the loaded versions or missing DLLs. When available,
+  Settings also shows the details under **Mod Issues**.
 - Confirm **OSF Animation** and, when installed, **OSF Animation Browser** appear
   in OSF Settings. Check **Mod Issues** for missing content or incompatible hosts.
 - Open Browser from the Launcher tab, check your installed collections, and try

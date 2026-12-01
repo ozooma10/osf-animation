@@ -7,21 +7,22 @@ namespace OSF::UI::HudMessage
 	namespace
 	{
 		// a_isWarning selects the HUD warning styling.
-		void Fire(std::string_view a_text, bool a_isWarning)
+		bool Fire(std::string_view a_text, bool a_isWarning, bool a_canThrottle = true)
 		{
 			auto* source = RE::ShowHUDMessageEvent::GetEventSource();
 			if (!source) {
-				REX::DEBUG("[UI] no ShowHUDMessageEvent source yet — dropped '{}'", a_text);
-				return;
+				if (a_canThrottle) REX::DEBUG("[UI] no ShowHUDMessageEvent source yet — dropped '{}'", a_text);
+				return false;
 			}
-			// {text, sound = none, canThrottle = true, isWarning}, as Papyrus Debug.Notification.
+			// Use the same native event as Papyrus Debug.Notification.
 			const std::string       text{ a_text };
 			RE::ShowHUDMessageEvent  ev{};
 			ev.text = RE::BSFixedString(text.c_str());
 			ev.sound = RE::BSFixedString();
-			ev.canThrottle = true;
+			ev.canThrottle = a_canThrottle;
 			ev.isWarning = a_isWarning;
 			source->Notify(ev);
+			return true;
 		}
 	}
 
@@ -33,6 +34,11 @@ namespace OSF::UI::HudMessage
 	void Warning(std::string_view a_text)
 	{
 		Fire(a_text, true);
+	}
+
+	bool TryUnthrottledWarning(std::string_view a_text)
+	{
+		return Fire(a_text, true, false);
 	}
 
 	void Error(std::string_view a_text)

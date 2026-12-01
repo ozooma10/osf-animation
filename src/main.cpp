@@ -2,6 +2,7 @@
 #include "Audio/WwiseBackend.h"
 #include "Testing/D3OutputBuffers.h"
 #include "API/Health.h"
+#include "API/HostRequirements.h"
 #include "API/MinimumVersion.h"
 #include "API/SceneAPIControl.h"
 #include "API/EngineSettings.h"
@@ -80,6 +81,7 @@ namespace
 			break;
 		}
 		case SFSE::MessagingInterface::kPostPostDataLoad:
+			OSF::API::HostRequirements::Check();
 			REX::INFO("[Feature] Input Hook {}", OSF::Input::InputService::GetSingleton().Install() ? "INSTALLED" : "UNAVAILABLE");
 			OSF::Animation::GraphManager::GetSingleton().RegisterConsolePauseSink();
 			break;
