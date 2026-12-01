@@ -3,6 +3,7 @@
 #include "Animation/ClipContact.h"
 #include "Util/StringUtil.h"
 #include "Scene/ContactAlignment.h"
+#include "Scene/ContactSegment.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,6 +168,11 @@ namespace OSF::Animation
 			contactBones = {bindingRevision, appliedStage, FindBones(model, {&marker.bone, &marker.midpointBones[0], &marker.midpointBones[1]})};
 			contactBones.landmarkRevision = track.landmarkRevision;
 			if (paired) contactBones.sourceJoint = SourceJoint(*skeleton, source.bone);
+			if (moving && spec.movingAxisBase) {
+				const auto& base = (*track.liveMarkers)[2];
+				contactBones.axisSourceJoint = SourceJoint(*skeleton, spec.movingAxisBase->bone);
+				contactBones.axisLiveIndex = FindBones(model, {&base.bone, &base.midpointBones[0], &base.midpointBones[1]})[0];
+			}
 			contactLegs = {};
 			if (moving && spec.maxDistance > 0) {
 				for (std::size_t i = 0; i < std::min(spec.plantedFeet.size(), contactLegs.size()); ++i) {
@@ -206,6 +212,17 @@ namespace OSF::Animation
 				return {};
 			}
 			frame.authored = *authored;
+			if (moving && spec.movingAxisBase) {
+				const auto axis = ClipContactPoint(outputPose, {parents.data(), parents.size()}, contactBones.axisSourceJoint,
+					spec.movingAxisBase->offset, stage.placements[role]);
+				if (!axis || contactBones.axisLiveIndex >= model.rigBoneCount) {
+					track.samples[i].reset();
+					track.solution.reset();
+					return {};
+				}
+				frame.authoredBase = *axis;
+				frame.baseOffset = (*track.liveMarkers)[2].offset;
+			}
 		}
 		if (moving && track.solution) {
 			const auto now = Clock::now();
@@ -240,6 +257,18 @@ namespace OSF::Animation
 		track.samples[moving] = ContactTracking::Observation{*pos, frame.applied, frame.phase, target->GetFormID(), midpoint, now};
 		auto& observation = *track.samples[moving];
 		observation.authored = frame.authored;
+		if (moving && spec.movingAxisBase) {
+			const ContactBones base{.indices = {contactBones.axisLiveIndex, missing, missing}};
+			bool unused = false;
+			const auto live = MarkerPosition(model, base, frame.baseOffset, unused);
+			if (!live) {
+				track.samples[moving].reset();
+				track.solution.reset();
+				return;
+			}
+			observation.authoredBase = frame.authoredBase;
+			observation.liveBase = *live;
+		}
 		for (const auto& foot : frame.feet) {
 			if (foot.rig >= model.rigBoneCount) continue;
 			const float residual = (model.rig->world->data[foot.rig].translate - foot.world).Length();
@@ -261,7 +290,17 @@ namespace OSF::Animation
 		if (std::abs(a.phase - b.phase) * stage.duration > 0.035f ||
 			now - std::min(a.measured, b.measured) > std::chrono::milliseconds(100)) return;
 
-		const auto desired = paired ? b.authored - a.authored : spec.TargetAt((a.phase + b.phase) * 0.5f);
+		const auto source = b.authored - a.authored;
+		auto desired = paired ? source : spec.TargetAt((a.phase + b.phase) * 0.5f);
+		std::optional<Scene::ContactSegmentResult> segment;
+		if (spec.movingAxisBase) {
+			segment = Scene::ContactSegmentTarget(a.authored, b.authoredBase, b.authored, a.world, b.liveBase, b.world, playbackSession->anchorHeading);
+			if (!segment) {
+				track.solution.reset();
+				return;
+			}
+			desired = segment->target;
+		}
 		const auto error = Scene::SolveContactAlignment(a.world, b.world, desired,
 			playbackSession->anchorHeading, std::numeric_limits<float>::max());
 		if (!error) return;
@@ -283,6 +322,13 @@ namespace OSF::Animation
 			if (!moving || !track.solution || bin == track.reportedPhaseBin || now - track.acquired < std::chrono::milliseconds(140)) return;
 			track.reportedPhaseBin = bin;
 			const auto& shift = b.applied;
+			if (segment) {
+				REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f}) source=({:.6f},{:.6f},{:.6f}) sourceDepth={:.6f} liveDepth={:.6f} lateral={:.6f} segmentMiss={:.6f} axisWeight={:.5f}",
+					playbackSession->animId, frame.playback, b.phase, error->Length(), (*error + shift).Length(), b.feet, b.footMaxError,
+					desired.x, desired.y, desired.z, shift.x, shift.y, shift.z, source.x, source.y, source.z,
+					segment->sourceDepth, segment->liveDepth, segment->lateral, segment->segmentMiss, segment->weight);
+				return;
+			}
 			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f})",
 				playbackSession->animId, frame.playback, b.phase, error->Length(), (*error + shift).Length(), b.feet, b.footMaxError,
 				desired.x, desired.y, desired.z, shift.x, shift.y, shift.z);

@@ -1324,7 +1324,7 @@ namespace OSF::Registry
 		{
 			if (!value.is_object()) throw std::runtime_error(subject + " must be an object");
 			const Util::JsonView view{ value, subject };
-			constexpr const char* keys[]{ "reference", "moving", "window", "targetOffset", "maxDistance", "targetSamples", "plantedFeet", "target" };
+			constexpr const char* keys[]{ "reference", "moving", "window", "targetOffset", "maxDistance", "targetSamples", "plantedFeet", "target", "movingAxisBase" };
 			view.RejectUnknownKeys(keys);
 			const bool fromClips = value.contains("target");
 			if (fromClips && (value.at("target") != "clips" || value.contains("targetOffset") || value.contains("targetSamples")))
@@ -1337,6 +1337,14 @@ namespace OSF::Registry
 			Animation::ContactAlignmentSpec spec;
 			spec.reference = ParseContactMarker(value.at("reference"), actorCount, subject + " reference", landmarks, fromClips);
 			spec.moving = ParseContactMarker(value.at("moving"), actorCount, subject + " moving", landmarks, fromClips);
+			if (const auto* base = view.Find("movingAxisBase")) {
+				if (!fromClips || !base->is_string() || *base == spec.moving.landmark)
+					throw std::runtime_error(subject + " movingAxisBase requires a distinct named landmark with target 'clips'");
+				const auto it = landmarks.find(base->get_ref<const std::string&>());
+				if (it == landmarks.end()) throw std::runtime_error(subject + " references an undefined movingAxisBase");
+				spec.movingAxisBase = it->second;
+				spec.movingAxisBase->role = spec.moving.role;
+			}
 			if (spec.reference.role == spec.moving.role)
 				throw std::runtime_error(subject + " requires two different roles");
 			const auto& window = value.at("window");

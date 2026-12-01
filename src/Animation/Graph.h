@@ -78,7 +78,7 @@ namespace OSF::Animation
 			RE::NiPoint3 applied{};
 			struct FootTarget { std::uint16_t rig = UINT16_MAX; RE::NiPoint3 world{}; };
 			std::array<FootTarget, 2> feet{};
-			RE::NiPoint3 authored{}, liveOffset{};
+			RE::NiPoint3 authored{}, liveOffset{}, authoredBase{}, baseOffset{};
 			std::uint64_t landmarkRevision{};
 		};
 		ContactFrame PrepareContact(const RE::BGSModelNode& model);

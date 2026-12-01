@@ -4,6 +4,7 @@
 #include "Scene/SceneFoundation.h"
 #include "Scene/AlignmentState.h"
 #include "Scene/ContactAlignment.h"
+#include "Scene/ContactSegment.h"
 #include "Animation/FootPlant.h"
 #include "Animation/ClipContact.h"
 #include "API/ContactLandmarkResolver.h"
@@ -408,6 +409,34 @@ int main()
 		Check(!ClipContactPoint(local, parents, -1, {}, {}), "absent canonical bone refuses target");
 		parents[1] = 1;
 		Check(!ClipContactPoint(local, parents, 1, {}, {}), "invalid source ancestry refuses target");
+	});
+
+	Run("finite contact centers an engaged moving segment and preserves signed source travel", [] {
+		using OSF::Scene::ContactSegmentTarget;
+		const RE::NiPoint3 ref{0.04f, 0.15f, 0}, base{}, tip{0, 0.20f, 0};
+		const float heading = 90 * OSF::Util::kDegToRadF;
+		const auto hit = ContactSegmentTarget(ref, base, tip, {0.09f, -0.03f, 0}, {}, {0.15f, 0, 0}, heading);
+		if (Check(hit.has_value(), "valid source and live segments")) {
+			Near(hit->sourceDepth, 0.05f, "canonical insertion distance survives a shorter live body");
+			Near(hit->liveDepth, 0.06f, "observed depth uses the actual oriented live segment");
+			Near(hit->lateral, 0.03f, "perpendicular miss is measured independently");
+			Near(hit->segmentMiss, 0.03f, "inside the segment projects to its interior");
+			Near(hit->target.x, 0, "live world direction is transformed into anchor basis");
+			Near(hit->target.y, 0.05f, "corrected target is on live segment at authored metric depth");
+			Near(hit->weight, 1, "interior contact centers fully");
+		}
+		const auto withdraw = ContactSegmentTarget({0.04f, 0.22f, 0}, base, tip, {0.18f, 0.04f, 0}, {}, {0.15f, 0, 0}, 0);
+		if (Check(withdraw.has_value(), "withdrawal has measurable signed depth")) {
+			Near(withdraw->weight, 0, "withdrawal preserves the ordinary source target");
+			Near(withdraw->target.x, -0.04f, "withdrawal keeps intentional lateral offset");
+			Near(withdraw->segmentMiss, 0.05f, "outside the segment measures distance to nearest endpoint");
+		}
+		const auto edge = ContactSegmentTarget({0.04f, 0.1975f, 0}, base, tip, ref, base, tip, 0);
+		if (Check(edge.has_value(), "boundary is measurable")) Near(edge->weight, 0.5f, "entry blends continuously across five millimeters");
+		const auto beyond = ContactSegmentTarget({0, 0.01f, 0}, base, tip, ref, base, {0, 0.1f, 0}, 0);
+		if (Check(beyond.has_value(), "shorter participant can observe an unreachable source depth")) Near(beyond->weight, 0, "no forced projection past the live base");
+		Check(!ContactSegmentTarget(ref, base, base, ref, base, tip, 0) && !ContactSegmentTarget(ref, base, tip, ref, base, base, 0),
+			"degenerate source and live segments disable solve");
 	});
 
 	Run("live point provider is optional, process-owned and validates copied data", [] {

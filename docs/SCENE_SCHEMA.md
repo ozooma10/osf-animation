@@ -372,6 +372,25 @@ Authored approach, separation and release remain part of the target. Use a
 hierarchical source rig with unique bone names. The `target: "clips"` form
 excludes `targetOffset` and `targetSamples`.
 
+For an active contact in which the reference point belongs on a segment of the
+moving body, add `"movingAxisBase": "example.base"` inside `contactAlignment`.
+The base names a third source landmark on the moving role. Its usual moving
+landmark supplies the other endpoint, the tip. The same live body provider
+must resolve both. Animation projects the authored tip-to-reference displacement
+onto the authored base-to-tip axis. While this signed distance is inside both
+finite segments, it preserves that distance along the live axis and centers
+the reference point on the segment. At either endpoint the centering influence
+smoothly falls to zero over 10% of the shorter segment, up to 0.005 game units.
+Withdrawal and motion beyond the live base use the ordinary authored target.
+Reserve this field for stages with declared segment contact. The usual translation
+limit, manual override and window still apply.
+
+The debug observations for these stages include the original `source` and corrected
+`target` vectors, signed `sourceDepth` and `liveDepth`, perpendicular `lateral`
+distance to the line, `segmentMiss` to the finite segment and centering influence
+`axisWeight`. These measure named points and a line segment; mesh-surface coverage
+and contact with the environment require separate observations.
+
 A native body provider registers a process-lifetime callback through
 `OSF_RegisterContactLandmarkResolverV1` in `src/API/OSFContactLandmark.h`.
 At publication, after equipment readiness, the callback receives the participant

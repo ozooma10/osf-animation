@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <optional>
 #include <vector>
 #include "RE/N/NiPoint.h"
 
@@ -32,6 +33,7 @@ namespace OSF::Animation
 		RE::NiPoint3 targetOffset{};     // desired moving minus reference, in anchor-local game units
 		float maxDistance = 0.0f;
 		std::vector<RE::NiPoint3> targetSamples;  // equally spaced from phase 0 to 1, including both endpoints
+		std::optional<ContactMarker> movingAxisBase;  // proximal endpoint for a declared finite-segment contact
 		bool UsesClipTargets() const { return !reference.landmark.empty() && !moving.landmark.empty(); }
 		std::vector<PlantedFoot> plantedFeet;     // named leg chains on the moving participant
 

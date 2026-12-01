@@ -323,7 +323,13 @@ namespace
 				spec.moving.landmark == "example.second" && spec.moving.bone == "Hand" && spec.targetSamples.empty(),
 				"clip targets retain reusable source coordinates and live resolver IDs without a target table");
 		}
-		constexpr const char* invalid[]{ "source-missing-reference", "source-with-table", "source-with-offset",
+		const auto axisPlan = reg.BuildNodePlan(reg.Find("contact/axis"), 2);
+		if (Check(axisPlan && axisPlan->stages[0].contactAlignment, "moving segment loads from its authored node")) {
+			const auto& axis = axisPlan->stages[0].contactAlignment->movingAxisBase;
+			Check(axis && axis->role == 1 && axis->bone == "Hips" && axis->landmark == "example.first",
+				"base resolves through file landmarks on the moving actor");
+		}
+		constexpr const char* invalid[]{ "source-axis-missing", "source-axis-same", "source-missing-reference", "source-with-table", "source-with-offset",
 			"source-inline", "source-mode", "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
 			"missing-offset", "vector-size", "bad-number", "window-order", "window-range", "negative-cap", "unknown-key",
 			"one-sample", "many-samples", "invalid-sample-shape", "nonfinite-sample",

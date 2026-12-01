@@ -23,10 +23,10 @@ namespace OSF::Animation
 			Clock::time_point measured{};
 			unsigned feet{};
 			float footMaxError{};
-			RE::NiPoint3 authored{};
+			RE::NiPoint3 authored{}, authoredBase{}, liveBase{};
 		};
 		std::mutex lock;
-		std::optional<std::array<ContactMarker, 2>> liveMarkers;
+		std::optional<std::array<ContactMarker, 3>> liveMarkers; // reference, moving, optional segment base
 		std::uint32_t resolvedStage = UINT32_MAX;
 		std::uint64_t landmarkRevision = 0;
 		int reportedPhaseBin = -1;
@@ -46,5 +46,7 @@ namespace OSF::Animation
 		std::array<std::uint16_t, 3> indices{};
 		std::uint64_t landmarkRevision{};
 		int sourceJoint = -1;
+		int axisSourceJoint = -1;
+		std::uint16_t axisLiveIndex = UINT16_MAX;
 	};
 }

@@ -206,12 +206,16 @@ namespace OSF::Animation
 			if (!contact || !contact->UsesClipTargets()) return;
 			const auto& ref = contact->reference;
 			const auto& moving = contact->moving;
-			std::optional<std::array<ContactMarker, 2>> markers;
+			std::optional<std::array<ContactMarker, 3>> markers;
 			if (ref.role < actors.size() && moving.role < actors.size() && Util::NativeMainThreadQueue::IsDraining()) {
 				// The callback may query engine and equipment APIs. No engine or session locks here.
 				const auto fixed = API::ResolveContactLandmark(actors[ref.role], ref);
 				const auto mobile = API::ResolveContactLandmark(actors[moving.role], moving);
-				if (fixed && mobile) markers = {*fixed, *mobile};
+				if (fixed && mobile) {
+					const auto base = contact->movingAxisBase ?
+						API::ResolveContactLandmark(actors[moving.role], *contact->movingAxisBase) : std::optional{ContactMarker{}};
+					if (base) markers = {*fixed, *mobile, *base};
+				}
 			}
 			if (markers) {
 				REX::DEBUG("[ContactTrajectory] node={} playback={} stage={} target=clips reference={} sourceBone={} liveBone={} moving={} sourceBone={} liveBone={}",
