@@ -5,6 +5,7 @@
 // https://github.com/Deweh/NativeAnimationFrameworkSF
 
 #include <span>
+#include <string_view>
 
 #include "ozz/animation/runtime/animation.h"
 #include "ozz/animation/runtime/skeleton.h"
@@ -18,6 +19,26 @@ namespace OSF::Animation
 	struct OzzSkeleton
 	{
 		ozz::unique_ptr<ozz::animation::Skeleton> data;
+		bool flatHumanExport = false;
+
+		bool IsNonBodyRigNode(std::string_view a_lowerName) const
+		{
+			if (a_lowerName.starts_with("facebone") || a_lowerName.starts_with("morph") ||
+				a_lowerName == "l_eye" || a_lowerName == "r_eye" || a_lowerName == "eye_target") {
+				return true;
+			}
+			if (!flatHumanExport) {
+				return false;
+			}
+			// Flat SAF exports can key the extended ears and tongue far outside head-local space.
+			// They can also contain the rendered head and eyes as numbered mesh nodes.
+			return a_lowerName == "l_ear1" || a_lowerName == "l_ear2" ||
+			       a_lowerName == "r_ear1" || a_lowerName == "r_ear2" ||
+			       a_lowerName == "c_tongue1" || a_lowerName == "c_tongue2" ||
+			       a_lowerName == "c_tongue3" || a_lowerName == "c_tongue4" ||
+			       a_lowerName.starts_with("malehead_facebones:") || a_lowerName.starts_with("femalehead_facebones:") ||
+			       a_lowerName.starts_with("lefteye:") || a_lowerName.starts_with("righteye:");
+		}
 	};
 
 	struct OzzAnimation

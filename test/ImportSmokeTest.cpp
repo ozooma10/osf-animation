@@ -278,6 +278,38 @@ int main()
 		Run("GLB hierarchy and numeric sampling", [&] {
 			VerifyPrimary(GLTFImport::LoadAnimation(glbPath, ""));
 		});
+		Run("flat human facial tracks stay engine-driven", [&] {
+			auto exported = fixture;
+			auto& nodes = exported.doc["nodes"];
+			for (auto& node : nodes) {
+				node.erase("children");
+			}
+			nodes.push_back({ { "name", "L_Ear1" }, { "translation", { 0.658, -0.353, 0.052 } } });
+			const auto flat = GLTFImport::LoadAnimation("flat-human", exported.Glb(), temp.path, "");
+			if (!Success(flat)) {
+				return;
+			}
+			for (const auto* name : { "l_ear1", "l_ear2", "r_ear1", "r_ear2", "c_tongue1", "c_tongue2",
+					"c_tongue3", "c_tongue4", "malehead_facebones:0", "femalehead_facebones:0", "lefteye:1",
+					"righteye:0", "facebone_c_chin", "morphnose", "l_eye", "r_eye", "eye_target" }) {
+				Check(flat.skeleton->IsNonBodyRigNode(name), std::string("protected facial node ") + name);
+			}
+			for (const auto* name : { "c_head", "c_neck", "c_neck1", "c_neck_twist", "l_forearm" }) {
+				Check(!flat.skeleton->IsNonBodyRigNode(name), std::string("body track remains writable: ") + name);
+			}
+			nodes[0]["name"] = "Root";
+			const auto other = GLTFImport::LoadAnimation("flat-other", exported.Glb(), temp.path, "");
+			if (Success(other)) {
+				Check(!other.skeleton->IsNonBodyRigNode("l_ear1"), "other flat rigs retain their ear tracks");
+			}
+			nodes[0]["name"] = "HumanExportRoot";
+			nodes[3]["children"] = { 4 };
+			const auto parented = GLTFImport::LoadAnimation("parented-ear", exported.Glb(), temp.path, "");
+			if (Success(parented)) {
+				Check(!parented.skeleton->IsNonBodyRigNode("l_ear1"), "parented rigs retain their local ear tracks");
+				Check(parented.skeleton->IsNonBodyRigNode("l_eye"), "parented rigs still protect the eye look-at bones");
+			}
+		});
 		Run("text glTF with external buffer", [&] {
 			auto doc = fixture.doc;
 			doc["buffers"] = Json::array({ { { "byteLength", fixture.binary.size() }, { "uri", "clip.bin" } } });

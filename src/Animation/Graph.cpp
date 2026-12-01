@@ -16,14 +16,6 @@ namespace OSF::Animation
 	{
 		using OSF::Util::ToLower;
 
-		// Body only: face (faceBone_*), morphs and the eye look-at bones stay engine-driven. SAF/NAF clips
-		// author eye bones with ~1m look-space translations that fling the eyes off the head under C_Head.
-		bool IsNonBodyRigNode(std::string_view a_lowerName)
-		{
-			return a_lowerName.starts_with("facebone") || a_lowerName.starts_with("morph") ||
-			       a_lowerName == "l_eye" || a_lowerName == "r_eye" || a_lowerName == "eye_target";
-		}
-
 		// NiTransform slot: 3 rotation rows of 4 floats, translation +0x30, scale +0x3C (byte-identical to ozz column-major).
 		// BGSModelNode+0x78 = u16 rigBoneCount: element count of rig->local/world/prevWorld.
 		constexpr std::uintptr_t kModelNodeRigBoneCountOffset = 0x78;
@@ -192,7 +184,7 @@ namespace OSF::Animation
 		};
 
 		auto* refr = target.get();
-		if (!refr) {
+		if (!refr || !skeleton) {
 			return fail();
 		}
 
@@ -275,7 +267,7 @@ namespace OSF::Animation
 				skippedPreserved++;
 				continue;
 			}
-			if (IsNonBodyRigNode(lowerName)) {
+			if (skeleton->IsNonBodyRigNode(lowerName)) {
 				skippedNonBody++;
 				continue;
 			}
