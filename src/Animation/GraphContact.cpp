@@ -52,9 +52,12 @@ namespace OSF::Animation
 
 		int SourceJoint(const OzzSkeleton& rig, const std::string& name)
 		{
-			if (rig.flatHumanExport) return -1;  // a flattened GLB lacks the authored chain
 			int match = -1;
 			const auto names = rig.data->joint_names();
+			const auto parents = rig.data->joint_parents();
+			// A flat HumanExportRoot GLB has no authored parent chain to sample.
+			if (std::none_of(parents.begin(), parents.end(), [](auto parent) { return parent >= 0; }) &&
+				std::any_of(names.begin(), names.end(), [](const char* joint) { return _stricmp(joint, "HumanExportRoot") == 0; })) return -1;
 			for (int i = 0; i < rig.data->num_joints(); ++i) {
 				if (_stricmp(names[i], name.c_str()) != 0) continue;
 				if (match >= 0) return -1;
