@@ -163,20 +163,12 @@ namespace OSF::Animation
 		f.aimDegrees = aim.degrees;
 		f.reachableDepth = aim.reachableDepth;
 		if (aim.degrees <= 0) return;
-		auto& edited = locals[base];
-		f.editedLocals = locals;
-		f.editedIndex = base;
-		f.oldRotation = edited.rotate;
-		FootPlant::WriteRotation(edited, Normalize(aim.swing * local->rotation));
-		f.writtenRotation = edited.rotate;
+		f.pivotEdit.Apply(locals, base, Normalize(aim.swing * local->rotation));
 	}
 
 	void Graph::RestoreContactAim(const RE::BGSModelNode& model, const ContactFrame& f)
 	{
-		if (!f.editedLocals || !model.rig || !model.rig->local || model.rig->local->data != f.editedLocals ||
-			f.editedIndex >= model.rigBoneCount) return;
-		auto& rotation = f.editedLocals[f.editedIndex].rotate;
-		if (std::memcmp(&rotation, &f.writtenRotation, sizeof(rotation)) == 0) rotation = f.oldRotation;
+		if (model.rig && model.rig->local) f.pivotEdit.Restore(model.rig->local->data, model.rigBoneCount);
 	}
 
 	void Graph::PlantContactFeet(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot,

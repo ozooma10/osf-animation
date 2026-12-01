@@ -412,6 +412,53 @@ int main()
 		Check(!ClipContactPoint(local, parents, 1, {}, {}), "invalid source ancestry refuses target");
 	});
 
+	Run("temporary pivot releases the same rig input across stop, replacement, withdrawal and manual changes", [] {
+		using namespace FootPlant;
+		std::array<RE::NiTransform, 3> locals{};
+		for (auto& slot : locals) slot.MakeIdentity();
+		auto& joint = locals[1];
+		WriteRotation(joint, Quaternion::FromAxisAngle(Float3::z_axis(), 0.41f));
+		const auto authored = joint.rotate;
+		const auto same = [](const RE::NiMatrix3& a, const RE::NiMatrix3& b) {
+			return std::memcmp(&a, &b, sizeof(a)) == 0;
+		};
+		const auto rotation = Quaternion::FromAxisAngle(Float3::x_axis(), 0.65f);
+		SegmentRotationEdit edit;
+		edit.Apply(locals.data(), 1, rotation);
+		const auto rendered = joint.rotate;  // Native compose copies this to a separate world buffer.
+		Check(!same(authored, rendered), "compose sees the edited local rotation");
+		joint.translate = {2, 3, 4};
+		joint.scale = 1.08f;
+		// A stop/replacement can discard the Graph. Restore uses only this compose's write.
+		edit.Restore(locals.data(), 3);
+		Check(same(joint.rotate, authored) && !same(rendered, authored), "next graph reads original local input");
+		Check(joint.translate.y == 3 && joint.scale == 1.08f, "preserves intervening position and scale");
+		SegmentRotationEdit noWrite;  // An unannotated stage, withdrawal or manual override.
+		noWrite.Restore(locals.data(), 3);
+		Check(same(joint.rotate, authored), "skipped correction leaves the authored joint available");
+		for (int i = 0; i < 3; ++i) {
+			SegmentRotationEdit next;
+			next.Apply(locals.data(), 1, rotation);
+			Check(same(joint.rotate, rendered), "a new passage through the same rig does not accumulate aim");
+			next.Restore(locals.data(), 3);
+		}
+		edit.Apply(locals.data(), 1, rotation);
+		WriteRotation(joint, Quaternion::FromAxisAngle(Float3::y_axis(), 0.31f));
+		const auto newer = joint.rotate;
+		edit.Restore(locals.data(), 3);
+		Check(same(joint.rotate, newer), "intervening manual or graph rotation wins");
+		std::array<RE::NiTransform, 3> replacement = locals;
+		edit.Apply(locals.data(), 1, rotation);
+		replacement[1].rotate = joint.rotate;  // Same bytes in a different allocation.
+		edit.Restore(replacement.data(), 3);
+		edit.Restore(locals.data(), 1);
+		edit.Restore(nullptr, 0);
+		Check(same(replacement[1].rotate, rendered) && same(joint.rotate, rendered),
+			"rebuilt, shortened and absent buffers are never written");
+		edit.Restore(locals.data(), 3);
+		Check(same(joint.rotate, newer), "restores the exact newly authored matrix");
+	});
+
 	Run("a fixed segment pivot preserves base and length and respects angle, chord, reach and withdrawal", [] {
 		using namespace FootPlant;
 		const Float3 original{0.2f,0,0}, target{0.05f,0.05f,0};

@@ -1,10 +1,38 @@
 #pragma once
 
 #include "Animation/FootPlant.h"
+#include <cstring>
 #include <numbers>
 
 namespace OSF::Animation
 {
+
+	struct SegmentRotationEdit
+	{
+		RE::NiTransform* locals{};
+		std::uint16_t index = UINT16_MAX;
+		RE::NiMatrix3 original{}, written{};
+
+		void Apply(RE::NiTransform* input, std::uint16_t bone, FootPlant::Quaternion rotation)
+		{
+			locals = input;
+			index = bone;
+			auto& slot = input[bone];
+			original = slot.rotate;
+			FootPlant::WriteRotation(slot, rotation);
+			written = slot.rotate;
+		}
+
+		// Native compose has already consumed the temporary input. A game/graph write
+		// during compose wins. A rebuilt local buffer can have a different layout.
+		void Restore(RE::NiTransform* current, std::uint16_t count) const
+		{
+			if (!locals || current != locals || index >= count) return;
+			auto& rotation = current[index].rotate;
+			if (std::memcmp(&rotation, &written, sizeof(rotation)) == 0) rotation = original;
+		}
+	};
+
 	struct SegmentAim
 	{
 		FootPlant::Quaternion swing = FootPlant::Quaternion::identity();

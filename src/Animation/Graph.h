@@ -10,6 +10,7 @@
 #include "Animation/OzzTypes.h"
 #include "Animation/PoseMath.h"
 #include "Animation/Scene.h"
+#include "Animation/SegmentAim.h"
 
 #include <array>
 
@@ -86,9 +87,7 @@ namespace OSF::Animation
 			float aimWeight{}, aimDegrees{}, reachableDepth{};
 			const char* aimStatus = "missing-pair";
 			std::array<FootTarget, 8> supports{};
-			RE::NiTransform* editedLocals{};
-			std::uint16_t editedIndex = UINT16_MAX;
-			RE::NiMatrix3 oldRotation{}, writtenRotation{};
+			SegmentRotationEdit pivotEdit;
 		};
 		ContactFrame PrepareContact(const RE::BGSModelNode& model);
 		void AimContactSegment(const RE::BGSModelNode& model, const RE::NiTransform& root, ContactFrame& frame);
