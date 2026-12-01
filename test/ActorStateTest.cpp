@@ -213,17 +213,17 @@ int main()
 	{
 		Fake f; f.Seed(10,1); Store s(f);
 		auto scope=s.CreateScope("scene",Lifetime::Session,1), device=s.CreateScope("device",Lifetime::Persistent);
-		auto gear=s.Acquire(scope,{10,1,Operation::Equip,4}); CHECK(gear);
+		auto gear=s.Acquire(scope,{10,1,Operation::Equip,1}); CHECK(gear);
 		auto protectedGear=s.Acquire(device,Preserve(1)); CHECK(protectedGear);
-		CHECK(s.Acquire(scope,Equip(2),true,4).status==Status::Conflict);
-		CHECK(s.Owns(scope,10,1,4) && f.Get(10,1).worn);
+		CHECK(s.Acquire(scope,Equip(2),true).status==Status::Conflict);
+		CHECK(s.Owns(scope,10,1,1) && f.Get(10,1).worn);
 		CHECK(s.CloseScope(device)==Status::Ok);
-		// Failed authored replacement restores the optional gear claim.
+		// Failed replacement restores the replaced claim.
 		f.failWrite=f.writes+1;
-		CHECK(!s.Acquire(scope,Equip(2),true,4));
-		CHECK(s.Owns(scope,10,1,4) && f.Get(10,1).worn);
-		CHECK(s.Acquire(scope,Equip(2),true,4));
-		CHECK(!s.Owns(scope,10,1,4) && !f.Get(10,1).worn && f.Get(10,2).worn);
+		CHECK(!s.Acquire(scope,Equip(2),true));
+		CHECK(s.Owns(scope,10,1,1) && f.Get(10,1).worn);
+		CHECK(s.Acquire(scope,Equip(2),true));
+		CHECK(!s.Owns(scope,10,1,1) && !f.Get(10,1).worn && f.Get(10,2).worn);
 		CHECK(s.Acquire(scope,{10,3,Operation::Equip,4,true}));
 		CHECK(s.ReleaseGroup(scope,1)==Status::Ok && f.Get(10,3).worn && f.Get(10,1).worn);
 		CHECK(s.CloseScope(scope)==Status::Ok && !f.Get(10,3).count);
@@ -232,7 +232,7 @@ int main()
         Fake f;f.Seed(10,1);Store s(f);
         auto scene=s.CreateScope("scene",Lifetime::Session,1), device=s.CreateScope("device",Lifetime::Persistent);
         CHECK(s.Acquire(scene,Equip(2)));
-        std::vector<Store::Change> plan{{scene,Equip(1),false,true,false,{}}};
+        std::vector<Store::Change> plan{{scene,Equip(1),false,true,false}};
         const auto writes=f.writes;
         CHECK(s.PreviewPlan(plan)==Status::Ok && f.writes==writes && f.Get(10,2).worn);
         auto edit=s.BeginEdit({scene});CHECK(edit && !s.BeginEdit({scene}));
@@ -254,8 +254,8 @@ int main()
 		auto        scene = store.CreateScope("scene", Lifetime::Session, 9);
 		auto        device = store.CreateScope("device", Lifetime::Persistent);
 		CHECK(store.Acquire(scene, Equip(2)));
-		std::vector<Store::Change> changes{ { scene, { 0, 0, Operation::Equip, 1 }, true, false, false, {} },  // authored exit unequip
-			{ scene, Equip(1), false, false, false, {} } };                                                    // required destination item
+		std::vector<Store::Change> changes{ { scene, { 0, 0, Operation::Equip, 1 }, true, false, false },  // authored exit unequip
+			{ scene, Equip(1), false, false, false } };                                                    // required destination item
 		Handle                     edit = 0;
 		bool                       ready = false, world = true;
 		int                        commits = 0;
@@ -319,7 +319,7 @@ int main()
 		auto  scene = store.CreateScope("scene", Lifetime::Session, 1), device = store.CreateScope("device", Lifetime::Persistent);
 		CHECK(store.Acquire(device, Equip(1)));
 		auto writes = f.writes;
-		CHECK(store.PreviewPlan({ { scene, Equip(2), false, false, false, {} } }) == Status::Conflict);
+		CHECK(store.PreviewPlan({ { scene, Equip(2), false, false, false } }) == Status::Conflict);
 		CHECK(f.writes == writes && f.Get(10, 1).worn);  // refusal never displaces a persistent owner
 	}
 	{
@@ -489,7 +489,7 @@ int main()
         auto scene=s.CreateScope("optional",Lifetime::Session,1);
         CHECK(s.Acquire(owner,Preserve(1)));
         std::vector<Status> results;
-        std::vector<Store::Change> changes{{scene,{10,2,Operation::Equip,0,false},false,false,true,{}}};
+        std::vector<Store::Change> changes{{scene,{10,2,Operation::Equip,0,false},false,false,true}};
         CHECK(s.ApplyPlan(changes,&results)==Status::Ok && results==std::vector{Status::Conflict});
         CHECK(f.Get(10,1).worn && !f.Get(10,2).worn && s.ClaimCount()==1);
         changes[0].request.object=3;

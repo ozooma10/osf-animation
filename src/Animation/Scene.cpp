@@ -227,16 +227,6 @@ namespace OSF::Animation
 		return true;
 	}
 
-	bool PlaybackSession::RequestSegment(int32_t segment)
-    {
-        std::scoped_lock l{lock};
-        if (!prepareStages || segment < 0 || static_cast<size_t>(segment) >= stages.size() ||
-            pendingSegment.load(std::memory_order_relaxed) >= 0) return false;
-        pendingSegment.store(segment, std::memory_order_relaxed);
-        stageQueued.store(false, std::memory_order_relaxed);
-        return true;
-    }
-
     bool PlaybackSession::SetSegment(int32_t a_segment, bool a_prepared)
 	{
 		std::scoped_lock l{ lock };

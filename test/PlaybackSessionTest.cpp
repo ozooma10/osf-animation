@@ -989,8 +989,6 @@ int main()
             Check(!session.SetSegment(1), "ordinary stage setter cannot bypass preparation");
             Check(session.SetSegment(1,true) && session.pendingSegment==-1, "prepared commit releases stage request");
             Check(session.Advance(&owner,0.5f).stage==1, "new clip samples only after commit");
-            Check(session.RequestSegment(0) && !session.RequestSegment(1), "manual stage requests serialize");
-            Check(session.Advance(&owner,100).stage==1, "manual request holds source");
         }
 	});
 	Run("preparation preserves the sampled pose and cannot revive completed motion", [] {

@@ -114,8 +114,7 @@ namespace OSF::ActorState
 		return out;
 	}
 
-	Result Store::Acquire(Handle scope, const Request& request, bool replaceGroup,
-		std::optional<std::uint32_t> replaceFallbackGroup)
+	Result Store::Acquire(Handle scope, const Request& request, bool replaceGroup)
 	{
 		OSF_PROFILE_SCOPE("ActorState.Acquire");
 		if (!HasScope(scope) || !request.actor || !request.object || request.operation > Operation::HideOptional ||
@@ -141,10 +140,8 @@ namespace OSF::ActorState
 				(request.object == c.request.object && ((positive && c.request.operation == Operation::Hide) ||
 					(otherPositive && request.operation == Operation::Hide)));
 			if (!conflict) continue;
-			// Replacement may retire only this owner's equip lanes. The scene adapter explicitly
-			// lets authored equipment supersede its own optional gear lane; public callers cannot.
-			const bool replaceLane = (replaceGroup && c.request.group == request.group) ||
-				(replaceFallbackGroup && c.request.group == *replaceFallbackGroup);
+			// Replacement may retire only this owner's equip lanes.
+			const bool replaceLane = replaceGroup && c.request.group == request.group;
 			if (replaceLane && c.scope == scope &&
 				request.operation == Operation::Equip && c.request.operation == Operation::Equip) replaced.emplace_back(id, c);
 			else return {Status::Conflict};
@@ -390,7 +387,7 @@ namespace OSF::ActorState
         OSF_PROFILE_SCOPE("ActorState.ApplyPlan");
         for (const auto& c : changes) {
             const auto result = c.releaseGroup ? ReleaseGroup(c.scope, c.request.group) :
-                Acquire(c.scope, c.request, c.replaceGroup, c.replaceFallbackGroup).status;
+                Acquire(c.scope, c.request, c.replaceGroup).status;
             if (outcomes) outcomes->push_back(result);
             // Optional policy may skip absent/conflicting items, never an engine write or
             // availability failure that could leave unresolved restoration behind.

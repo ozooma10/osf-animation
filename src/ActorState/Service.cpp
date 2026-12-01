@@ -17,13 +17,12 @@ namespace OSF::ActorState
 				operation, static_cast<std::uint32_t>(status));
 	}
 	Result Acquire(Handle scope, RE::Actor* actor, RE::TESBoundObject* object,
-		Operation operation, std::uint32_t group, bool allowAdd, bool replaceGroup,
-		std::optional<std::uint32_t> replaceFallbackGroup)
+		Operation operation, std::uint32_t group, bool allowAdd, bool replaceGroup)
 	{
 		if (!actor || !object) return {};
 		auto& state = Get();
 		const auto externalBefore = state.ExternalChanges();
-		const auto result = state.Acquire(scope, {actor->GetFormID(), object->GetFormID(), operation, group, allowAdd}, replaceGroup, replaceFallbackGroup);
+		const auto result = state.Acquire(scope, {actor->GetFormID(), object->GetFormID(), operation, group, allowAdd}, replaceGroup);
 		Report(result.status, "acquire");
 		if (state.ExternalChanges() != externalBefore)
 			REX::WARN("[Equip] actor {:08X}: external equipment change observed; ambiguous inventory destruction relinquished", actor->GetFormID());

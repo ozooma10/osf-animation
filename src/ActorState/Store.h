@@ -61,7 +61,6 @@ namespace OSF::ActorState
             Handle scope{};
             Request request;
             bool releaseGroup{}, replaceGroup{}, optional{};
-            std::optional<std::uint32_t> replaceFallbackGroup;
         };
         // Frame-context preparation transactions retain only selected scopes' claims.
         // Rollback never rewinds another owner's state or copies old inventory snapshots.
@@ -71,8 +70,7 @@ namespace OSF::ActorState
         Status FinishEdit(Handle edit, bool commit);
 		explicit Store(Backend& backend) : _backend(backend) {}
 		Handle CreateScope(std::string_view owner, Lifetime lifetime, std::uint64_t session = 0);
-		Result Acquire(Handle scope, const Request& request, bool replaceGroup = false,
-			std::optional<std::uint32_t> replaceFallbackGroup = std::nullopt);
+		Result Acquire(Handle scope, const Request& request, bool replaceGroup = false);
 		Status Release(Handle scope, Handle claim);
 		Status ReleaseGroup(Handle scope, std::uint32_t group);
 		Status CloseScope(Handle scope);

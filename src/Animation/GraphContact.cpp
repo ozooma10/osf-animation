@@ -11,6 +11,8 @@
 #include <cstring>
 #include <limits>
 
+#include <spdlog/spdlog.h>
+
 namespace OSF::Animation
 {
 	namespace
@@ -151,7 +153,6 @@ namespace OSF::Animation
 		const auto parent = ParentWorld(model, base, *root);
 		const auto local = FootPlant::Read(locals[base]);
 		if (!b || !t || !parent || !local || !f.aimAt) return;
-		f.unaidedBase = *b;
 		f.unaidedTip = *t;
 		f.measuredSegment = true;
 		const auto measured = Scene::ContactSegmentTarget(f.referenceSource, f.authoredBase, f.authored, *f.aimAt, *b, *t,
@@ -348,20 +349,24 @@ namespace OSF::Animation
 			observation.aimDegrees = frame.aimDegrees;
 			observation.reachableDepth = frame.reachableDepth;
 			observation.aimStatus = frame.aimStatus;
-			for (const auto& support : frame.supports) {
-				if (support.rig >= model.rigBoneCount) continue;
-				const float residual = (model.rig->world->data[support.rig].translate - support.world).Length();
-				if (!std::isfinite(residual)) continue;
-				++observation.supports;
-				observation.supportMaxError = std::max(observation.supportMaxError, residual);
+			if (spdlog::should_log(spdlog::level::debug)) {
+				for (const auto& support : frame.supports) {
+					if (support.rig >= model.rigBoneCount) continue;
+					const float residual = (model.rig->world->data[support.rig].translate - support.world).Length();
+					if (!std::isfinite(residual)) continue;
+					++observation.supports;
+					observation.supportMaxError = std::max(observation.supportMaxError, residual);
+				}
 			}
 		}
-		for (const auto& foot : frame.feet) {
-			if (foot.rig >= model.rigBoneCount) continue;
-			const float residual = (model.rig->world->data[foot.rig].translate - foot.world).Length();
-			if (!std::isfinite(residual)) continue;
-			++observation.feet;
-			observation.footMaxError = std::max(observation.footMaxError, residual);
+		if (spdlog::should_log(spdlog::level::debug)) {
+			for (const auto& foot : frame.feet) {
+				if (foot.rig >= model.rigBoneCount) continue;
+				const float residual = (model.rig->world->data[foot.rig].translate - foot.world).Length();
+				if (!std::isfinite(residual)) continue;
+				++observation.feet;
+				observation.footMaxError = std::max(observation.footMaxError, residual);
+			}
 		}
 		const float mid = (spec.start + spec.end) * 0.5f;
 		const float band = std::min(0.04f, (spec.end - spec.start) * 0.18f);
@@ -387,8 +392,8 @@ namespace OSF::Animation
 				track.solution.reset();
 				return;
 			}
-			unaided = Scene::ContactSegmentTarget(a.authored,b.authoredBase,b.authored,a.world,b.liveBase,b.unaidedTip,playbackSession->anchorHeading);
-			if (!unaided) { track.solution.reset(); return; }
+			if (spdlog::should_log(spdlog::level::debug))
+				unaided = Scene::ContactSegmentTarget(a.authored,b.authoredBase,b.authored,a.world,b.liveBase,b.unaidedTip,playbackSession->anchorHeading);
 			// For a fixed base and length there is one reachable target on the reference ray.
 			// Keep the source depth as a separate observation rather than forcing a bodily shift.
 			const auto toward = a.world - b.liveBase;
@@ -400,7 +405,8 @@ namespace OSF::Animation
 			const auto targetWorld = unaidedDelta + (centered - unaidedDelta) * segment->weight;
 			const float c = std::cos(playbackSession->anchorHeading), s = std::sin(playbackSession->anchorHeading);
 			desired = {targetWorld.x*c - targetWorld.y*s, targetWorld.x*s + targetWorld.y*c, targetWorld.z};
-			unaidedError = Scene::SolveContactAlignment(a.world,b.unaidedTip,desired,playbackSession->anchorHeading,std::numeric_limits<float>::max());
+			if (spdlog::should_log(spdlog::level::debug))
+				unaidedError = Scene::SolveContactAlignment(a.world,b.unaidedTip,desired,playbackSession->anchorHeading,std::numeric_limits<float>::max());
 		}
 		const auto error = Scene::SolveContactAlignment(a.world, b.world, desired,
 			playbackSession->anchorHeading, std::numeric_limits<float>::max());
@@ -428,7 +434,7 @@ namespace OSF::Animation
 					playbackSession->animId, frame.playback, b.phase, error->Length(), unaidedError ? unaidedError->Length() : 0, b.feet, b.footMaxError,
 					desired.x, desired.y, desired.z, shift.x, shift.y, shift.z, source.x, source.y, source.z,
 					segment->sourceDepth, segment->liveDepth, segment->lateral, segment->segmentMiss, segment->weight,
-					b.aimDegrees, b.reachableDepth, unaided->lateral, b.aimStatus, b.supports, b.supportMaxError);
+					b.aimDegrees, b.reachableDepth, unaided ? unaided->lateral : 0.0f, b.aimStatus, b.supports, b.supportMaxError);
 				return;
 			}
 			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f})",

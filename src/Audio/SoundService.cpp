@@ -34,19 +34,25 @@ namespace OSF::Audio
 				std::uint64_t channel{}; // owner for cancellation; zero only for legacy playback
 				std::uint64_t coalescingKey{}; // nonzero only for latest-pending channels
 				std::function<void()> run;
-				std::function<void(bool)> discard; // true = coalesced, false = revoked
-			};
-			bool Enqueue(Job a_job
 #ifdef OSF_ANIMATION_SMOKE
-				, std::uint64_t d3
+				std::uint64_t d3{};
 #endif
-			)
+			};
+			bool Enqueue(Job a_job)
 			{
 				{
+#ifdef OSF_ANIMATION_SMOKE
+					const auto d3 = a_job.d3;
+#endif
 					std::lock_guard lock{ _mutex };
 					if (a_job.coalescingKey) {
 						for (auto& waiting : _jobs) if (waiting.coalescingKey == a_job.coalescingKey) {
-							waiting.discard(true);
+#ifdef OSF_ANIMATION_SMOKE
+							{
+								Testing::D3AudioProbe::AudioContext context(waiting.d3);
+								Testing::D3AudioProbe::Point(waiting.d3, "coalescedNs");
+							}
+#endif
 							waiting = std::move(a_job); // retains FIFO position; no extra queue slot
 #ifdef OSF_ANIMATION_SMOKE
 							Testing::D3AudioProbe::Point(d3, "queueDepth", _jobs.size());
@@ -77,7 +83,12 @@ namespace OSF::Audio
 				std::lock_guard l{_mutex};
 				std::erase_if(_jobs, [&](const Job& job) {
 					if (channel && job.channel != channel) return false;
-					job.discard(false);
+#ifdef OSF_ANIMATION_SMOKE
+					{
+						Testing::D3AudioProbe::AudioContext context(job.d3);
+						Testing::D3AudioProbe::Point(job.d3, "cancelledBeforePrepareNs");
+					}
+#endif
 #ifdef OSF_AUDIO_TEST
 					--_pending;
 #endif
@@ -394,23 +405,11 @@ namespace OSF::Audio
 				}
 				OSF_PROFILE_SCOPE("Audio.Job.Commit");
 				(void)Commit(a_slot, a_channel, ticket, path, a_gameObject, [&] { return Wwise::PostPreparedFile(media, a_gameObject); });
-			},
-			[
-#ifdef OSF_ANIMATION_SMOKE
-				d3
-#endif
-			](bool coalesced) {
-#ifdef OSF_ANIMATION_SMOKE
-				Testing::D3AudioProbe::AudioContext context(d3);
-				Testing::D3AudioProbe::Point(d3, coalesced ? "coalescedNs" : "cancelledBeforePrepareNs");
-#else
-				(void)coalesced;
-#endif
-			}}
+			}
 #ifdef OSF_ANIMATION_SMOKE
 			, d3
 #endif
-			);
+			});
 		if (queued && key) channels.at(key).latestAdmitted = ticket.sequence;
 #ifdef OSF_ANIMATION_SMOKE
 		if (queued) Testing::D3AudioProbe::Point(d3, "admittedNs");

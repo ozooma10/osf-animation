@@ -82,7 +82,7 @@ namespace OSF::Animation
 			RE::NiPoint3 authored{}, liveOffset{}, authoredBase{}, baseOffset{};
 			std::uint64_t landmarkRevision{};
 			std::optional<RE::NiPoint3> aimAt;
-			RE::NiPoint3 referenceSource{}, unaidedTip{}, unaidedBase{};
+			RE::NiPoint3 referenceSource{}, unaidedTip{};
 			bool measuredSegment{};
 			float aimWeight{}, aimDegrees{}, reachableDepth{};
 			const char* aimStatus = "missing-pair";

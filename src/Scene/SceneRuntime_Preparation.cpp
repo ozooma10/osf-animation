@@ -287,12 +287,12 @@ namespace OSF::Scene
 			}
 		p->changes.clear();
 		// Release only the previous destination's provider demands, leaving persistent devices intact.
-		for (const auto& [provider, owned] : p->scopes) p->changes.push_back({ owned, { 0, 0, ActorState::Operation::Equip, 0 }, true, false, false, {} });
+		for (const auto& [provider, owned] : p->scopes) p->changes.push_back({ owned, { 0, 0, ActorState::Operation::Equip, 0 }, true, false, false });
 
 		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object) {
 			if (!actor || !object)
 				return false;
-			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false, {} });
+			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false });
 			return true;
 		};
 		const auto hide = [&](RE::Actor* actor, bool held) {
@@ -305,7 +305,7 @@ namespace OSF::Scene
 					continue;
 				if (held ? item.armor : !(item.armor || item.weapon))
 					continue;
-				p->changes.push_back({ scope, { actor->GetFormID(), item.object, ActorState::Operation::HideOptional, held ? ActorState::Held : ActorState::Apparel, false }, false, false, true, {} });
+				p->changes.push_back({ scope, { actor->GetFormID(), item.object, ActorState::Operation::HideOptional, held ? ActorState::Held : ActorState::Apparel, false }, false, false, true });
 			}
 			return true;
 		};
@@ -334,7 +334,7 @@ namespace OSF::Scene
 						return false;
 				} else {
 					const auto group = action.kind == K::kEquipmentRestore ? ActorState::Apparel : ActorState::Authored;
-					p->changes.push_back({ scope, { 0, 0, ActorState::Operation::Equip, group }, true, false, false, {} });
+					p->changes.push_back({ scope, { 0, 0, ActorState::Operation::Equip, group }, true, false, false });
 				}
 			}
 			return true;
@@ -346,7 +346,7 @@ namespace OSF::Scene
 		const auto addRequests = [&](int lane) {
 			for (auto& [provider, requests] : p->requests) for (auto& entry : requests) if ((entry.optional ? 1 : entry.request.operation==ActorState::Operation::HideOptional ? 2 : 0) == lane) {
 				entry.changeIndex = p->changes.size();
-				p->changes.push_back({p->scopes.at(provider), entry.request, false, false, entry.optional, {}});
+				p->changes.push_back({p->scopes.at(provider), entry.request, false, false, entry.optional});
 			}
 		};
 		addRequests(0);
