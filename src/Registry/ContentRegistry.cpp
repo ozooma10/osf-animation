@@ -1253,15 +1253,56 @@ namespace OSF::Registry
 			throw std::runtime_error(subject + " bone names must be nonempty strings without control characters");
 		}
 
-		Animation::ContactMarker ParseContactMarker(const json& value, std::size_t actorCount, const std::string& subject)
+		using ContactLandmarks = std::unordered_map<std::string, Animation::ContactMarker>;
+
+		bool ValidLandmarkId(std::string_view id)
+		{
+			return !id.empty() && id.size() <= 127 && std::ranges::all_of(id, [](char c) {
+				return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+			});
+		}
+
+		ContactLandmarks ParseLandmarks(const json& value, const std::string& subject)
+		{
+			if (!value.is_object() || value.empty() || value.size() > 128)
+				throw std::runtime_error(subject + " contactLandmarks must define 1 to 128 named source points");
+			ContactLandmarks result;
+			for (const auto& [id, point] : value.items()) {
+				if (!ValidLandmarkId(id) || !point.is_object() || !point.contains("bone") || !point.contains("offset"))
+					throw std::runtime_error(subject + " invalid source landmark '" + id + "'");
+				constexpr const char* keys[]{ "bone", "offset" };
+				Util::JsonView{point, subject}.RejectUnknownKeys(keys);
+				Animation::ContactMarker marker;
+				marker.bone = ContactBoneName(point.at("bone"), subject);
+				const auto offset = ParseVector3(point, "offset", subject);
+				marker.offset = {offset[0], offset[1], offset[2]};
+				marker.landmark = id;
+				result.emplace(id, std::move(marker));
+			}
+			return result;
+		}
+
+		Animation::ContactMarker ParseContactMarker(const json& value, std::size_t actorCount, const std::string& subject,
+			const ContactLandmarks& landmarks, bool fromClips)
 		{
 			if (!value.is_object()) throw std::runtime_error(subject + " must be a marker object");
 			const Util::JsonView view{ value, subject };
 			constexpr const char* keys[]{ "role", "bone", "offset", "midpointBones" };
-			view.RejectUnknownKeys(keys);
+			constexpr const char* namedKeys[]{ "role", "landmark" };
+			if (fromClips) view.RejectUnknownKeys(namedKeys);
+			else view.RejectUnknownKeys(keys);
 			const auto* role = view.Find("role");
 			if (!role || !role->is_number_integer() || *role < 0 || *role >= actorCount)
 				throw std::runtime_error(subject + " role must be a zero-based index into this stage's cast");
+			if (fromClips) {
+				const auto* id = view.Find("landmark");
+				if (!id || !id->is_string()) throw std::runtime_error(subject + " requires a named source landmark");
+				const auto it = landmarks.find(id->get_ref<const std::string&>());
+				if (it == landmarks.end()) throw std::runtime_error(subject + " references an undefined contact landmark");
+				auto marker = it->second;
+				marker.role = role->get<std::size_t>();
+				return marker;
+			}
 			if (!value.contains("bone") || !value.contains("offset"))
 				throw std::runtime_error(subject + " requires 'bone' and 'offset'");
 			Animation::ContactMarker marker;
@@ -1279,19 +1320,23 @@ namespace OSF::Registry
 			return marker;
 		}
 
-		Animation::ContactAlignmentSpec ParseContactAlignment(const json& value, std::size_t actorCount, const std::string& subject)
+		Animation::ContactAlignmentSpec ParseContactAlignment(const json& value, std::size_t actorCount, const std::string& subject, const ContactLandmarks& landmarks)
 		{
 			if (!value.is_object()) throw std::runtime_error(subject + " must be an object");
 			const Util::JsonView view{ value, subject };
-			constexpr const char* keys[]{ "reference", "moving", "window", "targetOffset", "maxDistance", "targetSamples", "plantedFeet" };
+			constexpr const char* keys[]{ "reference", "moving", "window", "targetOffset", "maxDistance", "targetSamples", "plantedFeet", "target" };
 			view.RejectUnknownKeys(keys);
-			for (const auto* key : { "reference", "moving", "window", "targetOffset", "maxDistance" }) {
+			const bool fromClips = value.contains("target");
+			if (fromClips && (value.at("target") != "clips" || value.contains("targetOffset") || value.contains("targetSamples")))
+				throw std::runtime_error(subject + " target must be 'clips' and excludes targetOffset and targetSamples");
+			if (!fromClips && !value.contains("targetOffset")) throw std::runtime_error(subject + " requires targetOffset or target");
+			for (const auto* key : { "reference", "moving", "window", "maxDistance" }) {
 				if (!value.contains(key))
 					throw std::runtime_error(subject + " requires '" + key + "'");
 			}
 			Animation::ContactAlignmentSpec spec;
-			spec.reference = ParseContactMarker(value.at("reference"), actorCount, subject + " reference");
-			spec.moving = ParseContactMarker(value.at("moving"), actorCount, subject + " moving");
+			spec.reference = ParseContactMarker(value.at("reference"), actorCount, subject + " reference", landmarks, fromClips);
+			spec.moving = ParseContactMarker(value.at("moving"), actorCount, subject + " moving", landmarks, fromClips);
 			if (spec.reference.role == spec.moving.role)
 				throw std::runtime_error(subject + " requires two different roles");
 			const auto& window = value.at("window");
@@ -1301,8 +1346,10 @@ namespace OSF::Registry
 			spec.end = window[1].get<float>();
 			if (!(0.0f <= spec.start && spec.start < spec.end && spec.end <= 1.0f))
 				throw std::runtime_error(subject + " window must satisfy 0 <= start < end <= 1");
-			const auto target = ParseVector3(value, "targetOffset", subject);
-			spec.targetOffset = { target[0], target[1], target[2] };
+			if (!fromClips) {
+				const auto target = ParseVector3(value, "targetOffset", subject);
+				spec.targetOffset = {target[0], target[1], target[2]};
+			}
 			if (const auto* samples = view.Find("targetSamples")) {
 				if (!samples->is_array() || samples->size() < 2 || samples->size() > 65)
 					throw std::runtime_error(subject + " targetSamples requires between 2 and 65 anchor-space vectors");
@@ -1342,7 +1389,7 @@ namespace OSF::Registry
 
 		// a_ioActorCount is authoritative when a_fixed; otherwise the first stage's clip count sets it.
 		std::vector<StageDef> ParseOsfStageList(const json& a_stages, const std::string& a_subject,
-			size_t& a_ioActorCount, bool a_fixed, std::string_view a_clipRoot)
+			size_t& a_ioActorCount, bool a_fixed, std::string_view a_clipRoot, const ContactLandmarks& landmarks)
 		{
 			if (!a_stages.is_array() || a_stages.empty()) {
 				throw std::runtime_error(a_subject + ": 'stages' must be a non-empty array");
@@ -1430,7 +1477,7 @@ namespace OSF::Registry
 				}
 				if (const auto contact = jStage.find("contactAlignment"); contact != jStage.end()) {
 					info.contactAlignment = ParseContactAlignment(*contact, actorCount,
-						a_subject + " stage " + std::to_string(out.size()) + " contactAlignment");
+						a_subject + " stage " + std::to_string(out.size()) + " contactAlignment", landmarks);
 				}
 				out.push_back(std::move(info));
 			}
@@ -1633,7 +1680,7 @@ namespace OSF::Registry
 			const ContentFileDefaults& a_defaults, std::optional<CameraState> a_cameraDefault,
 			const std::vector<SceneRole>& a_fileRoles, const RoleRegistry& a_roleRegistry,
 			const PropRegistry& a_propRegistry,
-			std::string_view a_packClipRoot, const AnchorReq& a_anchorDefault)
+			std::string_view a_packClipRoot, const AnchorReq& a_anchorDefault, const ContactLandmarks& landmarks)
 		{
 			NodeDef def;
 			def.id = a_json.value("id", std::string{});
@@ -1714,7 +1761,7 @@ namespace OSF::Registry
 				def.stages.push_back(std::move(stage));
 				actorCount = 1;
 			} else {
-				def.stages = ParseOsfStageList(a_json.at("stages"), "node '" + def.id + "'", actorCount, rolesGiven, clipRoot);
+				def.stages = ParseOsfStageList(a_json.at("stages"), "node '" + def.id + "'", actorCount, rolesGiven, clipRoot, landmarks);
 			}
 			if (!rolesGiven) def.roles.assign(actorCount, SceneRole{});
 			ParseNodeTimeline(a_json, def, a_propRegistry);
@@ -1753,6 +1800,7 @@ namespace OSF::Registry
 			RoleRegistry             roles;
 			PropRegistry             props;
 			AnchorReq                anchor;
+			ContactLandmarks         landmarks;
 		};
 
 		struct FileRejector
@@ -1907,6 +1955,14 @@ namespace OSF::Registry
 		bool ParseOsfFileContents(const json& a_json, const std::string& a_fileName,
 			const FileRejector& a_reject, OsfFileContents& a_out)
 		{
+			if (const auto points = a_json.find("contactLandmarks"); points != a_json.end()) {
+				try {
+					a_out.landmarks = ParseLandmarks(*points, a_fileName);
+				} catch (const std::exception& e) {
+					a_reject(e.what());
+					return false;
+				}
+			}
 			if (const auto propsIt = a_json.find("props"); propsIt != a_json.end()) {
 				if (!propsIt->is_object()) {
 					a_reject("'" + a_fileName + "': 'props' must be an object of prop templates keyed by id");
@@ -2057,7 +2113,7 @@ namespace OSF::Registry
 				try {
 					auto definition = ParseNodeDefinition(*nodeJson, a_defaults.scene, a_defaults.camera,
 						a_contents.fileRoles, a_contents.roles, a_contents.props,
-						a_defaults.clipRoot, a_contents.anchor);
+						a_defaults.clipRoot, a_contents.anchor, a_contents.landmarks);
 					const std::size_t stageCount = definition.stages.size();
 					std::size_t clipCount = 0;
 					for (const auto& stage : definition.stages) clipCount += stage.clips.size();

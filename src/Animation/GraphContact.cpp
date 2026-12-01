@@ -1,5 +1,6 @@
 #include "Animation/Graph.h"
 #include "Animation/FootPlant.h"
+#include "Animation/ClipContact.h"
 #include "Util/StringUtil.h"
 #include "Scene/ContactAlignment.h"
 
@@ -45,6 +46,19 @@ namespace OSF::Animation
 			}
 			for (std::size_t i = 0; i < slots.size(); ++i) if (ambiguous[i]) slots[i] = missing;
 			return slots;
+		}
+
+		int SourceJoint(const OzzSkeleton& rig, const std::string& name)
+		{
+			if (rig.flatHumanExport) return -1;  // a flattened GLB lacks the authored chain
+			int match = -1;
+			const auto names = rig.data->joint_names();
+			for (int i = 0; i < rig.data->num_joints(); ++i) {
+				if (_stricmp(names[i], name.c_str()) != 0) continue;
+				if (match >= 0) return -1;
+				match = i;
+			}
+			return match;
 		}
 
 		std::optional<RE::NiPoint3> MarkerPosition(const RE::BGSModelNode& model,
@@ -134,9 +148,12 @@ namespace OSF::Animation
 		const auto role = static_cast<std::size_t>(participantIndex);
 		if (role != spec.reference.role && role != spec.moving.role) return {};
 		const bool moving = role == spec.moving.role;
-		const auto& marker = moving ? spec.moving : spec.reference;
+		const auto& source = moving ? spec.moving : spec.reference;
 		auto& track = playbackSession->contactTracking;
 		std::scoped_lock guard(track.lock);
+		const bool paired = spec.UsesClipTargets();
+		if (paired && (track.resolvedStage != appliedStage || !track.liveMarkers)) return {};
+		const auto& marker = paired ? (*track.liveMarkers)[moving] : source;
 		if (track.stage != appliedStage) {
 			track.stage = appliedStage;
 			track.samples = {};
@@ -144,9 +161,12 @@ namespace OSF::Animation
 			track.manual = {};
 			track.solution.reset();
 			track.reported = false;
+			track.reportedPhaseBin = -1;
 		}
-		if (contactBones.binding != bindingRevision || contactBones.stage != appliedStage) {
+		if (contactBones.binding != bindingRevision || contactBones.stage != appliedStage || contactBones.landmarkRevision != track.landmarkRevision) {
 			contactBones = {bindingRevision, appliedStage, FindBones(model, {&marker.bone, &marker.midpointBones[0], &marker.midpointBones[1]})};
+			contactBones.landmarkRevision = track.landmarkRevision;
+			if (paired) contactBones.sourceJoint = SourceJoint(*skeleton, source.bone);
 			contactLegs = {};
 			if (moving && spec.maxDistance > 0) {
 				for (std::size_t i = 0; i < std::min(spec.plantedFeet.size(), contactLegs.size()); ++i) {
@@ -174,6 +194,19 @@ namespace OSF::Animation
 			(blendPhase == BlendPhase::kIn && blendClock.time < blendDuration)) return {};
 		const float phase = std::clamp(lastSessionTick.time / stage.duration, 0.0f, 1.0f);
 		ContactFrame frame{playbackSession->playbackId, appliedStage, bindingRevision, model.frameStamp, phase, {}};
+		frame.liveOffset = marker.offset;
+		frame.landmarkRevision = track.landmarkRevision;
+		if (paired) {
+			const auto parents = skeleton->data->joint_parents();
+			const auto authored = ClipContactPoint(outputPose, {parents.data(), parents.size()},
+				contactBones.sourceJoint, source.offset, stage.placements[role]);
+			if (!authored || contactBones.indices[0] >= model.rigBoneCount) {
+				track.samples[i].reset();
+				track.solution.reset();
+				return {};
+			}
+			frame.authored = *authored;
+		}
 		if (moving && track.solution) {
 			const auto now = Clock::now();
 			if (track.samples[0] && now - track.samples[0]->measured < std::chrono::milliseconds(350)) {
@@ -192,12 +225,12 @@ namespace OSF::Animation
 		const auto& stage = playbackSession->stages[frame.stage];
 		const auto& spec = *stage.contactAlignment;
 		const bool moving = static_cast<std::size_t>(participantIndex) == spec.moving.role;
-		const auto& marker = moving ? spec.moving : spec.reference;
+		const bool paired = spec.UsesClipTargets();
 		bool midpoint = false;
-		const auto pos = MarkerPosition(model, contactBones, marker.offset, midpoint);
+		const auto pos = MarkerPosition(model, contactBones, frame.liveOffset, midpoint);
 		auto& track = playbackSession->contactTracking;
 		std::scoped_lock guard(track.lock);
-		if (track.stage != frame.stage || track.manual[0] || track.manual[1]) return;
+		if (track.stage != frame.stage || track.landmarkRevision != frame.landmarkRevision || track.manual[0] || track.manual[1]) return;
 		if (!pos || !std::isfinite(pos->x) || !std::isfinite(pos->y) || !std::isfinite(pos->z)) {
 			track.samples[moving].reset();
 			track.solution.reset();
@@ -206,6 +239,7 @@ namespace OSF::Animation
 		const auto now = Clock::now();
 		track.samples[moving] = ContactTracking::Observation{*pos, frame.applied, frame.phase, target->GetFormID(), midpoint, now};
 		auto& observation = *track.samples[moving];
+		observation.authored = frame.authored;
 		for (const auto& foot : frame.feet) {
 			if (foot.rig >= model.rigBoneCount) continue;
 			const float residual = (model.rig->world->data[foot.rig].translate - foot.world).Length();
@@ -218,14 +252,16 @@ namespace OSF::Animation
 		const bool nearCenter = std::abs(frame.phase - mid) <= band;
 		if (std::abs(frame.phase - mid) > 2 * band) track.reported = false;
 		const bool canAcquire = !track.solution && !spec.targetSamples.empty() && WindowWeight(spec, frame.phase) > 0.9f;
-		if (!nearCenter && !canAcquire) return;
+		if (paired) {
+			if (WindowWeight(spec, frame.phase) <= 0.0f) return;
+		} else if (!nearCenter && !canAcquire) return;
 		if (!track.samples[0] || !track.samples[1]) return;
 		const auto& a = *track.samples[0];
 		const auto& b = *track.samples[1];
 		if (std::abs(a.phase - b.phase) * stage.duration > 0.035f ||
 			now - std::min(a.measured, b.measured) > std::chrono::milliseconds(100)) return;
 
-		const auto desired = spec.TargetAt((a.phase + b.phase) * 0.5f);
+		const auto desired = paired ? b.authored - a.authored : spec.TargetAt((a.phase + b.phase) * 0.5f);
 		const auto error = Scene::SolveContactAlignment(a.world, b.world, desired,
 			playbackSession->anchorHeading, std::numeric_limits<float>::max());
 		if (!error) return;
@@ -238,6 +274,18 @@ namespace OSF::Animation
 			REX::DEBUG("[ContactAlignment] node={} playback={} stage={} ref={:08X} moving={:08X} phase={:.5f} errorBefore={:.6f} correction=({:.6f},{:.6f},{:.6f}) referenceMarker={} movingMarker={}",
 				playbackSession->animId, frame.playback, frame.stage, a.actor, b.actor, frame.phase, error->Length(),
 				d.x, d.y, d.z, a.midpoint ? "midpoint" : "bone-offset", b.midpoint ? "midpoint" : "bone-offset");
+		} else if (paired) {
+			// Replace the preceding correction using the actual amount applied to the moving pose.
+			// Both sides use their own simultaneous source sample even when actors compose out of order.
+			track.solution = Scene::SolveContactAlignment(a.world, b.world, desired,
+				playbackSession->anchorHeading, spec.maxDistance, b.applied);
+			const int bin = std::min(7, static_cast<int>(frame.phase * 8));
+			if (!moving || !track.solution || bin == track.reportedPhaseBin || now - track.acquired < std::chrono::milliseconds(140)) return;
+			track.reportedPhaseBin = bin;
+			const auto& shift = b.applied;
+			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f})",
+				playbackSession->animId, frame.playback, b.phase, error->Length(), (*error + shift).Length(), b.feet, b.footMaxError,
+				desired.x, desired.y, desired.z, shift.x, shift.y, shift.z);
 		} else if (nearCenter && !track.reported && now - track.acquired > std::chrono::milliseconds(140)) {
 			track.reported = true;
 			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f}",

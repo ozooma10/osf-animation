@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RE/N/NiPoint.h"
+#include "Animation/ContactMarkers.h"
 
 #include <array>
 #include <chrono>
@@ -23,8 +23,13 @@ namespace OSF::Animation
 			Clock::time_point measured{};
 			unsigned feet{};
 			float footMaxError{};
+			RE::NiPoint3 authored{};
 		};
 		std::mutex lock;
+		std::optional<std::array<ContactMarker, 2>> liveMarkers;
+		std::uint32_t resolvedStage = UINT32_MAX;
+		std::uint64_t landmarkRevision = 0;
+		int reportedPhaseBin = -1;
 		std::uint32_t stage = UINT32_MAX;
 		std::array<std::uint64_t, 2> bindings{};
 		std::array<bool, 2> manual{};
@@ -39,5 +44,7 @@ namespace OSF::Animation
 		std::uint64_t binding{};
 		std::uint32_t stage = UINT32_MAX;
 		std::array<std::uint16_t, 3> indices{};
+		std::uint64_t landmarkRevision{};
+		int sourceJoint = -1;
 	};
 }

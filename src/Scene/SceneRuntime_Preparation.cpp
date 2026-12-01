@@ -381,7 +381,7 @@ namespace OSF::Scene
 		}
 		const auto handle = p->context.scene;
 		if (p->context.kind == Kind::Stage) {
-			if (!Animation::GraphManager::GetSingleton().CommitSceneStage(p->cast.front(), p->context.toStage, p->old.playbackId))
+			if (!Animation::GraphManager::GetSingleton().CommitSceneStage(p->cast, p->context.toStage, p->old.playbackId))
 				return false;
 			p->published = p->old.playbackId;
 		} else {

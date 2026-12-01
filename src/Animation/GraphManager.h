@@ -81,7 +81,7 @@ namespace OSF::Animation
 
 		bool SetSceneStage(RE::Actor* a_actor, int32_t a_stage, PlaybackId a_expectedPlayback = 0);
         // SceneRuntime preparation commit only. No public SDK surface bypasses the gate.
-        bool CommitSceneStage(RE::Actor*, int32_t, PlaybackId);
+        bool CommitSceneStage(const std::vector<RE::Actor*>&, int32_t, PlaybackId);
         bool HoldForPreparation(RE::Actor*, PlaybackId, bool);
 
 		bool SetSceneAutoAdvance(RE::Actor* a_actor, bool a_enabled, PlaybackId a_expectedPlayback);

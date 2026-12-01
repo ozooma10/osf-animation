@@ -316,7 +316,15 @@ namespace
 				"an observation-only contact can also declare a single foot chain and a constant target");
 			Check(!plan->stages[2].contactAlignment, "the following unannotated stage has no alignment correction");
 		}
-		constexpr const char* invalid[]{ "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
+		const auto source = reg.BuildNodePlan(reg.Find("contact/source"), 2);
+		if (Check(source && source->stages[0].contactAlignment, "named source landmarks reach the playback plan")) {
+			const auto& spec = *source->stages[0].contactAlignment;
+			Check(spec.UsesClipTargets() && spec.reference.bone == "Hips" && spec.reference.offset.z == 0.3f &&
+				spec.moving.landmark == "example.second" && spec.moving.bone == "Hand" && spec.targetSamples.empty(),
+				"clip targets retain reusable source coordinates and live resolver IDs without a target table");
+		}
+		constexpr const char* invalid[]{ "source-missing-reference", "source-with-table", "source-with-offset",
+			"source-inline", "source-mode", "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
 			"missing-offset", "vector-size", "bad-number", "window-order", "window-range", "negative-cap", "unknown-key",
 			"one-sample", "many-samples", "invalid-sample-shape", "nonfinite-sample",
 			"feet-not-array", "feet-empty", "feet-over-limit", "feet-missing-joint", "feet-bad-name",

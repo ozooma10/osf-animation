@@ -16,6 +16,7 @@ namespace OSF::Animation
 		std::string bone;
 		RE::NiPoint3 offset{};  // bone-local fallback when the optional midpoint cannot be resolved
 		std::array<std::string, 2> midpointBones{};
+		std::string landmark;  // named source marker requests a body-qualified live point at publication
 	};
 
 	struct PlantedFoot
@@ -31,6 +32,7 @@ namespace OSF::Animation
 		RE::NiPoint3 targetOffset{};     // desired moving minus reference, in anchor-local game units
 		float maxDistance = 0.0f;
 		std::vector<RE::NiPoint3> targetSamples;  // equally spaced from phase 0 to 1, including both endpoints
+		bool UsesClipTargets() const { return !reference.landmark.empty() && !moving.landmark.empty(); }
 		std::vector<PlantedFoot> plantedFeet;     // named leg chains on the moving participant
 
 		RE::NiPoint3 TargetAt(float phase) const

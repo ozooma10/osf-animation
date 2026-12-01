@@ -1,0 +1,165 @@
+{
+  "schema": 3,
+  "contactLandmarks": {
+    "example.first": {
+      "bone": "Hips",
+      "offset": [0.1, 0.2, 0.3]
+    },
+    "example.second": {
+      "bone": "Hand",
+      "offset": [0, 1, 2]
+    }
+  },
+  "nodes": [
+    {
+      "id": "contact/source",
+      "stages": [
+        {
+          "clips": [
+            "a.af",
+            "b.af"
+          ],
+          "contactAlignment": {
+            "reference": {
+              "role": 0,
+              "landmark": "example.first"
+            },
+            "moving": {
+              "role": 1,
+              "landmark": "example.second"
+            },
+            "window": [0, 1],
+            "maxDistance": 0.2,
+            "target": "clips"
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/source-missing-reference",
+      "stages": [
+        {
+          "clips": [
+            "a.af",
+            "b.af"
+          ],
+          "contactAlignment": {
+            "reference": {
+              "role": 0,
+              "landmark": "missing"
+            },
+            "moving": {
+              "role": 1,
+              "landmark": "example.second"
+            },
+            "window": [0, 1],
+            "maxDistance": 0.2,
+            "target": "clips"
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/source-with-table",
+      "stages": [
+        {
+          "clips": [
+            "a.af",
+            "b.af"
+          ],
+          "contactAlignment": {
+            "reference": {
+              "role": 0,
+              "landmark": "example.first"
+            },
+            "moving": {
+              "role": 1,
+              "landmark": "example.second"
+            },
+            "window": [0, 1],
+            "maxDistance": 0.2,
+            "target": "clips",
+            "targetSamples": [
+              [0, 0, 0],
+              [1, 0, 0]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/source-with-offset",
+      "stages": [
+        {
+          "clips": [
+            "a.af",
+            "b.af"
+          ],
+          "contactAlignment": {
+            "reference": {
+              "role": 0,
+              "landmark": "example.first"
+            },
+            "moving": {
+              "role": 1,
+              "landmark": "example.second"
+            },
+            "window": [0, 1],
+            "maxDistance": 0.2,
+            "target": "clips",
+            "targetOffset": [0, 0, 0]
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/source-inline",
+      "stages": [
+        {
+          "clips": [
+            "a.af",
+            "b.af"
+          ],
+          "contactAlignment": {
+            "reference": {
+              "role": 0,
+              "bone": "Hips",
+              "offset": [0, 0, 0]
+            },
+            "moving": {
+              "role": 1,
+              "landmark": "example.second"
+            },
+            "window": [0, 1],
+            "maxDistance": 0.2,
+            "target": "clips"
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/source-mode",
+      "stages": [
+        {
+          "clips": [
+            "a.af",
+            "b.af"
+          ],
+          "contactAlignment": {
+            "reference": {
+              "role": 0,
+              "landmark": "example.first"
+            },
+            "moving": {
+              "role": 1,
+              "landmark": "example.second"
+            },
+            "window": [0, 1],
+            "maxDistance": 0.2,
+            "target": "auto"
+          }
+        }
+      ]
+    }
+  ]
+}

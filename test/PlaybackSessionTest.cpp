@@ -5,6 +5,10 @@
 #include "Scene/AlignmentState.h"
 #include "Scene/ContactAlignment.h"
 #include "Animation/FootPlant.h"
+#include "Animation/ClipContact.h"
+#include "API/ContactLandmarkResolver.h"
+
+extern "C" bool __cdecl OSF_RegisterContactLandmarkResolverV1(OSF::API::ContactLandmarkResolverV1);
 #include "Matchmaking/RoleBinding.h"
 #include "Preparation/Coordinator.h"
 
@@ -385,6 +389,54 @@ int main()
 		stages = PreparePlaybackStages(plan, 2, loader);
 		Check(stages && !(*stages)[0].contactAlignment, "follow-actor placement leaves live actors in control of their positions");
 	});
+	Run("paired clip points use source parents, motion and authored clockwise placement", [] {
+		using namespace ozz::math;
+		std::array local{
+			Float4x4::Translation(simd_float4::Load(4, 1, 2, 1)),
+			Float4x4::Translation(simd_float4::Load(0, 3, 0, 1)) * Float4x4::Scaling(simd_float4::Load(2, 2, 2, 1))};
+		std::array<std::int16_t, 2> parents{-1, 0};
+		const ParticipantPlacement placement{10, 20, 1, 90 * OSF::Util::kDegToRadF};
+		const auto point = ClipContactPoint(local, parents, 1, {2, 0, 0}, placement);
+		if (Check(point.has_value(), "source joint resolved")) {
+			Near(point->x, 14, "source point rotates into anchor x");
+			Near(point->y, 12, "source point includes parent position and scale");
+			Near(point->z, 3, "authored vertical placement is included");
+		}
+		local[0] = Float4x4::Translation(simd_float4::Load(4, 1.25f, 2, 1));
+		const auto next = ClipContactPoint(local, parents, 1, {2, 0, 0}, placement);
+		if (point && Check(next.has_value(), "next source pose sampled")) Near(next->x - point->x, 0.25f, "authored relative motion survives the solve");
+		Check(!ClipContactPoint(local, parents, -1, {}, {}), "absent canonical bone refuses target");
+		parents[1] = 1;
+		Check(!ClipContactPoint(local, parents, 1, {}, {}), "invalid source ancestry refuses target");
+	});
+
+	Run("live point provider is optional, process-owned and validates copied data", [] {
+		using namespace OSF::API;
+		int token{};
+		auto* actor = reinterpret_cast<RE::Actor*>(&token);
+		ContactMarker marker{1, "Canonical", {3, 2, 1}, {}, "known"};
+		Check(!ResolveContactLandmark(actor, marker), "missing provider preserves authored placement");
+		const auto resolver = +[](RE::Actor*, const char* id, OSFContactLandmarkV1* out) {
+			if (strcmp(id, "miss") == 0 || out->size != 144) return false;
+			strcpy_s(out->bone, "Measured");
+			out->offset[2] = 0.02f;
+			if (strcmp(id, "bad") == 0) out->offset[0] = std::numeric_limits<float>::quiet_NaN();
+			if (strcmp(id, "unterminated") == 0) std::fill_n(out->bone, 128, 'x');
+			return true;
+		};
+		Check(OSF_RegisterContactLandmarkResolverV1(resolver) && OSF_RegisterContactLandmarkResolverV1(resolver),
+			"process-lifetime registration is idempotent for its owner");
+		Check(!OSF_RegisterContactLandmarkResolverV1(+[](RE::Actor*, const char*, OSFContactLandmarkV1*) {return false;}),
+			"a second resolver cannot displace the existing owner");
+		const auto live = ResolveContactLandmark(actor, marker);
+		Check(live && live->bone == "Measured" && live->role == 1 && live->offset.z == 0.02f && marker.bone == "Canonical",
+			"provider uses an entirely different live bone without changing the source landmark");
+		for (const char* invalid : {"miss", "bad", "unterminated"}) {
+			marker.landmark = invalid;
+			Check(!ResolveContactLandmark(actor, marker), "missing and invalid provider facts preserve authored placement");
+		}
+	});
+
 	Run("contact alignment targets the authored separation in the scene anchor basis", [] {
 		using OSF::Scene::SolveContactAlignment;
 		const RE::NiPoint3 fixed{ 143, -90, 8 };

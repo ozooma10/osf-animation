@@ -1,4 +1,5 @@
 #include "API/EngineServices.h"
+#include "API/ContactLandmarkResolver.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "GraphManager.h"
 #include "GraphManagerClipLoad.h"
@@ -197,6 +198,37 @@ namespace OSF::Animation
 				}
 			}
 			return true;
+		}
+
+		void ResolveStageLandmarks(PlaybackSession& session, std::uint32_t stage, const std::vector<RE::Actor*>& actors)
+		{
+			const auto& contact = session.stages[stage].contactAlignment;
+			if (!contact || !contact->UsesClipTargets()) return;
+			const auto& ref = contact->reference;
+			const auto& moving = contact->moving;
+			std::optional<std::array<ContactMarker, 2>> markers;
+			if (ref.role < actors.size() && moving.role < actors.size() && Util::NativeMainThreadQueue::IsDraining()) {
+				// The callback may query engine and equipment APIs. No engine or session locks here.
+				const auto fixed = API::ResolveContactLandmark(actors[ref.role], ref);
+				const auto mobile = API::ResolveContactLandmark(actors[moving.role], moving);
+				if (fixed && mobile) markers = {*fixed, *mobile};
+			}
+			if (markers) {
+				REX::DEBUG("[ContactTrajectory] node={} playback={} stage={} target=clips reference={} sourceBone={} liveBone={} moving={} sourceBone={} liveBone={}",
+					session.animId, session.playbackId, stage, ref.landmark, ref.bone, (*markers)[0].bone,
+					moving.landmark, moving.bone, (*markers)[1].bone);
+			} else {
+				REX::DEBUG("[ContactTrajectory] node={} playback={} stage={} skipped=unresolved-live-landmarks reference={} moving={}",
+					session.animId, session.playbackId, stage, ref.landmark, moving.landmark);
+			}
+			auto& track = session.contactTracking;
+			std::scoped_lock guard(track.lock);
+			track.liveMarkers = std::move(markers);
+			track.resolvedStage = stage;
+			++track.landmarkRevision;
+			track.samples = {};
+			track.solution.reset();
+			track.reportedPhaseBin = -1;
 		}
 
 		std::shared_ptr<PlaybackSession> BuildPlaybackFromPlan(const PlaybackPlan& a_plan, std::size_t a_actorCount,
@@ -476,6 +508,7 @@ namespace OSF::Animation
 		if (sink) scene->prepareStages = static_cast<bool>(sink->prepareStage);
 
 		const auto startSegment = static_cast<uint32_t>(a_startSegment);
+		ResolveStageLandmarks(*scene, startSegment, a_actors);
 		// A stop can detach a participant before its first animation update.
 		const PlaybackSession::Tick initialTick{
 			.time = scene->GetPlaybackSnapshot().time, .stage = startSegment,
@@ -673,16 +706,23 @@ namespace OSF::Animation
 		return true;
 	}
 
-    bool GraphManager::CommitSceneStage(RE::Actor* actor, int32_t stage, PlaybackId expected)
-    {
-        if (!actor || !expected) return false;
-        std::shared_lock l{stateLock};
-        const auto it = graphs.find(actor);
-        if (it == graphs.end()) return false;
-        std::scoped_lock gl{it->second->stateLock};
-        auto* session = it->second->playbackSession;
-        return session && session->playbackId == expected && session->SetSegment(stage, true);
-    }
+	bool GraphManager::CommitSceneStage(const std::vector<RE::Actor*>& actors, int32_t stage, PlaybackId expected)
+	{
+		if (actors.empty() || !actors.front() || !expected || stage < 0) return false;
+		std::shared_ptr<PlaybackSession> session;
+		{
+			std::shared_lock l{stateLock};
+			const auto found = std::ranges::find(playbackSessions, expected, &PlaybackSession::playbackId);
+			if (found == playbackSessions.end() || static_cast<std::size_t>(stage) >= (*found)->stages.size()) return false;
+			session = *found;
+		}
+		ResolveStageLandmarks(*session, static_cast<std::uint32_t>(stage), actors);
+		std::shared_lock l{stateLock};
+		const auto it = graphs.find(actors.front());
+		if (it == graphs.end()) return false;
+		std::scoped_lock gl{it->second->stateLock};
+		return it->second->playbackSession == session.get() && session->SetSegment(stage, true);
+	}
     bool GraphManager::HoldForPreparation(RE::Actor* actor, PlaybackId expected, bool hold)
     {
         if (!actor || !expected) return false;

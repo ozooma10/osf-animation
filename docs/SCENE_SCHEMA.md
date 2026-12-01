@@ -337,6 +337,50 @@ sampled target should describe the clip's authored approach, contact and release
 The acquired translation stays fixed while its influence follows the window. This
 allows motion between contacts without pulling the two actors together every frame.
 
+A pack can derive the target from the two clips. Define each canonical marker once
+in the file's top-level `contactLandmarks` object. Use lowercase letters, digits,
+periods, underscores and hyphens for landmark IDs. Coordinates are points on the
+bodies used to author the motion, in the named source bone's local axes.
+
+```json
+{
+  "schema": 3,
+  "contactLandmarks": {
+    "example.hand-center": {"bone": "R_Hand", "offset": [0.02, 0, 0]},
+    "example.forearm": {"bone": "L_Forearm", "offset": [0.04, 0, 0]}
+  },
+  "nodes": [{
+    "id": "example/hold",
+    "stages": [{
+      "clips": ["OSF/example/a.af", "OSF/example/b.af"],
+      "contactAlignment": {
+        "target": "clips",
+        "reference": {"role": 0, "landmark": "example.hand-center"},
+        "moving": {"role": 1, "landmark": "example.forearm"},
+        "window": [0, 1],
+        "maxDistance": 0.12
+      }
+    }]
+  }]
+}
+```
+
+Animation applies the sampled source bone and its ancestors to each point, including
+the role's authored placement and heading. The runtime measures each live actor
+against its own simultaneous source sample and updates the bounded translation.
+Authored approach, separation and release remain part of the target. Use a
+hierarchical source rig with unique bone names. The `target: "clips"` form
+excludes `targetOffset` and `targetSamples`.
+
+A native body provider registers a process-lifetime callback through
+`OSF_RegisterContactLandmarkResolverV1` in `src/API/OSFContactLandmark.h`.
+At publication, after equipment readiness, the callback receives the participant
+and landmark ID and supplies the bone and local offset for that actor's current
+body and equipment. Returning false keeps the stage at authored placement.
+The same fallback applies when the provider is unavailable or either required
+bone cannot be measured. Live geometry or morph changes during the stage
+need a fresh preparation to select new landmark calibration.
+
 Standing motions can optionally declare one or two leg chains under `plantedFeet`.
 Each chain names the moving participant's upper leg, lower leg and ankle. All joint
 names must be distinct across the chains. Choose joints for the rig used by the
