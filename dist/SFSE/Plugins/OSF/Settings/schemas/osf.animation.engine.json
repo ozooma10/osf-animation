@@ -7,7 +7,33 @@
   "nexusModId": 17457,
   "dependencies": {
     "osfsettings": "1.2.0",
-    "osfui": "2.2.0"
+    "osfui": "2.1.0"
+  },
+  "contextualHotkeys": {
+    "advance": "keys.advance",
+    "pause": "keys.pause",
+    "speedUp": "keys.speedUp",
+    "speedUpAlt": "keys.speedUpAlt",
+    "speedDown": "keys.speedDown",
+    "speedDownAlt": "keys.speedDownAlt",
+    "speedReset": "keys.speedReset",
+    "end": "keys.end",
+    "freecam": {
+      "key": "keys.freecam",
+      "gamepadDefault": 128
+    },
+    "alignSelect": "keys.alignSelect",
+    "alignStep": "keys.alignStep",
+    "alignXPlus": "keys.alignXPlus",
+    "alignXMinus": "keys.alignXMinus",
+    "alignYPlus": "keys.alignYPlus",
+    "alignYMinus": "keys.alignYMinus",
+    "alignZPlus": "keys.alignZPlus",
+    "alignZMinus": "keys.alignZMinus",
+    "alignHeadingPlus": "keys.alignHeadingPlus",
+    "alignHeadingMinus": "keys.alignHeadingMinus",
+    "alignReset": "keys.alignReset",
+    "alignSave": "keys.alignSave"
   },
   "groups": {
     "Controls - Playback": [
@@ -31,16 +57,28 @@
         "type": "key",
         "default": 107,
         "label": "Speed up",
-        "allowUnbound": true,
-        "hint": "The top-row = key does the same thing."
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.speedUpAlt",
+        "type": "key",
+        "default": 187,
+        "label": "Speed up (alternate)",
+        "allowUnbound": true
       },
       {
         "key": "keys.speedDown",
         "type": "key",
         "default": 109,
         "label": "Speed down",
-        "allowUnbound": true,
-        "hint": "The top-row - key does the same thing."
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.speedDownAlt",
+        "type": "key",
+        "default": 189,
+        "label": "Speed down (alternate)",
+        "allowUnbound": true
       },
       {
         "key": "keys.speedReset",
@@ -55,7 +93,109 @@
         "default": 35,
         "label": "End scene",
         "allowUnbound": true,
-        "hint": "Blocked while a scene holds the player locked."
+        "hint": "End the scene when its scene controls allow it."
+      },
+      {
+        "key": "keys.freecam",
+        "type": "key",
+        "default": 4,
+        "label": "Toggle free camera",
+        "allowUnbound": true,
+        "allowMouse": true
+      }
+    ],
+    "Alignment - Selection": [
+      {
+        "key": "keys.alignSelect",
+        "type": "key",
+        "default": 101,
+        "label": "Select participant",
+        "allowUnbound": true,
+        "hint": "Cycle which participant the nudge keys move. The HUD names the current one."
+      },
+      {
+        "key": "keys.alignStep",
+        "type": "key",
+        "default": 111,
+        "label": "Coarse / fine step",
+        "allowUnbound": true,
+        "hint": "Toggle between 1.0 units / 5 degrees and 0.1 units / 1 degree."
+      }
+    ],
+    "Alignment - Nudge": [
+      {
+        "key": "keys.alignXPlus",
+        "type": "key",
+        "default": 102,
+        "label": "X +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignXMinus",
+        "type": "key",
+        "default": 100,
+        "label": "X -",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignYPlus",
+        "type": "key",
+        "default": 104,
+        "label": "Y +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignYMinus",
+        "type": "key",
+        "default": 98,
+        "label": "Y -",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignZPlus",
+        "type": "key",
+        "default": 99,
+        "label": "Z +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignZMinus",
+        "type": "key",
+        "default": 97,
+        "label": "Z -",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignHeadingPlus",
+        "type": "key",
+        "default": 105,
+        "label": "Heading +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignHeadingMinus",
+        "type": "key",
+        "default": 103,
+        "label": "Heading -",
+        "allowUnbound": true
+      }
+    ],
+    "Alignment - Working set": [
+      {
+        "key": "keys.alignReset",
+        "type": "key",
+        "default": 110,
+        "label": "Reset offsets",
+        "allowUnbound": true,
+        "hint": "Clear this node's offset for the selected participant."
+      },
+      {
+        "key": "keys.alignSave",
+        "type": "key",
+        "default": 106,
+        "label": "Save offsets",
+        "allowUnbound": true,
+        "hint": "Write the working offsets to the scene file. Unsaved offsets are discarded when the scene ends."
       }
     ],
     "Advanced - Diagnostics": [

@@ -330,8 +330,8 @@ function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash) {
         $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
         try {
             $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
-            if (@($names | Where-Object { $_ -like '*/schemas/osf.animation.json' }).Count) {
-                throw '[failed] Obsolete combined settings schema leaked into archive.'
+            if (@($names | Where-Object { $_ -like '*/schemas/osf.animation.json' -or $_ -like '*/schemas/osf.animation.align.json' }).Count) {
+                throw '[failed] Obsolete settings schema leaked into archive.'
             }
             if (@($names | Where-Object { Test-ReleaseForbiddenEntry $_ }).Count) {
                 throw "[failed] Development or player-state payload leaked into $($file.Name)."
@@ -339,7 +339,7 @@ function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash) {
             $engine = $file.Name -notlike 'OSF Animation Browser*'
             $required = if ($engine) { @('Core/SFSE/Plugins/OSF Animation.dll','Core/Scripts/OSF.pex',
                 'Core/Scripts/OSFTypes.pex','Core/Scripts/OSFAdvanced.pex','Core/OSF/internal.osf.json',
-                'Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json','Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.align.json','fomod/ModuleConfig.xml') }
+                'Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json','fomod/ModuleConfig.xml') }
                 else { @('Browser/SFSE/Plugins/OSF Animation Browser.dll','Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
                     'Browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json',
                     'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/manifest.json',

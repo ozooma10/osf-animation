@@ -78,12 +78,9 @@ target("OSF Animation")
             add_installfiles("dist/Scripts/Source/" .. script .. ".psc", { prefixdir = "Scripts/Source" })
         end
         add_installfiles("dist/OSF/internal.osf.json", { prefixdir = "OSF" })
-        -- Alignment keys get their own Settings page so the main one stays short.
-        for _, schema in ipairs({"osf.animation.engine", "osf.animation.align"}) do
-            add_installfiles("dist/SFSE/Plugins/OSF/Settings/schemas/" .. schema .. ".json", {
-                prefixdir = "SFSE/Plugins/OSF/Settings/schemas"
-            })
-        end
+        add_installfiles("dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json", {
+            prefixdir = "SFSE/Plugins/OSF/Settings/schemas"
+        })
     end
 
     -- The profiling override deploys only its DLL/PDB. The normal mod drops the old locations of
@@ -119,6 +116,7 @@ notes=Contains only OSF Animation.dll and its PDB. Disable after profiling. Neve
             local plugins = path.join(mods, target:name(), "SFSE", "Plugins")
             -- Both components now ship explicit engine/browser schema names.
             os.tryrm(path.join(plugins, "OSF", "Settings", "schemas", "osf.animation.json"))
+            os.tryrm(path.join(plugins, "OSF", "Settings", "schemas", "osf.animation.align.json"))
             os.tryrm(path.join(plugins, "OSF", "UI", "views", "osf.animation"))
             os.tryrm(path.join(plugins, "OSFUI", "views", "osf.animation"))
         end

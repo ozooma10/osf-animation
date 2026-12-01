@@ -205,13 +205,13 @@ Each entry: **system** (`path`) — role.
   content-neutral *mechanisms* with NO scene knowledge. Typed engine operations use CommonLibSF
   directly; private ABI/layout access (fade posting and free-camera offsets) retains its compatibility gates. Whether a mechanism runs is driven by the scene/API alone — there is no
   user-settings feature toggle; engine settings (scene bindings and `logLevel`) live in OSF Settings's
-  in-game menu (`src/API/EngineSettings.cpp` subscribes to `osf.animation.engine` and the separate
-  `osf.animation.align` page; Browser owns the
+  in-game menu (`src/API/EngineSettings.cpp` subscribes to `osf.animation.engine` for playback,
+  alignment, and diagnostics). Browser owns the
   `osf.animation.browser` hotkey-only schema. Browser preferences live in the SFSE-log-parent
   `OSF/browser-preferences.json`, with defaults when the file is absent.
   Engine values load and save through OSF Settings, using schema defaults when unsaved;
   the browser hotkeys need rebinding after the ID change. The old
-  `Data/OSF/settings.json` is no longer read).
+  `Data/OSF/settings.json` is no longer read.
 
 ## Logging
 

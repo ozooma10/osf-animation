@@ -39,6 +39,15 @@ int main()
 			"scene controls retain existing defaults");
 		Check(keys.Lookup(0x65) == Verb::kAlignSelect && RequiredCapability(keys.Lookup(0x69)) == CapabilityBit("align"),
 			"alignment keys require the revocable align capability");
+		for (std::size_t i = 0; i < kSceneKeys.size(); ++i) {
+			const auto& key = kSceneKeys[i];
+			Check(keys.Lookup(key.key) == key.verb && CanUse(old, key.verb), "every binding has a distinct default and a live grant");
+			auto revoked = old;
+			revoked.capabilities &= ~RequiredCapability(key.verb);
+			Check(!CanUse(revoked, key.verb) && !GrantAllows(old, revoked, key.verb), "revoking a capability disables every associated binding");
+		}
+		Check(keys.Lookup(0xBB) == Verb::kSpeedUp && keys.Lookup(0xBD) == Verb::kSpeedDown &&
+			keys.Lookup(0x04) == Verb::kFreecam, "alternate speed and middle mouse keep their defaults");
 		keys.Set(0, 0x41);
 		Check(keys.Lookup(0x20) == Verb::kNone && keys.Lookup(0x41) == Verb::kAdvance, "rebind replaces original key");
 		keys.Set(0, 0xFF);

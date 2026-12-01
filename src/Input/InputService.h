@@ -31,6 +31,7 @@ namespace OSF::Input
 		bool Install();
 
 		// Game thread.
+		static void OnSceneHotkey(const char*, const char*, void*) noexcept;
 		void SetVerbHandler(std::function<void(Verb, const Grant&)> a_handler);
 
 		// Driven by the undo ledger (Mechanism::kInputChannel). Release is a no-op unless a_handle is the active grant.

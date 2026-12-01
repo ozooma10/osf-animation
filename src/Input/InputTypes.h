@@ -94,11 +94,14 @@ namespace OSF::Input
 		std::uint64_t revision = 0;
 	};
 
+	inline bool CanUse(const Grant& grant, Verb verb)
+	{
+		return grant.handle != 0 && grant.revision != 0 && (grant.capabilities & RequiredCapability(verb)) != 0 &&
+			!(verb == Verb::kEnd && grant.locked);
+	}
+
 	inline bool GrantAllows(const Grant& posted, const Grant& current, Verb verb)
 	{
-		const auto required = RequiredCapability(verb);
-		return posted.handle != 0 && posted.handle == current.handle && posted.revision != 0 &&
-			posted.revision == current.revision && required != 0 && (current.capabilities & required) != 0 &&
-			!(verb == Verb::kEnd && current.locked);
+		return posted.handle == current.handle && posted.revision == current.revision && CanUse(current, verb);
 	}
 }

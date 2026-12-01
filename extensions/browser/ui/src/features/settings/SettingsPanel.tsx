@@ -82,7 +82,7 @@ export function SettingsPanel({ state, commands }: { state: BrowserState; comman
         <h3>Advanced</h3>
         <ToggleRow label="Show author details" hint="Reveal scene IDs, source files, and diagnostics."
           enabled={preferences.authorDetails} onChange={(value) => set("authorDetails", value)}/>
-        <p class="settings-footnote">Key bindings and log verbosity are in OSF Settings, alignment keys on its separate Alignment page. Animation detail and content source are beside the Browse filters.</p>
+        <p class="settings-footnote">Open Keybindings in OSF Settings to change playback and alignment controls. Log verbosity is on the OSF Animation page. Animation detail and content source are beside the Browse filters.</p>
       </section>
     </div>
   </section>;

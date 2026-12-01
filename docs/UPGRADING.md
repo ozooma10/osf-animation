@@ -46,10 +46,13 @@ The Browser's OSF Settings page now contains only its two hotkeys. Change Browse
 inside the Browser; detail/source filters sit beside Browse. Browsing state is always remembered
 within a game session. The saved speed default and unused stage-transition popup setting have
 been removed. Launches start at 1x unless you change Start Overrides for that launch; keyboard
-speed controls still work during playback. The engine page contains six playback
-bindings and log level. Twelve alignment bindings now live on the separate `osf.animation.align`
-page; recheck any custom alignment bindings previously stored under the engine ID. Top-row `=` / `-`
-are fixed speed aliases, with explicit bindings taking precedence. Browser always reopens on its
+speed controls still work during playback. In OSF Settings, open Keybindings and select the
+OSF Animation source to edit playback, free camera, and the twelve alignment controls. The
+alternate speed keys (top-row `=` and `-`) and free camera (middle mouse and R3) are rebindable.
+Log level is on the OSF Animation page. Existing assignments under the engine ID keep their setting keys.
+If upgrading in place from a development build that used the separate Alignment page, remove
+`osf.animation.align.json` from the schemas directory and reapply any assignments saved under that ID.
+Browser always reopens on its
 last tab; unavailable entries stay behind the list's reveal button. Retired `openTo` and
 `unavailableScenes` preferences are ignored.
 Browser preferences load from `SFSE/OSF/browser-preferences.json` under the game's documents

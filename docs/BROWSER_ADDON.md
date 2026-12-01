@@ -208,15 +208,10 @@ Its `openBrowser`/`openWheel` hotkeys must be rebound once: released Settings 1.
 ControlMap event names from the schema filename and has no binding-migration API. Core-only installation
 contains no browser settings or hotkey declarations.
 
-Core owns two schemas. `osf.animation.engine.json` holds `logLevel` and the six
-playback bindings; `osf.animation.align.json` holds the twelve scene-author alignment bindings on a
-page of its own, depending on the engine schema without extending it, so the page players read stays
-short. The unused `debugNotifications` setting has been removed, and the former `keys.speedUpAlt` /
-`keys.speedDownAlt` rows are now fixed top-row `=` / `-` aliases with no schema row. `SceneKeymap`
-names the owning schema per key and `EngineSettings` subscribes to both; a hand-pruned install
-missing the alignment schema logs a warning and keeps its defaults. OSF Settings loads and saves
-each schema's values under its own mod ID, using schema defaults when unsaved. Browser subscribes
-to the engine's log level separately.
+Core owns `osf.animation.engine.json`. It holds `logLevel`, nine playback and camera bindings, and twelve
+alignment bindings. OSF Settings owns the scene hotkeys and their keyboard/mouse and controller
+assignments. Browser subscribes to the engine's log level separately. The Browser and wheel
+openers are global hotkeys so players can open them outside scenes.
 
 Browser saves its launch preferences in the SFSE-log-parent `OSF/browser-preferences.json` using a
 versioned JSON file and atomic replacement. A missing file uses defaults; changing a preference

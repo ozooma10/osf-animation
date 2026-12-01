@@ -110,9 +110,7 @@ function Initialize-KissProfile {
     Copy-Item -LiteralPath $settingsHost -Destination $plugins
     $schemas = Join-Path $plugins 'OSF/Settings/schemas'
     $null = [IO.Directory]::CreateDirectory($schemas)
-    foreach ($schema in 'osf.animation.engine.json','osf.animation.align.json') {
-        Copy-Item -LiteralPath (Join-Path $Animation "dist/SFSE/Plugins/OSF/Settings/schemas/$schema") -Destination $schemas
-    }
+    Copy-Item -LiteralPath (Join-Path $Animation 'dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json') -Destination $schemas
     Write-JsonFile (Join-Path $plugins 'OSFSettingsTestHarness.json') @{valuesDir=(Join-Path $script:StateRoot 'settings-values'); translationRegistration=$false}
     Write-JsonFile (Join-Path $script:FixtureRoot 'settings-values/osf.animation.engine.json') @{formatVersion=1;values=@{logLevel='debug'}}
     Copy-Item -LiteralPath (Join-Path $Harness 'build/bin/OSFTestHarness.dll') -Destination $plugins

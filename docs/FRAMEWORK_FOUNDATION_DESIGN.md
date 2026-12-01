@@ -309,14 +309,10 @@ dispatched in `DispatchInputVerb` on the main thread, acting on the selected par
 | `kAlignReset` | Numpad . | Clear this node's delta for the selected participant |
 | `kAlignSave` | Numpad * | Write the file |
 
-Numpad + and - stay speed. All keys become key-typed settings — playback in
-`osf.animation.engine.json`, these twelve on their own `osf.animation.align.json` page — read in
-`EngineSettings::RefreshSettings` via `GetKey` into atomics that `InputService::VerbForKeyboard`
-consults. `kSceneKeys` names the owning schema per key, and a null one marks a fixed alias with no
-schema row. That closes the hardcoded-keymap TODO at
-`src/Input/InputService.cpp:116` for the existing verbs as well. Keep the engine's
-`kPostDataLoad` settings init; do not switch to Settings `RegisterHotkey`, which fires outside the
-scene grant.
+Numpad + and - control speed by default. The engine schema declares playback and alignment
+as contextual hotkeys. At `kPostDataLoad`, Animation registers their callbacks with OSF Settings.
+The current scene grant enables the corresponding actions. On hosts without contextual routing,
+`InputService` uses the keyboard assignments that `EngineSettings` reads with `GetKey`.
 
 Unsaved deltas are kept in the slot until save or scene end; scene end discards them. A HUD
 debug line shows the current delta while aligning.

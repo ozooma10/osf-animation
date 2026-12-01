@@ -880,7 +880,7 @@ driving the UI cursor; on a controller use right stick to orbit, left stick to p
 vertically, and LB/RB to zoom), `thirdperson_hold` (force and hold third person, bouncing the player back if
 they zoom to first person), and `vanity_orbit`.
 
-During a player scene, **MMB** or controller **R3** toggles the engine-native free camera (the same
+By default, **MMB** or controller **R3** toggles the engine-native free camera (the same
 camera path as `tfc`); pressing it again returns to the scene's prior orbit/vanity/held posture.
 
 A file with no `"camera"` key defaults to **`scene_orbit`** on each scene's entry node. It first enters
@@ -989,6 +989,12 @@ wholesale (`"sceneControls": false`) or narrows it:
 `{ "disable": ["speed", "end"], "locked": true }`. Capabilities
 are advance / navigate / speed / align / freecam / end; `locked: true` means the player may not end
 the scene via the scene-control channel (story scenes).
+
+OSF Settings lists playback, free camera, and alignment on the **Keybindings** page. A fresh
+press takes over its gameplay binding only while the scene grants that action. For example,
+Space advances a stage while the scene grants `advance` and returns to Jump when that grant ends.
+The `speed` grant includes pause, reset, and both speed shortcuts. The `align` grant controls
+all twelve alignment actions. Keyboard/mouse and controller assignments are saved independently.
 
 The object form also accepts **`"enabled": <bool>`**, an explicit on/off toggle with the same effect
 as the boolean `"sceneControls": true|false` form.

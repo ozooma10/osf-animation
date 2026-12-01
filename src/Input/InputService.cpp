@@ -2,6 +2,7 @@
 #include "Profiling/Profile.h"
 #include "Input/InputService.h"
 #include "Input/SceneKeymap.h"
+#include "API/EngineSettings.h"
 #include "API/OSFEngineAPI.h"
 
 #include "SFSE/InputMap.h"
@@ -62,7 +63,7 @@ namespace OSF::Input
 		constexpr std::int32_t kMouseWheelDownId = 0x900;
 		constexpr float        kWheelNotch = 120.0f;
 		// Mouse button idCode = button index (0 = left, 1 = right, 2 = middle, 3/4 = X1/X2).
-		constexpr std::int32_t kMouseMiddleId = 2;
+		constexpr std::array<std::uint32_t, 5> kMouseVirtualKeys{1, 2, 4, 5, 6};
 
 		void ResetGamepadState()
 		{
@@ -127,6 +128,22 @@ namespace OSF::Input
 			return key == SFSE::InputMap::kGamepadButtonOffset_RIGHT_THUMB ? Verb::kFreecam : Verb::kNone;
 		}
 
+		void PostVerb(Verb verb)
+		{
+			OSF_PROFILE_SCOPE("Input.Dispatch");
+			Grant                                   grant;
+			std::function<void(Verb, const Grant&)> handler;
+			{
+				std::scoped_lock l{ g_grantLock };
+				if (!CanUse(g_grant, verb) || !g_verbHandler) {
+					return;
+				}
+				grant = g_grant;
+				handler = g_verbHandler;
+			}
+			Util::NativeMainThreadQueue::Post([handler, verb, grant]() { handler(verb, grant); });
+		}
+
 		// Press edge only. Hot path stays light: copy the grant and post; scene work runs on the game thread.
 		void MaybeDispatch(const RE::ButtonEvent* a_event)
 		{
@@ -137,33 +154,12 @@ namespace OSF::Input
 			if (a_event->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
 				verb = VerbForKeyboard(a_event->idCode);
 			} else if (a_event->deviceType == RE::InputEvent::DeviceType::kMouse &&
-					   a_event->idCode == kMouseMiddleId) {
-				verb = Verb::kFreecam;
+					   static_cast<std::uint32_t>(a_event->idCode) < kMouseVirtualKeys.size()) {
+				verb = g_sceneKeymap.Lookup(kMouseVirtualKeys[a_event->idCode]);
 			} else if (a_event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 				verb = VerbForGamepad(a_event->idCode);  // R3 mirrors MMB
 			}
-			if (verb == Verb::kNone) {
-				return;
-			}
-
-			OSF_PROFILE_SCOPE("Input.Dispatch");
-			Grant                                   grant;
-			std::function<void(Verb, const Grant&)> handler;
-			{
-				std::scoped_lock l{ g_grantLock };
-				if (g_grant.handle == 0 || !g_verbHandler) {
-					return;
-				}
-				grant = g_grant;
-				handler = g_verbHandler;
-			}
-			if ((grant.capabilities & RequiredCapability(verb)) == 0) {
-				return;
-			}
-			if (verb == Verb::kEnd && grant.locked) {
-				return;  // AAF isRootLocked analogue
-			}
-			Util::NativeMainThreadQueue::Post([handler, verb, grant]() { handler(verb, grant); });
+			if (verb != Verb::kNone) PostVerb(verb);
 		}
 
 		bool MenuOwnsInput()
@@ -181,12 +177,12 @@ namespace OSF::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
-			const bool active = g_active.load(std::memory_order_relaxed);
+			const bool legacyButtons = g_active.load(std::memory_order_relaxed) && !API::UsesContextualSceneHotkeys();
 			const bool capture = g_captureMouse.load(std::memory_order_relaxed);
 			const auto routing = g_inputRouting.load(std::memory_order_relaxed);
 			const bool nativeFreeCamGamepad = g_nativeFreeCamGamepad.load(std::memory_order_relaxed);
 			// Idle frames skip the menu query; every consumer below is gated on one of these.
-			const bool engaged = active || capture || routing;
+			const bool engaged = legacyButtons || capture || routing;
 			const bool menuOwns = engaged && MenuOwnsInput();
 			if (engaged && !menuOwns) {
 				OSF_PROFILE_SCOPE("Input.Engaged");
@@ -206,7 +202,7 @@ namespace OSF::Input
 						const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 						continue;
 					}
-					if (active && et == RE::InputEvent::EventType::kButton) {
+					if (legacyButtons && et == RE::InputEvent::EventType::kButton) {
 						MaybeDispatch(static_cast<const RE::ButtonEvent*>(event));
 					}
 					if (capture && et == RE::InputEvent::EventType::kButton &&
@@ -300,6 +296,17 @@ namespace OSF::Input
 		return true;
 	}
 
+	void InputService::OnSceneHotkey(const char*, const char* id, void*) noexcept
+	{
+		if (!id) return;
+		for (const auto& key : kSceneKeys) {
+			if (std::string_view(id) == key.ActionId()) {
+				PostVerb(key.verb);
+				return;
+			}
+		}
+	}
+
 	void InputService::SetVerbHandler(std::function<void(Verb, const Grant&)> a_handler)
 	{
 		std::scoped_lock l{ g_grantLock };
@@ -311,6 +318,7 @@ namespace OSF::Input
 		{
 			std::scoped_lock l{ g_grantLock };
 			g_grant = a_grant;
+			API::SetSceneHotkeys(g_grant);
 		}
 		g_active.store(true, std::memory_order_relaxed);
 		REX::DEBUG("[Input] director channel engaged for scene {:#010x} (capabilities {:#x}, locked {})", a_grant.handle, a_grant.capabilities, a_grant.locked);
@@ -323,6 +331,7 @@ namespace OSF::Input
 			std::scoped_lock l{ g_grantLock };
 			if (g_grant.handle == a_handle) {
 				g_grant = Grant{};
+				API::SetSceneHotkeys(g_grant);
 				cleared = true;
 			}
 		}
@@ -337,6 +346,7 @@ namespace OSF::Input
 		{
 			std::scoped_lock l{ g_grantLock };
 			g_grant = Grant{};
+			API::SetSceneHotkeys(g_grant);
 		}
 		g_active.store(false, std::memory_order_relaxed);
 		g_nativeFreeCamGamepad.store(false, std::memory_order_relaxed);

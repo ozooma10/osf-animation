@@ -98,9 +98,9 @@ Offline and historical live passes do not imply acceptance of the final candidat
   promise stall-free reloads or an FPS increase.
 - Browser uses the local Vite/Octane build and native UI visibility callbacks. Bounded chunked
   transfers support large catalogs. Hidden/replaced presentations invalidate queued work.
-- Engine Settings is reduced to scene gear, six playback bindings and log level. Twelve alignment
-  bindings have their own `osf.animation.align` page. Top-row `=` / `-` are fixed speed aliases,
-  with explicit bindings taking precedence. Recheck custom alignment bindings after upgrading.
+- The Keybindings page in OSF Settings lists all scene hotkeys, including the twelve alignment controls.
+  Each binding is active while the scene grants its capability. The alternate speed keys (top-row `=` / `-`)
+  and free-camera toggle (middle mouse / R3) can also be rebound or cleared.
 - Browser preferences are edited inside Browser and saved separately in `SFSE/OSF/browser-preferences.json`.
   It reopens on its last tab, unavailable entries sit behind the reveal button, and launch speed
   starts at 1x unless overridden for that launch. Stay open is the default after launch; existing

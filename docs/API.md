@@ -46,11 +46,11 @@ Events carry the global `node`, with no separate `sceneId`. `SCENE_END.cause` is
 cancelled (1), or interrupted (2); other events use -1. World replacement deliberately emits no
 old-world callbacks. Native events are borrowed synchronously; Papyrus events are copied and async.
 
-Scene keyboard controls use OSF Animation's playback page (`osf.animation.engine`) and a
-separate alignment page (`osf.animation.align`). They dispatch only while the active scene grants
-the capability. Rebinding replaces the default key; unbinding disables that binding. Top-row
-`=` / `-` remain fixed speed aliases, with explicit bindings taking precedence. The input hook
-continues to pass keys to the game.
+Scene controls use `osf.animation.engine`. The Keybindings page in OSF Settings lists playback,
+camera, and alignment actions under the OSF Animation source. Each action claims a fresh
+press only while the active scene grants its capability. Players can rebind or clear each slot,
+including the alternate speed keys and the free-camera toggle (middle mouse / R3 by default).
+On older hosts Animation uses its legacy input handler.
 
 Speed is session-owned and retained across transitions. Values clamp to 0..100; zero pauses,
 negative engine-service requests are refused, and invalid queries return -1. Timers/loops use

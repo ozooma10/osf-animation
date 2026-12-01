@@ -55,23 +55,32 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
         -not $browserHotkeys.Value.PSObject.Properties['openWheel']) {
         throw 'Browser schema must retain its hotkey IDs without duplicating preferences; engine must omit retired popup settings.'
     }
-    # Scene-author alignment keys live on their own page so the engine page stays short.
-    $alignSchema = Get-Content (Join-Path $repo 'dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.align.json') -Raw | ConvertFrom-Json
-    $alignKeys = @(foreach ($group in $alignSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
-    if (@($coreKeys | Where-Object { $_ -like 'keys.align*' }).Count -or
-        @($alignKeys | Where-Object { $_ -notlike 'keys.align*' }).Count -or $alignKeys.Count -ne 12 -or
-        $alignSchema.PSObject.Properties['extends'] -or
-        -not $alignSchema.dependencies.PSObject.Properties['osf.animation.engine']) {
-        throw 'Alignment keys must stay on their own dependent page and the engine page must hold none of them.'
+    $alignKeys = @(foreach ($group in $coreSchema.groups.PSObject.Properties) {
+        if ($group.Name -clike 'Alignment - *') { $group.Value.key }
+    })
+    if ($alignKeys.Count -ne 12 -or @($alignKeys | Where-Object { $_ -cnotlike 'keys.align*' }).Count -or
+        @($coreKeys | Where-Object { $_ -clike 'keys.align*' }).Count -ne 12) {
+        throw 'The engine schema must declare all twelve alignment keys in its alignment groups.'
     }
-    # Every configurable scene key needs a row on exactly one of the two pages.
+    # Each native binding must have exactly one editable row and one contextual action with the same default.
+    $rows = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { $group.Value | Where-Object type -eq 'key' })
+    $actions = @($coreSchema.contextualHotkeys.PSObject.Properties)
     $keymap = [IO.File]::ReadAllText((Join-Path $repo 'src/Input/SceneKeymap.h'))
-    foreach ($key in @($coreKeys + $alignKeys | Where-Object { $_ -like 'keys.*' })) {
-        if ($keymap -notmatch [regex]::Escape('"' + $key + '"')) { throw "Scene key setting without a keymap entry: $key" }
-    }
-    foreach ($entry in [regex]::Matches($keymap, '"(keys\.[A-Za-z]+)"')) {
+    $entries = [regex]::Matches($keymap, '"(keys\.[A-Za-z]+)",\s*Verb::\w+,\s*0x([0-9A-Fa-f]+)')
+    if ($entries.Count -ne $rows.Count -or $actions.Count -ne $rows.Count) { throw 'Scene binding counts differ.' }
+    foreach ($entry in $entries) {
         $name = $entry.Groups[1].Value
-        if ($name -notin $coreKeys -and $name -notin $alignKeys) { throw "Keymap entry without a schema row: $name" }
+        $row = @($rows | Where-Object key -ceq $name)
+        $action = @($actions | Where-Object Name -ceq $name.Substring(5))
+        if ($row.Count -ne 1 -or $action.Count -ne 1) { throw "Missing or duplicate scene binding: $name" }
+        $binding = $action[0].Value
+        $target = if ($binding -is [string]) { $binding } else { $binding.key }
+        if ($target -cne $name -or $row[0].default -ne [Convert]::ToUInt32($entry.Groups[2].Value, 16)) {
+            throw "Scene binding target or default differs: $name"
+        }
+    }
+    if (!$coreSchema.contextualHotkeys.freecam -or $coreSchema.contextualHotkeys.freecam.gamepadDefault -ne 128) {
+        throw 'Free camera must default to right-stick click on a controller.'
     }
     # The view retains its picked cast/placement on hide. Keep the native invalidation
     # boundary at world replacement; UI tests exercise reopen, rescan and reset replay.
