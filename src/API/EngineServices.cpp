@@ -127,13 +127,13 @@ namespace OSF::API::EngineServices
 			try { *result = Serialization::ClipDurationProbe::Probe(file, animId ? animId : "", previous); return true; }
 			catch (...) { return false; }
 		}
-		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context, bool clipSources)
+		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context)
 		{
 			if (!owner || !provider) return false;
 			try {
 				const bool registered = Registry::ContentRegistry::GetSingleton().RegisterClipProvider(owner,
-					[provider, context, clipSources](const Registry::ContentRegistrySnapshot& source) {
-						return ClipProviderBridge::Invoke(source, provider, context, clipSources);
+					[provider, context](const Registry::ContentRegistrySnapshot& source) {
+						return ClipProviderBridge::Invoke(source, provider, context);
 					});
 				if (registered) CatalogChanged();
 				return registered;
@@ -214,7 +214,7 @@ namespace OSF::API::EngineServices
 				if (std::isfinite(dx) && std::isfinite(dy) && std::isfinite(wheel))
 					Input::InputService::GetSingleton().InjectOrbitDelta(dx, dy, wheel);
 			},
-			[](const char* owner, ClipSceneProvider provider, void* context) { return RegisterClipProvider(owner, provider, context, false); },
+			nullptr,
 			[](const char* owner) {
 				try {
 					if (!owner || !Registry::ContentRegistry::GetSingleton().UnregisterClipProvider(owner))
@@ -333,7 +333,7 @@ namespace OSF::API::EngineServices
 			&ActorStateAPI::CreateScope, &ActorStateAPI::AcquireEquipment, &ActorStateAPI::ReleaseClaim, &ActorStateAPI::ReleaseGroup, &ActorStateAPI::CloseScope, &ActorStateAPI::Reconcile, &PreparationAPI::Register, &PreparationAPI::Unregister, &PreparationAPI::Equipment,
 			&PreparationAPI::Resource, &PreparationAPI::Failure, &PreparationAPI::Read, &ActorStateAPI::ReadEquipment,
 			&ActorStateAPI::ReadRevision, &ActorStateAPI::ReadChanges, &PreparationAPI::Guard,
-			[](const char* owner, ClipSceneProvider provider, void* context) { return RegisterClipProvider(owner, provider, context, true); },
+			&RegisterClipProvider,
             &ActorStateAPI::ReadInventory,
             [](std::uint64_t attempt, std::uint64_t provider, TextCallback callback, void* context) {
                 if (!callback) return false;

@@ -53,7 +53,7 @@ namespace OSF::API
 	enum class EngineEvent : std::uint32_t { WorldReset = 1, CatalogChanged = 2, ScenesChanged = 4, ContentReloaded = 8 };
 	using EngineCallback = void (*)(EngineEvent, void*);
 	using TextCallback = void (*)(const char*, void*);
-	// Receives immutable base content (schema 4 or compact schema 2, per registration), excluding provider scenes.
+	// Receives the immutable base ClipSourceSnapshot (OSFCatalog.h, schema 2), excluding provider scenes.
 	// Emit exactly one JSON array of OSFClipScene.h records, synchronously. No registry/API reentry.
 	using ClipSceneProvider = void (*)(const char*, TextCallback emit, void* emitContext, void* context);
 	// Invoked exactly once for an accepted post at a later verified frame drain. execute=false means
@@ -107,10 +107,9 @@ namespace OSF::API
 		void (*SetInputRouting)(std::uint32_t);
 		// Raw mouse-equivalent units and wheel notches. Consumers convert their own pointer units.
 		void (*InjectOrbitDelta)(float, float, float);
-		// Game thread. A unique owner is rebuilt immediately and on each content reload. Providers
-		// also run on the reload caller's thread; remain loaded until unregistered. Existing scene refs
-		// pin their publication across replacement/removal. A malformed batch is rejected as a whole.
-		bool (*RegisterClipSceneProvider)(const char* owner, ClipSceneProvider, void*);
+		// Retired schema-4 provider registration; always null. Use RegisterClipSourceProvider.
+		void* reservedClipSceneProvider;
+		// Removes a RegisterClipSourceProvider registration.
 		bool (*UnregisterClipSceneProvider)(const char* owner);
 		// Exact role name; delta4 = anchor-local x/y/z and heading in degrees.
 		bool (*SetSceneAlignment)(std::int32_t, const char* role, const float* delta4);
@@ -216,10 +215,10 @@ namespace OSF::API
         // Verified-frame context; one guard per provider/attempt, only during Validate.
         // Callback/context lifetime extends through release and finish. See OSFPreparation.h.
         bool (*GuardPreparationCommit)(std::uint64_t attempt, std::uint64_t provider, const PreparationCommitGuard*);
-		// Same ownership, threading, response and atomic rejection rules as the original
-		// RegisterClipSceneProvider, but input is OSFCatalog.h ClipSourceSnapshot (schema 2).
-		// It includes every base node ID and clip address; no provider output or presentation data.
-		// UnregisterClipSceneProvider removes either registration kind. Owners share one namespace.
+		// Game thread. A unique owner is rebuilt immediately and on each content reload. Providers
+		// also run on the reload caller's thread; remain loaded until unregistered. Existing scene refs
+		// pin their publication across replacement/removal. A malformed batch is rejected as a whole.
+		// Input includes every base node ID and clip address; no provider output or presentation data.
 		bool (*RegisterClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
 		// Services 5.0. Output written only on Ok; overflow fails without a partial inventory.
 		ActorStateStatus (*ReadActorInventory)(RE::Actor*, ActorInventory*);

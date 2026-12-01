@@ -122,16 +122,16 @@ source content to global node IDs can change derived IDs, so review saved pins a
 installations
 do not generate inspection entries, inspect emote tags, or choose inspection launch defaults.
 
-Services 4.0 provides both registrations. `RegisterClipSceneProvider` receives the schema-4
-immutable base catalog. `RegisterClipSourceProvider`, used by Browser, receives the smaller
+`RegisterClipSourceProvider`, used by Browser, receives the immutable
 schema-2 `ClipSourceSnapshot` from `OSFCatalog.h`: every base node's global ID, source filename,
 pack, provider, tags, library and curated-clip flags, plus each inline clip's source global ID,
 stage/clip indexes, raw file, animation ID, availability, display path, species and authored
 duration. It omits presentation stages, decoded-duration lookups and import diagnostics.
-Nodes without clips still reserve their IDs. Both inputs exclude all provider output;
-neither applies Browser filtering policy.
+Nodes without clips still reserve their IDs. The input excludes all provider output and
+applies no Browser filtering policy. The retired schema-4 `RegisterClipSceneProvider` slot is
+always null.
 
-Both registration kinds share one owner namespace and `UnregisterClipSceneProvider`. They emit one JSON
+Providers share one owner namespace and unregister with `UnregisterClipSceneProvider`. They emit one JSON
 array of `ClipScene` records synchronously and must not reenter the registry or engine API. Registration
 accepts a unique owner and retains the callback until unregistration; callbacks also run on reload's
 thread. Each provider batch validates before publication: invalid references, unavailable clips,

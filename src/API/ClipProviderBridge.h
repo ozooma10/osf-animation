@@ -1,6 +1,5 @@
 #pragma once
 #include "API/CatalogBuilder.h"
-#include "API/CatalogJson.h"
 #include "API/OSFEngineAPI.h"
 #include "API/OSFClipScene.h"
 #include "Profiling/Profile.h"
@@ -11,14 +10,13 @@ namespace OSF::API::ClipProviderBridge
 {
 	// Called synchronously under the registry's provider lock, against one pinned base snapshot.
 	inline std::vector<ClipScene> Invoke(const Registry::ContentRegistrySnapshot& source,
-		ClipSceneProvider provider, void* context, bool clipSources)
+		ClipSceneProvider provider, void* context)
 	{
 		OSF_PROFILE_SCOPE("API.ClipProviderRebuild");
 		using json = nlohmann::json;
 		struct Output { std::uint32_t calls{}; std::optional<std::vector<ClipScene>> scenes; } output;
 		const auto text = [&] {
 			OSF_PROFILE_SCOPE("API.ClipProviderInput");
-			if (!clipSources) return CatalogJson::Serialize(CatalogBuilder::Build(source, {}));
 			return json(CatalogBuilder::BuildClipSources(source)).dump(-1, ' ', false, json::error_handler_t::replace);
 		}();
 		OSF_PROFILE_GAUGE("API.ClipProviderInput.Bytes", text.size());

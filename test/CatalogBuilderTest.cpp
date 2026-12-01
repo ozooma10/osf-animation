@@ -192,27 +192,24 @@ namespace
 			for (const auto& [key, value] : projected.items())
 				Check(expected.at(key) == value, "compact scene metadata matches the full catalog, including reserved IDs without clips");
 		}
-		struct State { bool compact; int replies; bool malformed; };
+		struct State { int replies; bool malformed; };
 		const auto callback = [](const char* input, API::TextCallback emit, void* output, void* context) {
 			const auto& state = *static_cast<State*>(context);
 			const auto data = json::parse(input);
-			Check(data.at("schema") == (state.compact ? 2 : 5) && data.contains("files") != state.compact,
-				"registration kind selects its documented input schema");
+			Check(data.at("schema") == 2 && !data.contains("files"), "providers receive the compact clip-source snapshot");
 			Check(data.at("nodes").size() == 2, "the production bridge supplies the entire base scene namespace");
 			API::ClipScene entry; entry.id = "provided"; entry.source = "Demo.Scene";
 			const auto response = state.malformed ? std::string("null") : json(std::vector{entry}).dump();
 			for (int i = 0; i < state.replies; ++i) emit(response.c_str(), output);
 		};
-		for (const bool compactInput : {false, true}) {
-			State valid{compactInput, 1, false};
-			const auto result = API::ClipProviderBridge::Invoke(registry, callback, &valid, compactInput);
-			Check(result.size() == 1 && result[0].id == "provided" && result[0].source == "Demo.Scene",
-				"full and compact registrations share the same owned response decoder");
-			for (auto invalid : {State{compactInput, 0, false}, State{compactInput, 2, false}, State{compactInput, 1, true}}) {
-				bool rejected = false;
-				try { (void)API::ClipProviderBridge::Invoke(registry, callback, &invalid, compactInput); } catch (...) { rejected = true; }
-				Check(rejected, "provider response must be one well-formed scene array in both input modes");
-			}
+		State valid{1, false};
+		const auto result = API::ClipProviderBridge::Invoke(registry, callback, &valid);
+		Check(result.size() == 1 && result[0].id == "provided" && result[0].source == "Demo.Scene",
+			"provider response decodes into owned scenes");
+		for (auto invalid : {State{0, false}, State{2, false}, State{1, true}}) {
+			bool rejected = false;
+			try { (void)API::ClipProviderBridge::Invoke(registry, callback, &invalid); } catch (...) { rejected = true; }
+			Check(rejected, "provider response must be one well-formed scene array");
 		}
 	}
 
