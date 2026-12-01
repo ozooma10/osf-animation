@@ -23,7 +23,10 @@ namespace OSF::Animation
 			Clock::time_point measured{};
 			unsigned feet{};
 			float footMaxError{};
-			RE::NiPoint3 authored{}, authoredBase{}, liveBase{};
+			RE::NiPoint3 authored{}, authoredBase{}, liveBase{}, unaidedTip{};
+			float aimDegrees{}, reachableDepth{}, supportMaxError{};
+			unsigned supports{};
+			const char* aimStatus = "missing-pair";
 		};
 		std::mutex lock;
 		std::optional<std::array<ContactMarker, 3>> liveMarkers; // reference, moving, optional segment base
@@ -48,5 +51,6 @@ namespace OSF::Animation
 		int sourceJoint = -1;
 		int axisSourceJoint = -1;
 		std::uint16_t axisLiveIndex = UINT16_MAX;
+		std::array<std::uint16_t, 8> supportIndices{};
 	};
 }

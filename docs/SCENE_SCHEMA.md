@@ -376,20 +376,28 @@ For an active contact in which the reference point belongs on a segment of the
 moving body, add `"movingAxisBase": "example.base"` inside `contactAlignment`.
 The base names a third source landmark on the moving role. Its usual moving
 landmark supplies the other endpoint, the tip. The same live body provider
-must resolve both. Animation projects the authored tip-to-reference displacement
-onto the authored base-to-tip axis. While this signed distance is inside both
-finite segments, it preserves that distance along the live axis and centers
-the reference point on the segment. At either endpoint the centering influence
-smoothly falls to zero over 10% of the shorter segment, up to 0.005 game units.
-Withdrawal and motion beyond the live base use the ordinary authored target.
-Reserve this field for stages with declared segment contact. The usual translation
-limit, manual override and window still apply.
+must resolve both. The live base must use its joint origin and the live tip must
+descend from it. Animation projects the authored tip-to-reference displacement
+onto the authored base-to-tip axis to identify engagement. Inside both finite segments,
+the live base joint rotates toward the reference while the actor stays at its
+authored placement. The segment retains its actual length. Achieved axial depth
+therefore depends on the distance between the fixed base and the reference.
+Between entry and withdrawal the source movement continues to move both actors'
+joints. The influence falls to zero over 10% of the shorter segment, up to 0.005
+game units, at the engagement boundaries. A reference beyond the reach of the live
+segment keeps the original pose. The swing is limited to 72 degrees and the tip
+may move at most `maxDistance`. A zero limit observes the unaided pose.
+
+The optional `movingSupportBones` array names up to eight joints outside the
+rotated subtree. Animation compares their rendered positions against the
+unaided joints from the same frame. A missing support or a support inside the
+subtree disables the pivot. Manual alignment and contact windows still apply.
 
 The debug observations for these stages include the original `source` and corrected
 `target` vectors, signed `sourceDepth` and `liveDepth`, perpendicular `lateral`
 distance to the line, `segmentMiss` to the finite segment and centering influence
 `axisWeight`. These measure named points and a line segment; mesh-surface coverage
-and contact with the environment require separate observations.
+and contact with the environment require separate observations. `reachableDepth` is the fixed-length depth along the reference ray. `aimDegrees`, `aimStatus`, `supports` and `supportMaxError` report the rotation and support measurements.
 
 A native body provider registers a process-lifetime callback through
 `OSF_RegisterContactLandmarkResolverV1` in `src/API/OSFContactLandmark.h`.

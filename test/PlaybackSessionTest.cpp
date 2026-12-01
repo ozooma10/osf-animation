@@ -7,6 +7,7 @@
 #include "Scene/ContactSegment.h"
 #include "Animation/FootPlant.h"
 #include "Animation/ClipContact.h"
+#include "Animation/SegmentAim.h"
 #include "API/ContactLandmarkResolver.h"
 
 extern "C" bool __cdecl OSF_RegisterContactLandmarkResolverV1(OSF::API::ContactLandmarkResolverV1);
@@ -411,6 +412,25 @@ int main()
 		Check(!ClipContactPoint(local, parents, 1, {}, {}), "invalid source ancestry refuses target");
 	});
 
+	Run("a fixed segment pivot preserves base and length and respects angle, chord, reach and withdrawal", [] {
+		using namespace FootPlant;
+		const Float3 original{0.2f,0,0}, target{0.05f,0.05f,0};
+		const auto aim = AimSegment(original,target,1,0.2f);
+		Near(aim.degrees,45.0f,"reachable point requires a 45-degree pivot");
+		const auto tip = TransformVector(aim.swing,original);
+		Near(Length(tip),0.2f,"rigid pivot preserves actual segment length");
+		const auto depth = Length(tip)-Length(target);
+		Near(aim.reachableDepth,depth,"reported achievable depth tracks the physical length");
+		Near(Length(Cross(tip,target)),0,"achieved segment centers the occupied reference point");
+		const auto clamped = AimSegment(original,{0,0.1f,0},1,0.3f);
+		Near(clamped.degrees,72.0f,"angular cap preserves anatomical bound");
+		const auto limited = AimSegment(original,target,1,0.01f);
+		Near(Length(TransformVector(limited.swing,original)-original),0.01f,"tip displacement respects the stage cap");
+		Near(AimSegment(original,target,0,0.2f).degrees,0,"withdrawal leaves the source shape");
+		Near(AimSegment(original,target,1,0).degrees,0,"zero control leaves joints alone");
+		const auto unreachable = AimSegment(original,{0.2f,0.1f,0},1,0.2f);
+		Check(std::string_view(unreachable.status)=="out-of-reach" && unreachable.degrees==0,"unreachable point preserves authored pose with a diagnostic");
+	});
 	Run("finite contact centers an engaged moving segment and preserves signed source travel", [] {
 		using OSF::Scene::ContactSegmentTarget;
 		const RE::NiPoint3 ref{0.04f, 0.15f, 0}, base{}, tip{0, 0.20f, 0};

@@ -326,7 +326,8 @@ namespace
 		const auto axisPlan = reg.BuildNodePlan(reg.Find("contact/axis"), 2);
 		if (Check(axisPlan && axisPlan->stages[0].contactAlignment, "moving segment loads from its authored node")) {
 			const auto& axis = axisPlan->stages[0].contactAlignment->movingAxisBase;
-			Check(axis && axis->role == 1 && axis->bone == "Hips" && axis->landmark == "example.first",
+			Check(axis && axis->role == 1 && axis->bone == "Hips" && axis->landmark == "example.first" &&
+				axisPlan->stages[0].contactAlignment->movingSupportBones.size() == 2,
 				"base resolves through file landmarks on the moving actor");
 		}
 		constexpr const char* invalid[]{ "source-axis-missing", "source-axis-same", "source-missing-reference", "source-with-table", "source-with-offset",

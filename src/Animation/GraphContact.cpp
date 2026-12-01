@@ -1,6 +1,7 @@
 #include "Animation/Graph.h"
 #include "Animation/FootPlant.h"
 #include "Animation/ClipContact.h"
+#include "Animation/SegmentAim.h"
 #include "Util/StringUtil.h"
 #include "Scene/ContactAlignment.h"
 #include "Scene/ContactSegment.h"
@@ -108,6 +109,76 @@ namespace OSF::Animation
 		return {};
 	}
 
+	static bool DescendsFrom(const RE::BGSModelNode& model, std::uint16_t joint, std::uint16_t ancestor)
+	{
+		for (unsigned depth = 0; depth < model.rigBoneCount && joint < model.rigBoneCount; ++depth) {
+			if (joint == ancestor) return true;
+			const auto parent = model.rig->parents[joint];
+			if (parent == joint) return false;
+			joint = parent;
+		}
+		return false;
+	}
+
+	void Graph::AimContactSegment(const RE::BGSModelNode& model, const RE::NiTransform& slot, ContactFrame& f)
+	{
+		const auto& spec = *playbackSession->stages[f.stage].contactAlignment;
+		const auto base = contactBones.axisLiveIndex, tip = contactBones.indices[0];
+		const auto root = FootPlant::Read(slot);
+		f.aimStatus = "invalid-binding";
+		if (!root || !model.rig || !model.rig->parents || !model.rig->local || model.rig->local->data != cachedLocalData ||
+			base >= model.rigBoneCount || tip >= model.rigBoneCount || base == tip || !DescendsFrom(model, tip, base) ||
+			f.baseOffset.Length() > 0.00001f) return;
+		auto* locals = model.rig->local->data;
+		const auto point = [&](std::uint16_t index, const RE::NiPoint3& offset) -> std::optional<RE::NiPoint3> {
+			if (index >= model.rigBoneCount) return {};
+			const auto parent = ParentWorld(model, index, *root);
+			const auto local = FootPlant::Read(locals[index]);
+			if (!parent || !local) return {};
+			const auto p = FootPlant::Compose(*parent, *local).Point({offset.x, offset.y, offset.z});
+			return RE::NiPoint3{p.x, p.y, p.z};
+		};
+		for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j) {
+			const auto index = contactBones.supportIndices[j];
+			const auto p = point(index, {});
+			if (!p || DescendsFrom(model, index, base)) { f.aimStatus = "invalid-support"; return; }
+			f.supports[j] = {index, *p};
+		}
+		const auto b = point(base, {}), t = point(tip, f.liveOffset);
+		const auto parent = ParentWorld(model, base, *root);
+		const auto local = FootPlant::Read(locals[base]);
+		if (!b || !t || !parent || !local || !f.aimAt) return;
+		f.unaidedBase = *b;
+		f.unaidedTip = *t;
+		f.measuredSegment = true;
+		const auto measured = Scene::ContactSegmentTarget(f.referenceSource, f.authoredBase, f.authored, *f.aimAt, *b, *t,
+			playbackSession->anchorHeading);
+		if (!measured) return;
+		const auto limb = *t - *b, toward = *f.aimAt - *b;
+		// Rotate in the parent's orientation, retaining physical world lengths for the displacement cap.
+		const auto inverse = Conjugate(parent->rotation);
+		const auto aim = AimSegment(TransformVector(inverse, FootPlant::Float3{limb.x,limb.y,limb.z}),
+			TransformVector(inverse, FootPlant::Float3{toward.x,toward.y,toward.z}), measured->weight*f.aimWeight, spec.maxDistance);
+		f.aimStatus = aim.status;
+		f.aimDegrees = aim.degrees;
+		f.reachableDepth = aim.reachableDepth;
+		if (aim.degrees <= 0) return;
+		auto& edited = locals[base];
+		f.editedLocals = locals;
+		f.editedIndex = base;
+		f.oldRotation = edited.rotate;
+		FootPlant::WriteRotation(edited, Normalize(aim.swing * local->rotation));
+		f.writtenRotation = edited.rotate;
+	}
+
+	void Graph::RestoreContactAim(const RE::BGSModelNode& model, const ContactFrame& f)
+	{
+		if (!f.editedLocals || !model.rig || !model.rig->local || model.rig->local->data != f.editedLocals ||
+			f.editedIndex >= model.rigBoneCount) return;
+		auto& rotation = f.editedLocals[f.editedIndex].rotate;
+		if (std::memcmp(&rotation, &f.writtenRotation, sizeof(rotation)) == 0) rotation = f.oldRotation;
+	}
+
 	void Graph::PlantContactFeet(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot,
 		const RE::NiPoint3& logicalWorld, ContactFrame& frame)
 	{
@@ -172,6 +243,8 @@ namespace OSF::Animation
 				const auto& base = (*track.liveMarkers)[2];
 				contactBones.axisSourceJoint = SourceJoint(*skeleton, spec.movingAxisBase->bone);
 				contactBones.axisLiveIndex = FindBones(model, {&base.bone, &base.midpointBones[0], &base.midpointBones[1]})[0];
+				for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j)
+					contactBones.supportIndices[j] = FindBones(model, {&spec.movingSupportBones[j], &base.midpointBones[0], &base.midpointBones[1]})[0];
 			}
 			contactLegs = {};
 			if (moving && spec.maxDistance > 0) {
@@ -228,7 +301,15 @@ namespace OSF::Animation
 			const auto now = Clock::now();
 			if (track.samples[0] && now - track.samples[0]->measured < std::chrono::milliseconds(350)) {
 				const float age = std::chrono::duration<float>(now - track.acquired).count();
-				frame.applied = *track.solution * (WindowWeight(spec, phase) * Smooth(age / 0.12f));
+				const float influence = WindowWeight(spec, phase) * Smooth(age / 0.12f);
+				if (!spec.movingAxisBase) {
+					frame.applied = *track.solution * influence;
+				} else if (std::abs(phase - track.samples[0]->phase) * stage.duration <= 0.035f &&
+					now - track.samples[0]->measured <= std::chrono::milliseconds(100)) {
+					frame.aimAt = track.samples[0]->world;
+					frame.referenceSource = track.samples[0]->authored;
+					frame.aimWeight = influence;
+				}
 			}
 		}
 		return frame;
@@ -268,6 +349,17 @@ namespace OSF::Animation
 			}
 			observation.authoredBase = frame.authoredBase;
 			observation.liveBase = *live;
+			observation.unaidedTip = frame.measuredSegment ? frame.unaidedTip : *pos;
+			observation.aimDegrees = frame.aimDegrees;
+			observation.reachableDepth = frame.reachableDepth;
+			observation.aimStatus = frame.aimStatus;
+			for (const auto& support : frame.supports) {
+				if (support.rig >= model.rigBoneCount) continue;
+				const float residual = (model.rig->world->data[support.rig].translate - support.world).Length();
+				if (!std::isfinite(residual)) continue;
+				++observation.supports;
+				observation.supportMaxError = std::max(observation.supportMaxError, residual);
+			}
 		}
 		for (const auto& foot : frame.feet) {
 			if (foot.rig >= model.rigBoneCount) continue;
@@ -292,20 +384,34 @@ namespace OSF::Animation
 
 		const auto source = b.authored - a.authored;
 		auto desired = paired ? source : spec.TargetAt((a.phase + b.phase) * 0.5f);
-		std::optional<Scene::ContactSegmentResult> segment;
+		std::optional<Scene::ContactSegmentResult> segment, unaided;
+		std::optional<RE::NiPoint3> unaidedError;
 		if (spec.movingAxisBase) {
 			segment = Scene::ContactSegmentTarget(a.authored, b.authoredBase, b.authored, a.world, b.liveBase, b.world, playbackSession->anchorHeading);
 			if (!segment) {
 				track.solution.reset();
 				return;
 			}
-			desired = segment->target;
+			unaided = Scene::ContactSegmentTarget(a.authored,b.authoredBase,b.authored,a.world,b.liveBase,b.unaidedTip,playbackSession->anchorHeading);
+			if (!unaided) { track.solution.reset(); return; }
+			// For a fixed base and length there is one reachable target on the reference ray.
+			// Keep the source depth as a separate observation rather than forcing a bodily shift.
+			const auto toward = a.world - b.liveBase;
+			const float distance = toward.Length();
+			if (!std::isfinite(distance) || distance < 0.00001f) { track.solution.reset(); return; }
+			const float length = (b.unaidedTip - b.liveBase).Length();
+			const auto unaidedDelta = b.unaidedTip - a.world;
+			const auto centered = toward * ((length - distance) / distance);
+			const auto targetWorld = unaidedDelta + (centered - unaidedDelta) * segment->weight;
+			const float c = std::cos(playbackSession->anchorHeading), s = std::sin(playbackSession->anchorHeading);
+			desired = {targetWorld.x*c - targetWorld.y*s, targetWorld.x*s + targetWorld.y*c, targetWorld.z};
+			unaidedError = Scene::SolveContactAlignment(a.world,b.unaidedTip,desired,playbackSession->anchorHeading,std::numeric_limits<float>::max());
 		}
 		const auto error = Scene::SolveContactAlignment(a.world, b.world, desired,
 			playbackSession->anchorHeading, std::numeric_limits<float>::max());
 		if (!error) return;
 		if (!track.solution) {
-			track.solution = Scene::SolveContactAlignment(a.world, b.world, desired,
+			track.solution = segment ? std::optional{RE::NiPoint3{}} : Scene::SolveContactAlignment(a.world, b.world, desired,
 				playbackSession->anchorHeading, spec.maxDistance, b.applied);
 			if (!track.solution) return;
 			track.acquired = now;
@@ -316,17 +422,18 @@ namespace OSF::Animation
 		} else if (paired) {
 			// Replace the preceding correction using the actual amount applied to the moving pose.
 			// Both sides use their own simultaneous source sample even when actors compose out of order.
-			track.solution = Scene::SolveContactAlignment(a.world, b.world, desired,
+			track.solution = segment ? std::optional{RE::NiPoint3{}} : Scene::SolveContactAlignment(a.world, b.world, desired,
 				playbackSession->anchorHeading, spec.maxDistance, b.applied);
 			const int bin = std::min(7, static_cast<int>(frame.phase * 8));
 			if (!moving || !track.solution || bin == track.reportedPhaseBin || now - track.acquired < std::chrono::milliseconds(140)) return;
 			track.reportedPhaseBin = bin;
 			const auto& shift = b.applied;
 			if (segment) {
-				REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f}) source=({:.6f},{:.6f},{:.6f}) sourceDepth={:.6f} liveDepth={:.6f} lateral={:.6f} segmentMiss={:.6f} axisWeight={:.5f}",
-					playbackSession->animId, frame.playback, b.phase, error->Length(), (*error + shift).Length(), b.feet, b.footMaxError,
+				REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f}) source=({:.6f},{:.6f},{:.6f}) sourceDepth={:.6f} liveDepth={:.6f} lateral={:.6f} segmentMiss={:.6f} axisWeight={:.5f} aimDegrees={:.4f} reachableDepth={:.6f} unaidedLateral={:.6f} aimStatus={} supports={} supportMaxError={:.6f}",
+					playbackSession->animId, frame.playback, b.phase, error->Length(), unaidedError ? unaidedError->Length() : 0, b.feet, b.footMaxError,
 					desired.x, desired.y, desired.z, shift.x, shift.y, shift.z, source.x, source.y, source.z,
-					segment->sourceDepth, segment->liveDepth, segment->lateral, segment->segmentMiss, segment->weight);
+					segment->sourceDepth, segment->liveDepth, segment->lateral, segment->segmentMiss, segment->weight,
+					b.aimDegrees, b.reachableDepth, unaided->lateral, b.aimStatus, b.supports, b.supportMaxError);
 				return;
 			}
 			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f})",

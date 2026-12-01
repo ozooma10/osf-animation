@@ -80,8 +80,19 @@ namespace OSF::Animation
 			std::array<FootTarget, 2> feet{};
 			RE::NiPoint3 authored{}, liveOffset{}, authoredBase{}, baseOffset{};
 			std::uint64_t landmarkRevision{};
+			std::optional<RE::NiPoint3> aimAt;
+			RE::NiPoint3 referenceSource{}, unaidedTip{}, unaidedBase{};
+			bool measuredSegment{};
+			float aimWeight{}, aimDegrees{}, reachableDepth{};
+			const char* aimStatus = "missing-pair";
+			std::array<FootTarget, 8> supports{};
+			RE::NiTransform* editedLocals{};
+			std::uint16_t editedIndex = UINT16_MAX;
+			RE::NiMatrix3 oldRotation{}, writtenRotation{};
 		};
 		ContactFrame PrepareContact(const RE::BGSModelNode& model);
+		void AimContactSegment(const RE::BGSModelNode& model, const RE::NiTransform& root, ContactFrame& frame);
+		static void RestoreContactAim(const RE::BGSModelNode& model, const ContactFrame& frame);
 		void PlantContactFeet(const RE::BGSModelNode& model, const RE::NiTransform& root,
 			const RE::NiPoint3& logicalWorld, ContactFrame& frame);
 		void ObserveContact(const RE::BGSModelNode& model, const ContactFrame& frame);

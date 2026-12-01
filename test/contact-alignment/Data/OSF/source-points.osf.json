@@ -11,7 +11,7 @@
     }
   },
   "nodes": [
-    {"id":"contact/axis","stages":[{"clips":["a.af","b.af"],"contactAlignment":{"target":"clips","reference":{"role":0,"landmark":"example.first"},"moving":{"role":1,"landmark":"example.second"},"movingAxisBase":"example.first","window":[0,1],"maxDistance":0.2}}]},
+    {"id":"contact/axis","stages":[{"clips":["a.af","b.af"],"contactAlignment":{"target":"clips","reference":{"role":0,"landmark":"example.first"},"moving":{"role":1,"landmark":"example.second"},"movingAxisBase":"example.first","movingSupportBones":["L_Calf","R_Calf"],"window":[0,1],"maxDistance":0.2}}]},
     {"id":"invalid/source-axis-missing","stages":[{"clips":["a.af","b.af"],"contactAlignment":{"target":"clips","reference":{"role":0,"landmark":"example.first"},"moving":{"role":1,"landmark":"example.second"},"movingAxisBase":"missing","window":[0,1],"maxDistance":0.2}}]},
     {"id":"invalid/source-axis-same","stages":[{"clips":["a.af","b.af"],"contactAlignment":{"target":"clips","reference":{"role":0,"landmark":"example.first"},"moving":{"role":1,"landmark":"example.second"},"movingAxisBase":"example.second","window":[0,1],"maxDistance":0.2}}]},
     {

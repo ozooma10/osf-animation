@@ -1324,7 +1324,7 @@ namespace OSF::Registry
 		{
 			if (!value.is_object()) throw std::runtime_error(subject + " must be an object");
 			const Util::JsonView view{ value, subject };
-			constexpr const char* keys[]{ "reference", "moving", "window", "targetOffset", "maxDistance", "targetSamples", "plantedFeet", "target", "movingAxisBase" };
+			constexpr const char* keys[]{ "reference", "moving", "window", "targetOffset", "maxDistance", "targetSamples", "plantedFeet", "target", "movingAxisBase", "movingSupportBones" };
 			view.RejectUnknownKeys(keys);
 			const bool fromClips = value.contains("target");
 			if (fromClips && (value.at("target") != "clips" || value.contains("targetOffset") || value.contains("targetSamples")))
@@ -1344,6 +1344,16 @@ namespace OSF::Registry
 				if (it == landmarks.end()) throw std::runtime_error(subject + " references an undefined movingAxisBase");
 				spec.movingAxisBase = it->second;
 				spec.movingAxisBase->role = spec.moving.role;
+			}
+			if (const auto* supports = view.Find("movingSupportBones")) {
+				if (!spec.movingAxisBase || !supports->is_array() || supports->empty() || supports->size() > 8)
+					throw std::runtime_error(subject + " movingSupportBones requires a segment and one to eight distinct bones");
+				std::unordered_set<std::string> seen;
+				for (const auto& value : *supports) {
+					auto bone = ContactBoneName(value, subject);
+					if (!seen.insert(ToLower(bone)).second) throw std::runtime_error(subject + " duplicate moving support bone");
+					spec.movingSupportBones.push_back(std::move(bone));
+				}
 			}
 			if (spec.reference.role == spec.moving.role)
 				throw std::runtime_error(subject + " requires two different roles");

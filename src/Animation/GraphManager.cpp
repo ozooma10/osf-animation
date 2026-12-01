@@ -1741,6 +1741,9 @@ namespace OSF::Animation
 								root[4] = s;    root[5] = c;    root[6] = 0.0f;
 								root[8] = 0.0f; root[9] = 0.0f; root[10] = 1.0f;
 
+								if (contactFrame.playback && contactFrame.aimAt) {
+									g->AimContactSegment(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), contactFrame);
+								}
 								if (contactFrame.playback && (contactFrame.applied.x != 0.0f ||
 									contactFrame.applied.y != 0.0f || contactFrame.applied.z != 0.0f)) {
 									g->PlantContactFeet(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), logicalWorld, contactFrame);
@@ -1773,9 +1776,12 @@ namespace OSF::Animation
 		if (contactGraph) {
 			auto& gm = GetSingleton();
 			std::shared_lock mapLock(gm.stateLock);
+			// The composed world buffer retains the displayed pivot. Restore only our exact input
+			// write, including after an intervening stop/rebind, so an unanimated joint cannot drift.
+			std::scoped_lock graphLock(contactGraph->stateLock);
+			Graph::RestoreContactAim(*a_this, contactFrame);
 			const auto found = gm.graphs.find(contactOwner);
 			if (found != gm.graphs.end() && found->second == contactGraph) {
-				std::scoped_lock graphLock(contactGraph->stateLock);
 				contactGraph->ObserveContact(*a_this, contactFrame);
 			}
 		}
