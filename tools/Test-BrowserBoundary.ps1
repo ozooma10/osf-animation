@@ -66,7 +66,7 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
         @($coreKeys | Where-Object { $_ -clike 'keys.align*' }).Count -ne 12) {
         throw 'The engine schema must declare all twelve alignment keys in its alignment groups.'
     }
-    # Each native binding must have exactly one editable row and one contextual action with the same default.
+    # Every legacy key retains its backing setting and default when Settings pairs the speed slots.
     $rows = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { $group.Value | Where-Object type -eq 'key' })
     $actions = @($coreSchema.contextualHotkeys.PSObject.Properties)
     $keymap = [IO.File]::ReadAllText((Join-Path $repo 'src/Input/SceneKeymap.h'))
@@ -81,6 +81,15 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
         $target = if ($binding -is [string]) { $binding } else { $binding.key }
         if ($target -cne $name -or $row[0].default -ne [Convert]::ToUInt32($entry.Groups[2].Value, 16)) {
             throw "Scene binding target or default differs: $name"
+        }
+    }
+    foreach ($action in $actions) {
+        if ($action.Name -in 'speedUpAlt', 'speedDownAlt') {
+            if ($action.Value.alternateOf -cne ($action.Name -creplace 'Alt$', '')) {
+                throw "Speed alternate must belong to its primary action: $($action.Name)"
+            }
+        } elseif ([string]::IsNullOrWhiteSpace($action.Value.context)) {
+            throw "Missing player-facing scene context: $($action.Name)"
         }
     }
     if (!$coreSchema.contextualHotkeys.freecam -or $coreSchema.contextualHotkeys.freecam.gamepadDefault -ne 128) {

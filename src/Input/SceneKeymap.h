@@ -11,6 +11,7 @@ namespace OSF::Input
 		const char* setting;
 		Verb verb;
 		std::uint32_t key;
+		bool legacyAlternate{}; // Older Settings hosts dispatch these as separate actions.
 		constexpr const char* ActionId() const { return setting + sizeof("keys.") - 1; }
 	};
 	inline constexpr auto kSceneKeys = std::to_array<KeyDefinition>({
@@ -32,8 +33,8 @@ namespace OSF::Input
 		{ "keys.alignHeadingMinus", Verb::kAlignHeadingMinus, 0x67 },
 		{ "keys.alignReset", Verb::kAlignReset, 0x6E },
 		{ "keys.alignSave", Verb::kAlignSave, 0x6A },
-		{ "keys.speedUpAlt", Verb::kSpeedUp, 0xBB },
-		{ "keys.speedDownAlt", Verb::kSpeedDown, 0xBD },
+		{ "keys.speedUpAlt", Verb::kSpeedUp, 0xBB, true },
+		{ "keys.speedDownAlt", Verb::kSpeedDown, 0xBD, true },
 		{ "keys.freecam", Verb::kFreecam, 0x04 }
 	});
 

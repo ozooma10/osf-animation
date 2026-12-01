@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <mutex>
 #include <string_view>
+#include <vector>
 
 namespace OSF::API
 {
@@ -19,6 +20,7 @@ namespace OSF::API
 		std::mutex g_refreshMutex;
 		using SetContextEnabled = Status (*)(const char*, const char*, bool) noexcept;
 		std::atomic<SetContextEnabled> g_contextEnabled{nullptr};
+		std::vector<Input::KeyDefinition> g_contextKeys;
 
 		void SetLogLevel(std::string_view a_level)
 		{
@@ -75,7 +77,7 @@ namespace OSF::API
 	void SetSceneHotkeys(const Input::Grant& grant)
 	{
 		if (const auto set = g_contextEnabled.load()) {
-			for (const auto& key : Input::kSceneKeys)
+			for (const auto& key : g_contextKeys)
 				set(kModId, key.ActionId(), Input::CanUse(grant, key.verb));
 		}
 	}
@@ -96,12 +98,16 @@ namespace OSF::API
 		const auto set = reinterpret_cast<SetContextEnabled>(REX::W32::GetProcAddress(module, "OSFSettings_SetContextHotkeyEnabledV1"));
 		if (set) {
 			// Keep legacy dispatch until the host recognizes the whole schema. Partial registrations stay inactive.
+			std::vector<Input::KeyDefinition> actions;
 			const auto declared = std::ranges::all_of(Input::kSceneKeys, [&](const auto& key) {
-				return set(kModId, key.ActionId(), false) == Status::Ok;
+				const auto result = set(kModId, key.ActionId(), false);
+				if (result == Status::Ok) actions.push_back(key);
+				return result == Status::Ok || (key.legacyAlternate && result == Status::UnknownHotkey);
 			});
-			if (declared && std::ranges::all_of(Input::kSceneKeys, [&](const auto& key) {
+			if (declared && std::ranges::all_of(actions, [&](const auto& key) {
 				return g_settings.RegisterHotkey(kModId, key.ActionId(), Input::InputService::OnSceneHotkey, nullptr) == Status::Ok;
 			})) {
+				g_contextKeys = std::move(actions);
 				g_contextEnabled.store(set);
 			} else {
 				REX::WARN("[Config] Contextual scene hotkeys unavailable; using legacy scene input");

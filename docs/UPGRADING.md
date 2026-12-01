@@ -48,7 +48,9 @@ within a game session. The saved speed default and unused stage-transition popup
 been removed. Launches start at 1x unless you change Start Overrides for that launch; keyboard
 speed controls still work during playback. In OSF Settings, open Keybindings and select the
 OSF Animation source to edit playback, free camera, and the twelve alignment controls. The
-alternate speed keys (top-row `=` and `-`) and free camera (middle mouse and R3) are rebindable.
+speed controls keep numpad `+` and `-` as their primary keys and top-row `=` and `-` as their alternates.
+With contextual slot support in Settings, each action has one row with both assignments and its scene
+context. Older Settings hosts still display the separate speed rows. Free camera defaults to middle mouse and R3.
 Log level is on the OSF Animation page. Existing assignments under the engine ID keep their setting keys.
 If upgrading in place from a development build that used the separate Alignment page, remove
 `osf.animation.align.json` from the schemas directory and reapply any assignments saved under that ID.
