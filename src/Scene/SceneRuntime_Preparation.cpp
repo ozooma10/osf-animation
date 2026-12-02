@@ -22,73 +22,29 @@ namespace OSF::Scene
 		{
 			std::lock_guard l{ _lock };
 			for (std::uint16_t i = 0; i < _slots.size(); ++i)
-				if (_slots[i].generation && !_slots[i].ended && (_slots[i].preparedScopes.contains(provider) || (_slots[i].preparation && _slots[i].preparation->scopes.contains(provider))))
+				if (_slots[i].generation && !_slots[i].ended && (std::ranges::contains(_slots[i].preparedProviders, provider) ||
+					(_slots[i].preparation && std::ranges::contains(_slots[i].preparation->providers, provider))))
 					scenes.push_back(MakeToken(_slots[i].generation, i));
 		}
 		for (auto scene : scenes) Stop(scene);
 		return true;
 	}
-    bool SceneRuntime::GuardPreparation(Token attempt, Token provider, std::function<bool(const Context&)> acquire, std::function<void(const Context&)> release)
-    {
-        if (!Util::NativeMainThreadQueue::IsDraining()) return false;
-        const auto it = _preparations.find(attempt);
-        if (it == _preparations.end()) return false;
-        const auto p = it->second;
-        return _preparers.Guard(attempt,provider,{[p,acquire=std::move(acquire)] { return acquire(p->context); },[p,release=std::move(release)] { release(p->context); }});
-    }
-	bool SceneRuntime::PlanEquipment(Token attempt, Token provider, const ActorState::Request& request, bool optional)
+	bool SceneRuntime::PlanEquipment(Token attempt, Token provider, const API::ActorEquipmentRequest& request)
 	{
 		if (!Util::NativeMainThreadQueue::IsDraining() || _preparers.CurrentProvider(attempt, Phase::Plan) != provider)
 			return false;
 		const auto it = _preparations.find(attempt);
-		if (it == _preparations.end() || std::find(it->second->context.actors.begin(), it->second->context.actors.end(), request.actor) == it->second->context.actors.end())
+		if (it == _preparations.end() || std::find(it->second->context.actors.begin(), it->second->context.actors.end(), request.actor->GetFormID()) == it->second->context.actors.end())
 			return false;
-		auto copy = request;
-		copy.group = 0;
-		auto& requests = it->second->requests[provider];
-		// Plan may be polled; exact duplicate requirements do not accumulate.
-		const auto same = std::find_if(requests.begin(), requests.end(), [&](const auto& entry) {
-			const auto& r = entry.request;
-			return r.actor == copy.actor && r.object == copy.object && r.operation == copy.operation && r.allowAdd == copy.allowAdd;
-		});
-		if (same != requests.end()) return same->optional == optional;
-		if (requests.size() >= 256 || (optional && (copy.allowAdd || copy.operation != ActorState::Operation::Equip))) return false;
-		requests.push_back({copy, optional});
-		return true;
+		return it->second->equipment[provider].Add(request);
 	}
-	std::string SceneRuntime::ReadPreparedEquipment(Token attempt, Token provider)
+	std::span<const API::PreparedEquipmentResult> SceneRuntime::EquipmentResults(Token attempt, Token provider)
 	{
-		if (!Util::NativeMainThreadQueue::IsDraining() ||
-			(_preparers.CurrentProvider(attempt, Phase::Ready) != provider && _preparers.CurrentProvider(attempt, Phase::Validate) != provider)) return {};
 		const auto it = _preparations.find(attempt);
 		if (it == _preparations.end()) return {};
-		const auto& p = *it->second;
-		const auto own = p.requests.find(provider);
-		auto out = nlohmann::json::array();
-		if (own != p.requests.end()) for (const auto& entry : own->second) {
-			if (entry.changeIndex >= p.equipmentOutcomes.size()) return {};
-			const auto& r = entry.request;
-			out.push_back({{"actor",r.actor},{"object",r.object},{"operation",static_cast<unsigned>(r.operation)},
-				{"optional",entry.optional},{"status",static_cast<unsigned>(p.equipmentOutcomes[entry.changeIndex])}});
-		}
-		return out.dump();
-	}
-	bool SceneRuntime::ReserveResource(Token attempt, Token provider, std::string_view key)
-	{
-		if (!Util::NativeMainThreadQueue::IsDraining() || key.empty() || key.size() > 256 || _preparers.CurrentProvider(attempt, Phase::Plan) != provider)
-			return false;
-		const auto it = _preparations.find(attempt);
-		if (it == _preparations.end())
-			return false;
-		auto&      p = *it->second;
-		const auto lease = _resources.find(std::string(key));
-		if (lease != _resources.end() && (lease->second.scene != p.context.scene || lease->second.provider != provider))
-			return false;
-		p.resources[std::string(key)] = provider;
-		// Existing committed reservations stay committed until this transition succeeds.
-		if (lease == _resources.end())
-			_resources.emplace(key, ResourceLease{ p.context.scene, provider, attempt });
-		return true;
+		const auto& plans = it->second->equipment;
+		const auto own = plans.find(provider);
+		return own == plans.end() ? std::span<const API::PreparedEquipmentResult>{} : own->second.results;
 	}
 	bool SceneRuntime::PreparationFailure(Token attempt, Token provider, std::string_view reason)
 	{
@@ -167,7 +123,7 @@ namespace OSF::Scene
 	{
 		OSF_PROFILE_SCOPE("Prep.Start");
 		if (!PreparationValid(p)) {
-			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->failureReason == "transition-cover-timeout" ? Outcome::TimedOut : Outcome::Cancelled, false);
+			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut : Outcome::Cancelled, false);
 			return;
 		}
 		if (p->covered && !p->coverState.PreparationReady(Util::MonotonicMs())) {
@@ -184,7 +140,7 @@ namespace OSF::Scene
 		Hooks hooks;
 		hooks.valid = [this, p] { return PreparationValid(p); };
 		hooks.invalidReason = [p] {
-			return p->reset ? Outcome::WorldReset : p->failureReason == "transition-cover-timeout" ? Outcome::TimedOut :
+			return p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut :
 				p->interrupted ? Outcome::Failed : Outcome::Cancelled;
 		};
 		hooks.preflight = [this, p] { return BuildPreparationPlan(p); };
@@ -196,13 +152,10 @@ namespace OSF::Scene
 				if (!PreparationValid(p))
 					return false;
 			}
-			std::vector<ActorState::Handle> scopes{ EquipmentScope(p->context.scene) };
-			for (const auto& [provider, scope] : p->scopes) scopes.push_back(scope);
-			p->edit = ActorState::Get().BeginEdit(scopes);
-			if (!p->edit)
-				return false;
-			p->applied = true;
-			const auto result = ActorState::Get().ApplyPlan(p->changes, &p->equipmentOutcomes);
+			std::vector<ActorState::Status> outcomes;
+			const auto result = ActorState::Get().ApplyPlan(p->changes, &outcomes);
+			if (result == ActorState::Status::Ok)
+				for (auto& [provider, plan] : p->equipment) plan.Applied(outcomes);
 			if (result != ActorState::Status::Ok && p->failureReason.empty())
 				p->failureReason = "equipment application failed (status " + std::to_string(static_cast<unsigned>(result)) + ")";
 			return result == ActorState::Status::Ok;
@@ -217,11 +170,11 @@ namespace OSF::Scene
 				if (ActorState::Get().Reconcile(actor->GetFormID()) != ActorState::Status::Ok)
 					return Decision::Veto;
 			}
-            p->validatedRevisions.clear();
-            for (auto id : p->context.actors) p->validatedRevisions.emplace(id, ActorState::Get().ReadRevision(id));
 			return Decision::Approve;
 		};
         hooks.beforeCommit = [p] {
+            p->validatedRevisions.clear();
+            for (auto id : p->context.actors) p->validatedRevisions.emplace(id, ActorState::Get().ReadRevision(id));
             for (auto* actor : p->cast) {
                 {
                     const auto loaded = actor->loadedData.LockRead();
@@ -275,20 +228,11 @@ namespace OSF::Scene
 			auto*           slot = Resolve(p->context.scene);
 			if (!slot)
 				return false;
-			p->scopes = slot->preparedScopes;
+			// Lanes are local to this scene. Release the old destination before reusing them.
+			for (std::size_t i = 0; i < slot->preparedProviders.size(); ++i)
+				p->changes.push_back({scope, {0, 0, ActorState::Operation::Equip, static_cast<std::uint32_t>(ActorState::Authored + 1 + i)}, true});
+			p->providers = _preparers.Providers(p->context.attempt);
 		}
-		for (const auto provider : _preparers.Providers(p->context.attempt))
-			if (!p->scopes.contains(provider)) {
-				auto created = state.CreateScope("osf.preparer." + std::to_string(provider), ActorState::Lifetime::Session, static_cast<std::uint32_t>(p->context.scene));
-				if (!created)
-					return false;
-				p->scopes[provider] = created;
-				p->newScopes.push_back(created);
-			}
-		p->changes.clear();
-		// Release only the previous destination's provider demands, leaving persistent devices intact.
-		for (const auto& [provider, owned] : p->scopes) p->changes.push_back({ owned, { 0, 0, ActorState::Operation::Equip, 0 }, true, false, false });
-
 		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object) {
 			if (!actor || !object)
 				return false;
@@ -344,9 +288,16 @@ namespace OSF::Scene
 		// Required consumer claims precede optional gear and hides. Prior claims are released
 		// only by explicit exit actions or by the same provider's destination replacement.
 		const auto addRequests = [&](int lane) {
-			for (auto& [provider, requests] : p->requests) for (auto& entry : requests) if ((entry.optional ? 1 : entry.request.operation==ActorState::Operation::HideOptional ? 2 : 0) == lane) {
-				entry.changeIndex = p->changes.size();
-				p->changes.push_back({p->scopes.at(provider), entry.request, false, false, entry.optional});
+			for (std::size_t i = 0; i < p->providers.size(); ++i) {
+				for (auto& entry : p->equipment[p->providers[i]].requests) {
+					const auto& r = entry.request;
+					const bool optional = (r.flags & API::ActorEquipmentOptional) != 0;
+					const auto operation = static_cast<ActorState::Operation>(r.operation);
+					if ((optional ? 1 : operation == ActorState::Operation::HideOptional ? 2 : 0) != lane) continue;
+					entry.changeIndex = p->changes.size();
+					p->changes.push_back({scope, {r.actor->GetFormID(), r.object->GetFormID(), operation,
+						static_cast<std::uint32_t>(ActorState::Authored + 1 + i), (r.flags & API::ActorEquipmentAllowAdd) != 0}, false, false, optional});
+				}
 			}
 		};
 		addRequests(0);
@@ -431,7 +382,7 @@ namespace OSF::Scene
 		_preparations.erase(p->context.attempt);
 		if (p->covered && (p->reset || outcome != Outcome::Committed)) ReleaseCover(p);
 		if (p->reset || outcome == Outcome::WorldReset)
-			return;  // H2 reset already revoked edits; never mutate old actors
+			return;  // world reset already revoked scopes; never mutate old actors
 		bool live = false;
 		{
 			std::lock_guard l{ _lock };
@@ -442,16 +393,6 @@ namespace OSF::Scene
 		if (p->covered && !success) ReleaseCover(p);
 		if (!success && p->committed)
 			StopGraph(p->cast, p->published);
-		const auto restored = p->edit ? ActorState::Get().FinishEdit(p->edit, success) : ActorState::Status::Ok;
-		if (!success)
-			for (auto scope : p->newScopes) ActorState::Get().CloseScope(scope);
-		std::erase_if(_resources, [&](const auto& e) {
-			if (e.second.scene != p->context.scene)
-				return false;
-			return success ? !p->resources.contains(e.first) : OwnsPendingResource(e.second.attempt, p->context.attempt);
-		});
-		if (success)
-			for (const auto& [key, provider] : p->resources) _resources[key] = { p->context.scene, provider, 0 };
 		if (!live)
 			return;
 		{
@@ -464,7 +405,7 @@ namespace OSF::Scene
 			s->preparationResult = names[static_cast<unsigned>(outcome)];
 			s->preparationError = p->failureReason;
 			if (success) {
-				s->preparedScopes = p->scopes;
+				s->preparedProviders = std::move(p->providers);
 				s->transitioning = p->covered;
 				for (auto mechanism : { Mechanism::kEquipment, Mechanism::kHeldEquipment, Mechanism::kEquipItem })
 					if (std::find(s->ledger.begin(), s->ledger.end(), mechanism) == s->ledger.end())
@@ -502,7 +443,7 @@ namespace OSF::Scene
 		if (!p->failureReason.empty())
 			REX::WARN("[Scene] preparation refusal: {}", p->failureReason);
 		const bool resumed = MayResumePreparedSource(p->context.kind, p->automatic, p->cancelled,
-			applied, p->exitFired, restored == ActorState::Status::Ok) &&
+			applied, p->exitFired) &&
 			Animation::GraphManager::GetSingleton().HoldForPreparation(p->old.participants.front(), p->old.playbackId, false);
 		// Preflight refusal preserves a still-valid old motion. Once application or exit effects
 		// have begun, interrupt conservatively; arbitrary provider side effects cannot be proven restored.
@@ -591,16 +532,11 @@ namespace OSF::Scene
 				}
 			}
 		}
-		_resources.clear();
 		_preparationSaving = false;
 		Util::NativeMainThreadQueue::Post([this, pending] {
 			for (const auto& p : pending)
 				if (p->context.attempt)
 					_preparers.Cancel(p->context.attempt, Outcome::WorldReset);
 		});
-	}
-	void SceneRuntime::ReleaseResources(std::int32_t scene)
-	{
-		std::erase_if(_resources, [&](const auto& e) { return e.second.scene == scene; });
 	}
 }

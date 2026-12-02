@@ -1,6 +1,7 @@
 #include "ActorState/Store.h"
 #include "Check.h"
 #include "Preparation/Coordinator.h"
+#include "Preparation/EquipmentPlan.h"
 
 #include <algorithm>
 #include <map>
@@ -53,7 +54,7 @@ int main()
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto scene=s.CreateScope("scene",Lifetime::Session,42), device=s.CreateScope("device",Lifetime::Persistent);
+		auto scene=s.CreateScope(42), device=s.CreateScope(100);
 		auto body=s.Acquire(scene,Equip(2)); CHECK(body);
 		CHECK(!f.Get(10,1).worn && f.Get(10,2).worn);
 		auto belt=s.Acquire(device,Equip(3)); CHECK(belt);
@@ -65,7 +66,7 @@ int main()
 	}
 	{
 		Fake f; Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1), b=s.CreateScope("b",Lifetime::Persistent);
+		auto a=s.CreateScope(1), b=s.CreateScope(100);
 		auto x=s.Acquire(a,Equip(2)), y=s.Acquire(b,Equip(2)); CHECK(x && y);
 		CHECK(f.Get(10,2).count==1);
 		CHECK(s.Release(a,y.handle)==Status::Invalid);
@@ -75,14 +76,14 @@ int main()
 	}
 	for (bool worn : {false,true}) {
 		Fake f; f.Seed(10,2,worn); Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1);
+		auto a=s.CreateScope(1);
 		CHECK(s.Acquire(a,Equip(2)));
 		CHECK(s.CloseScope(a)==Status::Ok);
 		CHECK(f.Get(10,2).count==1 && f.Get(10,2).worn==worn);
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1), b=s.CreateScope("b",Lifetime::Persistent);
+		auto a=s.CreateScope(1), b=s.CreateScope(100);
 		CHECK(s.Acquire(a,Hide(1)));
 		CHECK(s.Acquire(b,Preserve(1)));
 		CHECK(f.Get(10,1).worn);
@@ -93,14 +94,14 @@ int main()
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1), b=s.CreateScope("b",Lifetime::Session,2);
+		auto a=s.CreateScope(1), b=s.CreateScope(2);
 		CHECK(s.Acquire(a,Hide(1))); CHECK(s.Acquire(b,Hide(1)));
 		CHECK(s.CloseScope(a)==Status::Ok && !f.Get(10,1).worn);
 		CHECK(s.CloseScope(b)==Status::Ok && f.Get(10,1).worn);
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1), b=s.CreateScope("b",Lifetime::Persistent);
+		auto a=s.CreateScope(1), b=s.CreateScope(100);
 		CHECK(s.Acquire(a,Equip(2)));
 		auto before=f.writes;
 		CHECK(s.Acquire(b,Equip(1)).status==Status::Conflict && f.writes==before);
@@ -110,7 +111,7 @@ int main()
 	}
 	{
 		Fake f; Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1);
+		auto a=s.CreateScope(1);
 		auto x=s.Acquire(a,Equip(2));
 		auto before=f.writes;
 		auto again=s.Acquire(a,Equip(2)); CHECK(again.handle==x.handle && f.writes==before && s.ClaimCount()==1);
@@ -120,10 +121,10 @@ int main()
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1), b=s.CreateScope("b",Lifetime::Persistent);
+		auto a=s.CreateScope(1), b=s.CreateScope(100);
 		CHECK(s.Acquire(a,Hide(1))); CHECK(s.Acquire(a,Equip(2))); CHECK(s.Acquire(b,Equip(3)));
 		CHECK(s.SetSaveWindow(true)==Status::Ok);
-		CHECK(f.Get(10,1).worn && !f.Get(10,2).count && f.Get(10,3).worn);
+		CHECK(f.Get(10,1).worn && !f.Get(10,2).count && !f.Get(10,3).worn);
 		CHECK(s.Acquire(a,Equip(4)).status==Status::Unavailable);
 		CHECK(s.SetSaveWindow(false)==Status::Ok);
 		CHECK(!f.Get(10,1).worn && f.Get(10,2).worn && f.Get(10,3).worn);
@@ -133,7 +134,7 @@ int main()
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1);
+		auto a=s.CreateScope(1);
 		CHECK(s.Acquire(a,Hide(1)));
 		f.Seed(10,2); // unregistered device equipped while the original apparel is hidden
 		CHECK(s.CloseScope(a)==Status::Ok);
@@ -141,7 +142,7 @@ int main()
 	}
 	{
 		Fake f; Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1);
+		auto a=s.CreateScope(1);
 		CHECK(s.Acquire(a,Equip(2)));
 		f.Get(10,2).count=2; // ambiguous third-party inventory mutation: don't destroy its copy
 		CHECK(s.CloseScope(a)==Status::Ok && f.Get(10,2).count==2);
@@ -149,7 +150,7 @@ int main()
 	}
 	for (int fail : {1,2,3}) {
 		Fake f; f.Seed(10,1); f.failWrite=fail; Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1);
+		auto a=s.CreateScope(1);
 		CHECK(!s.Acquire(a,Equip(2)));
 		CHECK(s.ClaimCount()==0);
 		CHECK(s.CloseScope(a)==Status::Ok);
@@ -157,7 +158,7 @@ int main()
 	}
 	{
 		Fake f; Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Session,1); auto x=s.Acquire(a,Equip(2)); CHECK(x);
+		auto a=s.CreateScope(1); auto x=s.Acquire(a,Equip(2)); CHECK(x);
 		f.unavailable=true;
 		CHECK(s.CloseScope(a)==Status::Unavailable && s.PendingActorCount()==1);
 		f.unavailable=false;
@@ -165,30 +166,64 @@ int main()
 	}
 	{
 		Fake f; Store s(f);
-		auto a=s.CreateScope("a",Lifetime::Persistent); auto x=s.Acquire(a,Equip(2)); CHECK(x);
+		auto a=s.CreateScope(100); auto x=s.Acquire(a,Equip(2)); CHECK(x);
 		auto before=f.writes;
 		s.Reset();
-		auto b=s.CreateScope("b",Lifetime::Persistent);
+		auto b=s.CreateScope(100);
 		CHECK(b!=a && s.Release(b,x.handle)==Status::Invalid);
 		CHECK(s.ClaimCount()==0 && s.PendingActorCount()==0 && f.writes==before);
-		CHECK(!s.CreateScope("",Lifetime::Persistent));
-		CHECK(!s.CreateScope("bad",Lifetime::Session));
-		CHECK(!s.CreateScope("bad",Lifetime::Persistent,1));
+		CHECK(!s.CreateScope(0));
 		CHECK(s.Acquire(b,{10,4,Operation::Preserve}).status==Status::Missing);
+	}
+	// First change succeeds; the second loses inventory readback mid-write.
+	// Termination must recover both actors, including the one with no surviving claim.
+	{
+		Fake f; f.Seed(10,1); f.Seed(11,1); Store store(f);
+		const auto scene = store.CreateScope(42);
+		CHECK(store.Acquire(scene, {11,1,Operation::Equip,1}));
+		f.loseReadAfterWrite = f.writes + 4;
+		CHECK(store.ApplyPlan({{scene, Equip(2)}, {scene,{11,2,Operation::Equip,1,true},false,true}}) != Status::Ok);
+		f.unavailable = false;
+		CHECK(store.CloseSession(42) == Status::Ok);
+		CHECK(f.Get(10,1).worn && f.Get(11,1).worn);
+		CHECK(!f.Get(10,2).count && !f.Get(11,2).count && !store.PendingActorCount());
+	}
+	{
+		Fake f; f.Seed(10,1); f.Seed(10,2,false); f.Seed(10,4,false); Store store(f);
+		const auto scene = store.CreateScope(42);
+		std::vector<Status> outcomes;
+		CHECK(store.ApplyPlan({{scene,Preserve(1)}, {scene,{10,3,Operation::Equip},false,false,true},
+			{scene,{10,2,Operation::Equip},false,false,true}, {scene,{10,4,Operation::Equip},false,false,true}}, &outcomes) == Status::Ok);
+		CHECK(outcomes == std::vector<Status>({Status::Ok,Status::Missing,Status::Conflict,Status::Ok}));
+		// The authored preserve at index 0 is excluded. Results follow submission order
+		// even when plan priority puts another provider between two of these requests.
+		OSF::Preparation::EquipmentPlan first, second;
+		OSF::API::ActorEquipmentRequest request;
+		CHECK(first.Add(request) && first.Add(request) && second.Add(request));
+		first.requests[0].changeIndex = 3;
+		first.requests[1].changeIndex = 1;
+		second.requests[0].changeIndex = 2;
+		first.Applied(outcomes);
+		second.Applied(outcomes);
+		using OSF::API::ActorStateStatus;
+		CHECK(first.results.size()==2 && second.results.size()==1);
+		CHECK(first.results[0].request==&first.requests[0].request && first.results[0].status==ActorStateStatus::Ok);
+		CHECK(first.results[1].status==ActorStateStatus::Missing && second.results[0].status==ActorStateStatus::Conflict);
+
 	}
 	for (int lost : {1, 2, 3}) {
 		Fake f; f.Seed(10,1); f.loseReadAfterWrite=lost; Store s(f);
-		auto scope=s.CreateScope("readback",Lifetime::Session,1);
+		auto scope=s.CreateScope(1);
 		CHECK(!s.Acquire(scope,Equip(2)));
 		CHECK(s.PendingActorCount()==1);
 		f.unavailable=false;
-		CHECK(s.Reconcile(10)==Status::Ok);
+		CHECK(s.CloseScope(scope)==Status::Ok);
 		CHECK(f.Get(10,1).worn && !f.Get(10,2).count);
 		CHECK(s.ExternalChanges()==0);
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto scope=s.CreateScope("save",Lifetime::Session,1);
+		auto scope=s.CreateScope(1);
 		CHECK(s.Acquire(scope,Equip(2)));
 		CHECK(s.SetSaveWindow(true)==Status::Ok && f.Get(10,1).worn);
 		CHECK(s.SetSaveWindow(false)==Status::Ok && f.Get(10,2).worn && !f.Get(10,1).worn);
@@ -202,7 +237,7 @@ int main()
 	}
 	for (int lost : {1,2}) {
 		Fake f; Store s(f);
-		auto scope=s.CreateScope("release-readback",Lifetime::Session,1);
+		auto scope=s.CreateScope(1);
 		CHECK(s.Acquire(scope,Equip(2)));
 		f.loseReadAfterWrite=f.writes+lost;
 		CHECK(s.CloseScope(scope)==Status::Failed);
@@ -212,7 +247,7 @@ int main()
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto scope=s.CreateScope("scene",Lifetime::Session,1), device=s.CreateScope("device",Lifetime::Persistent);
+		auto scope=s.CreateScope(1), device=s.CreateScope(100);
 		auto gear=s.Acquire(scope,{10,1,Operation::Equip,1}); CHECK(gear);
 		auto protectedGear=s.Acquire(device,Preserve(1)); CHECK(protectedGear);
 		CHECK(s.Acquire(scope,Equip(2),true).status==Status::Conflict);
@@ -230,17 +265,14 @@ int main()
 	}
     {
         Fake f;f.Seed(10,1);Store s(f);
-        auto scene=s.CreateScope("scene",Lifetime::Session,1), device=s.CreateScope("device",Lifetime::Persistent);
+        auto scene=s.CreateScope(1), device=s.CreateScope(100);
         CHECK(s.Acquire(scene,Equip(2)));
         std::vector<Store::Change> plan{{scene,Equip(1),false,true,false}};
         const auto writes=f.writes;
         CHECK(s.PreviewPlan(plan)==Status::Ok && f.writes==writes && f.Get(10,2).worn);
-        auto edit=s.BeginEdit({scene});CHECK(edit && !s.BeginEdit({scene}));
         CHECK(s.ApplyPlan(plan)==Status::Ok && f.Get(10,1).worn);
         CHECK(s.Acquire(device,Equip(3)));
-        CHECK(s.FinishEdit(edit,false)==Status::Ok && f.Get(10,2).worn && f.Get(10,3).worn);
         CHECK(s.CloseScope(scene)==Status::Ok && f.Get(10,1).worn && f.Get(10,3).worn);
-        CHECK(s.FinishEdit(edit,false)==Status::Invalid);
         CHECK(s.CloseScope(device)==Status::Ok);
     }
 
@@ -251,12 +283,12 @@ int main()
 		Store       store(f);
 		std::uint64_t now = 0;
 		Coordinator coordinator{ [&] { return now; } };
-		auto        scene = store.CreateScope("scene", Lifetime::Session, 9);
-		auto        device = store.CreateScope("device", Lifetime::Persistent);
+		auto        scene = store.CreateScope(9);
+		auto        device = store.CreateScope(100);
 		CHECK(store.Acquire(scene, Equip(2)));
 		std::vector<Store::Change> changes{ { scene, { 0, 0, Operation::Equip, 1 }, true, false, false },  // authored exit unequip
 			{ scene, Equip(1), false, false, false } };                                                    // required destination item
-		Handle                     edit = 0;
+
 		bool                       ready = false, world = true;
 		int                        commits = 0;
 		Outcome                    got = Outcome::Vetoed;
@@ -279,8 +311,7 @@ int main()
 					return status == Status::Ok;
 				},
 				[&] {
-					edit = store.BeginEdit({ scene });
-					return edit && store.ApplyPlan(changes) == Status::Ok;
+					return store.ApplyPlan(changes) == Status::Ok;
 				},
 				[] { return Decision::Approve; },
 				[&] {
@@ -290,8 +321,8 @@ int main()
 				[&](Outcome o, bool applied) {
 					got = o;
 					CHECK(applied);
-					if (o != Outcome::WorldReset)
-						CHECK(store.FinishEdit(edit, o == Outcome::Committed) == Status::Ok);
+					if (o != Outcome::WorldReset && o != Outcome::Committed)
+						CHECK(store.CloseScope(scene) == Status::Ok);
 				},
 				[] { return Outcome::WorldReset; } });
 		coordinator.Tick();
@@ -308,7 +339,7 @@ int main()
 			now = ready ? 2 : 100;
 			coordinator.Tick();
 			CHECK(f.Get(10, 3).worn && f.Get(10, 3).count == 1);
-			CHECK(f.Get(10, outcome == Outcome::Committed ? 1 : 2).worn);
+			CHECK(f.Get(10, 1).worn);
 		}
 		CHECK(got == outcome && !coordinator.PendingCount());
 		CHECK(commits == ((outcome == Outcome::Committed || outcome == Outcome::Failed) ? 1 : 0));
@@ -316,7 +347,7 @@ int main()
 	{
 		Fake  f;
 		Store store(f);
-		auto  scene = store.CreateScope("scene", Lifetime::Session, 1), device = store.CreateScope("device", Lifetime::Persistent);
+		auto  scene = store.CreateScope(1), device = store.CreateScope(100);
 		CHECK(store.Acquire(device, Equip(1)));
 		auto writes = f.writes;
 		CHECK(store.PreviewPlan({ { scene, Equip(2), false, false, false } }) == Status::Conflict);
@@ -326,11 +357,10 @@ int main()
 		Fake f;
 		f.Seed(10, 1);
 		Store store(f);
-		const auto scene = store.CreateScope("preview", Lifetime::Session, 1);
-		const auto device = store.CreateScope("device", Lifetime::Persistent);
+		const auto scene = store.CreateScope(1);
+		const auto device = store.CreateScope(100);
 		CHECK(store.Acquire(scene, Equip(2)));
 		CHECK(store.Acquire(device, Equip(3)));
-		const auto edit = store.BeginEdit({ scene });
 		const auto revision = store.ReadRevision(10);
 		const auto cursor = store.Since(0).cursor;
 		const auto writes = f.writes;
@@ -340,69 +370,25 @@ int main()
 			{ scene, { 10, 3, Operation::Hide, 5 }, false, false, true },
 			{ scene, Equip(4) }
 		};
-		const auto marker = store.CreateScope("marker", Lifetime::Persistent);
+		const auto marker = store.CreateScope(100);
 		CHECK(store.PreviewPlan(changes) == Status::Ok);
-		CHECK(store.CreateScope("after-preview", Lifetime::Persistent) == marker + 1);
+		CHECK(store.CreateScope(100) == marker + 1);
 		CHECK(store.ClaimCount() == 2 && store.PendingActorCount() == 1);
 		CHECK(store.Owns(scene, 10, 2, 1) && !store.Owns(scene, 10, 1, 1));
 		CHECK(f.writes == writes && f.Get(10, 2).worn && !f.Get(10, 1).worn);
 		CHECK(store.ReadRevision(10) == revision && store.Since(cursor).events.empty());
-		CHECK(store.FinishEdit(edit, false) == Status::Ok);
 		CHECK(store.SetSaveWindow(true) == Status::Ok);
 		CHECK(store.PreviewPlan({ { scene, Equip(4) } }) == Status::Unavailable);
-		CHECK(store.PreviewPlan({ { device, Equip(4) } }) == Status::Ok);
+		CHECK(store.PreviewPlan({ { device, Equip(4) } }) == Status::Unavailable);
 		CHECK(store.SetSaveWindow(false) == Status::Ok);
 		CHECK(store.ApplyPlan(changes) == Status::Ok && f.Get(10, 1).worn && f.Get(10, 4).worn);
-	}
-	{
-		Fake f;
-		f.Seed(10, 1);
-		Store store(f);
-		auto  scene = store.CreateScope("release", Lifetime::Session, 1);
-		CHECK(store.Acquire(scene, Equip(2)));
-		auto edit = store.BeginEdit({ scene });
-		CHECK(edit);
-		CHECK(store.ReleaseGroup(scene, 1) == Status::Ok && store.PendingActorCount() == 1);
-		CHECK(store.FinishEdit(edit, true) == Status::Ok && store.PendingActorCount() == 0);
-		CHECK(f.Get(10, 1).worn && !f.Get(10, 2).count);
-	}
-	for (bool sameActor : { false, true }) {
-		Fake f;
-		f.Seed(10, 1);
-		Store store(f);
-		const auto owner = store.CreateScope("cleanup", Lifetime::Persistent);
-		CHECK(store.Acquire(owner, Equip(2)));
-		const auto unrelated = store.CreateScope("unrelated", Lifetime::Session, 2);
-		const auto edit = store.BeginEdit({ sameActor ? owner : unrelated });
-		CHECK(edit);
-		f.failWrite = f.writes + 1;
-		CHECK(store.CloseScope(owner) == Status::Failed && store.PendingActorCount() == 1);
-		const auto writes = f.writes;
-		CHECK(store.FinishEdit(edit, true) == Status::Ok && store.PendingActorCount() == 1);
-		CHECK(f.writes == writes); // committing does not mutate equipment after validation
-		CHECK(store.Reconcile(10) == Status::Ok && store.PendingActorCount() == 0);
-		CHECK(f.Get(10, 1).worn && !f.Get(10, 2).count);
-	}
-	{
-		Fake f;
-		f.Seed(10, 1);
-		Store store(f);
-		const auto owner = store.CreateScope("readback-cleanup", Lifetime::Persistent);
-		CHECK(store.Acquire(owner, Equip(2)));
-		const auto edit = store.BeginEdit({ owner });
-		f.loseReadAfterWrite = f.writes + 1;
-		CHECK(store.CloseScope(owner) == Status::Failed);
-		CHECK(store.FinishEdit(edit, true) == Status::Ok && store.PendingActorCount() == 1);
-		f.unavailable = false;
-		CHECK(store.Reconcile(10) == Status::Ok && store.PendingActorCount() == 0);
-		CHECK(f.Get(10, 1).worn && !f.Get(10, 2).count);
 	}
 	// Revision delivery is independent of consumers and engine events.
 	{
 		Fake f; f.Seed(10,1); Store s(f);
 		const auto initial=s.ReadRevision(10);
 		CHECK(initial.world && !initial.ownership && !initial.equipment && s.Since(0).events.empty());
-		auto a=s.CreateScope("one",Lifetime::Persistent), b=s.CreateScope("two",Lifetime::Persistent);
+		auto a=s.CreateScope(100), b=s.CreateScope(100);
 		CHECK(s.ReadRevision(10)==initial);
 		CHECK(s.InspectEquipment(10,1));
 		auto observed=s.ReadRevision(10); auto cursor=s.Since(0).cursor;
@@ -442,7 +428,7 @@ int main()
 	}
 	{
 		Fake f; f.Seed(10,1); Store s(f);
-		auto scene=s.CreateScope("session",Lifetime::Session,1), persistent=s.CreateScope("device",Lifetime::Persistent);
+		auto scene=s.CreateScope(1), persistent=s.CreateScope(100);
 		CHECK(s.Acquire(scene,Preserve(1)) && s.Acquire(persistent,Preserve(1)));
 		auto revision=s.ReadRevision(10); auto cursor=s.Since(0).cursor;
 		CHECK(s.PreviewPlan({{scene,Equip(2),false,true}})==Status::Conflict);
@@ -452,14 +438,12 @@ int main()
 		revision=s.ReadRevision(10);
 		CHECK(s.SetSaveWindow(true)==Status::Ok && s.ReadRevision(10)==revision);
 		CHECK(s.SetSaveWindow(false)==Status::Ok && s.ReadRevision(10).ownership==revision.ownership+1);
-		auto edit=s.BeginEdit({scene}); revision=s.ReadRevision(10);
-		CHECK(s.FinishEdit(edit,false)==Status::Ok && s.ReadRevision(10)==revision);
-		edit=s.BeginEdit({scene}); CHECK(s.Acquire(scene,Equip(3))); revision=s.ReadRevision(10);
-		CHECK(s.FinishEdit(edit,false)==Status::Ok && s.ReadRevision(10).ownership>revision.ownership && s.ReadRevision(10).equipment>revision.equipment);
+		CHECK(s.Acquire(scene,Equip(3))); revision=s.ReadRevision(10);
+		CHECK(s.ReleaseGroup(scene,1)==Status::Ok && s.ReadRevision(10).ownership>revision.ownership && s.ReadRevision(10).equipment>revision.equipment);
 		CHECK(s.HasScope(persistent) && f.Get(10,1).worn);
 		CHECK(s.CloseSession(1)==Status::Ok && s.HasScope(persistent));
 		revision=s.ReadRevision(10);
-		CHECK(s.SetSaveWindow(true)==Status::Ok && s.SetSaveWindow(false)==Status::Ok && s.ReadRevision(10)==revision);
+		CHECK(s.SetSaveWindow(true)==Status::Ok && s.SetSaveWindow(false)==Status::Ok);
 		const auto writes=f.writes; cursor=s.Since(0).cursor; s.Reset();
 		CHECK(s.ReadRevision(10).world!=revision.world && !s.ReadRevision(10).ownership && !s.ReadRevision(10).equipment && f.writes==writes);
 		auto events=s.Since(cursor);
@@ -467,7 +451,7 @@ int main()
 	}
 	for (int lost : {1,2,3}) {
 		Fake f; f.Seed(10,1); Store s(f); CHECK(s.InspectEquipment(10,1));
-		auto revision=s.ReadRevision(10); auto scope=s.CreateScope("failed",Lifetime::Persistent);
+		auto revision=s.ReadRevision(10); auto scope=s.CreateScope(100);
 		f.loseReadAfterWrite=lost;
 		CHECK(!s.Acquire(scope,Equip(2)) && !s.ClaimCount());
 		CHECK(s.ReadRevision(10).ownership>revision.ownership && s.ReadRevision(10).equipment>revision.equipment);
@@ -485,8 +469,8 @@ int main()
 	}
     {
         Fake f; f.Seed(10,1); f.Seed(10,2,false); Store s(f);
-        auto owner=s.CreateScope("protected",Lifetime::Persistent);
-        auto scene=s.CreateScope("optional",Lifetime::Session,1);
+        auto owner=s.CreateScope(100);
+        auto scene=s.CreateScope(1);
         CHECK(s.Acquire(owner,Preserve(1)));
         std::vector<Status> results;
         std::vector<Store::Change> changes{{scene,{10,2,Operation::Equip,0,false},false,false,true}};
@@ -497,9 +481,8 @@ int main()
         CHECK(!f.Get(10,3).count);
         CHECK(s.CloseScope(owner)==Status::Ok);
         changes[0].request.object=2; f.failWrite=f.writes+1;
-        const auto edit=s.BeginEdit({scene});
         CHECK(s.ApplyPlan(changes,&results)==Status::Failed && results==std::vector{Status::Failed});
-        CHECK(s.FinishEdit(edit,false)==Status::Ok && f.Get(10,1).worn && !f.Get(10,2).worn);
+        CHECK(f.Get(10,1).worn && !f.Get(10,2).worn);
         const auto writes=f.writes; const auto inventory=s.InspectInventory(10);
         CHECK(inventory && inventory->size()==3 && f.writes==writes);
         f.unavailable=true;

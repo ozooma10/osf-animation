@@ -1,6 +1,6 @@
 # Equipment ownership migration
 
-Animation scene ABI 3.0 / services ABI 5.0 / motion schema 3 / catalog schema 5.
+Animation scene ABI 3.0 / services ABI 6.0 / motion schema 3 / catalog schema 5.
 Build all native callers and Papyrus scripts together. Earlier development tables
 and schema-2 motion are rejected; struct offsets must not be mixed.
 
@@ -19,14 +19,9 @@ Generic services added by this migration:
   without returning a partial list. Skin classification remains backend-owned.
 - ActorEquipmentOptional is accepted only by RequirePreparedEquipment for Equip
   without AllowAdd. Missing/Conflict may skip; write or availability failures veto.
-- ReadPreparedEquipment returns this provider's per-request status in its Ready
-  or Validate callback. Retain outcomes only after Committed. It is unavailable
-  after Finish and never promises mesh readiness.
+- The version-3 preparation context supplies a typed, borrowed array of this provider's requests and outcomes during ready, commit and release. Retain gear outcomes only on Committed.
 
-H3 processes required claims and authored equipment, optional equips, then optional
-hides. Each provider's previous scope is replaced transactionally; this is not a
-public per-group replacement API. H2 keeps ownership, conservative provenance,
-rollback, save suspension and selective restoration. External claims remain intact.
+Animation previews and applies destination requirements in scene-owned equipment lanes. A failure after application terminates the scene and its scope restores the original equipment. Intimacy owns tentative and committed resource reservations.
 
 The public apparel provider in Intimacy remains armor-only; held-item policy is a
 separate built-in planner. The Browser's launch.strip preference is retired and is

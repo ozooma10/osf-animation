@@ -363,9 +363,9 @@ int main(int argc, char** argv)
 	OSFEngineAPI api{};
 	api.size=sizeof(api); api.version=kOSFEngineAPIVersion+1;
 	Check(EngineClient::Connect(&api), "newer compatible minor accepted");
-	api.version=0x00060000;
+	api.version=0x00070000;
 	Check(!EngineClient::Connect(&api), "different services major refused");
-	for (const auto version : { 0x00030000u, 0x0003000Cu, 0x0003000Du, 0x0003000Eu, 0x00030011u, 0x00040000u, 0x00040001u }) {
+	for (const auto version : { 0x00030000u, 0x0003000Cu, 0x0003000Du, 0x0003000Eu, 0x00030011u, 0x00040000u, 0x00040001u, 0x00050000u, 0x00050001u }) {
 		api.version = version;
 		Check(!EngineClient::Connect(&api), "all pre-v2 services tables are refused before use");
 		Check(!EngineRequestSupported(version, kOSFEngineAPIVersion), "v2 host refuses every legacy services request");
@@ -373,7 +373,7 @@ int main(int argc, char** argv)
 	Check(EngineRequestSupported(kOSFEngineAPIVersion, kOSFEngineAPIVersion) &&
 		EngineRequestSupported(kOSFEngineAPIVersion, kOSFEngineAPIVersion + 1) &&
 		!EngineRequestSupported(kOSFEngineAPIVersion + 1, kOSFEngineAPIVersion),
-		"services minor compatibility starts at the complete 4.0 baseline");
+		"services minor compatibility starts at the complete 6.0 baseline");
 	Check(SceneRequestSupported(kOSFSceneAPIVersion, kOSFSceneAPIVersion) &&
 		SceneRequestSupported(kOSFSceneAPIVersion, kOSFSceneAPIVersion + 1) &&
 		!SceneRequestSupported(kOSFSceneAPIVersion + 1, kOSFSceneAPIVersion) &&

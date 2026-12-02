@@ -9,7 +9,7 @@ namespace OSF::Preparation
     Token Coordinator::Next() { return _next && _next != std::numeric_limits<Token>::max() ? _next++ : 0; }
     Token Coordinator::Register(Provider provider)
     {
-		if (!provider.invoke || !provider.finish || !provider.timeoutMs || provider.timeoutMs > 5000)
+		if (!provider.invoke || !provider.finish || bool(provider.commit) != bool(provider.release) || !provider.timeoutMs || provider.timeoutMs > 5000)
 			return 0;
 		const auto id = Next();
         if (id) _providers.emplace(id, std::move(provider));
@@ -35,6 +35,7 @@ namespace OSF::Preparation
         if (!id) return 0;
         auto a = std::make_shared<Attempt>();
         context.attempt = id;
+        context.provider = 0;
         a->context = std::move(context); a->hooks = std::move(hooks);
         std::uint32_t timeout = 5000;
         for (const auto& [token, provider] : _providers) {
@@ -44,7 +45,6 @@ namespace OSF::Preparation
         std::stable_sort(a->providers.begin(), a->providers.end(), [](const auto& x, const auto& y) {
             return x.provider.order < y.provider.order;
         });
-        a->entered.resize(a->providers.size());
         a->deadline = now + timeout;
         _attempts.emplace(id, a);
         return id;
@@ -61,17 +61,9 @@ namespace OSF::Preparation
 	std::optional<Token> Coordinator::CurrentProvider(Token attempt, std::optional<Phase> phase) const
 	{
         const auto it = _attempts.find(attempt);
-		if (it == _attempts.end() || (phase && it->second->phase != *phase) || !it->second->calling || it->second->cancelled)
+		if (it == _attempts.end() || (phase && it->second->phase != *phase) || !it->second->context.provider || it->second->cancelled)
 			return {};
-		return it->second->calling;
-    }
-    bool Coordinator::Guard(Token attempt, Token provider, CommitGuard guard)
-    {
-        if (!provider || !guard.acquire || !guard.release || CurrentProvider(attempt, Phase::Validate) != provider) return false;
-        auto& a = *_attempts.at(attempt);
-        if (a.sealing || std::any_of(a.guards.begin(), a.guards.end(), [&](const auto& g) { return g.provider == provider; })) return false;
-        a.guards.push_back({provider, std::move(guard)});
-        return true;
+		return it->second->context.provider;
     }
 	std::vector<Token> Coordinator::Providers(Token attempt) const
 	{
@@ -88,13 +80,13 @@ namespace OSF::Preparation
         a->finishing = true;
         _attempts.erase(a->context.attempt); // callbacks cannot cancel/re-publish this attempt
         // End publication leases before provider finalizers, rollback, and scene events.
-        for (auto it = a->guards.rbegin(); it != a->guards.rend(); ++it) {
-            if (!it->entered) continue;
-            it->entered = false;
-            try { it->guard.release(); } catch (...) {}
+        for (auto i = a->commitPrefix; i-- > 0;) {
+            a->context.provider = a->providers[i].token;
+            const auto& release = a->providers[i].provider.release;
+            if (release) try { release(a->context); } catch (...) {}
         }
-        for (std::size_t i = a->providers.size(); i-- > 0;) {
-            if (!a->entered[i]) continue;
+        for (auto i = a->entered; i-- > 0;) {
+            a->context.provider = a->providers[i].token;
 			if (!a->hooks.valid())
 				outcome = a->hooks.invalidReason ? a->hooks.invalidReason() : Outcome::Cancelled;
 			try { a->providers[i].provider.finish(a->context, outcome); } catch (...) {}
@@ -131,66 +123,68 @@ namespace OSF::Preparation
         a->cancelled = Outcome::TimedOut;
         return false;
     }
+    void Coordinator::Advance(const std::shared_ptr<Attempt>& a)
+    {
+        if (!CanContinue(a)) return;
+        if (a->phase == Phase::Plan) {
+            for (const auto& entry : a->providers) {
+                ++a->entered;
+                a->context.provider = entry.token;
+                const auto decision = OSF_PROFILE_CALL("Prep.Provider.Plan", entry.provider.invoke(a->context, Phase::Plan));
+                a->context.provider = 0;
+                if (!CanContinue(a)) return;
+                if (decision != Decision::Approve) { a->cancelled = Outcome::Vetoed; return; }
+            }
+            const bool accepted = a->hooks.preflight();
+            if (!CanContinue(a)) return;
+            if (!accepted) { a->cancelled = Outcome::Vetoed; return; }
+            a->applied = true;
+            const bool applied = OSF_PROFILE_CALL("Prep.Phase.Apply", a->hooks.apply());
+            if (!CanContinue(a)) return;
+            if (!applied) { a->cancelled = Outcome::Failed; return; }
+            a->phase = Phase::Ready;
+        }
+        const auto ready = OSF_PROFILE_CALL("Prep.Phase.Ready", a->hooks.ready());
+        if (!CanContinue(a) || ready == Decision::Pending) return;
+        if (ready != Decision::Approve) { a->cancelled = Outcome::Failed; return; }
+        bool pending = false;
+        for (const auto& entry : a->providers) {
+            a->context.provider = entry.token;
+            const auto decision = OSF_PROFILE_CALL("Prep.Provider.Ready", entry.provider.invoke(a->context, Phase::Ready));
+            a->context.provider = 0;
+            if (!CanContinue(a)) return;
+            if (decision == Decision::Pending) pending = true;
+            else if (decision != Decision::Approve) { a->cancelled = Outcome::Failed; return; }
+        }
+        if (pending) return;
+
+        a->phase = Phase::Commit;
+        const bool reconciled = !a->hooks.beforeCommit || a->hooks.beforeCommit();
+        if (!CanContinue(a)) return;
+        if (!reconciled) { a->cancelled = Outcome::Failed; return; }
+        for (const auto& entry : a->providers) {
+            ++a->commitPrefix; // even a refusing or throwing callback gets its release
+            if (!entry.provider.commit) continue;
+            a->context.provider = entry.token;
+            const bool approved = OSF_PROFILE_CALL("Prep.Provider.Commit", entry.provider.commit(a->context));
+            a->context.provider = 0;
+            if (!CanContinue(a)) return;
+            if (!approved) { a->cancelled = Outcome::Failed; return; }
+        }
+        const bool current = !a->hooks.checkCommit || a->hooks.checkCommit();
+        if (!CanContinue(a)) return;
+        if (!current) { a->cancelled = Outcome::Failed; return; }
+        // A publication which starts on time may finish after the deadline.
+        const bool committed = a->hooks.commit();
+        if (Valid(a)) Finish(a, committed ? Outcome::Committed : Outcome::Failed);
+    }
     void Coordinator::Pump(const std::shared_ptr<Attempt>& a)
     {
         OSF_PROFILE_SCOPE("Prep.Coordinator.Pump");
         a->pumping = true;
-        try {
-            while (CanContinue(a)) {
-                if (a->index < a->providers.size()) {
-                    const auto i = a->index;
-                    a->entered[i] = true; a->calling = a->providers[i].token;
-                    const auto decision = OSF_PROFILE_CALL("Prep.Provider", a->providers[i].provider.invoke(a->context, a->phase));
-                    a->calling = 0;
-                    if (!CanContinue(a)) break;
-                    if (decision == Decision::Pending && (a->phase == Phase::Plan || a->phase == Phase::Ready)) break;
-                    if (decision != Decision::Approve) { a->cancelled = a->applied ? Outcome::Failed : Outcome::Vetoed; break; }
-                    ++a->index;
-                    continue;
-                }
-                if (a->phase == Phase::Plan) {
-                    const bool accepted = a->hooks.preflight();
-                    if (!CanContinue(a)) break;
-                    if (!accepted) { a->cancelled = Outcome::Vetoed; break; }
-                    a->applied = true;
-                    const bool applied = OSF_PROFILE_CALL("Prep.Phase.Apply", a->hooks.apply());
-                    if (!CanContinue(a)) break;
-                    if (!applied) { a->cancelled = Outcome::Failed; break; }
-                    a->phase = Phase::Apply; a->index = 0;
-                } else if (a->phase == Phase::Apply) {
-                    a->phase = Phase::Ready; a->index = 0;
-                } else if (a->phase == Phase::Ready) {
-                    const auto ready = OSF_PROFILE_CALL("Prep.Phase.Ready", a->hooks.ready());
-                    if (!CanContinue(a)) break;
-                    if (ready == Decision::Pending) break;
-                    if (ready != Decision::Approve) { a->cancelled = Outcome::Failed; break; }
-                    a->phase = Phase::Validate; a->index = 0;
-                } else {
-                    a->sealing = true;
-                    const bool reconciled = OSF_PROFILE_CALL("Prep.Phase.BeforeCommit", !a->hooks.beforeCommit || a->hooks.beforeCommit());
-                    if (!CanContinue(a)) break;
-                    if (!reconciled) { a->cancelled = Outcome::Failed; break; }
-                    for (auto& entry : a->guards) {
-                        entry.entered = true; a->calling = entry.provider;
-                        const bool acquired = OSF_PROFILE_CALL("Prep.Phase.Guard", entry.guard.acquire());
-                        a->calling = 0;
-                        if (!CanContinue(a)) break;
-                        if (!acquired) { a->cancelled = Outcome::Failed; break; }
-                    }
-                    if (!CanContinue(a)) break;
-                    const bool current = OSF_PROFILE_CALL("Prep.Phase.CheckCommit", !a->hooks.checkCommit || a->hooks.checkCommit());
-                    if (!CanContinue(a)) break;
-                    if (!current) { a->cancelled = Outcome::Failed; break; }
-                    // Publication is indivisible. Once it starts on time, only ownership can invalidate it.
-                    const bool committed = a->hooks.commit();
-                    if (!Valid(a)) break;
-                    if (!committed) { a->cancelled = Outcome::Failed; break; }
-                    Finish(a, Outcome::Committed);
-                    break;
-                }
-            }
-        } catch (...) { a->cancelled = Outcome::Failed; }
-        a->calling = 0; a->pumping = false;
+        try { Advance(a); } catch (...) { a->cancelled = Outcome::Failed; }
+        a->context.provider = 0;
+        a->pumping = false;
         if (Contains(a->context.attempt) && a->cancelled) Finish(a, *a->cancelled);
     }
     void Coordinator::Tick()

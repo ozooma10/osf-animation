@@ -16,11 +16,11 @@ namespace OSF::Preparation
     using Token = std::uint64_t;
     enum class Kind : std::uint32_t { Start, Transition, Stage };
     enum class Origin : std::uint32_t { Caller, ManualEdge, TimedCue, PlaybackCompletion };
-    enum class Phase : std::uint32_t { Plan, Apply, Ready, Validate };
+    enum class Phase : std::uint32_t { Plan, Ready, Commit };
     enum class Decision : std::uint32_t { Approve, Pending, Veto };
     enum class Outcome : std::uint32_t { Committed, Vetoed, Failed, Cancelled, TimedOut, OwnerWithdrawn, WorldReset };
     struct Context {
-        Token attempt{};
+        Token attempt{}, provider{};
         std::int32_t scene{};
         Kind kind{};
         Origin origin{};
@@ -34,10 +34,8 @@ namespace OSF::Preparation
         std::uint32_t timeoutMs{5000};
         std::function<Decision(const Context&, Phase)> invoke;
         std::function<void(const Context&, Outcome)> finish;
-    };
-    struct CommitGuard {
-        std::function<bool()> acquire;
-        std::function<void()> release; // paired even when acquire refuses or throws
+        std::function<bool(const Context&)> commit;
+        std::function<void(const Context&)> release;
     };
     struct Hooks {
         std::function<bool()> valid; // identity/generation check after every external callback
@@ -62,7 +60,6 @@ namespace OSF::Preparation
         void Tick();
         bool Cancel(Token attempt, Outcome reason = Outcome::Cancelled);
         void Reset();
-        bool Guard(Token attempt, Token provider, CommitGuard guard);
         bool Contains(Token attempt) const { return _attempts.contains(attempt); }
         std::size_t PendingCount() const { return _attempts.size(); }
 		std::optional<Token> CurrentProvider(Token attempt, std::optional<Phase> phase = {}) const;
@@ -74,20 +71,16 @@ namespace OSF::Preparation
             Context context;
             Hooks hooks;
             std::vector<Entry> providers;
-            std::vector<bool> entered;
+            std::size_t entered{}, commitPrefix{};
             Phase phase{Phase::Plan};
-            std::size_t index{};
             std::uint64_t deadline{};
             std::optional<Outcome> cancelled;
             bool applied{}, pumping{}, finishing{};
-            Token calling{};
-            struct GuardEntry { Token provider; CommitGuard guard; bool entered{}; };
-            std::vector<GuardEntry> guards;
-            bool sealing{};
         };
         Token Next();
         bool Valid(const std::shared_ptr<Attempt>&);
         bool CanContinue(const std::shared_ptr<Attempt>&);
+        void Advance(const std::shared_ptr<Attempt>&);
         void Pump(const std::shared_ptr<Attempt>&);
         void Finish(const std::shared_ptr<Attempt>&, Outcome);
         std::function<std::uint64_t()> _nowMs;

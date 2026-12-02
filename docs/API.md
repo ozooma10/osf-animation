@@ -1,13 +1,12 @@
 # OSF APIs
 
-> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
-> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
-> and gear selection. Animation playback is neutral unless explicit equipment is
-> requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
-> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+> Animation applies explicitly requested equipment. Intimacy owns automatic encounter gear.
+> Motion schema 3, scene ABI 3.0 and catalog schema 5 introduced this boundary.
+> Engine services 6.0 adds scene-owned equipment lanes, typed request results and the v3 preparer.
+> See [equipment migration](EQUIPMENT_MIGRATION.md) and the [preparation contract](PREPARATION.md).
 
 
-Animation **2.0.0** uses scene ABI **3.0** and engine-services ABI **5.0**. Rebuild consumers and
+Animation **2.0.0** uses scene ABI **3.0** and engine-services ABI **6.0**. Rebuild consumers and
 update their scripts/content together. Unpublished earlier contracts are rejected.
 The [published 1.4 adapter](COMPATIBILITY_1.4.md) separately serves scene ABI 1.0-1.2 and legacy
 Papyrus options; legacy content retains container stage mappings and local Papyrus event nodes.
@@ -504,7 +503,7 @@ or after an extreme burst has expired that handle from the recent-history window
 For a complete Papyrus query-launch, alignment, role-swap and cleanup example,
 see [query and handoff](examples/query-handoff/README.md).
 
-Engine services 4.0 includes `SetSceneAutoAdvance(handle, enabled)` and `ReadSceneControls`.
+The engine services table includes `SetSceneAutoAdvance(handle, enabled)` and `ReadSceneControls`.
 Both require the verified frame drain. Automatic progression defaults true and survives transitions.
 False holds all automatic node/stage boundaries while sampling and cues continue. There is no content
 grant. Explicit navigation/stop work. Re-enabling resets timer/loop budgets at the current phase,
@@ -515,7 +514,7 @@ named `edges` (`id`, `label`). It returns false for an invalid handle. Recheck s
 
 ## Owned audio channels
 
-Engine services 4.0 provides three any-thread operations:
+The engine services table provides three any-thread operations:
 
 | Operation | Contract |
 |---|---|
@@ -543,7 +542,7 @@ revokes every channel; consumers must forget the old handles. Nothing is persist
 Playback currently uses the listener emitter and existing Wwise dialogue bus. This API does not
 promise actor-positioned emitters, separate mixer buses, pool selection, subtitles or prewarming.
 
-Services 5.0 provides `BindActorSoundChannel(actor, channel)` for consumers that must give authored
+The engine services table provides `BindActorSoundChannel(actor, channel)` for consumers that must give authored
 sound lanes/actions and generated playback the same lifetime. Call in game context before entry
 sounds (native `NODE_ENTER` runs first). The live owned channel receives subsequent sounds for
 that actor after normal pool resolution. Another live binding cannot be stolen. Closing the
@@ -557,7 +556,7 @@ beat callbacks; posting another frame command would introduce an unnecessary que
 
 ## Optional engine services
 
-Services 5.0 includes `CreateAudioChannelWithOptions`, `AudioClockNs` and `PlayAudioChannelAt`.
+The engine services table includes `CreateAudioChannelWithOptions`, `AudioClockNs` and `PlayAudioChannelAt`.
 Options are fixed for a channel's lifetime. `latestPending=1` retains at most one waiting job
 per channel, replacing it in place before checking global queue capacity. Executing older jobs
 recheck supersession before preparation and before submission. An admitted replacement that
@@ -574,26 +573,17 @@ starts age at entry. These are submission limits, not audible-onset or sound-dur
 Detection time is not a reconstructed animation due time. The default `CreateAudioChannel`
 continues without coalescing or expiry, including its existing failed-replacement behavior.
 
-The scene ABI is 3.0. `OSF_RequestEngineAPI` provides services ABI 5.0
+The scene ABI is 3.0. `OSF_RequestEngineAPI` provides services ABI 6.0
 for verified-frame dispatch, lifecycle subscriptions, catalog/import metadata, matching, active state,
-playback controls, owned audio channels, shared camera/input mechanisms, and actor-state scopes. See [BROWSER_ADDON.md](BROWSER_ADDON.md) and
+playback controls, owned audio channels, shared camera/input mechanisms, and equipment observations. See [BROWSER_ADDON.md](BROWSER_ADDON.md) and
 `src/API/OSFEngineAPI.h` for ownership, callback lifetimes, cancellation, and JSON contracts. Gameplay
 consumers need neither OSF Animation Browser nor OSF UI.
 
 ## Shared actor-state ownership
 
-Services 5.0 includes persistent and session scopes with equipment, preservation, and required
-or optional hiding claims. Scene role equipment, explicit actions and Intimacy equipment requests
-use the same service. Release is selective, save suspension retains persistent
-demands, and world replacement revokes runtime-only tokens. See [ACTOR_STATE.md](ACTOR_STATE.md)
-for the native API, conflicts, cleanup retry, and base-form inventory provenance limits.
-Services 5.0 includes read-only `ReadActorEquipment` observations from the shared H2 backend.
-Services 5.0 includes per-actor ownership/equipment revisions and a bounded notification journal; see [actor state](ACTOR_STATE.md).
+Services 6.0 exposes actor equipment and inventory observations and a bounded ownership/equipment change journal. Temporary claims use one internal scene scope. See [actor state](ACTOR_STATE.md).
 
-Services 5.0 includes [shared preparation](PREPARATION.md), including versioned preparers,
-equipment plans, exact resource reservations, bounded readiness and selective rollback across
-starts and all runtime transitions. Item-mesh/attachment readiness requires a consumer backend;
-pose-layer composition remains separate work.
+Version-3 preparers declare equipment, poll readiness and optionally take a final publication lease. Equipment results are borrowed per-provider arrays. Consumer-owned resources are reserved and released by that consumer. See [shared preparation](PREPARATION.md).
 
 ## In-game UI, hotkeys, and the wheel tag contract
 
@@ -636,9 +626,6 @@ are never removed or re-signatured within a major version (minor versions only *
 `OSFTypes:SceneEvent` struct member set is part of the ABI — new fields append at the end, so old
 callbacks keep working. The native C++ API follows the same additive rule: minor versions append
 vmethods or POD fields, while a major version is required for an incompatible layout change.
-
-Services 5.0 includes `GuardPreparationCommit`, a per-attempt final validation lease after all
-Validate callbacks and final reconciliation. See [shared preparation](PREPARATION.md).
 
 ## Global node catalog
 

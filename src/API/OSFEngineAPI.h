@@ -7,8 +7,8 @@
 
 namespace OSF::API
 {
-	// Services 4.0 is the complete v2 baseline; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00050000;
+	// Services 6.0 is the complete v2 baseline; future minor versions append fields.
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00060000;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -107,8 +107,6 @@ namespace OSF::API
 		void (*SetInputRouting)(std::uint32_t);
 		// Raw mouse-equivalent units and wheel notches. Consumers convert their own pointer units.
 		void (*InjectOrbitDelta)(float, float, float);
-		// Retired schema-4 provider registration; always null. Use RegisterClipSourceProvider.
-		void* reservedClipSceneProvider;
 		// Removes a RegisterClipSourceProvider registration.
 		bool (*UnregisterClipSceneProvider)(const char* owner);
 		// Exact role name; delta4 = anchor-local x/y/z and heading in degrees.
@@ -164,38 +162,14 @@ namespace OSF::API
 		// and immediately before Wwise submission; no completion/audibility deadline is implied.
 		// PlayAudioChannel starts age at call entry. Bindings inherit their channel's options.
 		bool (*PlayAudioChannelAt)(std::uint64_t, const char* spec, std::uint64_t detectedNs);
-		// All actor-state calls require game context (use Post from other threads).
-		// Do not reenter during backend inventory events; defer those calls with Post.
-		// Persistent requires scene=0. Session requires a live scene and accepts only its cast.
-		// Session scopes survive handoff and close before scene-end observers; persistent scopes
-		// survive scene end. Owner is copied. Close every owned scope before unloading a provider.
-		// Runtime-only tokens are never recycled or saved; world reset revokes them without undoing
-		// old-world inventory. Re-register device state after load, not in the reset notification.
-		std::uint64_t (*CreateActorStateScope)(const char* owner, ActorStateLifetime, std::int32_t scene);
-		// Exact duplicate requests share a claim. Equip/Preserve share positive ownership; Preserve
-		// never adds an item. Hide is required and conflicts with positive claims; HideOptional
-		// yields to them. Conflicting worn slots refuse, except explicit same-scope/group replacement.
-		// Success verifies inventory state, not 3D readiness. Item identity is a base form, not an
-		// inventory instance. See ACTOR_STATE.md for provenance and external-change limitations.
-		ActorStateStatus (*AcquireActorEquipment)(std::uint64_t scope, const ActorEquipmentRequest*, std::uint64_t* claim);
-		ActorStateStatus (*ReleaseActorStateClaim)(std::uint64_t scope, std::uint64_t claim);
-		ActorStateStatus (*ReleaseActorStateGroup)(std::uint64_t scope, std::uint32_t group);
-		// Release retires claims even if cleanup fails. Failed cleanup records stay in the service;
-		// ReconcileActorState retries when the actor/inventory is available. Invalid handles are harmless.
-		ActorStateStatus (*CloseActorStateScope)(std::uint64_t scope);
-		ActorStateStatus (*ReconcileActorState)(RE::Actor*);
 		// Verified-frame context only: call through Post. Structures copied, callback/context
 		// storage remains caller-owned until unregister and any current callback/finish have returned.
 		// Registrations survive world reset. Attempts are ephemeral; all callbacks run in the frame drain.
 		std::uint64_t (*RegisterScenePreparer)(const ScenePreparer*);
 		bool (*UnregisterScenePreparer)(std::uint64_t provider);
-		// Only from this provider's Plan callback. group is ignored; AllowAdd is the only accepted flag.
-		// Collects requirements without mutations. Each destination replaces this provider's prior
-		// requirements in this session; persistent actor-state scopes remain independent.
+		// Plan only. Each destination replaces the provider's previous session requirements.
+		// Optional equips may skip missing or conflicting items. Results arrive in the callback context.
 		bool (*RequirePreparedEquipment)(std::uint64_t attempt, std::uint64_t provider, const ActorEquipmentRequest*);
-		// Exact, caller-defined resource identity (1..256 bytes); exclusive across scene/provider owners.
-		// Reservations survive commit until the next destination plan releases them, or scene termination.
-		bool (*ReservePreparationResource)(std::uint64_t attempt, std::uint64_t provider, const char* key);
 		// Optional copied diagnostic (up to 1024 bytes) from any prepare phase; return Veto to refuse.
 		bool (*SetPreparationFailure)(std::uint64_t attempt, std::uint64_t provider, const char* reason);
 		// JSON {scene,status,reason,pending,playing,attempt?}; retains terminal results with ended roster.
@@ -205,27 +179,17 @@ namespace OSF::API
 		// Conflicts exclude this base form and default skins, using H2's slot policy.
 		// Output is written only on Ok. No mesh, exact-instance, or snapshot-version guarantee.
 		ActorStateStatus (*ReadActorEquipment)(RE::Actor*, RE::TESBoundObject*, ActorEquipmentState*);
-		// Verified-frame context only. Memory-only reads; no callbacks or inventory scans.
-		// actor is a nonzero world-local form ID; an unseen actor has zero counters in this world.
-		ActorStateStatus (*ReadActorStateRevision)(std::uint32_t actor, ActorStateRevision*);
 		// Start at cursor=0. Each successful read returns the current cursor; unchanged reads are empty.
 		// resnapshot=1 means history was lost or the cursor is ahead: discard cached snapshots.
 		// Reset changes world and emits actor=0. Do not persist cursors/revisions across processes.
 		ActorStateStatus (*ReadActorStateChanges)(std::uint64_t cursor, ActorStateChanges*);
-        // Verified-frame context; one guard per provider/attempt, only during Validate.
-        // Callback/context lifetime extends through release and finish. See OSFPreparation.h.
-        bool (*GuardPreparationCommit)(std::uint64_t attempt, std::uint64_t provider, const PreparationCommitGuard*);
 		// Game thread. A unique owner is rebuilt immediately and on each content reload. Providers
 		// also run on the reload caller's thread; remain loaded until unregistered. Existing scene refs
 		// pin their publication across replacement/removal. A malformed batch is rejected as a whole.
 		// Input includes every base node ID and clip address; no provider output or presentation data.
 		bool (*RegisterClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
-		// Services 5.0. Output written only on Ok; overflow fails without a partial inventory.
+		// Output written only on Ok; overflow fails without a partial inventory.
 		ActorStateStatus (*ReadActorInventory)(RE::Actor*, ActorInventory*);
-		// Provider's active Ready/Validate callback only. JSON array of exact requests with
-		// actor, object, operation, optional, status (ActorStateStatus). Ok means applied,
-		// Missing/Conflict mean skipped optional requests; no result grants mesh readiness.
-		bool (*ReadPreparedEquipment)(std::uint64_t attempt, std::uint64_t provider, TextCallback, void*);
 	};
 
 	inline const OSFEngineAPI* RequestEngineAPI(std::uint32_t version = kOSFEngineAPIVersion) noexcept

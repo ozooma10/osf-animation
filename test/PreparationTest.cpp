@@ -50,15 +50,10 @@ namespace
 		int leases = 0, releases = 0, commits = 0, finishes = 0;
 		Token provider{};
 		provider = coordinator.Register({ 0, 50,
-			[&](const Context& ctx, Phase phase) {
-				if (phase == Phase::Validate) {
-					CHECK(coordinator.Guard(ctx.attempt, provider, {
-						[&] { ++leases; return true; },
-						[&] { --leases; ++releases; } }));
-				}
-				return Decision::Approve;
-			},
-			[&](const Context&, Outcome outcome) { CHECK(outcome == expected && leases == 0); } });
+			[](const Context&, Phase) { return Decision::Approve; },
+			[&](const Context&, Outcome outcome) { CHECK(outcome == expected && leases == 0); },
+			[&](const Context&) { ++leases; return true; },
+			[&](const Context&) { --leases; ++releases; } });
 		Hooks hooks;
 		hooks.valid = hooks.preflight = hooks.apply = [] { return true; };
 		hooks.ready = [] { return Decision::Approve; };
@@ -91,13 +86,6 @@ int main()
 	CheckPreflightDeadline();
 	CheckPublicationDeadline(true);
 	CheckPublicationDeadline(false);
-	{
-		using OSF::Scene::OwnsPendingResource;
-		CHECK(!OwnsPendingResource(0, 0)); // cover unavailable before admission must keep committed leases
-		CHECK(!OwnsPendingResource(0, 7)); // admitted attempt cannot roll back prior committed claims
-		CHECK(!OwnsPendingResource(6, 7)); // another attempt retains ownership
-		CHECK(OwnsPendingResource(7, 7)); // failed attempt releases its own provisional reservation
-	}
 	// A one-shot automatic boundary cannot be replayed after a refusal. Exercise
 	// both coordinator failure paths using the same resume policy as the runtime.
 	for (auto kind : { Kind::Transition })
@@ -108,7 +96,7 @@ int main()
 			Coordinator c{ [&] { return now; } };
 			bool resumed = false, terminated = false;
 			int writes = 0;
-			c.Register({ 0, 10, [&](const Context&, Phase) { return timeout ? Decision::Pending : Decision::Veto; },
+			c.Register({ 0, 10, [&](const Context&, Phase) { if (timeout) now = 10; return Decision::Veto; },
 				[](const Context&, Outcome) {} });
 			Context ctx; ctx.scene = 1; ctx.kind = kind; ctx.actors = { 14 };
 			c.Begin(ctx, { [] { return true; }, [] { return true; }, [&] { ++writes; return true; },
@@ -116,7 +104,7 @@ int main()
 				[&](Outcome outcome, bool applied) {
 					CHECK(outcome == (timeout ? Outcome::TimedOut : Outcome::Vetoed));
 					resumed = OSF::Scene::MayResumePreparedSource(ctx.kind,
-						OSF::Scene::IsAutomaticTransition(origin), false, applied, false, true);
+						OSF::Scene::IsAutomaticTransition(origin), false, applied, false);
 					terminated = !resumed;
 				} });
 			c.Tick();
@@ -155,28 +143,28 @@ int main()
             []{return Decision::Approve;}, [&]{calls.push_back(6);return true;}, [&](Outcome o,bool applied){CHECK(applied && o==result);calls.push_back(9);}};
         auto a=c.Begin(ctx,h); CHECK(a); CHECK(!c.Begin(ctx,h));
         ctx.toNode="changed"; c.Tick();
-        CHECK(c.Contains(a) && calls==std::vector<int>({0,4,5,1,2}));
+        CHECK(c.Contains(a) && calls==std::vector<int>({0,4,5,1}));
         c.Tick();
-        CHECK(!c.Contains(a) && result==Outcome::Committed && calls==std::vector<int>({0,4,5,1,2,2,3,6,8,9}));
+        CHECK(!c.Contains(a) && result==Outcome::Committed && calls==std::vector<int>({0,4,5,1,1,6,8,9}));
     }
     for (auto outcome : {Outcome::Vetoed,Outcome::TimedOut,Outcome::OwnerWithdrawn,Outcome::Cancelled,Outcome::WorldReset}) {
         std::uint64_t now = 0;
         Coordinator c{ [&] { return now; } }; int writes=0, finishes=0; Outcome got=Outcome::Committed;
-        auto provider=c.Register({0,10,[&](const Context&,Phase) { return outcome==Outcome::Vetoed ? Decision::Veto : Decision::Pending; },
+        auto provider=c.Register({0,10,[&](const Context&,Phase phase) { return outcome==Outcome::Vetoed ? Decision::Veto : phase==Phase::Plan ? Decision::Approve : Decision::Pending; },
             [&](const Context&,Outcome o){++finishes;got=o;}});
         Context ctx;ctx.scene=2;ctx.actors={1};
         auto a=c.Begin(ctx,{[]{return true;},[]{return true;},[&]{++writes;return true;},[]{return Decision::Approve;},
-            [&]{++writes;return true;},[&](Outcome o,bool applied){CHECK(!applied);got=o;}});
+            [&]{++writes;return true;},[&](Outcome o,bool applied){CHECK(applied == (outcome!=Outcome::Vetoed));got=o;}});
         c.Tick();
         if (outcome == Outcome::TimedOut) { now = 10; c.Tick(); }
         if(outcome==Outcome::OwnerWithdrawn)CHECK(c.Unregister(provider));
         if(outcome==Outcome::Cancelled)CHECK(c.Cancel(a));
         if(outcome==Outcome::WorldReset)c.Reset();
-        CHECK(!c.Contains(a) && !writes && finishes==1 && got==outcome);
+        CHECK(!c.Contains(a) && writes==(outcome!=Outcome::Vetoed) && finishes==1 && got==outcome);
     }
     {
         Coordinator c{ [] { return 0; } };Token a=0;int committed=0,finished=0;
-        c.Register({0,100,[&](const Context&,Phase p) { if(p==Phase::Apply)c.Cancel(a);return Decision::Approve; },
+        c.Register({0,100,[&](const Context&,Phase p) { if(p==Phase::Ready)c.Cancel(a);return Decision::Approve; },
             [&](const Context&,Outcome o){CHECK(o==Outcome::Cancelled);++finished;}});
         Context ctx;ctx.scene=1;ctx.actors={1};
         a=c.Begin(ctx,{[]{return true;},[]{return true;},[]{return true;},[]{return Decision::Approve;},
@@ -185,7 +173,7 @@ int main()
     }
     {
         Coordinator c{ [] { return 0; } };bool live=true;int commit=0;
-        c.Register({0,100,[&](const Context&,Phase p){if(p==Phase::Validate)live=false;return Decision::Approve;},
+        c.Register({0,100,[&](const Context&,Phase p){if(p==Phase::Ready)live=false;return Decision::Approve;},
             [](const Context&,Outcome o){CHECK(o==Outcome::Cancelled);}});
         Context ctx;ctx.scene=1;ctx.actors={1};
         c.Begin(ctx,{[&]{return live;},[]{return true;},[]{return true;},[]{return Decision::Approve;},
@@ -211,7 +199,7 @@ int main()
     }
 
 	// A reset in one callback changes all later finalizers to WorldReset; no commit follows.
-	for (auto resetPhase : { Phase::Plan, Phase::Apply, Phase::Ready, Phase::Validate }) {
+	for (auto resetPhase : { Phase::Plan, Phase::Ready }) {
 		Coordinator c{ [] { return 0; } };
 		bool        live = true;
 		int         commit = 0;
@@ -315,36 +303,27 @@ int main()
     for (auto kind : {Kind::Start,Kind::Transition,Kind::Stage}) for (int fault=0;fault<13;++fault) {
         Coordinator c{ [] { return 0; } }; Token provider{}; int revision=1, validated{}, leases{}, commits{}, releases{}, finishes{};
         Outcome result=Outcome::Committed; std::vector<int> order;
-        provider=c.Register({100,5000,[&](const Context& ctx,Phase phase) {
-            if (phase!=Phase::Validate) {
-                CHECK(!c.Guard(ctx.attempt,provider,{[]{return true;},[]{}}));
-                return Decision::Approve;
-            }
-            validated=revision;
-            CHECK(!c.Guard(ctx.attempt,provider+999,{[]{return true;},[]{}}));
-            CHECK(c.Guard(ctx.attempt,provider,{[&,id=ctx.attempt] {
-                ++leases; order.push_back(1);
-                CHECK(!c.Guard(id,provider,{[]{return true;},[]{}}));
-                if(fault==3) ++revision;
-                if(fault==4) return false;
-                if(fault==5) throw std::runtime_error("guard");
-                if(fault==6) c.Cancel(id);
-                if(fault==7) c.Reset();
-                if(fault==8) c.Unregister(provider);
-                return revision==validated;
-            },[&]{--leases;++releases;order.push_back(4);}}));
-            CHECK(!c.Guard(ctx.attempt,provider,{[]{return true;},[]{}}));
+        provider=c.Register({100,5000,[&](const Context&,Phase phase) {
+            if (phase == Phase::Ready) validated=revision;
             return Decision::Approve;
-        },[&](const Context&,Outcome){CHECK(!leases);++finishes;order.push_back(5);}});
-        Token later{};
-        later=c.Register({200,5000,[&](const Context& ctx,Phase phase) {
-            if(phase==Phase::Validate) {
-                if(fault==1) ++revision;
-                CHECK(c.Guard(ctx.attempt,later,{[&]{++leases;order.push_back(2);if(fault==12)++revision;return fault!=11;},
-                    [&]{--leases;++releases;order.push_back(3);}}));
-            }
+        },[&](const Context&,Outcome){CHECK(!leases);++finishes;order.push_back(5);},
+        [&](const Context& ctx) {
+            CHECK(ctx.provider == provider && c.CurrentProvider(ctx.attempt,Phase::Commit)==provider);
+            ++leases; order.push_back(1);
+            if(fault==3) ++revision;
+            if(fault==4) return false;
+            if(fault==5) throw std::runtime_error("commit check");
+            if(fault==6) c.Cancel(ctx.attempt);
+            if(fault==7) c.Reset();
+            if(fault==8) c.Unregister(provider);
+            return revision==validated;
+        },[&](const Context&){--leases;++releases;order.push_back(4);}});
+        c.Register({200,5000,[&](const Context&,Phase phase) {
+            if(phase==Phase::Ready && fault==1) ++revision;
             return Decision::Approve;
-        },[&](const Context&,Outcome){CHECK(!leases);++finishes;}});
+        },[&](const Context&,Outcome){CHECK(!leases);++finishes;},
+        [&](const Context&){++leases;order.push_back(2);if(fault==12)++revision;return fault!=11;},
+        [&](const Context&){--leases;++releases;order.push_back(3);}});
         Context ctx;ctx.scene=1;ctx.actors={20};ctx.kind=kind;
         Hooks h{[]{return true;},[]{return true;},[]{return true;},[]{return Decision::Approve;},
             [&]{CHECK(leases==2);++commits;if(fault==10)throw std::runtime_error("commit");return fault!=9;},
@@ -356,12 +335,29 @@ int main()
         CHECK((result==Outcome::Committed)==(fault==0));
         CHECK(commits==((fault==0 || fault==9 || fault==10)?1:0));
         CHECK(releases==((fault==0 || fault>=9)?2:1));
-        CHECK(!c.Guard(id,provider,{[]{return true;},[]{}}));
         if(releases==2) CHECK(order==std::vector<int>({1,2,3,4,5}));
         else CHECK(order==std::vector<int>({1,4,5}));
         if(fault==6) CHECK(result==Outcome::Cancelled);
         if(fault==7) CHECK(result==Outcome::WorldReset);
         if(fault==8) CHECK(result==Outcome::OwnerWithdrawn);
     }
+	// All approvals must come from one drain; an early approval can become pending.
+	{
+		Coordinator c{[]{return 0;}};
+		int drain=0, polls=0, commits=0;
+		for (int provider : {1,2})
+			c.Register({provider,100,[&,provider](const Context&,Phase phase) {
+				if (phase==Phase::Plan) return Decision::Approve;
+				++polls;
+				return drain==provider ? Decision::Pending : Decision::Approve;
+			}, [](const Context&,Outcome){}});
+		Context ctx; ctx.scene=1; ctx.actors={1};
+		c.Begin(ctx,{[]{return true;},[]{return true;},[]{return true;},[]{return Decision::Approve;},
+			[&]{++commits;return true;},[](Outcome,bool){}});
+		for (drain=1;drain<=3;++drain) {
+			c.Tick();
+			CHECK(commits==(drain==3) && polls==2*drain);
+		}
+	}
 	return OSF::Test::Finish("preparation");
 }

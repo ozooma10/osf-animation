@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ActorState/Service.h"
+#include "Preparation/EquipmentPlan.h"
 #include "Input/InputTypes.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Preparation/Coordinator.h"
@@ -50,12 +51,10 @@ namespace OSF::Scene
 		};
 
 		void               RegisterWithGraphManager();
-        bool GuardPreparation(Preparation::Token, Preparation::Token, std::function<bool(const Preparation::Context&)>, std::function<void(const Preparation::Context&)>);
 		Preparation::Token RegisterPreparer(Preparation::Provider);
 		bool               UnregisterPreparer(Preparation::Token);
-		bool               PlanEquipment(Preparation::Token attempt, Preparation::Token provider, const ActorState::Request&, bool optional = false);
-		std::string ReadPreparedEquipment(Preparation::Token attempt, Preparation::Token provider);
-		bool               ReserveResource(Preparation::Token attempt, Preparation::Token provider, std::string_view key);
+		bool               PlanEquipment(Preparation::Token attempt, Preparation::Token provider, const API::ActorEquipmentRequest&);
+		std::span<const API::PreparedEquipmentResult> EquipmentResults(Preparation::Token attempt, Preparation::Token provider);
 		bool               PreparationFailure(Preparation::Token attempt, Preparation::Token provider, std::string_view reason);
 		std::string        ReadPreparation(std::int32_t scene);
 		bool               OnPlaybackStage(Animation::PlaybackId, std::int32_t stage, bool automatic);
@@ -228,7 +227,7 @@ namespace OSF::Scene
 			std::shared_ptr<PreparedTransition>              preparation;
 			std::shared_ptr<PreparedTransition>              cover;
 			std::string                                      preparationResult, preparationError;
-			std::map<Preparation::Token, ActorState::Handle> preparedScopes;
+			std::vector<Preparation::Token> preparedProviders;
 			TerminationCause        terminationCause = TerminationCause::kCompleted;
 			std::string             node;
 			std::vector<RE::Actor*> participants;
@@ -272,11 +271,6 @@ namespace OSF::Scene
 		bool AdmitTransition(std::int32_t, std::string_view, const std::vector<std::string>&,
 			const ReplaceOptions&, TransitionOrigin, const SlotView* a_expected = nullptr);
 
-		struct PreparedEquipment {
-			ActorState::Request request;
-			bool optional{};
-			std::size_t changeIndex{};
-		};
 		struct PreparedTransition
 		{
 			Preparation::Context                                           context;
@@ -290,21 +284,17 @@ namespace OSF::Scene
 			std::optional<Animation::PlaybackPlan>                         plan;
 			std::shared_ptr<Animation::PreparedPlayback>                  playback;
 			std::string                                                    failureReason;
-			std::atomic<bool>                                              automatic{}, cancelled{}, reset{}, interrupted{};
-			bool                                                           defaults{}, applied{}, exitFired{}, committed{};
+			std::atomic<bool>                                              automatic{}, cancelled{}, reset{}, interrupted{}, timedOut{};
+			bool                                                           defaults{}, exitFired{}, committed{};
 			bool                                                           playerInputLock{ true }, fade{};
 			Animation::PlaybackId                                          published{};
 			bool covered{}, coverReleased{};
 			std::uint64_t coverToken{};
 			TransitionCover coverState;
-			ActorState::Handle                                             edit{};
             std::map<std::uint32_t, ActorState::Revision> validatedRevisions;
 			std::vector<ActorState::Store::Change>                         changes;
-			std::map<Preparation::Token, std::vector<PreparedEquipment>> requests;
-			std::vector<ActorState::Status> equipmentOutcomes;
-			std::map<Preparation::Token, ActorState::Handle>               scopes;
-			std::vector<ActorState::Handle>                                newScopes;
-			std::map<std::string, Preparation::Token>                      resources;
+			std::map<Preparation::Token, Preparation::EquipmentPlan> equipment;
+			std::vector<Preparation::Token> providers;
 		};
 		bool                                                              QueuePreparation(const std::shared_ptr<PreparedTransition>&);
 		void                                                              StartPreparation(const std::shared_ptr<PreparedTransition>&);
@@ -316,17 +306,10 @@ namespace OSF::Scene
 		void                                                              PollCover(const std::shared_ptr<PreparedTransition>&);
 		void                                                              ReleaseCover(const std::shared_ptr<PreparedTransition>&);
 		void                                                              ResetPreparation();
-		void                                                              ReleaseResources(std::int32_t scene);
 		static bool                                                       PreparedEquipmentAction(Registry::ActionKind);
 		static bool                                                       LifecycleValid(std::int32_t, std::string_view, bool enter);
 		Preparation::Coordinator                                          _preparers;
 		std::map<Preparation::Token, std::shared_ptr<PreparedTransition>> _preparations;
-		struct ResourceLease
-		{
-			std::int32_t       scene;
-			Preparation::Token provider, attempt;
-		};
-		std::map<std::string, ResourceLease> _resources;
 		bool                                 _preparationPollQueued{};
 		std::atomic<bool>                    _preparationSaving{};
 

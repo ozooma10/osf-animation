@@ -4,8 +4,8 @@ SFSE plugin - the **engine** of **OSF**, a scene framework for Starfield (NAFSF 
 **content-neutral**: it provides policy *mechanisms* (control/camera lock, fade, equipment-strip,
 voice/sound, camera hold).
 
-The current candidate is **2.0.0 (unreleased)**: schema-2 global nodes, scene ABI 2.0,
-services ABI 4.0, catalog schema 4 and compact provider input 2. The unpublished 1.5 baseline
+The current candidate is **2.0.0 (unreleased)**: schema-2 global nodes, scene ABI 3.0,
+services ABI 6.0, catalog schema 5 and compact provider input 2. The unpublished 1.5 baseline
 was superseded. Published 1.4 content and clients have a bounded boundary adapter; see
 `docs/COMPATIBILITY_1.4.md` (asynchronous admission remains, live compatibility is unqualified). Use `docs/V2_MIGRATION.md` and `docs/RELEASE_2.0.0_ACCEPTANCE.md` for the
 implemented contract and candidate-specific evidence; dated design/profiling records are historical.
@@ -160,7 +160,7 @@ Each entry: **system** (`path`) — role.
   Playback does not automatically strip, clear held items or select gear. Explicit authored
   equipment and consumer requests are prepared before playback; H2 scopes and the ledger
   reverse only owned demands on end. Intimacy owns automatic encounter equipment policy.
-  See `docs/EQUIPMENT_MIGRATION.md` for scene ABI 3, services ABI 5 and motion schema 3.
+  See `docs/EQUIPMENT_MIGRATION.md` for scene ABI 3, services ABI 6 and motion schema 3.
   Registered nodes resolve file/node defaults and per-start overrides through the shared launch path;
   ad-hoc file starts use their supplied options. Global-node transitions retain session ownership.
 - **SceneEventRelay** (`src/Scene/SceneEventRelay.*`) - synchronous native API callback dispatch at
@@ -173,8 +173,8 @@ Each entry: **system** (`path`) — role.
 
 ### Layer-C - services 
 - **Browser addon** (`extensions/browser/src/API/BrowserSession.*`, `BrowserSessionQueue.h`) — separate optional
-  `OSF Animation Browser.dll`, built without private engine implementation. It consumes scene ABI 2.0
-  and engine services ABI 4.0 (`src/API/OSFEngineAPI.h`). Owns browser/wheel presentation, picking, pins,
+  `OSF Animation Browser.dll`, built without private engine implementation. It consumes scene ABI 3.0
+  and engine services ABI 6.0 (`src/API/OSFEngineAPI.h`). Owns browser/wheel presentation, picking, pins,
   preferences and hotkeys; see `docs/BROWSER_ADDON.md`. It is an
   OSF UI consumer. Native shown/hidden callbacks own browser lifetime; copied commands and
   pointer input drain on the frame queue with a generation check. Hide/world replacement
@@ -188,17 +188,17 @@ Each entry: **system** (`path`) — role.
   public `OSFClipScene.h`). Providers rebuild on registration/reload against base content, publish
   atomically, and never replace authored IDs. Old runtime refs remain pinned. Browser also owns
   front-of-view placement policy (`BrowserPlacement.*`); core exposes world/navmesh queries.
-- **Shared actor state** (`src/ActorState/{Store,Service}.*`, services ABI 4.0) — one ownership store for
-  persistent/session equipment claims, selective cleanup, save suspension and world-reset revocation.
+- **Shared actor state** (`src/ActorState/{Store,Service}.*`, services ABI 6.0) — one ownership store for
+  session equipment claims, selective cleanup, save suspension and world-reset revocation.
   Scene apparel/held/authored/gear groups use this store; `EquipmentService` is only its inventory
   backend. Base-form/count provenance is conservative, not exact-instance ownership. Native failure
   tests cover the production core. See `docs/ACTOR_STATE.md`; pose layers remain future work.
-- **Shared preparation** (`src/Preparation/Coordinator.*`, `SceneRuntime_Preparation.cpp`, services ABI 4.0) —
-  reserved starts and all scene-owned handoff/node/segment changes use Plan/Apply/Ready/Validate
-  on the verified frame drain. H2 scope edits, exact resource leases, bounded polling and cancellation
+- **Shared preparation** (`src/Preparation/Coordinator.*`, `SceneRuntime_Preparation.cpp`, services ABI 6.0) —
+  reserved starts and all scene-owned handoff/node/segment changes use plan, polled ready and optional commit/release callbacks
+  on the verified frame drain. Equipment preflight, bounded polling and cancellation
   precede dependent playback; sampling hooks only request stages. Callbacks run outside locks with
   generation checks. See `docs/PREPARATION.md` for async admission, provider lifetime and readiness limits.
-- **Owned audio** (`SoundService`, services ABI 4.0) — independent opaque channels, closed by the
+- **Owned audio** (`SoundService`, services ABI 6.0) — independent opaque channels, closed by the
   consumer at its scope boundary and revoked on world replacement. Media preparation is separate
   from the synchronized validity-check/post/publication commit. Channel close cannot race a late
   submission; legacy authored tails retain their scene-stop policy. The sound-registry native

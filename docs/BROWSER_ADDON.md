@@ -1,7 +1,7 @@
 # Browser native ownership
 
 > Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
-> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
+> services ABI 6.0 and catalog schema 5 retire automatic stripping/held-item flags
 > and gear selection. Animation playback is neutral unless explicit equipment is
 > requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
 > See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.

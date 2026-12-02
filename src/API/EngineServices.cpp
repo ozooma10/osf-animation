@@ -214,7 +214,6 @@ namespace OSF::API::EngineServices
 				if (std::isfinite(dx) && std::isfinite(dy) && std::isfinite(wheel))
 					Input::InputService::GetSingleton().InjectOrbitDelta(dx, dy, wheel);
 			},
-			nullptr,
 			[](const char* owner) {
 				try {
 					if (!owner || !Registry::ContentRegistry::GetSingleton().UnregisterClipProvider(owner))
@@ -330,20 +329,11 @@ namespace OSF::API::EngineServices
 					return false;
 				}
 			},
-			&ActorStateAPI::CreateScope, &ActorStateAPI::AcquireEquipment, &ActorStateAPI::ReleaseClaim, &ActorStateAPI::ReleaseGroup, &ActorStateAPI::CloseScope, &ActorStateAPI::Reconcile, &PreparationAPI::Register, &PreparationAPI::Unregister, &PreparationAPI::Equipment,
-			&PreparationAPI::Resource, &PreparationAPI::Failure, &PreparationAPI::Read, &ActorStateAPI::ReadEquipment,
-			&ActorStateAPI::ReadRevision, &ActorStateAPI::ReadChanges, &PreparationAPI::Guard,
+			&PreparationAPI::Register, &PreparationAPI::Unregister, &PreparationAPI::Equipment,
+			&PreparationAPI::Failure, &PreparationAPI::Read, &ActorStateAPI::ReadEquipment,
+			&ActorStateAPI::ReadChanges,
 			&RegisterClipProvider,
-            &ActorStateAPI::ReadInventory,
-            [](std::uint64_t attempt, std::uint64_t provider, TextCallback callback, void* context) {
-                if (!callback) return false;
-                try {
-                    const auto result = Scene::SceneRuntime::GetSingleton().ReadPreparedEquipment(attempt, provider);
-                    if (result.empty()) return false;
-                    callback(result.c_str(), context);
-                    return true;
-                } catch (...) { return false; }
-            } };
+			&ActorStateAPI::ReadInventory };
 	}
 	void WorldReset() { ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

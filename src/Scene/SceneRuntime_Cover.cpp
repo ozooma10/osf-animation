@@ -38,7 +38,7 @@ namespace OSF::Scene {
             auto& fade = UI::FadeService::GetSingleton();
             const bool expired = p->coverState.Expired(now) || !fade.OwnsTransition(p->coverToken);
             if (p->cancelled || expired) {
-                if (expired) { p->failureReason = "transition-cover-timeout"; p->interrupted = true; }
+                if (expired) { p->timedOut = true; p->failureReason = "transition-cover-timeout"; p->interrupted = true; }
                 p->cancelled = true;
                 if (!p->committed && p->context.attempt)
                     _preparers.Cancel(p->context.attempt, expired ? Preparation::Outcome::TimedOut : Preparation::Outcome::Cancelled);

@@ -6,11 +6,11 @@ namespace OSF::API::PreparationAPI
 {
 	namespace
 	{
-		PreparationContext View(const Preparation::Context& c, std::uint64_t provider)
+		PreparationContext View(const Preparation::Context& c, bool withResults = false)
 		{
 			PreparationContext view;
 			view.attempt = c.attempt;
-			view.provider = provider;
+			view.provider = c.provider;
 			view.scene = c.scene;
 			view.kind = static_cast<PreparationKind>(c.kind);
 			view.origin = static_cast<PreparationOrigin>(c.origin);
@@ -21,29 +21,43 @@ namespace OSF::API::PreparationAPI
 			view.toStage = c.toStage;
 			view.actors = c.actors.data();
 			view.actorCount = static_cast<std::uint32_t>(c.actors.size());
+			if (withResults) {
+				const auto results = Scene::SceneRuntime::GetSingleton().EquipmentResults(c.attempt, c.provider);
+				view.equipment = results.data();
+				view.equipmentCount = static_cast<std::uint32_t>(results.size());
+			}
 			return view;
 		}
 	}
 	std::uint64_t Register(const ScenePreparer* options)
 	{
-		if (!options || options->size < sizeof(ScenePreparer) || options->version != kPreparationVersion || !options->prepare || !options->finish || !options->timeoutMs || options->timeoutMs > 5000)
+		if (!options || options->size < sizeof(ScenePreparer) || options->version != kPreparationVersion || !options->plan || !options->ready || bool(options->commit) != bool(options->release) || !options->finish || !options->timeoutMs || options->timeoutMs > 5000)
 			return 0;
 		try {
 			const auto            copied = *options;
-			const auto            token = std::make_shared<std::uint64_t>();
 			Preparation::Provider provider;
 			provider.order = copied.order;
 			provider.timeoutMs = copied.timeoutMs;
-			provider.invoke = [copied, token](const Preparation::Context& c, Preparation::Phase phase) {
-				const auto view = View(c, *token);
-				return static_cast<Preparation::Decision>(copied.prepare(&view, static_cast<PreparationPhase>(phase), copied.context));
+			provider.invoke = [copied](const Preparation::Context& c, Preparation::Phase phase) {
+				const bool planning = phase == Preparation::Phase::Plan;
+				const auto view = View(c, !planning);
+				return static_cast<Preparation::Decision>((planning ? copied.plan : copied.ready)(&view, copied.context));
 			};
-			provider.finish = [copied, token](const Preparation::Context& c, Preparation::Outcome outcome) {
-				const auto view = View(c, *token);
+			if (copied.commit) {
+				provider.commit = [copied](const Preparation::Context& c) {
+					const auto view = View(c, true);
+					return copied.commit(&view, copied.context);
+				};
+				provider.release = [copied](const Preparation::Context& c) {
+					const auto view = View(c, true);
+					copied.release(&view, copied.context);
+				};
+			}
+			provider.finish = [copied](const Preparation::Context& c, Preparation::Outcome outcome) {
+				const auto view = View(c);
 				copied.finish(&view, static_cast<PreparationOutcome>(outcome), copied.context);
 			};
-			*token = Scene::SceneRuntime::GetSingleton().RegisterPreparer(std::move(provider));
-			return *token;
+			return Scene::SceneRuntime::GetSingleton().RegisterPreparer(std::move(provider));
 		} catch (...) {
 			return 0;
 		}
@@ -63,15 +77,7 @@ namespace OSF::API::PreparationAPI
             ((request->flags & ActorEquipmentOptional) && (request->flags & ActorEquipmentAllowAdd)))
 			return false;
 		try {
-			return Scene::SceneRuntime::GetSingleton().PlanEquipment(attempt, provider, { request->actor->GetFormID(), request->object->GetFormID(), static_cast<ActorState::Operation>(request->operation), 0, (request->flags & ActorEquipmentAllowAdd) != 0 }, (request->flags & ActorEquipmentOptional) != 0);
-		} catch (...) {
-			return false;
-		}
-	}
-	bool Resource(std::uint64_t attempt, std::uint64_t provider, const char* key)
-	{
-		try {
-			return key && Scene::SceneRuntime::GetSingleton().ReserveResource(attempt, provider, key);
+			return Scene::SceneRuntime::GetSingleton().PlanEquipment(attempt, provider, *request);
 		} catch (...) {
 			return false;
 		}
@@ -84,16 +90,6 @@ namespace OSF::API::PreparationAPI
 			return false;
 		}
 	}
-    bool Guard(std::uint64_t attempt, std::uint64_t provider, const PreparationCommitGuard* options)
-    {
-        if (!options || options->size < sizeof(PreparationCommitGuard) || options->version != kPreparationVersion || !options->acquire || !options->release) return false;
-        try {
-            const auto copied = *options;
-            return Scene::SceneRuntime::GetSingleton().GuardPreparation(attempt, provider,
-                [copied, provider](const Preparation::Context& c) { const auto view=View(c,provider); return copied.acquire(&view,copied.context); },
-                [copied, provider](const Preparation::Context& c) { const auto view=View(c,provider); copied.release(&view,copied.context); });
-        } catch (...) { return false; }
-    }
 	bool Read(std::int32_t scene, TextCallback callback, void* context)
 	{
 		if (!callback || !Util::NativeMainThreadQueue::IsDraining())

@@ -1,8 +1,7 @@
 # RFC: Simplify scene preparation and actor-state ownership
 
 Written 2026-12-01 against `dev` at `be95daa1` (OSF Animation) and `0538d2f` (OSF Intimacy).
-Revision 3, the same day, after a second source review. Status: proposal; nothing here
-is implemented.
+Revision 3, the same day, after a second source review. The services 6.0 implementation follows this revision. See [preparation](PREPARATION.md) and [actor state](ACTOR_STATE.md) for the current contract. The migration checklist below describes the intended qualification, including live checks.
 
 ## Summary
 
@@ -321,6 +320,43 @@ around session scopes.
 
 **6. Docs.** Rewrite `ACTOR_STATE.md` and `PREPARATION.md`; update `API.md`, `V2_MIGRATION.md`,
 `EQUIPMENT_MIGRATION.md`; in Intimacy, `ACTOR_SNAPSHOTS.md`, `H4_COMMIT_GUARD.md` and `CONTRACT.md`.
+
+## Implementation verification
+
+- All 15 registered Animation native suites and the browser boundary check passed with services
+  6.0. The Browser passed 163 UI tests, typechecking and the production build. Intimacy passed
+  nine native and four content/host suites, and Suit Protocol passed 159 core tests.
+  The private Animation DLL exports the in-process injection API. The production DLL exports
+  only the production interfaces.
+- The partial-apply regression ran first with edit rollback and again with scope closure.
+  In both cases the inventory baseline was restored after a failed readback. Tests also
+  cover applied, missing and conflicting optional equipment and provider-local result order.
+- Intimacy's host tests exercise the production reservation ledger through a refused
+  handoff, a committed handoff on the same scene handle, and scene termination.
+- An offline profile ran 100 waiting attempts through 12,000 attachment polls and 12,000
+  polls of a second provider. All attempts committed. A separate attempt lost its mesh
+  on the all-ready drain and the strict commit check refused playback.
+- Both the original services 5.0 pair and the services 6.0 pair passed all 24 in-game
+  commit-guard cases. Four controls played and 20 late changes refused across starts,
+  handoffs, nodes and internal stages. See `OSF Intimacy v5 baseline/build/qualified-baseline-runs/20261202-034505-141-Commit-Guard`
+  and `OSF Intimacy/build/preparer-live/runs/20261202-035318-767-Commit-Guard`.
+  Each run passed 398 assertions.
+- The inventory-toy run passed 89 live assertions. It verified an existing reservation
+  survives the first plan in a new world, reuse and release at handoff, cleanup on timeout
+  and owner withdrawal, and restoration of the original inventory copy. See
+  `OSF Intimacy/build/preparer-live/runs/20261202-034235-815-Inventory-Toy`.
+- The save and timeout run passed 413 live assertions covering manual saves, autosaves,
+  pending preparation, late readiness, world replacement and restoration of the original
+  equipment and controls. See `OSF Intimacy/build/preparer-live/runs/20261202-035802-371-Haters-SaveTimeout`.
+- Both the non-profiling and profiling builds passed 162 live fade assertions each, including
+  paused and running handoffs, cancellation, deadline, refusal and world replacement. See
+  `OSF Intimacy/build/preparer-live/runs/20261202-041158-856-D8-Fade` and the profiling run below.
+  Each recording directory includes a lossless `video.bgra.7z` archive and the verified SHA-256
+  of the uncompressed frames in `video-archive.json`.
+- In a two-actor, paused handoff on Starfield 1.16.244.0, the profiling build measured
+  363 provider readiness calls across 120 frames while the same attempt waited. Callbacks
+  averaged 89.8 microseconds each, with a maximum of 326.3 microseconds. The measurement
+  includes the private fixture providers. See `OSF Intimacy/build/preparer-live/profile-runs/20261202-040905-708-D8-Fade/pending-profile.json`.
 
 ## Deferred
 

@@ -5,6 +5,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,7 +15,6 @@ namespace OSF::ActorState
 	using Handle = std::uint64_t;
 	using Actor = std::uint32_t;
 	using Object = std::uint32_t;
-	enum class Lifetime : std::uint32_t { Persistent, Session };
 	enum class Operation : std::uint32_t { Equip, Preserve, Hide, HideOptional };
 	enum class Status : std::uint32_t { Ok, Invalid, Missing, Conflict, Unavailable, Failed };
 	struct Result { Status status{Status::Invalid}; Handle handle{}; explicit operator bool() const { return status == Status::Ok; } };
@@ -53,8 +53,7 @@ namespace OSF::ActorState
 	inline constexpr std::size_t kNotificationLimit = 256;
 
 	// Serial game-context service, deliberately without locks around engine/backend calls.
-	// Scopes and claims share a never-recycled token space. Owner strings are diagnostic identity,
-	// not security credentials; possession of the scope is the authority to release its claims.
+	// All scopes suspend during saves and are revoked on world replacement.
 	class Store {
     public:
         struct Change {
@@ -62,14 +61,10 @@ namespace OSF::ActorState
             Request request;
             bool releaseGroup{}, replaceGroup{}, optional{};
         };
-        // Frame-context preparation transactions retain only selected scopes' claims.
-        // Rollback never rewinds another owner's state or copies old inventory snapshots.
         Status PreviewPlan(const std::vector<Change>& changes);
         Status ApplyPlan(const std::vector<Change>& changes, std::vector<Status>* outcomes = nullptr);
-        Handle BeginEdit(const std::vector<Handle>& scopes);
-        Status FinishEdit(Handle edit, bool commit);
 		explicit Store(Backend& backend) : _backend(backend) {}
-		Handle CreateScope(std::string_view owner, Lifetime lifetime, std::uint64_t session = 0);
+		Handle CreateScope(std::uint64_t session);
 		Result Acquire(Handle scope, const Request& request, bool replaceGroup = false);
 		Status Release(Handle scope, Handle claim);
 		Status ReleaseGroup(Handle scope, std::uint32_t group);
@@ -95,9 +90,8 @@ namespace OSF::ActorState
 		std::size_t PendingActorCount() const { return _records.size(); }
 		std::uint64_t ExternalChanges() const { return _externalChanges; }
 	private:
-		struct Scope { std::string owner; Lifetime lifetime; std::uint64_t session; };
+		struct Scope { std::uint64_t session; std::set<Actor> actors; };
 		struct Claim { Handle scope; Request request; };
-        struct Edit { std::vector<Handle> scopes; std::map<Handle, Claim> claims; };
 		enum class Pending { None, Worn, Unworn, Add, Remove };
 		struct Record {
 			Item expected;
@@ -115,7 +109,6 @@ namespace OSF::ActorState
 		Backend& _backend;
 		Handle _next{1};
 		bool _saving{}, _preview{};
-        std::map<Handle, Edit> _edits;
 		std::uint64_t _externalChanges{}, _world{1}, _sequence{};
 		std::map<Actor, Revision> _revisions;
 		std::map<Actor, std::optional<std::vector<Item>>> _observations;

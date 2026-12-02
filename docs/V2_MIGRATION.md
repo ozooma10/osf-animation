@@ -1,10 +1,9 @@
 # Animation 2.0 migration
 
-> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
-> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
-> and gear selection. Animation playback is neutral unless explicit equipment is
-> requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
-> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+> Animation applies explicitly requested equipment. Intimacy owns automatic encounter gear.
+> Motion schema 3, scene ABI 3.0 and catalog schema 5 introduced this boundary.
+> Engine services 6.0 adds scene-owned equipment lanes, typed request results and the v3 preparer.
+> See [equipment migration](EQUIPMENT_MIGRATION.md) and the [preparation contract](PREPARATION.md).
 
 
 Implemented for the unpublished 2.0 candidate. The registry, runtime transitions, public adapters,
@@ -67,7 +66,7 @@ to explicit nodes to preserve its boundary behavior.
 
 Authored edges and exact caller requests use the same destination admission and preparation
 path. That path validates the retained source revision, destination, cast, role mapping, placement
-and anchor before mutation; it retains the existing equipment ownership and provider commit guards.
+and anchor before mutation; it retains the existing equipment ownership and registered commit/release callbacks.
 Cover is a boundary requirement, represented by `covered`, not a different executor. Seamless
 boundaries do not acquire cover. Covered boundaries retain the wall-clock deadline and stamped-pose
 reveal gate. Unavailable cover reports `transition-cover-unavailable` through preparation status.
@@ -78,8 +77,9 @@ that happen before a new preparation attempt has acquired any provisional reserv
 
 ## ABI and spelling changes
 
-Scene ABI 3.0 and services ABI 5.0 each expose one baseline table. Clients and hosts reject the
+Scene ABI 3.0 and services ABI 6.0 each expose one baseline table. Clients and hosts reject the
 unpublished previous majors; the special services-3.13 negotiation branch and old prefix table are removed.
+Rebuild Animation, Browser, Intimacy and Suit Protocol together. Services 6.0 removes the 5.x scope mutation, resource reservation, JSON equipment result and per-attempt guard slots. Preparers register version 3. See [shared preparation](PREPARATION.md).
 A separate published scene-1.2 adapter accepts its 1.0/1.1 prefixes, subject to retired equipment-policy limits.
 Fields and methods may still append within the new majors under the existing stability policy.
 

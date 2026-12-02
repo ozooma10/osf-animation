@@ -163,17 +163,13 @@ int main()
 			Outcome outcome = Outcome::Failed;
 			PlaybackSession session;
 			Coordinator coordinator{ [] { return 0; } };
-			Token provider{};
-			provider = coordinator.Register({ 0, 100,
-				[&](const Context& context, Phase phase) {
+			coordinator.Register({ 0, 100,
+				[&](const Context&, Phase phase) {
 					if (phase == Phase::Ready && ++readyCalls == 1) return Decision::Pending;
-					if (phase == Phase::Validate) {
-						CHECK(loads == 2 && effects == 1);
-						CHECK(coordinator.Guard(context.attempt, provider,
-							{ [&] { ++guards; return true; }, [&] { --guards; } }));
-					}
 					return Decision::Approve;
-				}, [](const Context&, Outcome) {} });
+				}, [](const Context&, Outcome) {},
+				[&](const Context&) { CHECK(loads == 2 && effects == 1); ++guards; return true; },
+				[&](const Context&) { --guards; } });
 			Context context; context.scene = 1; context.actors = { 14 };
 			coordinator.Begin(context, { [] { return true; }, [&] {
 				auto stages = PreparePlaybackStages(plan, 1, [&](const AnimationClipSpec& spec)

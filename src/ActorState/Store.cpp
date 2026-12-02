@@ -79,18 +79,16 @@ namespace OSF::ActorState
 		if (!_next || _next == std::numeric_limits<Handle>::max()) return 0;
 		return _next++;
 	}
-	Handle Store::CreateScope(std::string_view owner, Lifetime lifetime, std::uint64_t session)
+	Handle Store::CreateScope(std::uint64_t session)
 	{
-		if (owner.empty() || owner.size() > 256 || (lifetime != Lifetime::Persistent && lifetime != Lifetime::Session) ||
-			(lifetime == Lifetime::Session) != (session != 0)) return 0;
+		if (!session) return 0;
 		const auto id = Next();
-		if (id) _scopes.emplace(id, Scope{std::string(owner), lifetime, session});
+		if (id) _scopes.emplace(id, Scope{session, {}});
 		return id;
 	}
 	bool Store::Active(const Claim& claim) const
 	{
-		const auto scope = _scopes.find(claim.scope);
-		return scope != _scopes.end() && !(_saving && scope->second.lifetime == Lifetime::Session);
+		return !_saving && HasScope(claim.scope);
 	}
 	bool Store::Owns(Handle scope, Actor actor, Object object, std::uint32_t group) const
 	{
@@ -119,7 +117,7 @@ namespace OSF::ActorState
 		OSF_PROFILE_SCOPE("ActorState.Acquire");
 		if (!HasScope(scope) || !request.actor || !request.object || request.operation > Operation::HideOptional ||
 			(request.allowAdd && request.operation != Operation::Equip)) return {};
-		if (_saving && _scopes.at(scope).lifetime == Lifetime::Session) return {Status::Unavailable};
+		if (_saving) return {Status::Unavailable};
 		const auto described = _backend.Describe(request.object);
 		const auto inventory = ReadInventory(request.actor);
 		if (!described || !inventory) return {Status::Unavailable};
@@ -148,7 +146,10 @@ namespace OSF::ActorState
 		}
 		const auto id = Next();
 		if (!id) return {Status::Unavailable};
-		if (!_preview) _records[request.actor].try_emplace(item.object, Record{item, item.worn});
+		if (!_preview) {
+			_scopes.at(scope).actors.insert(request.actor);
+			_records[request.actor].try_emplace(item.object, Record{item, item.worn});
+		}
 		for (const auto& [old, c] : replaced) _claims.erase(old);
 		_claims.emplace(id, Claim{scope, request}); // ownership precedes all engine mutation
 		Changed(request.actor, RevisionCause::Ownership);
@@ -292,10 +293,7 @@ namespace OSF::ActorState
 			if (!wear(object, true)) return Status::Failed;
 		}
 		const bool claimed = std::any_of(_claims.begin(), _claims.end(), [&](const auto& entry) { return entry.second.request.actor == actor; });
-		// A prepared transition can temporarily release the actor's last claim. Keep its
-		// provenance until the edit closes, so rollback can restore the source requirements.
-		const bool editing = std::any_of(_edits.begin(), _edits.end(), [&](const auto& edit) { return std::any_of(edit.second.claims.begin(), edit.second.claims.end(), [&](const auto& claim) { return claim.second.request.actor == actor; }); });
-		if (!claimed && !editing)
+		if (!claimed)
 			_records.erase(actor);
 		return Status::Ok;
 	}
@@ -336,18 +334,22 @@ namespace OSF::ActorState
 			if (entry.second.scope != scope) return false;
 			actors.push_back(entry.second.request.actor); return true;
 		});
-		_scopes.erase(scope);
 		std::sort(actors.begin(), actors.end());
 		actors.erase(std::unique(actors.begin(), actors.end()), actors.end());
 		for (auto actor : actors) Changed(actor, RevisionCause::Ownership);
-		return _preview ? Status::Ok : ReconcileAll(actors);
+		// A failed write can leave restoration records after its last claim was removed.
+		auto touched = std::move(_scopes.at(scope).actors);
+		_scopes.erase(scope);
+		Status result = Status::Ok;
+		for (auto actor : touched) Merge(result, Reconcile(actor));
+		return result;
 	}
 	Status Store::CloseSession(std::uint64_t session)
 	{
 		if (!session) return Status::Invalid;
 		std::vector<Handle> scopes;
 		for (const auto& [id, s] : _scopes)
-			if (s.lifetime == Lifetime::Session && s.session == session) scopes.push_back(id);
+			if (s.session == session) scopes.push_back(id);
 		Status result = Status::Ok;
 		for (const auto id : scopes) Merge(result, CloseScope(id));
 		return result;
@@ -359,7 +361,7 @@ namespace OSF::ActorState
 		_saving = saving;
 		std::vector<Actor> suspended;
 		for (const auto& [id, claim] : _claims)
-			if (_scopes.at(claim.scope).lifetime == Lifetime::Session) suspended.push_back(claim.request.actor);
+			suspended.push_back(claim.request.actor);
 		std::sort(suspended.begin(), suspended.end());
 		suspended.erase(std::unique(suspended.begin(), suspended.end()), suspended.end());
 		for (auto actor : suspended) Changed(actor, RevisionCause::Ownership);
@@ -395,64 +397,9 @@ namespace OSF::ActorState
         }
         return Status::Ok;
     }
-    Handle Store::BeginEdit(const std::vector<Handle>& scopes)
-    {
-        if (scopes.empty() || std::any_of(scopes.begin(), scopes.end(), [&](Handle scope) {
-            return !HasScope(scope) || std::any_of(_edits.begin(), _edits.end(), [&](const auto& e) {
-                return std::find(e.second.scopes.begin(), e.second.scopes.end(), scope) != e.second.scopes.end();
-            });
-        })) return 0;
-        const auto id = Next();
-        if (!id) return 0;
-        Edit edit; edit.scopes = scopes;
-        for (const auto& [claim, c] : _claims)
-            if (std::find(scopes.begin(), scopes.end(), c.scope) != scopes.end()) edit.claims.emplace(claim, c);
-        _edits.emplace(id, std::move(edit));
-        return id;
-    }
-    Status Store::FinishEdit(Handle id, bool commit)
-    {
-        const auto it = _edits.find(id);
-        if (it == _edits.end()) return Status::Invalid;
-        auto edit = std::move(it->second); _edits.erase(it);
-		if (commit) {
-			// Only this edit can have retained already-restored records. Failed cleanup,
-			// including another actor's pending cleanup, must remain retryable.
-			for (const auto& [claim, c] : edit.claims) {
-				const auto actor = c.request.actor;
-				const auto record = _records.find(actor);
-				if (record == _records.end()) continue;
-				const bool restored = std::all_of(record->second.begin(), record->second.end(), [](const auto& entry) {
-					const auto& r = entry.second;
-					return r.pending == Pending::None && !r.added &&
-						(!r.changed || !r.expected.count || r.expected.worn == r.baselineWorn);
-				});
-				if (restored &&
-					std::none_of(_claims.begin(), _claims.end(), [&](const auto& current) { return current.second.request.actor == actor; }) &&
-					std::none_of(_edits.begin(), _edits.end(), [&](const auto& current) { return std::any_of(current.second.claims.begin(), current.second.claims.end(), [&](const auto& saved) { return saved.second.request.actor == actor; }); }))
-					_records.erase(record);
-			}
-			return Status::Ok;
-		}
-		std::vector<Actor> actors;
-        std::erase_if(_claims, [&](const auto& e) {
-            if (std::find(edit.scopes.begin(), edit.scopes.end(), e.second.scope) == edit.scopes.end()) return false;
-            if (!edit.claims.contains(e.first)) Changed(e.second.request.actor, RevisionCause::Ownership);
-            actors.push_back(e.second.request.actor); return !edit.claims.contains(e.first);
-        });
-        for (const auto& [claim, c] : edit.claims) {
-            if (HasScope(c.scope) && _claims.emplace(claim, c).second) Changed(c.request.actor, RevisionCause::Ownership);
-            actors.push_back(c.request.actor);
-        }
-        std::sort(actors.begin(), actors.end());
-        actors.erase(std::unique(actors.begin(), actors.end()), actors.end());
-        Status result = Status::Ok;
-        for (auto actor : actors) Merge(result, Apply(actor, Displacement::CapturedBaseline));
-        return result;
-    }
 	void Store::Reset()
 	{
-		_claims.clear(); _scopes.clear(); _records.clear(); _edits.clear(); _saving = false;
+		_claims.clear(); _scopes.clear(); _records.clear(); _saving = false;
 		_revisions.clear(); _observations.clear(); ++_world; Changed(0, RevisionCause::Reset);
 		// Never reset _next: old-world tokens remain invalid even if form/session IDs recur.
 	}

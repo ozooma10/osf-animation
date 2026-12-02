@@ -171,8 +171,7 @@ namespace OSF::Scene
 		auto* slot = Resolve(a_handle);
 		if (!slot) return 0;
 		if (!ActorState::Get().HasScope(slot->equipmentScope))
-			slot->equipmentScope = ActorState::Get().CreateScope("osf.animation.scene", ActorState::Lifetime::Session,
-				static_cast<std::uint32_t>(a_handle));
+			slot->equipmentScope = ActorState::Get().CreateScope(static_cast<std::uint32_t>(a_handle));
 		return slot->equipmentScope;
 	}
 

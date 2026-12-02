@@ -55,7 +55,7 @@ target("OSF Animation")
         add_defines("OSF_ANIMATION_SMOKE")
         add_includedirs("extensions/browser/sdk")
     else
-        remove_files("src/Testing/AnimationSmoke.cpp")
+        remove_files("src/Testing/**.cpp")
     end
     -- Development-only profiler (docs/PROFILING.md). Production compiles every profiling macro to
     -- nothing and contains no profiler source; the override build adds the core and engine host.
