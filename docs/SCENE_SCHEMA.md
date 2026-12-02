@@ -4,13 +4,13 @@
 > services ABI 1.0 and catalog schema 1 retire automatic stripping/held-item flags
 > and gear selection. Animation playback is neutral unless explicit equipment is
 > requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
-> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+> See [equipment migration](V2_MIGRATION.md#equipment-ownership) for the current contract.
 
 
 Published schema-1 content is accepted through the [1.4 import adapter](COMPATIBILITY_1.4.md),
 subject to its retired equipment-policy limits. Canonical schema 2 remains strict.
 
-Animation 2.0 loads schema **3** files recursively below `Data/OSF`, at startup and on
+Animation 2.0 loads schema **2** files recursively below `Data/OSF`, at startup and on
 `OSF.ReloadPacks()`. JSON comments are accepted. Invalid entries are diagnosed and skipped.
 Sound pools remain separate `*.sounds.json` schema 1 documents.
 
@@ -936,7 +936,7 @@ remain available. Animation owns cleanup and selective restoration.
 
 Automatic stripping, held-item clearing and scene gear selection belong to
 Intimacy semantic `preparation` policy. Motion schema 2 rejects `hideApparel`,
-`stripActors` and `clearHeldItems`; see [Equipment migration](EQUIPMENT_MIGRATION.md).
+`stripActors` and `clearHeldItems`; see [Equipment migration](V2_MIGRATION.md#equipment-ownership).
 
 ### Screen fade (`fade`, default-off)
 

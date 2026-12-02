@@ -5,11 +5,59 @@
 > 6.0 → 1.0, catalog schema 5 → 1 and compact provider input 2 → 1. Numbers in the dated entries
 > below are the development numbers in use at the time.
 
-The unpublished 2.0 candidate implements V2_SCOPE A-C and updates the Browser,
-SDK examples and workspace harness callers. Installed consumer migration remains incomplete,
-as recorded below. The scope/layer documents are tracked design records;
-multi-layer runtime implementation (D) remains deferred. The last published release is 1.4.0;
-the 1.5 development baseline was superseded before publication.
+The 2.0 candidate uses global node IDs, scene ABI 2.0 and services ABI 1.0. The December 1
+package manifest (`build/release-candidates/2026-12-01/manifest.json`) records engine, Browser
+and Intimacy archive and DLL hashes and marks that exact package set as untested in game.
+The December 2 runs below exercised preparation on identified development builds.
+
+Open release checks include consumer continuation and recovery, camera and input restoration,
+visible transitions, audible playback, physical controller use and a real mod-manager upgrade.
+See the [live gate matrix](#current-candidate-live-gates) for the required observations.
+
+## Preparer regression runs, 2026-12-02
+
+These results use the development ABI numbers in effect at the time. Run paths below are
+relative to the parent of the Animation checkout.
+
+- All 15 registered Animation native suites and the browser boundary check passed with services
+  6.0. The Browser passed 163 UI tests, typechecking and the production build. Intimacy passed
+  nine native and four content/host suites, and Suit Protocol passed 159 core tests.
+  The private Animation DLL exports the in-process injection API. The production DLL exports
+  only the production interfaces.
+- The partial-apply regression ran first with edit rollback and again with scope closure.
+  In both cases the inventory baseline was restored after a failed readback. Tests also
+  cover applied, missing and conflicting optional equipment and provider-local result order.
+- Intimacy's host tests exercise the production reservation ledger through a refused
+  handoff, a committed handoff on the same scene handle, and scene termination.
+- An offline profile ran 100 waiting attempts through 12,000 attachment polls and 12,000
+  polls of a second provider. All attempts committed. A separate attempt lost its mesh
+  on the all-ready drain and the strict commit check refused playback.
+- Both the original services 5.0 pair and the services 6.0 pair passed all 24 in-game
+  commit-guard cases. Four controls played and 20 late changes refused across starts,
+  handoffs, nodes and internal stages. See `OSF Intimacy v5 baseline/build/qualified-baseline-runs/20261202-034505-141-Commit-Guard`
+  and `OSF Intimacy/build/preparer-live/runs/20261202-035318-767-Commit-Guard`.
+  Each run passed 398 assertions.
+- The inventory-toy run passed 89 live assertions. It verified an existing reservation
+  survives the first plan in a new world, reuse and release at handoff, cleanup on timeout
+  and owner withdrawal, and restoration of the original inventory copy. See
+  `OSF Intimacy/build/preparer-live/runs/20261202-034235-815-Inventory-Toy`.
+- The save and timeout run passed 413 live assertions covering manual saves, autosaves,
+  pending preparation, late readiness, world replacement and restoration of the original
+  equipment and controls. See `OSF Intimacy/build/preparer-live/runs/20261202-035802-371-Haters-SaveTimeout`.
+- Both the non-profiling and profiling builds passed 162 live fade assertions each, including
+  paused and running handoffs, cancellation, deadline, refusal and world replacement. See
+  `OSF Intimacy/build/preparer-live/runs/20261202-041158-856-D8-Fade` and the profiling run below.
+  Each recording directory includes a lossless `video.bgra.7z` archive and the verified SHA-256
+  of the uncompressed frames in `video-archive.json`.
+- In a two-actor, paused handoff on Starfield 1.16.244.0, the profiling build measured
+  363 provider readiness calls across 120 frames while the same attempt waited. Callbacks
+  averaged 89.8 microseconds each, with a maximum of 326.3 microseconds. The measurement
+  includes the private fixture providers. See `OSF Intimacy/build/preparer-live/profile-runs/20261202-040905-708-D8-Fade/pending-profile.json`.
+
+Two follow-ups remain. Before retiring the actor-state journal, measure game-thread inventory
+reads at Intimacy’s 250 ms poll interval and check candidate rejection with journal-driven
+invalidation disabled. The audio qualification and recovery scenarios still consume
+`d3-qualification` and `wwiseTrace`. Coordinate any probe removal with those harness changes.
 
 ## Latest hosts and open-panel save repair, 2026-11-12
 
@@ -333,7 +381,7 @@ The Browser build helper now receives the gate's job limit; it no longer silentl
 compiler jobs. No game or MO2 action ran. Each later candidate needs its own fresh report and
 matching archive hashes; this dated result does not qualify subsequent source changes.
 
-## Contract coverage
+## Contract coverage at the October 22 checkpoint
 
 - The depth-one composer delegates to `PoseMath`. Its fixture uses byte comparisons for
   override/additive parity, nonzero base pads and scale, masked inheritance and declined writes.

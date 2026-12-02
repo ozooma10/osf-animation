@@ -4,7 +4,7 @@
 > services ABI 1.0 and catalog schema 1 retire automatic stripping/held-item flags
 > and gear selection. Animation playback is neutral unless explicit equipment is
 > requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
-> See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
+> See [equipment migration](V2_MIGRATION.md#equipment-ownership) for the current contract.
 
 
 The repository builds two independently linked SFSE plugins. `src/` builds **OSF Animation.dll**;

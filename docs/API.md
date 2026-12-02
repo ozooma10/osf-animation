@@ -3,7 +3,7 @@
 > Animation applies explicitly requested equipment. Intimacy owns automatic encounter gear.
 > Motion schema 2, scene ABI 2.0 and catalog schema 1 introduced this boundary.
 > Engine services 1.0 adds scene-owned equipment lanes, typed request results and the v3 preparer.
-> See [equipment migration](EQUIPMENT_MIGRATION.md) and the [preparation contract](PREPARATION.md).
+> See [equipment migration](V2_MIGRATION.md#equipment-ownership) and the [preparation contract](PREPARATION.md).
 
 
 Animation **2.0.0** uses scene ABI **3.0** and engine-services ABI **6.0**. Rebuild consumers and
@@ -16,7 +16,7 @@ The [persistence C ABI](PERSISTENCE_API.md) is unchanged.
 A node's global ID is its only registry address. `StartScene` starts that node; its stage option
 selects a zero-based playback segment inside the node. `GetNode(handle)` returns the current global
 ID. A live scene handle owns the cast, preparation, playback and cleanup across node transitions.
-See [node catalog](NODE_CATALOG.md), [schema](SCENE_SCHEMA.md), and [migration](V2_MIGRATION.md).
+See [node catalog](#global-node-catalog), [schema](SCENE_SCHEMA.md), and [migration](V2_MIGRATION.md).
 
 Starts and transitions use [shared preparation](PREPARATION.md). A nonzero start handle reserves
 actors and queues admission; true from a transition means accepted, not committed. Subscribe first.
@@ -634,5 +634,16 @@ Compact provider input is schema **1**. `MatchCast` and `MatchAnchor` return arr
 IDs. `ReplaceNode` is the single exact transition service. The previous scene/node pair, startNode,
 MatchNode variants and covered/role-specific replacement slots are removed.
 
-See [Node catalog and execution](NODE_CATALOG.md) for source clip offsets and publication ownership.
+Address a catalog clip by its global node ID (`source`), stage index, and clip index.
+Full catalog and compact provider reads use cached availability. `clipsAvailable` covers
+the entire node timeline. Positional cast matching includes unlisted nodes for explicit
+selection. For a route entry, select its ID or an authored entry tag.
+
+An authored edge retains its source registry snapshot across reloads and provider withdrawal.
+An exact `ReplaceNode` request looks up the destination in the current snapshot. Validation
+runs after generated and provider nodes are included. A missing target invalidates dependent
+routes, while valid cycles survive. Registering or removing a provider can change route
+availability without reparsing files. Each provider sees the base candidates, excluding its
+previous output. Existing node references retain their snapshot.
+
 Offline release evidence and remaining live gaps are recorded in [v2 acceptance](RELEASE_2.0.0_ACCEPTANCE.md).

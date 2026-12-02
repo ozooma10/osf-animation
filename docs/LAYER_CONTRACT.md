@@ -1,13 +1,12 @@
 # Layer contract (2.0)
 
-Status: contract plus engine-free depth-1 composer/tests implemented for the unpublished 2.0
-candidate. Originally written 2026-10-22. Scope and rationale live in [V2_SCOPE.md](V2_SCOPE.md) §2.
-The general stack rules and illustrative fixtures below describe the intended contract, not a
-runtime layer API. Runtime hookup and simultaneous layers remain deferred to later 2.x work.
+Animation 2.0 plays one OSF graph per actor. Simultaneous layers are deferred to 2.x.
+This design lets a gesture affect selected bones while the rest of the body keeps playing
+an authored OSF pose. Each layer composes over the result below it. Layer zero uses the
+engine pose.
 
-2.0 specifies an ordered per-actor **layer stack** and tests depth 1 against the existing pose
-helpers. The layer work does not change runtime stamping or live-base capture; other 2.0 playback
-fixes are independent. See [candidate acceptance](RELEASE_2.0.0_ACCEPTANCE.md) for the tested boundary.
+The October prototype tested single-layer byte parity. Commit `bf99a94` removed its unused
+composer and fixture. The runtime still samples and stamps through the existing graph.
 
 The contract is stated against the current code so each point is checkable:
 `src/Animation/Graph.cpp` (`Sample`, `StampPose`), `src/Animation/PoseMath.h`
@@ -174,181 +173,13 @@ indexed by **(participant, layer)**, except `placements`, which stays per partic
 
 ---
 
-## L7. Depth-1 conformance, and what the suites assert
+## L7. Single-layer conformance
 
-The point of specifying now and implementing depth 1 is that depth 1 must be provably the
-general rule's one-layer case, not a parallel path. The engine-free pose suites assert:
-
-1. With one layer, `base(0)` is the engine base and a mask releases to the engine base.
-2. For identical inputs, the composed result is **byte-identical** to the current
-   `WriteAdditive` / `WriteOverrideTransition` output — including the exact no-op fast path
-   (weight 0 or a rest-pose sample copies the base verbatim) and the preserved pad/scale bytes.
-3. Pre-seeding plus a declined write equals today's "leave the slot untouched" at depth 0.
-4. A second layer declared at depth 1 in a fixture is refused by the depth-1 runtime with the
-   readable reason, rather than silently ignored.
-
-Assertions 1-3 are the equality invariant; they are what make the later multi-layer change a
-refactor with a test oracle instead of a rewrite. The pattern mirrors OSF Intimacy's vocabulary
-derivation fixture: the expected values live in the fixture, not duplicated in the thing under
-test.
-
----
-
-### L7 fixture sketch
-
-Not committed as code: the fixture tests a composition seam that does not exist yet, so writing it
-as a compiling suite means implementing that seam, which is step A of
-[V2_SCOPE.md](V2_SCOPE.md) §8 and is not to start while `osf/paired-animation-placement` is in
-flight. The sketch below is the shape to build when it does.
-
-**The seam.** Stack composition goes in a new `src/Animation/LayerCompose.h`, dependency-free in
-the same way `PoseMath.h` and `BoneMask.h` are, because the engine-free suites include only that
-set. It does **not** reuse `Scene.h`'s `PoseMode`: `Scene.h` carries engine references and ozz
-types, so a pure suite cannot include it. The mode is declared locally and mapped at the call
-site in `StampPose`.
-
-```cpp
-namespace OSF::Animation::LayerCompose
-{
-    enum class Mode : std::uint8_t { kOverride, kAdditive };
-
-    struct Bone { std::uint16_t jointIndex; float maskWeight; };
-
-    struct Layer
-    {
-        Mode  mode = Mode::kOverride;
-        float poseWeight = 1.0f;
-        float transition = 1.0f;              // this layer's blend weight
-        const float* sampled = nullptr;        // 16 floats per joint
-        const float* reference = nullptr;      // additive only
-        const float* displayed = nullptr;      // outgoing snapshot, may be null
-        const std::uint8_t* displayedDriven = nullptr;
-        const Bone* bones = nullptr;
-        std::size_t boneCount = 0;
-    };
-
-    // a_out is pre-seeded with base(0) per bound joint (L2); a_drivenOut is cleared.
-    // a_haveBase is false when the binding has not been engine-evaluated yet.
-    // Returns false without writing if the stack exceeds the implemented depth (L5).
-    bool Compose(const Layer* a_layers, std::size_t a_layerCount, bool a_haveBase,
-        float* a_out, std::uint8_t* a_drivenOut, std::size_t a_jointCount);
-}
-```
-
-`Compose` must **delegate** to `WriteAdditive` / `WriteOverrideTransition` rather than restate
-their math. The assertions below are written with `std::memcmp`, not `Near`, specifically to hold
-it to that: a reimplementation that is numerically close would pass a tolerance comparison and
-then diverge silently the first time either helper is touched.
-
-**Registration**, mirroring `osf-additive-pose-test` exactly:
-
-```lua
-target("osf-layer-pose-test")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("test/LayerPoseTest.cpp")
-    add_includedirs("src")
-```
-
-That takes the engine-free suite count from fourteen to fifteen, so the count quoted in
-[API.md](API.md) and the release acceptance notes moves with it.
-
-**`test/LayerPoseTest.cpp`**, in the existing idiom — `main()` with scoped blocks,
-`Check(cond, "prose label")`, the local `Matrix`/`Transform`/`AxisAngle` helpers from
-`AdditivePoseTest.cpp`, `Finish` at the end:
-
-```cpp
-// L7.1 - override equality, including a declined write
-{
-    const Matrix base = Transform(AxisAngle(1, 0, 0, kHalfPi), 1.0f, 2.0f, 3.0f);
-    const Matrix sampled = Transform(AxisAngle(0, 0, 1, kHalfPi), 4.0f, 5.0f, 6.0f);
-    const Matrix displayed = Transform(AxisAngle(0, 1, 0, kHalfPi), 7.0f, 8.0f, 9.0f);
-
-    struct Case { float transition; float strength; bool snapshot; bool haveBase; };
-    for (const Case c : { Case{1.0f, 1.0f, false, true},    // full override
-                          Case{1.0f, 0.5f, false, true},    // feathered bone
-                          Case{0.4f, 1.0f, true,  true},    // mid-crossfade
-                          Case{1.0f, 0.5f, true,  false},   // no proven base, snapshot held
-                          Case{0.0f, 1.0f, false, true},    // declined: transition 0
-                          Case{1.0f, 0.0f, false, true} }) { // declined: strength 0
-        Matrix expected = base;  // pre-seeded, so "declined" means "keep the base"
-        WriteOverrideTransition(expected.data(), c.haveBase ? base.data() : nullptr,
-            sampled.data(), c.snapshot ? displayed.data() : nullptr, c.transition, c.strength);
-
-        Matrix actual = base;
-        std::uint8_t driven = 0;
-        // one layer, one bone at joint 0, maskWeight folded into strength by the caller
-        const auto layer = MakeLayer(Mode::kOverride, c, sampled, displayed);
-        Check(Compose(&layer, 1, c.haveBase, actual.data(), &driven, 1), "depth 1 composes");
-        Check(std::memcmp(actual.data(), expected.data(), sizeof(Matrix)) == 0,
-            "depth-1 override is byte-identical to WriteOverrideTransition");
-    }
-}
-
-// L7.2 - additive equality, the no-op fast path, and preserved pad/scale bytes
-{
-    Matrix base = Transform(AxisAngle(0, 0, 1, kHalfPi), 1.0f, 2.0f, 3.0f, 1.25f);
-    base[3] = 0.5f; base[7] = -0.25f; base[11] = 0.75f;  // pads must survive verbatim
-    const Matrix reference = Transform();
-    const Matrix sampled = Transform(AxisAngle(1, 0, 0, kHalfPi), 0.0f, 1.0f, 0.0f);
-
-    for (const float weight : { 1.0f, 0.5f, 0.0f }) {
-        Matrix expected = base;
-        WriteAdditive(expected.data(), base.data(), reference.data(), sampled.data(), weight);
-        Matrix actual = base;
-        std::uint8_t driven = 0;
-        const auto layer = MakeAdditive(weight, sampled, reference);
-        Check(Compose(&layer, 1, true, actual.data(), &driven, 1), "depth 1 composes additive");
-        Check(std::memcmp(actual.data(), expected.data(), sizeof(Matrix)) == 0,
-            "depth-1 additive is byte-identical to WriteAdditive");
-    }
-
-    // The exact no-op: a rest-pose sample copies the base verbatim, pads and scale included.
-    Matrix noop = base;
-    std::uint8_t driven = 0;
-    const auto rest = MakeAdditive(1.0f, reference, reference);
-    Check(Compose(&rest, 1, true, noop.data(), &driven, 1) &&
-        std::memcmp(noop.data(), base.data(), sizeof(Matrix)) == 0,
-        "a rest-pose additive sample is a byte-for-byte no-op through Compose");
-}
-
-// L7.3 - pre-seeding equals today's untouched slot
-{
-    // WriteOverrideTransition returns false and leaves the slot alone; the engine value stands.
-    Matrix slot = Transform(AxisAngle(0, 1, 0, kHalfPi), 3.0f, 2.0f, 1.0f);
-    const Matrix untouched = slot;
-    Check(!WriteOverrideTransition(slot.data(), untouched.data(), Transform().data(),
-              nullptr, 0.0f, 1.0f) &&
-        std::memcmp(slot.data(), untouched.data(), sizeof(Matrix)) == 0,
-        "a declined override leaves the slot byte-identical");
-    // Compose reaches the same bytes by inheritance rather than by not writing.
-}
-
-// L7.4 - a second layer is refused, not ignored
-{
-    const std::array<Layer, 2> stack{ /* two depth-0-shaped layers */ };
-    Matrix out = Transform();
-    std::uint8_t driven = 0;
-    Check(!Compose(stack.data(), stack.size(), true, out.data(), &driven, 1),
-        "the depth-1 runtime refuses a two-layer stack");
-    Check(driven == 0, "a refused stack writes nothing and drives nothing");
-}
-
-// L2 at depth 0 - a mask releases to the engine base
-{
-    // Two bound joints, one in the mask and one not; the unmasked joint keeps base bytes.
-}
-```
-
-`MakeLayer` / `MakeAdditive` are fixture-local constructors in the file's anonymous namespace,
-following `Transform`'s precedent, so each case reads as data rather than nine field assignments.
-
-What this buys: assertions 1-3 are the equality invariant, and they turn the later multi-layer
-change into a refactor with an oracle. If `Compose` ever stops delegating, or either helper's
-behaviour shifts, the fixture fails at depth 1 — before any multi-layer code exists to blame.
-
----
+When implementing a layer stack, compare a single layer against the production helpers in
+`PoseMath.h`. Cover masked joints inheriting the engine base, override and additive output,
+zero weight, rest-pose input, and exact preservation of scale and pad bytes. A declined write
+must leave the pre-seeded joint unchanged. Reject unsupported stack depths before writing.
+The prototype fixture is available in Git at `eadc656:test/LayerPoseTest.cpp`.
 
 ## L8. Ordering authority
 

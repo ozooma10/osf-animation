@@ -165,6 +165,20 @@ remain skipped in JUnit. An offline success is `offline-passed` with
 `automated-passed-acceptance-gaps-open`; this means every implemented automatic
 case passed, not that every engine feature has been proven.
 
+### Reusing verification results
+
+Receipts under `build/workflow-cache` identify the original passing run. SDK and Browser
+boundary checks reuse receipts when their inputs match. SDK verification includes sibling
+release tags and locked Git blobs. Browser dependencies are reused when the package files,
+configuration, Node/npm versions and installed files match. Use
+`BuildBrowserAddon.ps1 -CleanDependencies` to force `npm ci`.
+
+Pass `-ForceVerification` to the smoke or release runner to repeat workflow self-tests.
+The direct SDK and boundary checks accept `-Force`. Offline and runtime checks use separate
+receipts. Changed or missing inputs or outputs, corrupt receipts, and failures invalidate the
+cached result. Native tests, Browser tests and asset builds, package and reinstall checks,
+and requested game cases still run.
+
 ## Coverage boundaries
 
 The coverage manifest lists every major subsystem and its remaining gaps. Passing

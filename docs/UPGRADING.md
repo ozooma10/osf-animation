@@ -14,7 +14,7 @@ For current development consumers and schema-2 authoring:
   scene IDs, `entry`, `linearStages` and `allowManualHold`. Keep one timeline per node; split stages
   with their own tracks into explicit nodes. Tag only intended start nodes for entry selection.
 - Move automatic stripping, held-item clearing and gear selection into Intimacy preparation;
-  see [equipment migration](EQUIPMENT_MIGRATION.md). Published schema-1 scenes retain their 1.4 apparel defaults and caller overrides.
+  see [equipment migration](V2_MIGRATION.md#equipment-ownership). Published schema-1 scenes retain their 1.4 apparel defaults and caller overrides.
 - Use canonical policy/prop fields. Recompile Papyrus against `PlayerInputLockMode`,
   `SceneControlsMode`, `FollowActorMode`, and events with global `node`. `GetNode` replaces GetSceneId;
   stage APIs now address actual segments. Bit 64 is `EVENT_NODE_TRANSITION`.

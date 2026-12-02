@@ -1,16 +1,8 @@
 # Animation 2.0 migration
 
-> Animation applies explicitly requested equipment. Intimacy owns automatic encounter gear.
-> Motion schema 2, scene ABI 2.0 and catalog schema 1 introduced this boundary.
-> Engine services 1.0 adds scene-owned equipment lanes, typed request results and the v3 preparer.
-> See [equipment migration](EQUIPMENT_MIGRATION.md) and the [preparation contract](PREPARATION.md).
-
-
-Implemented for the unpublished 2.0 candidate. The registry, runtime transitions, public adapters,
-Browser, Intimacy and Seduce source consumers use global node IDs. Installed consumers still need
-matching builds; the November audit in the acceptance record describes a separate deployed snapshot. Production and private probe builds
-and the offline suites pass; live qualification remains open. This records the choices for
-V2_SCOPE A-C. See [verification and acceptance](RELEASE_2.0.0_ACCEPTANCE.md).
+The 2.0 registry, Browser and consumer APIs address motion by global node ID. Rebuild native
+consumers against scene ABI 2.0 and services ABI 1.0. See the [candidate acceptance record](RELEASE_2.0.0_ACCEPTANCE.md)
+for tested build combinations and open live checks.
 
 Published 1.4 clients have a [bounded compatibility adapter](COMPATIBILITY_1.4.md).
 The rules below describe canonical schema-2 content and current APIs. Legacy imports
@@ -93,11 +85,30 @@ Holding is caller navigation policy. `allowManualHold` is no longer a content gr
 `SetSceneAutoAdvance(false)` suppresses automatic boundaries while sampling and cues continue;
 explicit navigation still works. Intimacy enforces its own navigation window and preparation state.
 
+## Equipment ownership
+
+Schema-2 and ad-hoc starts apply authored equipment and explicit `osf.equipment` actions.
+Intimacy owns automatic apparel, held-item and gear selection. Registered schema-1 starts
+(including tag and Browser starts) retain the [published apparel defaults and caller overrides](COMPATIBILITY_1.4.md).
+
+Migrate `.osfgear.json` and `scene-gear.json` using Intimacy’s `tools/MigrateEquipmentPolicy.py`
+and `docs/EQUIPMENT_POLICY.md`. Intimacy's public apparel provider handles armor. Its built-in
+held-item planner handles weapons. Browser discards its old `launch.strip` preference on the next save.
+
+- `ReadActorInventory` returns a bounded snapshot of base forms, counts, worn state, kinds,
+  slots and revision on the frame drain. Overflow or unavailability fails the whole read.
+- `RequirePreparedEquipment` accepts `ActorEquipmentOptional` for Equip without AllowAdd.
+  Missing or conflicting optional items may be skipped. Write and availability failures veto the start.
+- Version-3 preparers receive their own typed equipment outcomes during ready, commit and
+  release. Retain outcomes only on Committed. Animation owns the equipment lanes and restores
+  their original state if application fails. Intimacy owns tentative and committed reservations.
+
+See the [preparer contract](PREPARATION.md) and [equipment ownership rules](ACTOR_STATE.md).
+
 ## Layers and verification
 
-The engine-free depth-1 composer delegates to the existing pose helpers and refuses deeper stacks
-without writing. Its suite compares exact bytes, including additive pads and scale. The runtime
-stamp hook and live-base capture remain unchanged; multiple simultaneous layers are a later 2.x task.
+Playback uses one OSF graph per actor. The [layer contract](LAYER_CONTRACT.md) records how
+future simultaneous layers must compose with the existing single-layer pose math.
 
 Builds and pure suites establish the offline implementation boundary. Subsequent live runs are
 recorded separately in [candidate acceptance](RELEASE_2.0.0_ACCEPTANCE.md) and qualify only their

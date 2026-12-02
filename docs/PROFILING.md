@@ -146,9 +146,8 @@ gzip directly; `chrome://tracing` also works). Tracks:
   from the percentiles.
 - `callsPerFrame` is count divided by frames in the window. `Anim.GraphUpdate` runs for every
   animated actor update in the loaded area (about 7 per actor per frame) while any OSF graph exists,
-  and `Anim.Compose` for every skeleton compose. High counts there are the costs that
-  `docs/SIMPLIFICATION_REVIEW_2026-10-22.md` tier 1 items 5 and 6 describe; the
-  `Anim.GraphUpdate.Hit`/`.Miss` counters split them.
+  and `Anim.Compose` for every skeleton compose. Use `Anim.GraphUpdate.Hit` and
+  `Anim.GraphUpdate.Miss` to distinguish updates for actors with an OSF graph from the other actor updates.
 - `Lock.*` entries are time spent **waiting** to acquire. `*.Hold` scopes (`Anim.PlayPrepared.Hold`,
   `Anim.StopAll.Hold`, ...) are time spent holding GraphManager's exclusive state lock, during which
   every actor's animation update waits.

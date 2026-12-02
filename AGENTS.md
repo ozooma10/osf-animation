@@ -160,7 +160,7 @@ Each entry: **system** (`path`) — role.
   Current-format playback does not automatically strip, clear held items or select gear. Registered schema-1 scenes honor the published apparel policy during preparation. Explicit authored
   equipment and consumer requests are prepared before playback; H2 scopes and the ledger
   reverse only owned demands on end. Intimacy owns automatic encounter equipment policy.
-  See `docs/EQUIPMENT_MIGRATION.md` for scene ABI 2, services ABI 1 and motion schema 2.
+  See [Equipment ownership](docs/V2_MIGRATION.md#equipment-ownership) for scene ABI 2, services ABI 1 and motion schema 2.
   Registered nodes resolve file/node defaults and per-start overrides through the shared launch path;
   ad-hoc file starts use their supplied options. Global-node transitions retain session ownership.
 - **SceneEventRelay** (`src/Scene/SceneEventRelay.*`) - synchronous native API callback dispatch at
