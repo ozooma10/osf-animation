@@ -253,8 +253,8 @@ namespace
 		}
 		Check(rejected, "ambiguous legacy/canonical overrides refuse conversion");
 		const auto neutral = Legacy14::Convert(nlohmann::json::parse(R"({"schema":1,"id":"neutral","clip":"a.af","stripActors":true,"clearHeldItems":true})"));
-		Check(neutral.document.at("schema") == 3 && !neutral.document.contains("hideApparel") &&
-			!neutral.document.contains("clearHeldItems"), "legacy import preserves neutral schema-3 equipment ownership");
+		Check(neutral.document.at("schema") == 2 && !neutral.document.contains("hideApparel") &&
+			!neutral.document.contains("clearHeldItems"), "legacy import preserves neutral schema-2 equipment ownership");
 		for (const auto* broken : { R"({"schema":1,"id":"bad","nodes":[{"id":"a","stages":[["a.af"]],"edges":[{"to":"missing"}]}]})", R"({"schema":1,"id":"bad","nodes":[{"id":"a","stages":[["a.af"]]},{"id":"A","stages":[["a.af"]]}]})" }) {
 			rejected = false;
 			try {

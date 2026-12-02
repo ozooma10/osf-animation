@@ -7,8 +7,8 @@
 
 namespace OSF::API
 {
-	// Services 6.0 is the complete v2 baseline; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00060000;
+	// Services 1.0 is the first published table; future minor versions append fields.
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010000;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -53,7 +53,7 @@ namespace OSF::API
 	enum class EngineEvent : std::uint32_t { WorldReset = 1, CatalogChanged = 2, ScenesChanged = 4, ContentReloaded = 8 };
 	using EngineCallback = void (*)(EngineEvent, void*);
 	using TextCallback = void (*)(const char*, void*);
-	// Receives the immutable base ClipSourceSnapshot (OSFCatalog.h, schema 2), excluding provider scenes.
+	// Receives the immutable base ClipSourceSnapshot (OSFCatalog.h, schema 1), excluding provider scenes.
 	// Emit exactly one JSON array of OSFClipScene.h records, synchronously. No registry/API reentry.
 	using ClipSceneProvider = void (*)(const char*, TextCallback emit, void* emitContext, void* context);
 	// Invoked exactly once for an accepted post at a later verified frame drain. execute=false means
@@ -76,7 +76,7 @@ namespace OSF::API
 		bool (*Unsubscribe)(std::uint64_t);
 		// Unless marked any-thread, the remaining functions require the game thread (normally via Post).
 		// Any thread. Pins an immutable registry snapshot; reads only metadata and
-		// mutex-protected decoded durations. JSON schema 4, defined by OSFCatalog.h.
+		// mutex-protected decoded durations. JSON schema 1, defined by OSFCatalog.h.
 		// Catalog includes diagnostics/load errors. Callback runs once, inline, on success.
 		bool (*ReadCatalog)(TextCallback, void*);
 		// Any thread. Memory-only decoded duration snapshot (OSFCatalog.h); caller copies inline.

@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 2,
   "name": "fixture role template error cases",
   "roles": {
     "m": { "gender": "male" },

@@ -26,7 +26,7 @@
 
 namespace OSF::Registry
 {
-	inline constexpr std::int64_t kSchemaVersion = 3;
+	inline constexpr std::int64_t kSchemaVersion = 2;
 
 	enum class RoleGender : std::uint8_t
 	{

@@ -65,7 +65,7 @@ namespace OSF::API::CatalogJson
 		};
 	}
 
-	// Complete schema-3 UTF-8 document. Object member order follows the declarations;
+	// Complete schema-1 UTF-8 document. Object member order follows the declarations;
 	// array order and all values are identical to json(snapshot).dump(..., replace).
 	inline std::string Serialize(const Catalog::Snapshot& snapshot)
 	{

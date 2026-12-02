@@ -78,7 +78,7 @@ namespace OSF::API::BrowserClipLibrary
 	std::vector<ClipScene> BuildFromCatalogJson(const char* text)
 	{
 		const auto source = nlohmann::json::parse(text).get<Catalog::ClipSourceSnapshot>();
-		if (source.schema != 2) throw std::runtime_error("unsupported clip-source catalog schema");
+		if (source.schema != 1) throw std::runtime_error("unsupported clip-source catalog schema");
 		return Build(source);
 	}
 	void Decorate(Catalog::Snapshot& catalog)

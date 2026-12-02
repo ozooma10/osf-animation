@@ -1,5 +1,10 @@
 # RFC: Simplify scene preparation and actor-state ownership
 
+> **Version renumbering (2026-12-02):** before release, the unpublished development numbers were
+> renumbered to the first published ones: motion schema 3 → 2, scene ABI 3.0 → 2.0, engine services
+> 6.0 → 1.0, catalog schema 5 → 1 and compact provider input 2 → 1. Numbers in the dated entries
+> below are the development numbers in use at the time.
+
 Written 2026-12-01 against `dev` at `be95daa1` (OSF Animation) and `0538d2f` (OSF Intimacy).
 Revision 3, the same day, after a second source review. The services 6.0 implementation follows this revision. See [preparation](PREPARATION.md) and [actor state](ACTOR_STATE.md) for the current contract. The migration checklist below describes the intended qualification, including live checks.
 

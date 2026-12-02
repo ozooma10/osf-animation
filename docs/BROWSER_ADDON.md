@@ -1,7 +1,7 @@
 # Browser native ownership
 
-> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
-> services ABI 6.0 and catalog schema 5 retire automatic stripping/held-item flags
+> Equipment ownership update (2026-10-23): motion schema 2, scene ABI 2.0,
+> services ABI 1.0 and catalog schema 1 retire automatic stripping/held-item flags
 > and gear selection. Animation playback is neutral unless explicit equipment is
 > requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
 > See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
@@ -54,7 +54,7 @@ is permitted from workers; it pins immutable registry data and never accesses ga
 The new table provides:
 
 - A verified-frame `Post` callback, world-reset/catalog/reload/scene-change notifications, and unsubscribe.
-- Catalog metadata and full structured import diagnostics as schema-4 UTF-8 JSON. `OSFCatalog.h`
+- Catalog metadata and full structured import diagnostics as schema-1 UTF-8 JSON. `OSFCatalog.h`
   defines the value fields; roles expose names/genders, stages expose counts/timing, and anchors expose
   form IDs. This is metadata, not a second mutable registry. Presentation sorting, wheel filtering,
   labels, truncation, and estimates stay in the addon.
@@ -83,16 +83,16 @@ resumes any metadata publication whose queued completion was canceled. Metadata 
 immutable registry and the locked decoded-duration store, never game objects. Older hosts are refused
 before Browser starts the worker; the public table layout and JSON schemas use the v2 baseline.
 
-The engine streams full schema-4 catalog JSON directly from the owned catalog values, avoiding a
+The engine streams full schema-1 catalog JSON directly from the owned catalog values, avoiding a
 second full object tree on the producer. `OSFCatalog.h` declares the fields once for both its ordinary
 JSON converters and the streaming visitor. The serializer retains UTF-8 replacement, numeric formatting,
 all fields and array order; JSON object member order is not a contract. Each call owns its output buffer
 through the inline callback. Full-catalog provider inputs use the same serializer. The compact
-schema-2 provider input is unchanged.
+schema-1 provider input is unchanged.
 
 Browser's full-catalog callback uses the JSON library's SAX lexer to populate an owned typed snapshot
 directly, without a generic object tree or a second conversion pass. Mutable visitors use the same
-field declarations as the engine serializer. Required fields, field types, array order and schema 4
+field declarations as the engine serializer. Required fields, field types, array order and schema 1
 are checked; unknown fields are skipped without materializing their values. Duplicate known fields and
 mismatched input types fall back to the previous DOM decoder to preserve its last-value and conversion
 semantics. Malformed responses never publish partial data and retain the last good catalog. The entire
@@ -123,12 +123,12 @@ installations
 do not generate inspection entries, inspect emote tags, or choose inspection launch defaults.
 
 `RegisterClipSourceProvider`, used by Browser, receives the immutable
-schema-2 `ClipSourceSnapshot` from `OSFCatalog.h`: every base node's global ID, source filename,
+schema-1 `ClipSourceSnapshot` from `OSFCatalog.h`: every base node's global ID, source filename,
 pack, provider, tags, library and curated-clip flags, plus each inline clip's source global ID,
 stage/clip indexes, raw file, animation ID, availability, display path, species and authored
 duration. It omits presentation stages, decoded-duration lookups and import diagnostics.
 Nodes without clips still reserve their IDs. The input excludes all provider output and
-applies no Browser filtering policy. The retired schema-4 `RegisterClipSceneProvider` slot is
+applies no Browser filtering policy. The retired development `RegisterClipSceneProvider` slot is
 always null.
 
 Providers share one owner namespace and unregister with `UnregisterClipSceneProvider`. They emit one JSON

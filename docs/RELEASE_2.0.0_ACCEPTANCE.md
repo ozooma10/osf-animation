@@ -1,5 +1,10 @@
 # OSF Animation 2.0 candidate verification
 
+> **Version renumbering (2026-12-02):** before release, the unpublished development numbers were
+> renumbered to the first published ones: motion schema 3 → 2, scene ABI 3.0 → 2.0, engine services
+> 6.0 → 1.0, catalog schema 5 → 1 and compact provider input 2 → 1. Numbers in the dated entries
+> below are the development numbers in use at the time.
+
 The unpublished 2.0 candidate implements V2_SCOPE A-C and updates the Browser,
 SDK examples and workspace harness callers. Installed consumer migration remains incomplete,
 as recorded below. The scope/layer documents are tracked design records;

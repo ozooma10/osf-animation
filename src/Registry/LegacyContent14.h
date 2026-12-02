@@ -48,7 +48,7 @@ namespace OSF::Registry::Legacy14
 				value.erase(oldName);
 			}
 		}
-		// The published spelling remains readable, but schema 3 no longer owns automatic stripping.
+		// The published spelling remains readable, but schema 2 no longer owns automatic stripping.
 		value.erase("hideApparel");
 		value.erase("clearHeldItems");
 		if (value.contains("inPlace")) {
@@ -68,7 +68,7 @@ namespace OSF::Registry::Legacy14
 		Conversion out;
 		Aliases(input);
 		out.document = input;
-		out.document["schema"] = 3;
+		out.document["schema"] = 2;
 		out.document.erase("scenes");
 		out.document.erase("id");
 		out.document.erase("nodes");

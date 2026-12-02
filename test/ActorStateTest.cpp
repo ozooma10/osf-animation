@@ -526,5 +526,15 @@ int main()
 		CHECK(f.Get(10,2).count==1 && f.Get(10,2).worn);
 		CHECK(s.CloseScope(scene)==Status::Ok && !f.Get(10,2).count);
 	}
+	// A transient copy the plan releases is gone for later requests in that plan until re-added.
+	{
+		Fake f; Store s(f);
+		const auto scene = s.CreateScope(1);
+		CHECK(s.Acquire(scene,Equip(2)) && f.Get(10,2).count==1 && f.Get(10,2).worn);
+		const Store::Change release{scene,{0,0,Operation::Equip,1},true};
+		CHECK(s.ApplyPlan({release,{scene,Hide(2,5)},{scene,Equip(2)}})==Status::Missing);
+		CHECK(s.ApplyPlan({release,{scene,Equip(2)},{scene,Hide(2,5)}})==Status::Ok && f.Get(10,2).count==1 && f.Get(10,2).worn);
+		CHECK(s.CloseScope(scene)==Status::Ok && !f.Get(10,2).count);
+	}
 	return OSF::Test::Finish("actor-state");
 }

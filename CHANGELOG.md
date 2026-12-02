@@ -30,16 +30,17 @@ Offline and historical live passes do not imply acceptance of the final candidat
   The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus
   consumers do not require Browser or UI. Rebind the two Browser hotkeys after leaving the combined
   settings provider; old combined settings are not imported.
-- **Motion schema 3:** each registry entry is one globally named node with one clip timeline.
+- **Motion schema 2:** each registry entry is one globally named node with one clip timeline.
   File defaults resolve onto each node, and edges can connect nodes across files and packs.
   The running scene handle retains cast, preparation and cleanup ownership across transitions.
-  Schema 3 also moves equipment policy out of Animation (below). Published schema-1 files
-  import through the 1.4 layer; unpublished schema-2 development files are rejected.
+  Schema 2 also moves equipment policy out of Animation (below). Published schema-1 files
+  import through the 1.4 layer.
 - The nested scene/node address, `entry`, `linearStages`, node `use` splice and synthetic `#s`
   addresses are retired. A single-node `id` plus `clip`/`stages` shorthand remains. Prop-template
   `use` remains supported. Stage indices address actual playback segments inside a node.
-- **Scene ABI 3.0, engine services ABI 6.0, catalog schema 5 and compact provider input schema 2**
-  replace the previous baselines. Development native consumers must rebuild; update Papyrus and authored content
+- **Scene ABI 2.0, engine services ABI 1.0, catalog schema 1 and compact provider input schema 1**
+  are the new baselines; engine services and the catalog are published for the first time. Development
+  native consumers built against the interim numbers must rebuild; update Papyrus and authored content
   together. The persistence C ABI is unchanged, and Animation remains its host. Browser, Intimacy, Seduce
   and workspace examples have been migrated; downstream consumer acceptance remains separate.
 - **Equipment is neutral by default.** Direct, tag-selected, ad-hoc and Browser playback no longer
@@ -71,7 +72,7 @@ Offline and historical live passes do not imply acceptance of the final candidat
   release, save suspension, resource reservations, readiness, cancellation and rollback are public
   services. Starts return reserved handles; successful lifecycle events follow committed admission.
   Ownership confirms inventory state, not exact item-instance provenance or mesh readiness.
-  Services 6.0 gives each preparer its own scene-owned equipment lane, typed per-request results and
+  Services 1.0 gives each preparer its own scene-owned equipment lane, typed per-request results and
   a version-3 preparer context. See [preparation](docs/PREPARATION.md).
 - **Pair contact alignment:** a stage can name one contact between two roles. Animation keeps the
   reference role at its authored placement and moves the other within `maxDistance`, during a declared

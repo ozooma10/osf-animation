@@ -162,7 +162,7 @@ def main() -> int:
 
     warnings: list[str] = []
     doc = {
-        "schema": 3,
+        "schema": 2,
         "name": manifest.get("packName", "OSF Highlights") + " (generated, do not hand-edit)",
         # Browsing shelf only: keep it out of the matchmaker pool.
         "unlisted": True,

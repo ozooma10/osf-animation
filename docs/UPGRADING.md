@@ -5,11 +5,11 @@ That layer still needs live qualification and retains 2.0 asynchronous admission
 Seduce and their source content/scripts together. No package publication or game qualification is
 implied by the offline builds. See [acceptance](RELEASE_2.0.0_ACCEPTANCE.md).
 
-For current development consumers and schema-3 authoring:
+For current development consumers and schema-2 authoring:
 
-- Rebuild native consumers against scene ABI 3.0 and services ABI 5.0. Unpublished previous majors, prefix
-  layouts and startNode/scene-node pair APIs are rejected. The persistence C ABI stays unchanged.
-- Convert `*.osf.json` to schema 3: top-level `nodes[]` or bare `id` plus `clip`/`stages`. Give every
+- Rebuild native consumers against scene ABI 2.0 and services ABI 1.0. Builds made against the interim
+  development numbers must be rebuilt; prefix layouts and startNode/scene-node pair APIs are rejected. The persistence C ABI stays unchanged.
+- Convert `*.osf.json` to schema 2: top-level `nodes[]` or bare `id` plus `clip`/`stages`. Give every
   node a global ID and retarget edges to those IDs. Inline node `use` sources. Remove containing
   scene IDs, `entry`, `linearStages` and `allowManualHold`. Keep one timeline per node; split stages
   with their own tracks into explicit nodes. Tag only intended start nodes for entry selection.
@@ -18,7 +18,7 @@ For current development consumers and schema-3 authoring:
 - Use canonical policy/prop fields. Recompile Papyrus against `PlayerInputLockMode`,
   `SceneControlsMode`, `FollowActorMode`, and events with global `node`. `GetNode` replaces GetSceneId;
   stage APIs now address actual segments. Bit 64 is `EVENT_NODE_TRANSITION`.
-- Catalog schema is 5; compact provider input is 2. MatchCast/MatchAnchor return global-ID arrays.
+- Catalog schema is 1; compact provider input is 1. MatchCast/MatchAnchor return global-ID arrays.
   ReplaceNode uses stage/anchor/heading/covered options; cover is a boundary property.
 - Intimacy schema-2 bindings use `motion: {node: globalId}`. Published semantic IDs remain distinct.
   Schema-1 private preparation metadata uses flat `nodes` keyed by global motion ID.

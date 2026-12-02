@@ -44,7 +44,7 @@ namespace OSF::API::EngineServices
 			OSF_PROFILE_SCOPE("API.ReadCatalog");
 			if (!callback) return false;
 			try {
-				// Services 3.16: metadata only. Pin the registry for the whole build;
+				// Metadata only. Pin the registry for the whole build;
 				// CatalogBuilder's only shared mutable input is the locked duration store.
 				const auto registry = Registry::ContentRegistry::GetSingleton().ReadSnapshot();
 				std::error_code ec;

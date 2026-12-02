@@ -17,7 +17,7 @@ namespace
 	{
 		try {
 			const auto value = json::parse(text);
-			if (!value.is_object() || value.value("schema", 0) != 5) return {};
+			if (!value.is_object() || value.value("schema", 0) != 1) return {};
 			return std::make_unique<Snapshot>(value.get<Snapshot>());
 		} catch (...) { return {}; }
 	}
@@ -52,7 +52,7 @@ namespace
 			else if (value.is_number_unsigned()) value = path.size() * 7u;
 			else if (value.is_number_integer()) value = -static_cast<int>(path.size());
 		};
-		fill(fill, values, ""); values["schema"] = 5;
+		fill(fill, values, ""); values["schema"] = 1;
 		return values.get<Snapshot>();
 	}
 	nlohmann::ordered_json ReverseFields(const json& value)

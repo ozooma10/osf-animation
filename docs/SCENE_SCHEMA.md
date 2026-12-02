@@ -1,14 +1,14 @@
 # OSF node schema (`*.osf.json`)
 
-> Equipment ownership update (2026-10-23): motion schema 3, scene ABI 3.0,
-> services ABI 5.0 and catalog schema 5 retire automatic stripping/held-item flags
+> Equipment ownership update (2026-10-23): motion schema 2, scene ABI 2.0,
+> services ABI 1.0 and catalog schema 1 retire automatic stripping/held-item flags
 > and gear selection. Animation playback is neutral unless explicit equipment is
 > requested. Intimacy owns encounter policy; H2/H3 still execute and clean up claims.
 > See [equipment migration](EQUIPMENT_MIGRATION.md) for the current contract.
 
 
 Published schema-1 content is accepted through the [1.4 import adapter](COMPATIBILITY_1.4.md),
-subject to its retired equipment-policy limits. Canonical schema 3 remains strict.
+subject to its retired equipment-policy limits. Canonical schema 2 remains strict.
 
 Animation 2.0 loads schema **3** files recursively below `Data/OSF`, at startup and on
 `OSF.ReloadPacks()`. JSON comments are accepted. Invalid entries are diagnosed and skipped.
@@ -29,14 +29,14 @@ Decorative props remain best effort; required attachments need a native readines
 Use a bare node for the shortest form:
 
 ```json
-{ "schema": 3, "id": "author/wave", "clip": "OSF/Anims/Wave.glb" }
+{ "schema": 2, "id": "author/wave", "clip": "OSF/Anims/Wave.glb" }
 ```
 
 Or declare several nodes with file defaults:
 
 ```json
 {
-  "schema": 3,
+  "schema": 2,
   "pack": "My Content Pack",
   "tags": ["my-pack"],
   "roles": [{"name": "player"}],
@@ -73,7 +73,7 @@ it. A clip-only file needs no dummy scene or `id`:
 
 ```jsonc
 {
-  "schema": 3,
+  "schema": 2,
   "pack": "Moods of Andromas",
   "clipRoot": "OSF/Animations/MoodsOfAndromas",
   "folder": "Standing",
@@ -131,7 +131,7 @@ it. A clip-only file needs no dummy scene or `id`:
 
 ```jsonc
 {
-  "schema": 3,
+  "schema": 2,
   "pack": "My Pack",
   "clipLibrary": [
     { "file": "OSF/Animations/MyPack/pose.glb", "name": "Heroic Pose" }
@@ -154,7 +154,7 @@ index. A timeline stays inside one node; it never generates additional node IDs.
 
 ```jsonc
 {
-  "schema": 3,
+  "schema": 2,
   "id": "author.playthrough",
   "name": "Solo play-through",                 // diagnostics only
   "tags": ["solo"],                            // free-form matchmaking tags
@@ -344,7 +344,7 @@ bodies used to author the motion, in the named source bone's local axes.
 
 ```json
 {
-  "schema": 3,
+  "schema": 2,
   "contactLandmarks": {
     "example.hand-center": {"bone": "R_Hand", "offset": [0.02, 0, 0]},
     "example.forearm": {"bone": "L_Forearm", "offset": [0.04, 0, 0]}
@@ -551,7 +551,7 @@ entirely.
 
 ```jsonc
 {
-  "schema": 3,
+  "schema": 2,
   "roles": [ { "name": "bottom" }, { "name": "top", "equip": { "male": "...|0x804", "female": "...|0x81D" } } ],
   "nodes": [
     { "id": "author.scene.a", "stages": [ { "clips": ["A0.glb", "A1.glb"] } ] },   // inherits both roles + equip
@@ -574,7 +574,7 @@ track `"role"` refs) works exactly as with inline roles.
 
 ```jsonc
 {
-  "schema": 3,
+  "schema": 2,
   "roles": {
     "m":  { "gender": "male", "equip": { "male": "...|0x804", "female": "...|0x81D" } },
     "f":  {}                                                     // base name defaults to the id: "f"
@@ -831,7 +831,7 @@ In a pool, the `clips` value may be the usual **array**, or — the shorthand fo
 ```jsonc
 // Data/OSF/seduce.sounds.json
 {
-  "schema": 3,
+  "schema": 2,
   "pools": [
     {
       "tags": ["seduce", "female"],
@@ -935,7 +935,7 @@ explicitly requests equipment operations. Literal role `equip`, authored
 remain available. Animation owns cleanup and selective restoration.
 
 Automatic stripping, held-item clearing and scene gear selection belong to
-Intimacy semantic `preparation` policy. Motion schema 3 rejects `hideApparel`,
+Intimacy semantic `preparation` policy. Motion schema 2 rejects `hideApparel`,
 `stripActors` and `clearHeldItems`; see [Equipment migration](EQUIPMENT_MIGRATION.md).
 
 ### Screen fade (`fade`, default-off)
@@ -1134,7 +1134,7 @@ props **once** at the top level and let each action name one. The registry is a 
 
 ```jsonc
 {
-  "schema": 3,
+  "schema": 2,
   "props": {
     "helmet": {
       "source": { "equippedArmor": { "keyword": ["ArmorTypeSpacesuitHelmet", "ArmorTypeHelmet"] } },

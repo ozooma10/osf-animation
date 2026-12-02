@@ -1,4 +1,4 @@
-// Schema-5 catalog and schema-2 clip-source input. Serialized to UTF-8 JSON, never passed across a DLL ABI.
+// Schema-1 catalog and schema-1 clip-source input. Serialized to UTF-8 JSON, never passed across a DLL ABI.
 // Parsing produces caller-owned copies; sourcePath is relative to Data/OSF. Unknown fields may be ignored.
 #pragma once
 #include <nlohmann/json.hpp>
@@ -86,7 +86,7 @@ namespace OSF::Catalog
 			species, missingClipExamples, problems)
 	};
 	struct Snapshot {
-		std::uint32_t schema{5};
+		std::uint32_t schema{1};
 		std::vector<File> files;
 		std::vector<std::string> errors;
 		// Unique unmeasured clip references across all nodes.
@@ -95,7 +95,7 @@ namespace OSF::Catalog
 		std::vector<Node> nodes;
 		OSF_CATALOG_FIELDS(Snapshot, schema, files, errors, clips, sourceClips, nodes)
 	};
-	// Compact schema-2 provider input: the same global IDs and clip addresses, without
+	// Compact schema-1 provider input: the same global IDs and clip addresses, without
 	// presentation stages, duration queries or import diagnostics. All node IDs are reserved.
 	struct ClipSourceNode {
 		std::string id, sourceFile, pack, provider;
@@ -104,7 +104,7 @@ namespace OSF::Catalog
 		OSF_CATALOG_FIELDS(ClipSourceNode, id, sourceFile, pack, provider, tags, library, curatedClip)
 	};
 	struct ClipSourceSnapshot {
-		std::uint32_t schema{2};
+		std::uint32_t schema{1};
 		std::vector<ClipSourceNode> nodes;
 		std::vector<SourceClip> sourceClips;
 		OSF_CATALOG_FIELDS(ClipSourceSnapshot, schema, nodes, sourceClips)

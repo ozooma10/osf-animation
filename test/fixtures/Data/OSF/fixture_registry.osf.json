@@ -1,7 +1,7 @@
 {
   // OBJECT form: a file-local registry of reusable role definitions, NOT a default cast.
   // No roles key: the registry must NOT act as a default cast — plain inference (2 anonymous slots).
-  "schema": 3,
+  "schema": 2,
   "name": "fixture roles registry",
   "roles": {
     "m-equipped": {

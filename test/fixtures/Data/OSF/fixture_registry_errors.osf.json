@@ -8,7 +8,7 @@
   // The string-or-array filter shape, both failure modes, plus the gender filter's type.
   // An object-form clip states its own contract rather than leaning on the JSON library:
   // a missing/non-string `file` and a non-object `offset` each name the field.
-  "schema": 3,
+  "schema": 2,
   "name": "fixture registry error cases",
   "roles": {
     "f": {},

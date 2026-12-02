@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 2,
   "roles": { "bad": "not-an-object" },
   "nodes": [{ "id": "test.bad.def", "clip": "Fixture/x.glb" }]
 }

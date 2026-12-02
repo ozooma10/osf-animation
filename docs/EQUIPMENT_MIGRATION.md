@@ -1,8 +1,8 @@
 # Equipment ownership migration
 
-Animation scene ABI 3.0 / services ABI 6.0 / motion schema 3 / catalog schema 5.
-Build all native callers and Papyrus scripts together. Earlier development tables
-and schema-2 motion are rejected; struct offsets must not be mixed.
+Animation scene ABI 2.0 / services ABI 1.0 / motion schema 2 / catalog schema 1.
+Build all native callers and Papyrus scripts together. Builds and content made against
+the interim development numbers must be rebuilt; struct offsets must not be mixed.
 
 Direct, tag-selected, ad-hoc and Browser playback does not automatically strip,
 clear held items or select gear. Matchmaking/tag filters are unchanged. Literal

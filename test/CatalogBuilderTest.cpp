@@ -75,7 +75,7 @@ namespace
 			result.sourceClips[2].stage == 1 && result.sourceClips[2].clip == 0 &&
 			result.sourceClips[2].animId == "named" && result.sourceClips[2].available && !result.sourceClips[0].available,
 			"source metadata preserves exact inline clip addresses and per-clip availability even in a partially unavailable scene");
-		if (!Check(result.schema == 5 && result.nodes.size() == 1, "builder preserves schema and all registered scenes")) return;
+		if (!Check(result.schema == 1 && result.nodes.size() == 1, "builder preserves schema and all registered scenes")) return;
 		const auto& scene = result.nodes.front();
 		auto metadata = json(scene);
 		metadata.erase("stages");
@@ -196,7 +196,7 @@ namespace
 		const auto callback = [](const char* input, API::TextCallback emit, void* output, void* context) {
 			const auto& state = *static_cast<State*>(context);
 			const auto data = json::parse(input);
-			Check(data.at("schema") == 2 && !data.contains("files"), "providers receive the compact clip-source snapshot");
+			Check(data.at("schema") == 1 && !data.contains("files"), "providers receive the compact clip-source snapshot");
 			Check(data.at("nodes").size() == 2, "the production bridge supplies the entire base scene namespace");
 			API::ClipScene entry; entry.id = "provided"; entry.source = "Demo.Scene";
 			const auto response = state.malformed ? std::string("null") : json(std::vector{entry}).dump();
@@ -218,7 +218,7 @@ namespace
 		Registry::ContentRegistrySnapshot registry;
 		Registry::ContentFileStats file;
 		file.file = "content.osf.json"; file.path = "pack/content.osf.json"; file.pack = "Pack"; file.library = true;
-		file.schema = 3; file.bytes = 123456; file.parseMs = 1.25f;
+		file.schema = 2; file.bytes = 123456; file.parseMs = 1.25f;
 		file.declaredNodes = 9; file.hidden = 1; file.rejectedNodes = 7;
 		file.unlisted = 3; file.anchored = 4; file.nodes = 5; file.stages = 6; file.roles = 8;
 		file.clips = 10; file.distinctClips = 11; file.missingClips = 12;
@@ -229,7 +229,7 @@ namespace
 		registry.files.push_back(file);
 		const auto expected = json::parse(R"({
 			"file":"content.osf.json","path":"pack/content.osf.json","pack":"Pack","library":true,
-			"schema":3,"bytes":123456,"parseMs":1.25,"declaredNodes":9,"hidden":1,"rejectedNodes":7,
+			"schema":2,"bytes":123456,"parseMs":1.25,"declaredNodes":9,"hidden":1,"rejectedNodes":7,
 			"unlisted":3,"anchored":4,"nodes":5,"stages":6,"roles":8,"clips":10,"distinctClips":11,"missingClips":12,
 			"cues":14,"actions":15,"sounds":16,"cameras":17,"clipEntries":18,"errors":19,"warnings":20,
 			"species":["human","robot"],"missingClipExamples":["missing.glb"],
@@ -244,7 +244,7 @@ namespace
 		registry.loadErrors = { "first error", "second error" };
 		const auto result = Builder::Build(registry, kRoot);
 		if (!Check(result.files.size() == 3 && result.nodes.empty(), "files survive even when no scenes were accepted")) return;
-		Check(json(result.files.front()) == expected, "schema-5 file statistics and structured problem fields are preserved");
+		Check(json(result.files.front()) == expected, "schema-1 file statistics and structured problem fields are preserved");
 		Check(result.files[1].Rejected() && result.files[1].problems.size() == 13 &&
 			result.files[1].problems.back().message == "Problem 12", "engine export never applies the browser's diagnostic truncation");
 		Check(result.files[2].path.empty() && result.files[2].errors == 1, "cross-file diagnostics keep their empty path and ordering");
@@ -321,7 +321,7 @@ namespace
 
 void CheckCatalogBuilder()
 {
-	Check(json(Builder::Build({}, {})) == json::parse(R"({"schema":5,"files":[],"errors":[],"clips":[],"sourceClips":[],"nodes":[]})"),
+	Check(json(Builder::Build({}, {})) == json::parse(R"({"schema":1,"files":[],"errors":[],"clips":[],"sourceClips":[],"nodes":[]})"),
 		"empty registries still produce the complete schema-5 envelope");
 	CheckNodesAndStages();
 	CheckActorCountsAndPaths();

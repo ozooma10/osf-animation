@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 2,
   "name": "fixture role templates: overrides + automatic runtime names",
   "roles": {
     // A fully-loaded template: every overridable field populated. mask is authored lowercase

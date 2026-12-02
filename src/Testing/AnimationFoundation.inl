@@ -58,7 +58,7 @@ void AdvanceFoundation()
 		if (!WaitFeature("foundation.query", !manager.IsPlaying(actor) && !manager.IsPlaying(peer), 8, "Previous cast did not retire")) break;
 		foundation = {};
 		foundation.engine = API::RequestEngineAPI(); engine = foundation.engine;
-		if (!Check("foundation.query", engine != nullptr, "Current services ABI 4.0 negotiated")) return;
+		if (!Check("foundation.query", engine != nullptr, "Current services ABI negotiated")) return;
 		if (!Check("foundation.query", Registry::ContentRegistry::GetSingleton().Find("osf.example.handoff.start") &&
 			Registry::ContentRegistry::GetSingleton().Find("osf.example.handoff.target"), "Both exact author example scenes loaded with installed vanilla assets")) return;
 		foundation.baseline = {actor->GetPosition(), peer->GetPosition()};

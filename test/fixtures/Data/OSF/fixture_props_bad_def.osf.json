@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 2,
   "name": "fixture props bad definition",
   "props": {
     // A template holds only source/node/position/rotation/scale. `at` would silently do nothing,

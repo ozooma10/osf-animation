@@ -1,8 +1,8 @@
 # OSF APIs
 
 > Animation applies explicitly requested equipment. Intimacy owns automatic encounter gear.
-> Motion schema 3, scene ABI 3.0 and catalog schema 5 introduced this boundary.
-> Engine services 6.0 adds scene-owned equipment lanes, typed request results and the v3 preparer.
+> Motion schema 2, scene ABI 2.0 and catalog schema 1 introduced this boundary.
+> Engine services 1.0 adds scene-owned equipment lanes, typed request results and the v3 preparer.
 > See [equipment migration](EQUIPMENT_MIGRATION.md) and the [preparation contract](PREPARATION.md).
 
 
@@ -573,7 +573,7 @@ starts age at entry. These are submission limits, not audible-onset or sound-dur
 Detection time is not a reconstructed animation due time. The default `CreateAudioChannel`
 continues without coalescing or expiry, including its existing failed-replacement behavior.
 
-The scene ABI is 3.0. `OSF_RequestEngineAPI` provides services ABI 6.0
+The scene ABI is 2.0. `OSF_RequestEngineAPI` provides services ABI 1.0
 for verified-frame dispatch, lifecycle subscriptions, catalog/import metadata, matching, active state,
 playback controls, owned audio channels, shared camera/input mechanisms, and equipment observations. See [BROWSER_ADDON.md](BROWSER_ADDON.md) and
 `src/API/OSFEngineAPI.h` for ownership, callback lifetimes, cancellation, and JSON contracts. Gameplay
@@ -581,7 +581,7 @@ consumers need neither OSF Animation Browser nor OSF UI.
 
 ## Shared actor-state ownership
 
-Services 6.0 exposes actor equipment and inventory observations and a bounded ownership/equipment change journal. Temporary claims use one internal scene scope. See [actor state](ACTOR_STATE.md).
+Services 1.0 exposes actor equipment and inventory observations and a bounded ownership/equipment change journal. Temporary claims use one internal scene scope. See [actor state](ACTOR_STATE.md).
 
 Version-3 preparers declare equipment, poll readiness and optionally take a final publication lease. Equipment results are borrowed per-provider arrays. Consumer-owned resources are reserved and released by that consumer. See [shared preparation](PREPARATION.md).
 
@@ -629,8 +629,8 @@ vmethods or POD fields, while a major version is required for an incompatible la
 
 ## Global node catalog
 
-Catalog schema **4** contains one `nodes` array, each with its own metadata, roles and `stages`.
-Compact provider input is schema **2**. `MatchCast` and `MatchAnchor` return arrays of global node
+Catalog schema **1** contains one `nodes` array, each with its own metadata, roles and `stages`.
+Compact provider input is schema **1**. `MatchCast` and `MatchAnchor` return arrays of global node
 IDs. `ReplaceNode` is the single exact transition service. The previous scene/node pair, startNode,
 MatchNode variants and covered/role-specific replacement slots are removed.
 
