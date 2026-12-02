@@ -42,7 +42,7 @@ namespace OSF::Util::NativeMainThreadQueue
 
 	bool IsDraining() { return g_draining; }
 
-	void Drain()
+	void Drain(void (*a_then)())
 	{
 		if (g_draining)
 			return;  // a callback cannot pull next-frame work into this batch
@@ -56,19 +56,24 @@ namespace OSF::Util::NativeMainThreadQueue
 			Guard() { g_draining = true; }
 			~Guard() { g_draining = false; }
 		} guard;
-		OSF_PROFILE_GAUGE("MainQueue.BatchSize", batch.size());
-		for (auto& task : batch) {
-			// Untagged tasks are measured here; OSF_PROFILE_TASK call sites add their own named scope.
-			OSF_PROFILE_SCOPE("MainQueue.Task");
-			// The frame hook is noexcept: one failing task must not terminate the game or strand
-			// the cleanup tasks (ledger undo, lock release) queued behind it.
+		// The frame hook is noexcept: one failing task must not terminate the game or strand
+		// the cleanup tasks (ledger undo, lock release) queued behind it.
+		const auto run = [](auto&& a_task) {
 			try {
-				task();
+				a_task();
 			} catch (const std::exception& e) {
 				Report(e.what());
 			} catch (...) {
 				Report(nullptr);
 			}
+		};
+		OSF_PROFILE_GAUGE("MainQueue.BatchSize", batch.size());
+		for (auto& task : batch) {
+			// Untagged tasks are measured here; OSF_PROFILE_TASK call sites add their own named scope.
+			OSF_PROFILE_SCOPE("MainQueue.Task");
+			run(task);
 		}
+		if (a_then)
+			run(a_then);
 	}
 }

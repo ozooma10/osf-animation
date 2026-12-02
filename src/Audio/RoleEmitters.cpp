@@ -25,10 +25,17 @@ namespace OSF::Audio::Wwise
         struct Emitter {
             std::uint32_t actor; RE::Actor* identity;
             std::uint64_t lastUseMs{};
+            RE::BGSAudio::AkSoundPosition position{};  // last sent to Wwise
 #ifdef OSF_ANIMATION_SMOKE
-            RE::BGSAudio::AkSoundPosition position{}; std::uint64_t updates{};
+            std::uint64_t updates{};
 #endif
         };
+
+        // Nine plain floats, no padding: a bitwise compare is exact and skips the unchanged case.
+        bool SamePosition(const RE::BGSAudio::AkSoundPosition& a, const RE::BGSAudio::AkSoundPosition& b)
+        {
+            return std::memcmp(&a, &b, sizeof(a)) == 0;
+        }
         std::unordered_map<std::uint64_t, Emitter> emitters;
 
         // Called only on the verified frame drain. Identity is compared, never dereferenced;
@@ -77,7 +84,10 @@ namespace OSF::Audio::Wwise
         for (auto& [id, emitter] : emitters) {
             if (emitter.actor == actor->formID && emitter.identity == actor) {
                 emitter.lastUseMs = now;
-                return RE::BGSAudio::AkSoundEngine::SetPosition(id,position) == 1 ? id : 0;
+                if (SamePosition(position, emitter.position)) return id;
+                if (RE::BGSAudio::AkSoundEngine::SetPosition(id,position) != 1) return 0;
+                emitter.position = position;
+                return id;
             }
         }
         if (!nextObject) return 0;
@@ -95,9 +105,9 @@ namespace OSF::Audio::Wwise
             unregisterObject(id);
             return 0;
         }
-        emitters.emplace(id,Emitter{actor->formID,actor,now});
+        emitters.emplace(id,Emitter{actor->formID,actor,now,position});
 #ifdef OSF_ANIMATION_SMOKE
-        emitters.at(id).position = position; emitters.at(id).updates = 1;
+        emitters.at(id).updates = 1;
 #endif
         REX::DEBUG("[Audio] registered role emitter {:#x} for actor {:08X}",id,actor->formID);
         return id;
@@ -112,14 +122,16 @@ namespace OSF::Audio::Wwise
             auto* form = RE::TESForm::LookupByID(it->second.actor);
             auto* actor = form ? form->As<RE::Actor>() : nullptr;
             RE::BGSAudio::AkSoundPosition position{};
+            // A stationary actor sends nothing; Wwise keeps the last position.
             if (actor != it->second.identity || !Position(actor,position) ||
-                RE::BGSAudio::AkSoundEngine::SetPosition(it->first,position) != 1) {
+                (!SamePosition(position, it->second.position) && RE::BGSAudio::AkSoundEngine::SetPosition(it->first,position) != 1)) {
                 retired.push_back(it->first);
                 unregisterObject(it->first);
                 it = emitters.erase(it);
             } else {
+                it->second.position = position;
 #ifdef OSF_ANIMATION_SMOKE
-                it->second.position = position; ++it->second.updates;
+                ++it->second.updates;
 #endif
                 ++it;
             }

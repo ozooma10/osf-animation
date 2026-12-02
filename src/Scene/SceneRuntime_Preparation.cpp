@@ -19,17 +19,15 @@ namespace OSF::Scene
 		// Longest a start or transition waits for the clip worker before decoding inline instead.
 		constexpr std::uint64_t kClipWarmBudgetMs = 2000;
 
-		// Starts decoding the destination's uncached clips off the frame drain. PreparePlayback later
-		// rebuilds the same file list and finds them in the import caches.
+		// Starts decoding the destination's uncached clips off the frame drain. Without a caller plan
+		// the node plan built here is kept in `nodePlan`, so PreparePlayback reuses it and finds the
+		// clips in the import caches.
 		std::shared_ptr<const std::atomic<bool>> WarmDestinationClips(const std::optional<Animation::PlaybackPlan>& adHoc,
-			const Registry::NodeRef& target, std::size_t actors)
+			std::optional<Animation::PlaybackPlan>& nodePlan, const Registry::NodeRef& target, std::size_t actors)
 		{
-			std::optional<Animation::PlaybackPlan> built;
-			const auto* plan = adHoc ? &*adHoc : nullptr;
-			if (!plan && target.get() && !target->stages.empty()) {
-				built = Registry::ContentRegistry::GetSingleton().BuildNodePlan(target, actors);
-				plan = built ? &*built : nullptr;
-			}
+			if (!adHoc && target.get() && !target->stages.empty())
+				nodePlan = Registry::ContentRegistry::GetSingleton().BuildNodePlan(target, actors);
+			const auto& plan = adHoc ? adHoc : nodePlan;
 			if (!plan)
 				return {};
 			std::vector<Animation::AnimationClipSpec> clips;
@@ -150,7 +148,7 @@ namespace OSF::Scene
 				if (!p->coverToken) {
 					p->failureReason = "transition-cover-unavailable";
 				} else {
-					p->coverState.started = _preparationClock.Now();
+					p->coverState.started = PreparationNow();
 					s->cover = p;
 				}
 			}
@@ -164,17 +162,33 @@ namespace OSF::Scene
 		if (!p->failureReason.empty()) {
 			Util::NativeMainThreadQueue::Post([this, p] { FinishPreparation(p, Outcome::Failed, false); });
 		} else {
-			Util::NativeMainThreadQueue::Post([this, p] { StartPreparation(p); });
-			if (p->covered) PollCover(p);
+			// The next frame's TickPreparation takes it from here.
+			Util::NativeMainThreadQueue::Post([this, p] {
+				_starting.push_back(p);
+				if (p->covered) _covers.push_back(p);
+			});
 		}
 		return true;
 	}
-	void SceneRuntime::StartPreparation(const std::shared_ptr<PreparedTransition>& p)
+	void SceneRuntime::TickPreparation()
+	{
+		if (_starting.empty() && _covers.empty() && !_preparers.PendingCount())
+			return;
+		OSF_PROFILE_SCOPE("Prep.Tick");
+		// Each step may finish or reset other transitions, so walk copies.
+		for (const auto& p : std::exchange(_starting, {}))
+			if (StartPreparation(p)) _starting.push_back(p);
+		if (!_preparationSaving)
+			_preparers.Tick();
+		for (const auto& p : std::vector{ _covers })
+			if (!PollCover(p)) std::erase(_covers, p);
+	}
+	bool SceneRuntime::StartPreparation(const std::shared_ptr<PreparedTransition>& p)
 	{
 		OSF_PROFILE_SCOPE("Prep.Start");
 		if (!PreparationValid(p)) {
 			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut : Outcome::Cancelled, false);
-			return;
+			return false;
 		}
 		// Hold the source before anything below waits. The slot is transitioning, so a source that
 		// kept advancing would drop its timed marks and could complete with nobody to follow it.
@@ -185,30 +199,26 @@ namespace OSF::Scene
 				p->interrupted = true;
 				p->cancelled = true;
 				FinishPreparation(p, Outcome::Failed, false);
-				return;
+				return false;
 			}
 		}
 		// Equipment is suspended for the save; admission waits for the window to close.
-		if (_preparationSaving) {
-			Util::NativeMainThreadQueue::Post([this, p] { StartPreparation(p); });
-			return;
-		}
-		const auto now = _preparationClock.Now();
+		if (_preparationSaving)
+			return true;
+		const auto now = PreparationNow();
 		// Cold clips decode on the worker while the held source keeps its pose and any cover closes,
 		// so preflight builds the session from the import caches instead of stalling this frame.
 		// Past the budget the attempt proceeds and decodes whatever is still cold inline.
 		if (!p->clipsRequested) {
 			p->clipsRequested = true;
 			if (p->context.kind != Kind::Stage)
-				p->clipsWarm = WarmDestinationClips(p->plan, p->target, p->cast.size());
+				p->clipsWarm = WarmDestinationClips(p->plan, p->nodePlan, p->target, p->cast.size());
 			p->clipsWarmUntil = now + kClipWarmBudgetMs;
 		}
 		const bool closing = p->covered && !p->coverState.PreparationReady(now);
 		const bool decoding = p->clipsWarm && !p->clipsWarm->load(std::memory_order_acquire) && now < p->clipsWarmUntil;
-		if (closing || decoding) {
-			Util::NativeMainThreadQueue::Post([this,p] { StartPreparation(p); });
-			return;
-		}
+		if (closing || decoding)
+			return true;
 		p->clipsWarm.reset();
 		Hooks hooks;
 		hooks.valid = [this, p] { return PreparationValid(p); };
@@ -259,24 +269,11 @@ namespace OSF::Scene
 		const auto id = _preparers.Begin(p->context, std::move(hooks));
 		if (!id) {
 			FinishPreparation(p, Outcome::Failed, false);
-			return;
+			return false;
 		}
 		p->context.attempt = id;
 		_preparations.emplace(id, p);
-		PollPreparation();
-	}
-	void SceneRuntime::PollPreparation()
-	{
-		OSF_PROFILE_SCOPE("Prep.Poll");
-		if (_preparationPollQueued || _preparers.PendingCount() == 0)
-			return;
-		_preparationPollQueued = true;
-		Util::NativeMainThreadQueue::Post([this] {
-			_preparationPollQueued = false;
-			if (!_preparationSaving)
-				_preparers.Tick();
-			PollPreparation();
-		});
+		return false;
 	}
 	bool SceneRuntime::BuildPreparationPlan(const std::shared_ptr<PreparedTransition>& p)
 	{
@@ -391,7 +388,7 @@ namespace OSF::Scene
 		OSF_PROFILE_SCOPE("Prep.Commit");
 		if (!PreparationValid(p))
 			return false;
-		if (p->covered && (p->coverState.Expired(_preparationClock.Now()) || !UI::FadeService::GetSingleton().OwnsTransition(p->coverToken))) {
+		if (p->covered && (p->coverState.Expired(PreparationNow()) || !UI::FadeService::GetSingleton().OwnsTransition(p->coverToken))) {
 			p->failureReason = "transition-cover-expired";
 			return false;
 		}
@@ -597,8 +594,7 @@ namespace OSF::Scene
 				}
 			}
 		}
-		if (_preparationSaving.exchange(false))
-			_preparationClock.SetPaused(false);
+		_preparationSaving = false;
 		Util::NativeMainThreadQueue::Post([this, pending] {
 			for (const auto& p : pending)
 				if (p->context.attempt)

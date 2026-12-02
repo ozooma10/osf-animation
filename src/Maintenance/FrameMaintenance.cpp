@@ -6,9 +6,11 @@
 #include "Camera/CameraService.h"
 #include "Profiling/Profile.h"
 #include "Profiling/ProfilerHost.h"
+#include "Scene/SceneRuntime.h"
 #include "Serialization/SaveSafety.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
+#include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "REL/THook.h"
 #ifdef OSF_ANIMATION_SMOKE
@@ -37,8 +39,12 @@ namespace OSF::Maintenance
 #endif
 				{
 					OSF_PROFILE_SCOPE("Frame.Drain");
+					// One frame-time step per frame; every deadline below reads the same value.
+					Util::FrameTime::Get().Advance();
 					Serialization::SaveSafety::Tick();
-					Util::NativeMainThreadQueue::Drain();
+					// Pending scene preparation advances once per frame, after the queued commands
+					// and still on the drain its provider callbacks require.
+					Util::NativeMainThreadQueue::Drain([] { Scene::SceneRuntime::GetSingleton().TickPreparation(); });
 					API::HostRequirements::Tick();
 					Audio::SoundService::GetSingleton().TickRoleEmitters();
 				}

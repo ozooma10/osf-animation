@@ -251,7 +251,9 @@ namespace OSF::Scene
 		if (!plan) {
 			const auto* node = p->target.get();
 			if (!node || node->stages.empty()) return false;
-			plan = Registry::ContentRegistry::GetSingleton().BuildNodePlan(p->target, p->cast.size());
+			// Clip warm-up usually built it already.
+			plan = p->nodePlan ? std::move(p->nodePlan) : Registry::ContentRegistry::GetSingleton().BuildNodePlan(p->target, p->cast.size());
+			p->nodePlan.reset();
 			if (!plan) {
 				REX::WARN("[Scene] node '{}' not playable for {} participant(s)", p->context.toNode, p->cast.size());
 				return false;

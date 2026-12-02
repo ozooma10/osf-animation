@@ -13,9 +13,9 @@ namespace OSF::Util::NativeMainThreadQueue
 
 	bool IsDraining();  // current thread is executing the verified frame batch
 
-	// Frame-hook owner only. Runs one finite batch without holding the queue lock. A task that
-	// throws is reported and skipped; the rest of the batch still runs.
-	void Drain();
+	// Frame-hook owner only. Runs one finite batch without holding the queue lock, then `a_then`,
+	// still inside the drain. A task that throws is reported and skipped; the rest still runs.
+	void Drain(void (*a_then)() = nullptr);
 
 	// Receives the exception text of a failed task (nullptr when it was not a std::exception).
 	using FailureHandler = void (*)(const char* a_what) noexcept;

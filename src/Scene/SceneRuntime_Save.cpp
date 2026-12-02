@@ -8,12 +8,10 @@ namespace OSF::Scene
 	void SceneRuntime::SetEquipmentSaveWindow(bool saving)
 	{
 		OSF_PROFILE_SCOPE("Save.EquipWindow");
-		// Pending preparation is suspended, not cancelled. Inside the window the frame drain neither
-		// starts nor ticks an attempt, and the preparation clock stands still, so no attempt or cover
-		// deadline counts the save. The fade caps stop with it (SaveSafety), so a save cannot end a
-		// scene mid-transition.
-		if (_preparationSaving.exchange(saving) != saving)
-			_preparationClock.SetPaused(saving);
+		// Pending preparation is suspended, not cancelled. Inside the window TickPreparation neither
+		// admits nor advances an attempt, and active frame time stands still (SaveSafety), so no
+		// attempt, cover or held-fade deadline counts the save.
+		_preparationSaving = saving;
 		// Temporarily suspend scene demands without consuming their claims.
 		ActorState::Report(ActorState::Get().SetSaveWindow(saving), saving ? "suspend for save" : "resume after save");
 	}

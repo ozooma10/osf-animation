@@ -128,21 +128,25 @@ int main()
         OSF::Scene::TransitionCover delayed{.started=1000};
         CHECK(!delayed.PreparationReady(6000)); // stalled frame cannot start a late handoff
     }
-    // A stalled frame counts at most one clamp step.
+    // Frame time moves only on Advance, and a stalled frame counts at most one clamp step.
     {
         std::uint64_t raw = 1000;
-        OSF::Util::StallClampedClock clock{ 100, [&] { return raw; } };
-        CHECK(clock.Now() == 1000);
-        raw = 1016; CHECK(clock.Now() == 1016);
-        raw = 7016; CHECK(clock.Now() == 1116); // six-second focus loss
-        raw = 7000; CHECK(clock.Now() == 1116); // never runs backwards
-        raw = 7050; CHECK(clock.Now() == 1150);
+        OSF::Util::FrameTime clock{ 100, [&] { return raw; } };
+        clock.Advance();
+        CHECK(clock.Now() == 0 && clock.ActiveNow() == 0);
+        raw = 1016; CHECK(clock.Now() == 0); // reads within a frame agree
+        clock.Advance(); CHECK(clock.Now() == 16);
+        raw = 7016; clock.Advance(); CHECK(clock.Now() == 116); // six-second focus loss
+        raw = 7000; clock.Advance(); CHECK(clock.Now() == 116); // never runs backwards
+        raw = 7050; clock.Advance(); CHECK(clock.Now() == 150 && clock.ActiveNow() == 150);
     }
-    // A save window, however many frames it spans, does not count against a pending attempt.
+    // A save window, however many frames it spans, does not count against a pending attempt,
+    // while plain frame time (the save-window bound) keeps running.
     {
-        std::uint64_t raw = 0;
-        OSF::Util::StallClampedClock clock{ 100, [&] { return raw; } };
-        Coordinator c{ [&] { return clock.Now(); } };
+        std::uint64_t raw = 1000;
+        OSF::Util::FrameTime clock{ 100, [&] { return raw; } };
+        clock.Advance();
+        Coordinator c{ [&] { return clock.ActiveNow(); } };
         Outcome got = Outcome::Committed;
         c.Register({ 0, 100, [](const Context&, Phase phase) { return phase == Phase::Ready ? Decision::Pending : Decision::Approve; },
             [](const Context&, Outcome) {} });
@@ -150,12 +154,14 @@ int main()
         c.Begin(ctx, { [] { return true; }, [] { return true; }, [] { return true; },
             [] { return Decision::Approve; }, [] { return true; }, [&](Outcome outcome, bool) { got = outcome; } });
         c.Tick();
-        raw = 50; clock.SetPaused(true);
-        for (int frame = 0; frame < 300; ++frame) { raw += 16; CHECK(clock.Now() == 50); }
-        clock.SetPaused(false);
-        raw += 16; c.Tick();
-        CHECK(c.PendingCount() == 1 && clock.Now() == 66);
-        raw += 50; c.Tick();
+        raw += 50; clock.Advance();
+        clock.SetSuspended(true);
+        for (int frame = 0; frame < 300; ++frame) { raw += 16; clock.Advance(); CHECK(clock.ActiveNow() == 50); }
+        CHECK(clock.Now() == 50 + 300 * 16);
+        clock.SetSuspended(false);
+        raw += 16; clock.Advance(); c.Tick();
+        CHECK(c.PendingCount() == 1 && clock.ActiveNow() == 66);
+        raw += 50; clock.Advance(); c.Tick();
         CHECK(!c.PendingCount() && got == Outcome::TimedOut);
     }
     for (auto kind : {Kind::Start, Kind::Transition, Kind::Stage}) {

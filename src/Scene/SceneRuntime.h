@@ -172,6 +172,10 @@ namespace OSF::Scene
 		void OnSaveBegin();
 		void OnSaveEnd();
 
+		// Frame drain only, once per frame: admits waiting transitions, advances the preparation
+		// coordinator and drives transition covers.
+		void TickPreparation();
+
 		std::string LegacyEventNode(std::int32_t handle, std::string_view node);
 
 		// Load teardown, via GraphManager::StopAll's clear handler.
@@ -290,7 +294,8 @@ namespace OSF::Scene
 			StartOverrides                                                 overrides;
 			WorldAnchor                                                    anchor, anchorBase;
 			RE::NiPointer<RE::TESObjectREFR>                               anchorRef;
-			std::optional<Animation::PlaybackPlan>                         plan;
+			std::optional<Animation::PlaybackPlan>                         plan;      // caller-supplied (ad hoc)
+			std::optional<Animation::PlaybackPlan>                         nodePlan;  // built by clip warm-up for PreparePlayback
 			std::shared_ptr<Animation::PreparedPlayback>                  playback;
 			// Cold destination clips decoding on the clip worker; null once nothing is pending.
 			std::shared_ptr<const std::atomic<bool>>                       clipsWarm;
@@ -310,22 +315,24 @@ namespace OSF::Scene
 			std::vector<Preparation::Token> providers;
 		};
 		bool                                                              QueuePreparation(const std::shared_ptr<PreparedTransition>&);
-		void                                                              StartPreparation(const std::shared_ptr<PreparedTransition>&);
+		// True while the transition still waits (save window, cover closing, clips warming).
+		bool                                                              StartPreparation(const std::shared_ptr<PreparedTransition>&);
 		bool                                                              PreparationValid(const std::shared_ptr<PreparedTransition>&);
 		bool                                                              BuildPreparationPlan(const std::shared_ptr<PreparedTransition>&);
 		bool                                                              CommitPreparation(const std::shared_ptr<PreparedTransition>&);
 		void                                                              FinishPreparation(const std::shared_ptr<PreparedTransition>&, Preparation::Outcome, bool applied);
-		void                                                              PollPreparation();
-		void                                                              PollCover(const std::shared_ptr<PreparedTransition>&);
+		// True while the cover stays up.
+		bool                                                              PollCover(const std::shared_ptr<PreparedTransition>&);
 		void                                                              ReleaseCover(const std::shared_ptr<PreparedTransition>&);
 		void                                                              ResetPreparation();
 		static bool                                                       PreparedEquipmentAction(Registry::ActionKind);
 		static bool                                                       LifecycleValid(std::int32_t, std::string_view, bool enter);
-		// Attempt and cover deadlines share one stall-clamped clock, paused for a save window (see MonotonicClock.h).
-		Util::StallClampedClock                                           _preparationClock;
-		Preparation::Coordinator                                          _preparers{ [this] { return _preparationClock.Now(); } };
+		// Attempt and cover deadlines run on active frame time, which stands still for a save window.
+		static std::uint64_t                                              PreparationNow() { return Util::FrameTime::Get().ActiveNow(); }
+		Preparation::Coordinator                                          _preparers{ [] { return PreparationNow(); } };
 		std::map<Preparation::Token, std::shared_ptr<PreparedTransition>> _preparations;
-		bool                                 _preparationPollQueued{};
+		// Frame drain only; TickPreparation visits both once per frame.
+		std::vector<std::shared_ptr<PreparedTransition>>                  _starting, _covers;
 		std::atomic<bool>                    _preparationSaving{};
 
 		// token = (generation << 16) | slot; generation >= 1 keeps tokens nonzero.

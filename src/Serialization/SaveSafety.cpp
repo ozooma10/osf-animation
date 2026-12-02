@@ -8,7 +8,6 @@
 #include "Scene/SceneEventRelay.h"
 #include "Scene/SceneRuntime.h"
 #include "Serialization/PersistenceHost.h"
-#include "UI/FadeService.h"
 #include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 #include "REL/THook.h"
@@ -26,25 +25,26 @@ namespace OSF::Serialization::SaveSafety
 		// A save runs within a few frames; one this long without its end event is treated as ended.
 		// Frame time, not wall time: a save that blocks the game thread, or focus loss, counts one step.
 		constexpr std::uint64_t kMaxSaveWindowMs = 30000;
-		Util::StallClampedClock    g_saveClock;
 		std::atomic<bool>          g_saveOpen{};
 		std::atomic<std::uint64_t> g_saveBegan{};
 
 		void BeginSave()
 		{
 			OSF_PROFILE_SCOPE("Save.Begin");
-			if (!g_saveOpen.exchange(true)) g_saveBegan = g_saveClock.Now();
+			// Active frame time stands still for the window: no preparation, cover or held-fade
+			// deadline counts the save.
+			if (!g_saveOpen.exchange(true)) g_saveBegan = Util::FrameTime::Get().Now();
+			Util::FrameTime::Get().SetSuspended(true);
 			Animation::GraphManager::GetSingleton().OnSaveBegin();
 			Scene::SceneRuntime::GetSingleton().OnSaveBegin();
 			Player::PlayerInputLockService::GetSingleton().OnSaveBegin();
-			UI::FadeService::GetSingleton().SetSaveWindow(true);
 		}
 
 		void EndSave()
 		{
 			OSF_PROFILE_SCOPE("Save.End");
 			g_saveOpen = false;
-			UI::FadeService::GetSingleton().SetSaveWindow(false);
+			Util::FrameTime::Get().SetSuspended(false);
 			Scene::SceneRuntime::GetSingleton().OnSaveEnd();
 			Player::PlayerInputLockService::GetSingleton().OnSaveEnd();
 			Animation::GraphManager::GetSingleton().OnSaveEnd();
@@ -177,7 +177,7 @@ namespace OSF::Serialization::SaveSafety
 
 	void Tick()
 	{
-		if (!g_saveOpen.load(std::memory_order_relaxed) || g_saveClock.Now() - g_saveBegan < kMaxSaveWindowMs)
+		if (!g_saveOpen.load(std::memory_order_relaxed) || Util::FrameTime::Get().Now() - g_saveBegan < kMaxSaveWindowMs)
 			return;
 		REX::WARN("[Save] save window still open after {} s with no end event; closing it", kMaxSaveWindowMs / 1000);
 		EndSave();

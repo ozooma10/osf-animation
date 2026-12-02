@@ -43,8 +43,9 @@ then releases the hold and token. A five-second deadline from acceptance bounds
 preparation and blending; the fade service has a separate six-second held-fade safety cap.
 These deadlines run on frame time and are checked on engine frames: any gap between two
 frames counts at most 100 ms, so a pause, focus loss or long hitch neither consumes them nor
-authorizes a late commit on resume. Both clocks stand still for a save window (see the preparer
-contract). `startedMs` is on this frame clock, not wall time.
+authorizes a late commit on resume. Both run on one process frame clock, advanced once per frame
+by the frame hook, which stands still for a save window (see the preparer contract). `startedMs`
+is on this frame clock, not wall time.
 
 `ReadScenePreparation` additionally returns `cover: null` or `{phase,token,startedMs}`, with
 phases `closing`, `preparing`, `blending`, `revealing`. `pending` includes the cover lifetime;

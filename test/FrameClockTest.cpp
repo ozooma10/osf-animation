@@ -249,5 +249,24 @@ int main()
 		Queue::SetFailureHandler(nullptr);
 	}
 
+	{
+		// The after-batch step runs once per drain, after the batch and still inside the drain;
+		// what it posts waits for the next frame.
+		namespace Queue = OSF::Util::NativeMainThreadQueue;
+		static std::vector<int> events;
+		static bool             inside = false;
+		events.clear();
+		Queue::Post([] { events.push_back(1); });
+		Queue::Drain([] {
+			inside = Queue::IsDraining();
+			events.push_back(2);
+			Queue::Post([] { events.push_back(3); });
+		});
+		Check(events == std::vector<int>{ 1, 2 } && inside && !Queue::IsDraining(),
+			"the after-batch step follows the batch inside the drain");
+		Queue::Drain();
+		Check(events == std::vector<int>{ 1, 2, 3 }, "work the step posts runs next frame");
+	}
+
 	return Finish("Core runtime");
 }
