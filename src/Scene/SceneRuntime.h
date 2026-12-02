@@ -134,6 +134,8 @@ namespace OSF::Scene
 		{
 			std::string id;
 			std::string label;  // labelKey if set, else the literal label
+			std::string to;     // target node id, or "$end"
+			bool isDefault = false;
 		};
 		// Named advance edges of the current node, read under one lock. Prefer this to iterating
 		// EdgeCount/EdgeId/EdgeLabel, which re-read the slot per call and can straddle a transition.

@@ -852,7 +852,7 @@ namespace OSF::Scene
 		for (const auto& e : node->edges) {
 			// Only explicitly named advance edges can be navigated by ID.
 			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
-				out.push_back({ e.id, e.labelKey.empty() ? e.label : e.labelKey });
+				out.push_back({ e.id, e.labelKey.empty() ? e.label : e.labelKey, e.to, e.isDefault });
 			}
 		}
 		return out;

@@ -276,7 +276,7 @@ namespace OSF::API::EngineServices
 						return false;
 					json edges = json::array();
 					for (const auto& edge : rt.AdvanceEdges(handle))
-						edges.push_back({{"id", edge.id}, {"label", edge.label}});
+						edges.push_back({{"id", edge.id}, {"label", edge.label}, {"to", edge.to}, {"default", edge.isDefault}});
 					return Send(json{{"node", node}, {"stage", rt.GetStage(handle)},
 						{"automatic", rt.GetAutoAdvance(handle)},
 						{"speed", rt.GetSpeed(handle)}, {"edges", std::move(edges)}}, callback, context);

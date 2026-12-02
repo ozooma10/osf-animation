@@ -128,7 +128,8 @@ namespace OSF::API
 		// completion at every boundary; sampling, marks and explicit navigation continue.
 		// Re-enabling starts a fresh completion budget without restarting clips. A held playback that has already completed refuses.
 		bool (*SetSceneAutoAdvance)(std::int32_t, bool);
-		// Live JSON snapshot: node, stage, automatic, speed, edges [{id,label}].
+		// Live JSON snapshot: node, stage, automatic, speed, edges [{id,label,to,default}]:
+		// the current node's named advance edges; to is a node id or "$end".
 		bool (*ReadSceneControls)(std::int32_t, TextCallback, void*);
 		// Any thread. Opaque, process-local channel; 0 on exhaustion (4096 live maximum).
 		// Caller owns the handle and closes it at its chosen scope boundary. No scene/actor
