@@ -53,7 +53,8 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
     $browserKeys = @(foreach ($group in $browserSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
     $coreHotkeys = $coreSchema.PSObject.Properties['hotkeys']
     $browserHotkeys = $browserSchema.PSObject.Properties['hotkeys']
-    if (($coreHotkeys -and $coreHotkeys.Value) -or @($coreKeys | Where-Object { $_ -like 'browser.*' -or $_ -like 'launch.*' }).Count -or
+    # The engine declares only contextual scene hotkeys; the browser keeps its own hotkeys.
+    if (($coreHotkeys -and @($coreHotkeys.Value.PSObject.Properties | Where-Object { -not $_.Value.context }).Count) -or @($coreKeys | Where-Object { $_ -like 'browser.*' -or $_ -like 'launch.*' }).Count -or
         $browserKeys.Count -or 'debugNotifications' -in $coreKeys -or
         -not $browserHotkeys -or -not $browserHotkeys.Value.PSObject.Properties['openBrowser'] -or
         -not $browserHotkeys.Value.PSObject.Properties['openWheel']) {
@@ -68,31 +69,28 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
     }
     # Every legacy key retains its backing setting and default when Settings pairs the speed slots.
     $rows = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { $group.Value | Where-Object type -eq 'key' })
-    $actions = @($coreSchema.contextualHotkeys.PSObject.Properties)
+    # Each contextual hotkey adopts its legacy setting with key; the speed actions also adopt their legacy alternates.
+    $actions = @($coreSchema.hotkeys.PSObject.Properties)
+    $alternateOf = { param($action) $field = $action.Value.PSObject.Properties['alternateKey']; if ($field) { $field.Value } }
+    $slots = @(foreach ($action in $actions) { $action.Value.key; & $alternateOf $action })
     $keymap = [IO.File]::ReadAllText((Join-Path $repo 'src/Input/SceneKeymap.h'))
     $entries = [regex]::Matches($keymap, '"(keys\.[A-Za-z]+)",\s*Verb::\w+,\s*0x([0-9A-Fa-f]+)')
-    if ($entries.Count -ne $rows.Count -or $actions.Count -ne $rows.Count) { throw 'Scene binding counts differ.' }
+    if ($entries.Count -ne $rows.Count -or $slots.Count -ne $rows.Count) { throw 'Scene binding counts differ.' }
     foreach ($entry in $entries) {
         $name = $entry.Groups[1].Value
         $row = @($rows | Where-Object key -ceq $name)
-        $action = @($actions | Where-Object Name -ceq $name.Substring(5))
-        if ($row.Count -ne 1 -or $action.Count -ne 1) { throw "Missing or duplicate scene binding: $name" }
-        $binding = $action[0].Value
-        $target = if ($binding -is [string]) { $binding } else { $binding.key }
-        if ($target -cne $name -or $row[0].default -ne [Convert]::ToUInt32($entry.Groups[2].Value, 16)) {
-            throw "Scene binding target or default differs: $name"
-        }
+        if ($row.Count -ne 1 -or @($slots | Where-Object { $_ -ceq $name }).Count -ne 1) { throw "Missing or duplicate scene binding: $name" }
+        if ($row[0].default -ne [Convert]::ToUInt32($entry.Groups[2].Value, 16)) { throw "Scene binding default differs: $name" }
     }
     foreach ($action in $actions) {
-        if ($action.Name -in 'speedUpAlt', 'speedDownAlt') {
-            if ($action.Value.alternateOf -cne ($action.Name -creplace 'Alt$', '')) {
-                throw "Speed alternate must belong to its primary action: $($action.Name)"
-            }
-        } elseif ([string]::IsNullOrWhiteSpace($action.Value.context)) {
-            throw "Missing player-facing scene context: $($action.Name)"
+        if ($action.Value.key -cne "keys.$($action.Name)") { throw "Scene action must keep its legacy setting: $($action.Name)" }
+        $alternate = if ($action.Name -in 'speedUp', 'speedDown') { "keys.$($action.Name)Alt" } else { $null }
+        if ((& $alternateOf $action) -cne $alternate) { throw "Only the speed actions keep a legacy alternate: $($action.Name)" }
+        if ([string]::IsNullOrWhiteSpace($action.Value.label) -or [string]::IsNullOrWhiteSpace($action.Value.context)) {
+            throw "Missing player-facing scene label or context: $($action.Name)"
         }
     }
-    if (!$coreSchema.contextualHotkeys.freecam -or $coreSchema.contextualHotkeys.freecam.gamepadDefault -ne 128) {
+    if (!$coreSchema.hotkeys.freecam -or $coreSchema.hotkeys.freecam.gamepadDefault -cne 'R3') {
         throw 'Free camera must default to right-stick click on a controller.'
     }
     # The view retains its picked cast/placement on hide. Keep the native invalidation

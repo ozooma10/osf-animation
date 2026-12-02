@@ -8,32 +8,26 @@
   "dependencies": {
     "osfsettings": "1.2.0"
   },
-  "contextualHotkeys": {
-    "advance": { "key": "keys.advance", "context": "Scene playback" },
-    "pause": { "key": "keys.pause", "context": "Scene playback" },
-    "speedUp": { "key": "keys.speedUp", "context": "Scene playback" },
-    "speedUpAlt": { "key": "keys.speedUpAlt", "alternateOf": "speedUp" },
-    "speedDown": { "key": "keys.speedDown", "context": "Scene playback" },
-    "speedDownAlt": { "key": "keys.speedDownAlt", "alternateOf": "speedDown" },
-    "speedReset": { "key": "keys.speedReset", "context": "Scene playback" },
-    "end": { "key": "keys.end", "context": "Scene playback" },
-    "freecam": {
-      "key": "keys.freecam",
-      "context": "Scene camera",
-      "gamepadDefault": 128
-    },
-    "alignSelect": { "key": "keys.alignSelect", "context": "Scene alignment" },
-    "alignStep": { "key": "keys.alignStep", "context": "Scene alignment" },
-    "alignXPlus": { "key": "keys.alignXPlus", "context": "Scene alignment" },
-    "alignXMinus": { "key": "keys.alignXMinus", "context": "Scene alignment" },
-    "alignYPlus": { "key": "keys.alignYPlus", "context": "Scene alignment" },
-    "alignYMinus": { "key": "keys.alignYMinus", "context": "Scene alignment" },
-    "alignZPlus": { "key": "keys.alignZPlus", "context": "Scene alignment" },
-    "alignZMinus": { "key": "keys.alignZMinus", "context": "Scene alignment" },
-    "alignHeadingPlus": { "key": "keys.alignHeadingPlus", "context": "Scene alignment" },
-    "alignHeadingMinus": { "key": "keys.alignHeadingMinus", "context": "Scene alignment" },
-    "alignReset": { "key": "keys.alignReset", "context": "Scene alignment" },
-    "alignSave": { "key": "keys.alignSave", "context": "Scene alignment" }
+  "hotkeys": {
+    "advance": { "label": "Advance", "context": "Scene playback", "key": "keys.advance" },
+    "pause": { "label": "Pause / resume", "context": "Scene playback", "key": "keys.pause" },
+    "speedUp": { "label": "Speed up", "context": "Scene playback", "key": "keys.speedUp", "alternateKey": "keys.speedUpAlt" },
+    "speedDown": { "label": "Speed down", "context": "Scene playback", "key": "keys.speedDown", "alternateKey": "keys.speedDownAlt" },
+    "speedReset": { "label": "Reset speed", "context": "Scene playback", "key": "keys.speedReset" },
+    "end": { "label": "End scene", "context": "Scene playback", "key": "keys.end" },
+    "freecam": { "label": "Toggle free camera", "context": "Scene camera", "key": "keys.freecam", "gamepadDefault": "R3" },
+    "alignSelect": { "label": "Select participant", "context": "Scene alignment", "key": "keys.alignSelect" },
+    "alignStep": { "label": "Coarse / fine step", "context": "Scene alignment", "key": "keys.alignStep" },
+    "alignXPlus": { "label": "X +", "context": "Scene alignment", "key": "keys.alignXPlus" },
+    "alignXMinus": { "label": "X -", "context": "Scene alignment", "key": "keys.alignXMinus" },
+    "alignYPlus": { "label": "Y +", "context": "Scene alignment", "key": "keys.alignYPlus" },
+    "alignYMinus": { "label": "Y -", "context": "Scene alignment", "key": "keys.alignYMinus" },
+    "alignZPlus": { "label": "Z +", "context": "Scene alignment", "key": "keys.alignZPlus" },
+    "alignZMinus": { "label": "Z -", "context": "Scene alignment", "key": "keys.alignZMinus" },
+    "alignHeadingPlus": { "label": "Heading +", "context": "Scene alignment", "key": "keys.alignHeadingPlus" },
+    "alignHeadingMinus": { "label": "Heading -", "context": "Scene alignment", "key": "keys.alignHeadingMinus" },
+    "alignReset": { "label": "Reset offsets", "context": "Scene alignment", "key": "keys.alignReset" },
+    "alignSave": { "label": "Save offsets", "context": "Scene alignment", "key": "keys.alignSave" }
   },
   "groups": {
     "Controls - Playback": [
