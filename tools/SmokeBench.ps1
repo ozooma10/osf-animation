@@ -249,7 +249,7 @@ function Save-SmokeReport($Report, [string]$Directory) {
 }
 
 function Get-SmokeNativeTargets([string]$Repository) {
-    $source = Get-Content -LiteralPath (Join-Path $Repository 'xmake.lua') -Raw
+    $source = Get-Content -LiteralPath (Join-Path $Repository 'test/xmake.lua') -Raw
     foreach ($match in [regex]::Matches($source, '(?ms)^target\("([^"]+)"\)(.*?)(?=^target\(|\z)')) {
         if ($match.Groups[2].Value -match '\badd_tests\(') { $match.Groups[1].Value }
     }

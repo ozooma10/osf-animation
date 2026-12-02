@@ -7,7 +7,7 @@ $repo = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'WorkflowCache.ps1')
 $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/browser-boundary.json') -Force:$Force -Fingerprint {
     Get-WorkflowFingerprint -Paths @($PSCommandPath, "$PSScriptRoot/WorkflowCache.ps1", "$repo/src", "$repo/shared",
-        "$repo/extensions/browser/src", "$repo/xmake.lua", "$repo/extensions/browser/xmake.lua",
+        "$repo/extensions/browser/src", "$repo/xmake.lua", "$repo/tools/xmake-development.lua", "$repo/extensions/browser/xmake.lua",
         "$repo/dist/SFSE/Plugins/OSF/Settings/schemas", "$repo/extensions/browser/dist/SFSE/Plugins/OSF/Settings/schemas")
 } -Action {
     $public = @('OSFSceneAPI.h','OSFEngineAPI.h','OSFActorState.h','OSFPreparation.h','OSFCatalog.h','OSFClipScene.h','OSFUI.h','OSFSettings.h','OSFSettings_Diagnostics.h')
@@ -32,6 +32,7 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
         $target -match 'add_(files|deps|links)\([^\r\n]*("\.\./|"OSF Animation")' -or
         $target -match 'add_includedirs\([^\r\n]*"\.\./\.\./src"') { throw 'Browser target includes or links engine implementation.' }
     $core = [regex]::Match($build, '(?s)target\("OSF Animation"\)(.*?)(?=\ntarget\(|\z)').Groups[1].Value
+    $core += [IO.File]::ReadAllText((Join-Path $repo 'tools/xmake-development.lua'))
     if ($core -match 'add_files\([^\r\n]*extensions/') { throw 'Browser implementation leaked into engine target.' }
     $private = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File |
         Where-Object { $_.Extension -in '.cpp','.h' -and $_.FullName -notlike '*\Testing\*' -and $_.Name -notin @('OSFUI.h','BrowserForwarder.h') })
