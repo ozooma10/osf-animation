@@ -127,6 +127,35 @@ int main()
         CHECK(!cover.Finished(5999) && cover.Finished(6000));
         OSF::Scene::TransitionCover delayed{.started=1000};
         CHECK(!delayed.PreparationReady(6000)); // stalled frame cannot start a late handoff
+        OSF::Scene::TransitionCover saved{.started=1000};
+        saved.Extend(2000); // a save window is handed back to the cover
+        CHECK(!saved.Expired(7999) && saved.Expired(8000) && saved.PreparationReady(3300));
+    }
+    // A stalled frame counts at most one clamp step.
+    {
+        std::uint64_t raw = 1000;
+        OSF::Util::StallClampedClock clock{ 100, [&] { return raw; } };
+        CHECK(clock.Now() == 1000);
+        raw = 1016; CHECK(clock.Now() == 1016);
+        raw = 7016; CHECK(clock.Now() == 1116); // six-second focus loss
+        raw = 7000; CHECK(clock.Now() == 1116); // never runs backwards
+        raw = 7050; CHECK(clock.Now() == 1150);
+    }
+    // A save window does not count against a pending attempt.
+    {
+        std::uint64_t now = 0;
+        Coordinator c{ [&] { return now; } };
+        Outcome got = Outcome::Committed;
+        c.Register({ 0, 10, [](const Context&, Phase phase) { return phase == Phase::Ready ? Decision::Pending : Decision::Approve; },
+            [](const Context&, Outcome) {} });
+        Context ctx; ctx.scene = 1; ctx.actors = { 14 };
+        c.Begin(ctx, { [] { return true; }, [] { return true; }, [] { return true; },
+            [] { return Decision::Approve; }, [] { return true; }, [&](Outcome outcome, bool) { got = outcome; } });
+        c.Tick();
+        now = 25; c.Extend(20); c.Tick();
+        CHECK(c.PendingCount() == 1);
+        now = 30; c.Tick();
+        CHECK(!c.PendingCount() && got == Outcome::TimedOut);
     }
     for (auto kind : {Kind::Start, Kind::Transition, Kind::Stage}) {
         Coordinator c{ [] { return 0; } }; std::vector<int> calls; int polls=0; Outcome result=Outcome::Failed;

@@ -488,5 +488,32 @@ int main()
         f.unavailable=true;
         CHECK(!s.InspectInventory(10) && s.ApplyPlan(changes,&results)==Status::Unavailable);
     }
+	// A group released and requested again in one plan nets out: the engine is not asked to
+	// re-equip and strip the same items. Only what the new plan dropped is restored.
+	{
+		Fake f; f.Seed(10,1); f.Seed(10,3); Store s(f);
+		const auto scene = s.CreateScope(1);
+		CHECK(s.Acquire(scene,Hide(1,4)) && s.Acquire(scene,Hide(3,4)) && !f.Get(10,1).worn && !f.Get(10,3).worn);
+		const auto writes = f.writes;
+		const Store::Change release{scene,{0,0,Operation::Equip,4},true};
+		std::vector<Status> results;
+		CHECK(s.ApplyPlan({release,{scene,Hide(1,4)},{scene,Hide(3,4)}},&results)==Status::Ok);
+		CHECK(results==std::vector<Status>(3,Status::Ok) && f.writes==writes && !f.Get(10,1).worn && !f.Get(10,3).worn);
+		CHECK(s.ApplyPlan({release,{scene,Hide(3,4)}})==Status::Ok);
+		CHECK(f.writes==writes+1 && f.Get(10,1).worn && !f.Get(10,3).worn);
+		CHECK(s.CloseScope(scene)==Status::Ok && f.Get(10,3).worn && !s.PendingActorCount());
+	}
+	// A failed engine pass undoes every ownership edit the plan made on that actor.
+	{
+		Fake f; f.Seed(10,1); f.Seed(10,3); Store s(f);
+		const auto scene = s.CreateScope(1);
+		CHECK(s.Acquire(scene,Hide(1,4)));
+		std::vector<Status> results;
+		f.failWrite = f.writes + 1;
+		CHECK(s.ApplyPlan({{scene,{0,0,Operation::Equip,4},true},{scene,Hide(3,4)}},&results)==Status::Failed);
+		CHECK(results==std::vector<Status>(2,Status::Failed) && s.Owns(scene,10,1,4) && !s.Owns(scene,10,3,4));
+		CHECK(!f.Get(10,1).worn && f.Get(10,3).worn);
+		CHECK(s.CloseScope(scene)==Status::Ok && f.Get(10,1).worn && f.Get(10,3).worn);
+	}
 	return OSF::Test::Finish("actor-state");
 }

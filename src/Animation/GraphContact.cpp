@@ -131,43 +131,48 @@ namespace OSF::Animation
 		const auto base = contactBones.axisLiveIndex, tip = contactBones.indices[0];
 		const auto root = FootPlant::Read(slot);
 		f.aimStatus = "invalid-binding";
+		// Topology was checked when this binding resolved its bones (PrepareContact).
 		if (!root || !model.rig || !model.rig->parents || !model.rig->local || model.rig->local->data != cachedLocalData ||
-			base >= model.rigBoneCount || tip >= model.rigBoneCount || base == tip || !DescendsFrom(model, tip, base) ||
-			f.baseOffset.Length() > 0.00001f) return;
+			model.rigBoneCount != cachedRigBoneCount || !contactBones.segmentTopology ||
+			base >= model.rigBoneCount || tip >= model.rigBoneCount || f.baseOffset.Length() > 0.00001f) return;
+		if (!contactBones.supportTopology) { f.aimStatus = "invalid-support"; return; }
 		auto* locals = model.rig->local->data;
-		const auto point = [&](std::uint16_t index, const RE::NiPoint3& offset) -> std::optional<RE::NiPoint3> {
+		struct Joint { FootPlant::Transform parent, local; };
+		const auto joint = [&](std::uint16_t index) -> std::optional<Joint> {
 			if (index >= model.rigBoneCount) return {};
 			const auto parent = ParentWorld(model, index, *root);
 			const auto local = FootPlant::Read(locals[index]);
 			if (!parent || !local) return {};
-			const auto p = FootPlant::Compose(*parent, *local).Point({offset.x, offset.y, offset.z});
+			return Joint{ *parent, *local };
+		};
+		const auto point = [](const Joint& j, const RE::NiPoint3& offset) {
+			const auto p = FootPlant::Compose(j.parent, j.local).Point({offset.x, offset.y, offset.z});
 			return RE::NiPoint3{p.x, p.y, p.z};
 		};
 		for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j) {
 			const auto index = contactBones.supportIndices[j];
-			const auto p = point(index, {});
-			if (!p || DescendsFrom(model, index, base)) { f.aimStatus = "invalid-support"; return; }
-			f.supports[j] = {index, *p};
+			const auto support = joint(index);
+			if (!support) { f.aimStatus = "invalid-support"; return; }
+			f.supports[j] = {index, point(*support, {})};
 		}
-		const auto b = point(base, {}), t = point(tip, f.liveOffset);
-		const auto parent = ParentWorld(model, base, *root);
-		const auto local = FootPlant::Read(locals[base]);
-		if (!b || !t || !parent || !local || !f.aimAt) return;
-		f.unaidedTip = *t;
+		const auto baseJoint = joint(base), tipJoint = joint(tip);
+		if (!baseJoint || !tipJoint || !f.aimAt) return;
+		const auto b = point(*baseJoint, {}), t = point(*tipJoint, f.liveOffset);
+		f.unaidedTip = t;
 		f.measuredSegment = true;
-		const auto measured = Scene::ContactSegmentTarget(f.referenceSource, f.authoredBase, f.authored, *f.aimAt, *b, *t,
+		const auto measured = Scene::ContactSegmentTarget(f.referenceSource, f.authoredBase, f.authored, *f.aimAt, b, t,
 			playbackSession->anchorHeading);
 		if (!measured) return;
-		const auto limb = *t - *b, toward = *f.aimAt - *b;
+		const auto limb = t - b, toward = *f.aimAt - b;
 		// Rotate in the parent's orientation, retaining physical world lengths for the displacement cap.
-		const auto inverse = Conjugate(parent->rotation);
+		const auto inverse = Conjugate(baseJoint->parent.rotation);
 		const auto aim = AimSegment(TransformVector(inverse, FootPlant::Float3{limb.x,limb.y,limb.z}),
 			TransformVector(inverse, FootPlant::Float3{toward.x,toward.y,toward.z}), measured->weight*f.aimWeight, spec.maxDistance);
 		f.aimStatus = aim.status;
 		f.aimDegrees = aim.degrees;
 		f.reachableDepth = aim.reachableDepth;
 		if (aim.degrees <= 0) return;
-		f.pivotEdit.Apply(locals, base, Normalize(aim.swing * local->rotation));
+		f.pivotEdit.Apply(locals, base, Normalize(aim.swing * baseJoint->local.rotation));
 	}
 
 	void Graph::RestoreContactAim(const RE::BGSModelNode& model, const ContactFrame& f)
@@ -241,6 +246,14 @@ namespace OSF::Animation
 				contactBones.axisLiveIndex = FindBones(model, {&base.bone, &base.midpointBones[0], &base.midpointBones[1]})[0];
 				for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j)
 					contactBones.supportIndices[j] = FindBones(model, {&spec.movingSupportBones[j], &base.midpointBones[0], &base.midpointBones[1]})[0];
+				// Rig parents are fixed for this binding, so the per-frame aim need not re-walk them.
+				const auto axis = contactBones.axisLiveIndex, tip = contactBones.indices[0];
+				contactBones.segmentTopology = model.rig && model.rig->parents && axis < model.rigBoneCount &&
+					tip < model.rigBoneCount && axis != tip && DescendsFrom(model, tip, axis);
+				contactBones.supportTopology = contactBones.segmentTopology && std::none_of(contactBones.supportIndices.begin(),
+					contactBones.supportIndices.begin() + spec.movingSupportBones.size(), [&](std::uint16_t support) {
+						return support >= model.rigBoneCount || DescendsFrom(model, support, axis);
+					});
 			}
 			contactLegs = {};
 			if (moving && spec.maxDistance > 0) {

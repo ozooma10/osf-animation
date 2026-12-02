@@ -49,14 +49,19 @@ namespace OSF::Preparation
         _attempts.emplace(id, a);
         return id;
     }
+    std::optional<Outcome> Coordinator::Invalidated(const Attempt& a)
+    {
+        if (a.hooks.valid()) return std::nullopt;
+        return a.hooks.invalidReason ? a.hooks.invalidReason() : Outcome::Cancelled;
+    }
     bool Coordinator::Valid(const std::shared_ptr<Attempt>& a)
     {
         if (a->cancelled || !Contains(a->context.attempt)) return false;
-		if (!a->hooks.valid()) {
-			a->cancelled = a->hooks.invalidReason ? a->hooks.invalidReason() : Outcome::Cancelled;
-			return false;
-		}
-		return !a->cancelled && Contains(a->context.attempt);
+        if (const auto reason = Invalidated(*a)) {
+            a->cancelled = reason;
+            return false;
+        }
+        return !a->cancelled && Contains(a->context.attempt);
     }
 	std::optional<Token> Coordinator::CurrentProvider(Token attempt, std::optional<Phase> phase) const
 	{
@@ -85,17 +90,16 @@ namespace OSF::Preparation
             const auto& release = a->providers[i].provider.release;
             if (release) try { release(a->context); } catch (...) {}
         }
+        // A finalizer may invalidate the attempt (cancel, reset); later finalizers see that outcome.
         for (auto i = a->entered; i-- > 0;) {
             a->context.provider = a->providers[i].token;
-			if (!a->hooks.valid())
-				outcome = a->hooks.invalidReason ? a->hooks.invalidReason() : Outcome::Cancelled;
-			try { a->providers[i].provider.finish(a->context, outcome); } catch (...) {}
+            outcome = Invalidated(*a).value_or(outcome);
+            try { a->providers[i].provider.finish(a->context, outcome); } catch (...) {}
         }
-		try {
-			if (!a->hooks.valid())
-				outcome = a->hooks.invalidReason ? a->hooks.invalidReason() : Outcome::Cancelled;
-			a->hooks.finish(outcome, a->applied);
-		} catch (...) {}
+        try {
+            outcome = Invalidated(*a).value_or(outcome);
+            a->hooks.finish(outcome, a->applied);
+        } catch (...) {}
 	}
     bool Coordinator::Cancel(Token attempt, Outcome reason)
     {

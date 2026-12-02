@@ -52,5 +52,9 @@ namespace OSF::Animation
 		int axisSourceJoint = -1;
 		std::uint16_t axisLiveIndex = UINT16_MAX;
 		std::array<std::uint16_t, 8> supportIndices{};
+		// Rig topology for the segment aim, fixed for this binding: the tip descends from the
+		// axis base, and no support bone does.
+		bool segmentTopology = false;
+		bool supportTopology = false;
 	};
 }

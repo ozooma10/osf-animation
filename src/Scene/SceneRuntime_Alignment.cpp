@@ -17,15 +17,30 @@ namespace OSF::Scene
 	bool SceneRuntime::SetAlignment(std::int32_t a_scene, std::string_view a_role, const Alignment::Delta& a_delta)
 	{
 		if (!Alignment::Valid(a_delta)) return false;
+		// Snapshot under _lock, apply to the graph outside it, then record only if the same
+		// playback still owns the node. GraphManager takes its own locks.
+		RE::Actor* actor = nullptr;
+		Animation::PlaybackId playback = 0;
+		std::string node;
+		std::vector<std::string> names;
+		std::size_t index = 0;
+		{
+			std::lock_guard l{ _lock };
+			const auto* s = Resolve(a_scene);
+			if (!s || !s->definition || s->transitioning) return false;
+			names = RoleNames(*s->definition);
+			const auto role = Alignment::FindRole(names, a_role);
+			if (role == names.end() || names.size() != s->participants.size()) return false;
+			index = static_cast<std::size_t>(role - names.begin());
+			actor = s->participants[index];
+			playback = s->playbackId;
+			node = s->node;
+		}
+		if (!Animation::GraphManager::GetSingleton().SetAlignmentDelta(actor, a_delta, playback)) return false;
 		std::lock_guard l{ _lock };
 		auto* s = Resolve(a_scene);
-		if (!s || !s->definition || s->transitioning) return false;
-		const auto names = RoleNames(*s->definition);
-		const auto role = Alignment::FindRole(names, a_role);
-		if (role == names.end() || names.size() != s->participants.size()) return false;
-		const auto index = static_cast<std::size_t>(role - names.begin());
-		if (!Animation::GraphManager::GetSingleton().SetAlignmentDelta(s->participants[index], a_delta, s->playbackId)) return false;
-		s->align.Enter(s->node, Alignment::Read(s->node, names))[index] = a_delta;
+		if (!s || s->transitioning || s->playbackId != playback || s->node != node) return false;
+		s->align.Enter(node, Alignment::Read(node, names))[index] = a_delta;
 		return true;
 	}
 	std::optional<Alignment::Delta> SceneRuntime::GetAlignment(std::int32_t a_scene, std::string_view a_role)
@@ -40,12 +55,20 @@ namespace OSF::Scene
 	}
 	bool SceneRuntime::SaveAlignment(std::int32_t a_scene)
 	{
-		std::lock_guard l{ _lock };
-		auto* s = Resolve(a_scene);
-		if (!s || !s->definition || s->transitioning ||
-			s->worldPlacement.value_or(s->definition->worldPlacement) == Animation::WorldPlacementMode::kFollowActor) return false;
-		const auto names = RoleNames(*s->definition);
-		return Alignment::Save(s->node, names, s->align.Enter(s->node, Alignment::Read(s->node, names)));
+		std::string node;
+		std::vector<std::string> names;
+		std::vector<Alignment::Delta> values;
+		{
+			std::lock_guard l{ _lock };
+			auto* s = Resolve(a_scene);
+			if (!s || !s->definition || s->transitioning ||
+				s->worldPlacement.value_or(s->definition->worldPlacement) == Animation::WorldPlacementMode::kFollowActor) return false;
+			node = s->node;
+			names = RoleNames(*s->definition);
+			values = s->align.Enter(node, Alignment::Read(node, names));
+		}
+		// Synchronous write-through file replace: never under the scene lock.
+		return Alignment::Save(node, names, values);
 	}
 	void SceneRuntime::AlignmentInput(std::int32_t a_scene, Input::Verb a_verb)
 	{

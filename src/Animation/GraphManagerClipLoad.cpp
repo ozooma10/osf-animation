@@ -11,9 +11,13 @@
 
 #include "RE/B/BSResourceNiBinaryStream.h"
 
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <format>
+#include <functional>
 #include <mutex>
+#include <thread>
 #include <unordered_set>
 
 namespace OSF::Animation
@@ -98,6 +102,95 @@ namespace OSF::Animation
 			}
 			return out;
 		}
+
+		bool IsAf(const Util::ClipCandidate& a_candidate)
+		{
+			const auto path = a_candidate.resource ? std::filesystem::path{ a_candidate.resourcePath } : a_candidate.filePath;
+			return Util::ToLower(path.extension().string()) == ".af";
+		}
+
+		// Creature clips under meshes\actors\<species>\animations decode against their own skeleton.rig
+		// (keyed by rig path so the AFImport cache partitions per species); everything else uses the human rig.
+		struct RigSource
+		{
+			std::string                               key = "human-skeleton";
+			Serialization::AFImport::RigBytesProvider provider = &LoadHumanRigBytes;
+		};
+
+		RigSource RigFor(const Util::ClipCandidate& a_candidate)
+		{
+			RigSource rig;
+			const std::string animPath = a_candidate.resource ? a_candidate.resourcePath : a_candidate.filePath.string();
+			const std::string species = Util::SpeciesFromAnimPath(animPath);
+			if (!species.empty() && species != "human" && Util::IsKnownSpecies(species)) {
+				if (std::string rigRes = Util::RigResourcePathFromAnimPath(animPath); !rigRes.empty()) {
+					rig.key = rigRes;
+					rig.provider = [rigRes]() { return LoadSpeciesRigBytes(rigRes); };
+				}
+			}
+			return rig;
+		}
+
+		// A cache miss whose engine resources are already in memory; decoding it is engine-free.
+		struct ColdClip
+		{
+			bool                                     af = false;
+			std::string                              key;
+			std::string                              animId;
+			std::string                              rigKey;
+			std::filesystem::path                    parent;
+			std::vector<std::uint8_t>                bytes;
+			std::optional<std::vector<std::uint8_t>> rig;
+		};
+
+		// Leaked on purpose, like the audio worker: a detached decoder must not race static destruction.
+		class ClipWorker
+		{
+		public:
+			static ClipWorker& GetSingleton()
+			{
+				static auto* instance = new ClipWorker();
+				return *instance;
+			}
+
+			void Post(std::function<void()> a_job)
+			{
+				{
+					std::lock_guard lock{ _mutex };
+					_jobs.push_back(std::move(a_job));
+				}
+				_wake.notify_one();
+			}
+
+		private:
+			ClipWorker()
+			{
+				std::thread([this] { Run(); }).detach();
+			}
+
+			void Run()
+			{
+				OSF_PROFILE_THREAD_NAME("OSF Clip Decode");
+				for (;;) {
+					std::function<void()> job;
+					{
+						std::unique_lock lock{ _mutex };
+						_wake.wait(lock, [&] { return !_jobs.empty(); });
+						job = std::move(_jobs.front());
+						_jobs.pop_front();
+					}
+					try {
+						job();
+					} catch (...) {
+						REX::ERROR("[Anim] background clip decode failed with an exception");
+					}
+				}
+			}
+
+			std::mutex                        _mutex;
+			std::condition_variable           _wake;
+			std::deque<std::function<void()>> _jobs;
+		};
 	}
 
 	bool ResourceExists(std::string_view a_relPath)
@@ -119,23 +212,10 @@ namespace OSF::Animation
 			Result out;
 			for (std::size_t candidateIndex = 0; candidateIndex < a_spec.candidates.size(); candidateIndex++) {
 				const auto& cand = a_spec.candidates[candidateIndex];
-				const auto extPath = cand.resource ? std::filesystem::path{ cand.resourcePath } : cand.filePath;
-				const bool isAf = Util::ToLower(extPath.extension().string()) == ".af";
-
-				// Creature clips under meshes\actors\<species>\animations decode against their own skeleton.rig
-				// (keyed by rig path so the AFImport cache partitions per species); everything else uses the human rig.
-				std::string                               rigKey = "human-skeleton";
-				Serialization::AFImport::RigBytesProvider rigProvider = &LoadHumanRigBytes;
-				if (isAf) {
-					const std::string animPath = cand.resource ? cand.resourcePath : cand.filePath.string();
-					const std::string species = Util::SpeciesFromAnimPath(animPath);
-					if (!species.empty() && species != "human" && Util::IsKnownSpecies(species)) {
-						if (std::string rigRes = Util::RigResourcePathFromAnimPath(animPath); !rigRes.empty()) {
-							rigKey = rigRes;
-							rigProvider = [rigRes]() { return LoadSpeciesRigBytes(rigRes); };
-						}
-					}
-				}
+				const bool isAf = IsAf(cand);
+				const auto rig = isAf ? RigFor(cand) : RigSource{};
+				const auto& rigKey = rig.key;
+				const auto& rigProvider = rig.provider;
 
 				if (!cand.resource) {
 					if (isAf) {
@@ -231,6 +311,64 @@ namespace OSF::Animation
 				out.detail = std::format("gltf error {}: file missing, unreadable or gzip decompression failed", static_cast<int>(Serialization::GLTFError::kFileReadFailed));
 			}
 			return out;
+		}
+
+		std::shared_ptr<const std::atomic<bool>> Warm(const std::vector<AnimationClipSpec>& a_clips)
+		{
+			OSF_PROFILE_SCOPE("Load.Warm");
+			std::vector<ColdClip>           cold;
+			std::unordered_set<std::string> seen, rigs;
+			for (const auto& clip : a_clips) {
+				if (clip.resourcePath.empty() || !seen.insert(clip.resourcePath + '|' + clip.animationId).second) {
+					continue;
+				}
+				const auto spec = Util::ResolveClipSpec(std::filesystem::path{ clip.resourcePath });
+				// Same candidate walk as Load, stopping at the first candidate Load would settle on.
+				for (const auto& cand : spec.candidates) {
+					if (!cand.resource) {
+						break;  // loose absolute paths are a development route; Load reads them inline
+					}
+					const bool af = IsAf(cand);
+					const auto rig = af ? RigFor(cand) : RigSource{};
+					if (af ? Serialization::AFImport::TryCached(cand.resourcePath, rig.key).has_value() :
+							 Serialization::GLTFImport::TryCached(cand.resourcePath, clip.animationId).has_value()) {
+						break;
+					}
+					auto bytes = ReadResourceFile(cand.resourcePath);
+					if (!bytes) {
+						continue;
+					}
+					ColdClip entry{ af, cand.resourcePath, clip.animationId, rig.key, cand.filePath.parent_path(), std::move(*bytes), std::nullopt };
+					// The rig is an engine resource too: read it here, once per batch, never on the worker.
+					if (af && !Serialization::AFImport::RigCached(rig.key) && rigs.insert(rig.key).second) {
+						entry.rig = rig.provider();
+					}
+					cold.push_back(std::move(entry));
+					break;
+				}
+			}
+			if (cold.empty()) {
+				return {};
+			}
+			OSF_PROFILE_COUNTER("Load.Warm.Cold", cold.size());
+			auto done = std::make_shared<std::atomic<bool>>(false);
+			ClipWorker::GetSingleton().Post([cold = std::move(cold), done] {
+				struct Finished
+				{
+					std::atomic<bool>& flag;
+					~Finished() { flag.store(true, std::memory_order_release); }
+				} finished{ *done };
+				OSF_PROFILE_SCOPE("Load.Warm.Decode");
+				// Successes land in the import caches. A failure caches nothing, so Load repeats it and reports it.
+				for (const auto& clip : cold) {
+					if (clip.af) {
+						(void)Serialization::AFImport::LoadAnimation(clip.key, clip.bytes, clip.rigKey, [&clip] { return clip.rig; });
+					} else {
+						(void)Serialization::GLTFImport::LoadAnimation(clip.key, ToByteVector(clip.bytes), clip.parent, clip.animId);
+					}
+				}
+			});
+			return done;
 		}
 	}
 }

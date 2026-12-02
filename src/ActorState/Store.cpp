@@ -129,8 +129,10 @@ namespace OSF::ActorState
 		for (const auto& [id, c] : _claims) {
 			if (c.request.actor != request.actor) continue;
 			if (c.scope == scope && c.request.object == request.object && c.request.group == request.group &&
-				c.request.operation == request.operation && c.request.allowAdd == request.allowAdd)
+				c.request.operation == request.operation && c.request.allowAdd == request.allowAdd) {
+				if (_batch) { _batch->actors[request.actor].changes.push_back(_batch->change); return {Status::Ok, id}; }
 				return {_preview ? Status::Ok : Apply(request.actor), id};
+			}
 			const auto other = _backend.Describe(c.request.object);
 			if (!other) return {Status::Unavailable};
 			const bool positive = Positive(request.operation), otherPositive = Positive(c.request.operation);
@@ -153,6 +155,14 @@ namespace OSF::ActorState
 		for (const auto& [old, c] : replaced) _claims.erase(old);
 		_claims.emplace(id, Claim{scope, request}); // ownership precedes all engine mutation
 		Changed(request.actor, RevisionCause::Ownership);
+		if (_batch) {
+			auto& edits = _batch->actors[request.actor];
+			edits.displace = Displacement::Any;
+			edits.changes.push_back(_batch->change);
+			for (const auto& [old, c] : replaced) edits.journal.push_back({old, c});
+			edits.journal.push_back({id, std::nullopt});
+			return {Status::Ok, id};
+		}
 		const auto status = _preview ? Status::Ok : Apply(request.actor, Displacement::Any);
 		if (status != Status::Ok) {
 			_claims.erase(id);
@@ -319,12 +329,18 @@ namespace OSF::ActorState
 		std::vector<Actor> actors;
 		std::erase_if(_claims, [&](const auto& entry) {
 			if (entry.second.scope != scope || entry.second.request.group != group) return false;
-			actors.push_back(entry.second.request.actor); return true;
+			actors.push_back(entry.second.request.actor);
+			if (_batch) {
+				auto& edits = _batch->actors[entry.second.request.actor];
+				edits.changes.push_back(_batch->change);
+				edits.journal.push_back({entry.first, entry.second});
+			}
+			return true;
 		});
 		std::sort(actors.begin(), actors.end());
 		actors.erase(std::unique(actors.begin(), actors.end()), actors.end());
 		for (auto actor : actors) Changed(actor, RevisionCause::Ownership);
-		return _preview ? Status::Ok : ReconcileAll(actors);
+		return _preview || _batch ? Status::Ok : ReconcileAll(actors);
 	}
 	Status Store::CloseScope(Handle scope)
 	{
@@ -385,17 +401,48 @@ namespace OSF::ActorState
     }
     Status Store::ApplyPlan(const std::vector<Change>& changes, std::vector<Status>* outcomes)
     {
-        if (outcomes) outcomes->clear();
         OSF_PROFILE_SCOPE("ActorState.ApplyPlan");
-        for (const auto& c : changes) {
-            const auto result = c.releaseGroup ? ReleaseGroup(c.scope, c.request.group) :
-                Acquire(c.scope, c.request, c.replaceGroup).status;
-            if (outcomes) outcomes->push_back(result);
-            // Optional policy may skip absent/conflicting items, never an engine write or
-            // availability failure that could leave unresolved restoration behind.
-            if (result != Status::Ok && !(c.optional && (result == Status::Missing || result == Status::Conflict))) return result;
+        std::vector<Status> statuses;
+        statuses.reserve(changes.size());
+        Status result = Status::Ok;
+        // Ownership for the whole plan settles first, exactly as PreviewPlan admitted it. Each
+        // touched actor then gets one engine pass, so a group released and requested again in
+        // the same plan nets out instead of being re-equipped and stripped again.
+        Batch batch;
+        {
+            struct Collecting {
+                Batch*& slot;
+                ~Collecting() { slot = nullptr; }
+            } collecting{_batch};
+            if (!_preview) _batch = &batch;
+            for (const auto& c : changes) {
+                batch.change = statuses.size();
+                const auto status = c.releaseGroup ? ReleaseGroup(c.scope, c.request.group) :
+                    Acquire(c.scope, c.request, c.replaceGroup).status;
+                statuses.push_back(status);
+                // Optional policy may skip absent/conflicting items, never an engine write or
+                // availability failure that could leave unresolved restoration behind.
+                if (status != Status::Ok && !(c.optional && (status == Status::Missing || status == Status::Conflict))) {
+                    result = status;
+                    break;
+                }
+            }
         }
-        return Status::Ok;
+        for (auto& [actor, edits] : batch.actors) {
+            const auto status = _records.contains(actor) ? Apply(actor, edits.displace) : Status::Ok;
+            if (status == Status::Ok) continue;
+            // Same recovery as a failed Acquire, for everything this plan changed on the actor.
+            for (auto edit = edits.journal.rbegin(); edit != edits.journal.rend(); ++edit) {
+                if (edit->removed) _claims.emplace(edit->id, *edit->removed);
+                else _claims.erase(edit->id);
+            }
+            Changed(actor, RevisionCause::Ownership);
+            Apply(actor); // retained records allow a later Reconcile to retry failed cleanup
+            for (const auto index : edits.changes) statuses[index] = status;
+            if (result == Status::Ok) result = status;
+        }
+        if (outcomes) *outcomes = std::move(statuses);
+        return result;
     }
 	void Store::Reset()
 	{

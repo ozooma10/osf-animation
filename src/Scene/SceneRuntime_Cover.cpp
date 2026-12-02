@@ -34,7 +34,9 @@ namespace OSF::Scene {
                 live = s && s->cover == p;
             }
             if (p->reset || !live) { ReleaseCover(p); return; }
-            const auto now = Util::MonotonicNs() / 1000000;
+            // Deadlines are extended by the save window when it closes; do not judge them inside it.
+            if (_preparationSaving && !p->cancelled) { PollCover(p); return; }
+            const auto now = _preparationClock.Now();
             auto& fade = UI::FadeService::GetSingleton();
             const bool expired = p->coverState.Expired(now) || !fade.OwnsTransition(p->coverToken);
             if (p->cancelled || expired) {

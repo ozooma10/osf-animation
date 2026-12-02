@@ -129,6 +129,15 @@ namespace OSF::Scene
 		void SetSingleStage(std::int32_t a_scene);
 		bool IsSingleStage(std::int32_t a_scene);
 
+		struct AdvanceEdgeInfo
+		{
+			std::string id;
+			std::string label;  // labelKey if set, else the literal label
+		};
+		// Named advance edges of the current node, read under one lock. Prefer this to iterating
+		// EdgeCount/EdgeId/EdgeLabel, which re-read the slot per call and can straddle a transition.
+		std::vector<AdvanceEdgeInfo> AdvanceEdges(std::int32_t a_scene);
+
 		// Advance edges of the current node. Sentinels: 0 / "" when invalid.
 		std::int32_t EdgeCount(std::int32_t a_scene);
 		std::string  EdgeId(std::int32_t a_scene, std::int32_t a_index);
@@ -283,6 +292,10 @@ namespace OSF::Scene
 			RE::NiPointer<RE::TESObjectREFR>                               anchorRef;
 			std::optional<Animation::PlaybackPlan>                         plan;
 			std::shared_ptr<Animation::PreparedPlayback>                  playback;
+			// Cold destination clips decoding on the clip worker; null once nothing is pending.
+			std::shared_ptr<const std::atomic<bool>>                       clipsWarm;
+			bool                                                           clipsRequested{};
+			std::uint64_t                                                  clipsWarmUntil{};
 			std::string                                                    failureReason;
 			std::atomic<bool>                                              automatic{}, cancelled{}, reset{}, interrupted{}, timedOut{};
 			bool                                                           defaults{}, exitFired{}, committed{};
@@ -308,16 +321,13 @@ namespace OSF::Scene
 		void                                                              ResetPreparation();
 		static bool                                                       PreparedEquipmentAction(Registry::ActionKind);
 		static bool                                                       LifecycleValid(std::int32_t, std::string_view, bool enter);
-		Preparation::Coordinator                                          _preparers;
+		// Attempt, cover and save-window timing share one stall-clamped clock (see MonotonicClock.h).
+		Util::StallClampedClock                                           _preparationClock;
+		Preparation::Coordinator                                          _preparers{ [this] { return _preparationClock.Now(); } };
 		std::map<Preparation::Token, std::shared_ptr<PreparedTransition>> _preparations;
 		bool                                 _preparationPollQueued{};
 		std::atomic<bool>                    _preparationSaving{};
-
-		struct AdvanceEdgeInfo
-		{
-			std::string id;
-			std::string label;  // labelKey if set, else the literal label
-		};
+		std::uint64_t                        _preparationSaveBegan{};  // _preparationClock ms; game thread
 
 		// token = (generation << 16) | slot; generation >= 1 keeps tokens nonzero.
 		static std::int32_t MakeToken(std::uint16_t a_gen, std::uint16_t a_slot)
@@ -424,8 +434,6 @@ namespace OSF::Scene
 		void EndTransition(std::int32_t a_handle);
 
 		bool TakeEdge(std::int32_t a_scene, const std::function<const Registry::SceneEdge*(const Registry::NodeDef&)>& a_selectEdge);
-
-		std::vector<AdvanceEdgeInfo> AdvanceEdges(std::int32_t a_scene);
 
 		// Invoked outside _lock; the observer may re-enter via ListScenes.
 		void NotifySceneObserver();

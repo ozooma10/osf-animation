@@ -1,4 +1,5 @@
 #include "Animation/GraphManager.h"
+#include "Animation/GraphManagerClipLoad.h"
 #include "Profiling/Profile.h"
 #include "Equipment/EquipmentService.h"
 #include "Scene/SceneEventRelay.h"
@@ -13,6 +14,54 @@
 namespace OSF::Scene
 {
 	using namespace Preparation;
+	namespace
+	{
+		// Longest a start or transition waits for the clip worker before decoding inline instead.
+		constexpr std::uint64_t kClipWarmBudgetMs = 2000;
+
+		// Starts decoding the destination's uncached clips off the frame drain. PreparePlayback later
+		// rebuilds the same file list and finds them in the import caches.
+		std::shared_ptr<const std::atomic<bool>> WarmDestinationClips(const std::optional<Animation::PlaybackPlan>& adHoc,
+			const Registry::NodeRef& target, std::size_t actors)
+		{
+			std::optional<Animation::PlaybackPlan> built;
+			const auto* plan = adHoc ? &*adHoc : nullptr;
+			if (!plan && target.get() && !target->stages.empty()) {
+				built = Registry::ContentRegistry::GetSingleton().BuildNodePlan(target, actors);
+				plan = built ? &*built : nullptr;
+			}
+			if (!plan)
+				return {};
+			std::vector<Animation::AnimationClipSpec> clips;
+			for (const auto& stage : plan->stages)
+				for (std::size_t i = 0; i < stage.files.size(); ++i)
+					clips.push_back({ stage.files[i], i < stage.animIds.size() ? stage.animIds[i] : std::string{} });
+			return Animation::GraphManagerClipLoad::Warm(clips);
+		}
+
+		// The one readiness rule shared by the ready poll and the final pre-commit check.
+		enum class CastState { Ready, Unloaded, Unreconciled };
+		CastState CheckCast(const std::vector<RE::Actor*>& cast)
+		{
+			for (auto* actor : cast) {
+				{
+					const auto loaded = actor->loadedData.LockRead();
+					if (!*loaded || !(*loaded)->data3D)
+						return CastState::Unloaded;
+				}
+				if (ActorState::Get().Reconcile(actor->GetFormID()) != ActorState::Status::Ok)
+					return CastState::Unreconciled;
+			}
+			return CastState::Ready;
+		}
+
+		constexpr const char* OutcomeName(Outcome outcome)
+		{
+			constexpr const char* names[] = { "committed", "vetoed", "failed", "cancelled", "timed-out", "owner-withdrawn", "world-reset" };
+			const auto index = static_cast<std::size_t>(outcome);
+			return index < std::size(names) ? names[index] : "unknown";
+		}
+	}
 	Token SceneRuntime::RegisterPreparer(Provider provider) { return Util::NativeMainThreadQueue::IsDraining() ? _preparers.Register(std::move(provider)) : 0; }
 	bool  SceneRuntime::UnregisterPreparer(Token provider)
 	{
@@ -79,7 +128,8 @@ namespace OSF::Scene
 	{
 		std::lock_guard l{ _lock };
 		const auto*     slot = Resolve(p->context.scene);
-		return !p->cancelled && !p->reset && !_preparationSaving && slot && slot->preparation == p && slot->playbackId == (p->committed ? p->published : p->old.playbackId);
+		// A save window suspends an attempt (see SetEquipmentSaveWindow); it does not invalidate it.
+		return !p->cancelled && !p->reset && slot && slot->preparation == p && slot->playbackId == (p->committed ? p->published : p->old.playbackId);
 	}
 	bool SceneRuntime::QueuePreparation(const std::shared_ptr<PreparedTransition>& p)
 	{
@@ -100,7 +150,7 @@ namespace OSF::Scene
 				if (!p->coverToken) {
 					p->failureReason = "transition-cover-unavailable";
 				} else {
-					p->coverState.started = Util::MonotonicMs();
+					p->coverState.started = _preparationClock.Now();
 					s->cover = p;
 				}
 			}
@@ -122,14 +172,32 @@ namespace OSF::Scene
 	void SceneRuntime::StartPreparation(const std::shared_ptr<PreparedTransition>& p)
 	{
 		OSF_PROFILE_SCOPE("Prep.Start");
+		// Equipment is suspended for the save; admission waits for the window to close.
+		if (_preparationSaving && !p->cancelled && !p->reset) {
+			Util::NativeMainThreadQueue::Post([this, p] { StartPreparation(p); });
+			return;
+		}
 		if (!PreparationValid(p)) {
 			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut : Outcome::Cancelled, false);
 			return;
 		}
-		if (p->covered && !p->coverState.PreparationReady(Util::MonotonicMs())) {
+		const auto now = _preparationClock.Now();
+		// Cold clips decode on the worker while the source keeps playing and any cover closes, so
+		// preflight builds the session from the import caches instead of stalling this frame.
+		// Past the budget the attempt proceeds and decodes whatever is still cold inline.
+		if (!p->clipsRequested) {
+			p->clipsRequested = true;
+			if (p->context.kind != Kind::Stage)
+				p->clipsWarm = WarmDestinationClips(p->plan, p->target, p->cast.size());
+			p->clipsWarmUntil = now + kClipWarmBudgetMs;
+		}
+		const bool closing = p->covered && !p->coverState.PreparationReady(now);
+		const bool decoding = p->clipsWarm && !p->clipsWarm->load(std::memory_order_acquire) && now < p->clipsWarmUntil;
+		if (closing || decoding) {
 			Util::NativeMainThreadQueue::Post([this,p] { StartPreparation(p); });
 			return;
 		}
+		p->clipsWarm.reset();
 		auto& gm = Animation::GraphManager::GetSingleton();
 		if (p->old.playbackId && !gm.HoldForPreparation(p->old.participants.front(), p->old.playbackId, true)) {
 			p->interrupted = true;
@@ -161,29 +229,21 @@ namespace OSF::Scene
 			return result == ActorState::Status::Ok;
 		};
 		hooks.ready = [p] {
-			for (auto* actor : p->cast) {
-				{
-					const auto loaded = actor->loadedData.LockRead();
-					if (!*loaded || !(*loaded)->data3D)
-						return Decision::Pending;
-				}
-				if (ActorState::Get().Reconcile(actor->GetFormID()) != ActorState::Status::Ok)
-					return Decision::Veto;
+			switch (CheckCast(p->cast)) {
+			case CastState::Unloaded: return Decision::Pending;
+			case CastState::Unreconciled: return Decision::Veto;
+			default: return Decision::Approve;
 			}
-			return Decision::Approve;
 		};
-        hooks.beforeCommit = [p] {
-            p->validatedRevisions.clear();
-            for (auto id : p->context.actors) p->validatedRevisions.emplace(id, ActorState::Get().ReadRevision(id));
-            for (auto* actor : p->cast) {
-                {
-                    const auto loaded = actor->loadedData.LockRead();
-                    if (!*loaded || !(*loaded)->data3D) { p->failureReason="actor-unloaded-before-commit"; return false; }
-                }
-                if (ActorState::Get().Reconcile(actor->GetFormID()) != ActorState::Status::Ok) { p->failureReason="equipment-reconcile-before-commit-failed"; return false; }
-            }
-            return true;
-        };
+		hooks.beforeCommit = [p] {
+			p->validatedRevisions.clear();
+			for (auto id : p->context.actors) p->validatedRevisions.emplace(id, ActorState::Get().ReadRevision(id));
+			switch (CheckCast(p->cast)) {
+			case CastState::Unloaded: p->failureReason = "actor-unloaded-before-commit"; return false;
+			case CastState::Unreconciled: p->failureReason = "equipment-reconcile-before-commit-failed"; return false;
+			default: return true;
+			}
+		};
         hooks.checkCommit = [p] {
             for (const auto& [id, revision] : p->validatedRevisions)
                 if (ActorState::Get().ReadRevision(id) != revision) { p->failureReason="actor-state-changed-after-validate"; return false; }
@@ -326,7 +386,7 @@ namespace OSF::Scene
 		OSF_PROFILE_SCOPE("Prep.Commit");
 		if (!PreparationValid(p))
 			return false;
-		if (p->covered && (p->coverState.Expired(Util::MonotonicMs()) || !UI::FadeService::GetSingleton().OwnsTransition(p->coverToken))) {
+		if (p->covered && (p->coverState.Expired(_preparationClock.Now()) || !UI::FadeService::GetSingleton().OwnsTransition(p->coverToken))) {
 			p->failureReason = "transition-cover-expired";
 			return false;
 		}
@@ -380,9 +440,10 @@ namespace OSF::Scene
 	{
 		OSF_PROFILE_SCOPE("Prep.Finish");
 		_preparations.erase(p->context.attempt);
-		if (p->covered && (p->reset || outcome != Outcome::Committed)) ReleaseCover(p);
-		if (p->reset || outcome == Outcome::WorldReset)
+		if (p->reset || outcome == Outcome::WorldReset) {
+			if (p->covered) ReleaseCover(p);
 			return;  // world reset already revoked scopes; never mutate old actors
+		}
 		bool live = false;
 		{
 			std::lock_guard l{ _lock };
@@ -401,8 +462,7 @@ namespace OSF::Scene
 			if (!s || s->preparation != p)
 				return;
 			s->preparation.reset();
-			constexpr const char* names[] = { "committed", "vetoed", "failed", "cancelled", "timed-out", "owner-withdrawn", "world-reset" };
-			s->preparationResult = names[static_cast<unsigned>(outcome)];
+			s->preparationResult = OutcomeName(outcome);
 			s->preparationError = p->failureReason;
 			if (success) {
 				s->preparedProviders = std::move(p->providers);
@@ -439,7 +499,7 @@ namespace OSF::Scene
 			}
 			return;
 		}
-		REX::WARN("[Scene] preparation {} for scene {:#010x} ended with outcome {}", p->context.attempt, p->context.scene, static_cast<unsigned>(outcome));
+		REX::WARN("[Scene] preparation {} for scene {:#010x} ended: {}", p->context.attempt, p->context.scene, OutcomeName(outcome));
 		if (!p->failureReason.empty())
 			REX::WARN("[Scene] preparation refusal: {}", p->failureReason);
 		const bool resumed = MayResumePreparedSource(p->context.kind, p->automatic, p->cancelled,

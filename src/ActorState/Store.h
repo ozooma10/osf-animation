@@ -106,6 +106,19 @@ namespace OSF::ActorState
 		Status Apply(Actor actor, Displacement displace = Displacement::None);
 		void Observe(std::map<Object, Record>& records, const std::vector<Item>& inventory);
 		Status ReconcileAll(const std::vector<Actor>& actors);
+		// One ApplyPlan. Ownership edits are journalled per actor so the engine pass that follows
+		// can be undone for exactly the actor it failed on.
+		struct Batch {
+			struct Edit { Handle id{}; std::optional<Claim> removed; }; // no claim = added by this plan
+			struct Edits {
+				Displacement displace{Displacement::None};
+				std::vector<std::size_t> changes;
+				std::vector<Edit> journal;
+			};
+			std::map<Actor, Edits> actors;
+			std::size_t change{};
+		};
+		Batch* _batch{};
 		Backend& _backend;
 		Handle _next{1};
 		bool _saving{}, _preview{};

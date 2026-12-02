@@ -2,12 +2,12 @@
 
 #include "API/Health.h"
 #include "Util/Hooking.h"
+#include "Util/MonotonicClock.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 
 namespace OSF::UI
 {
@@ -29,10 +29,12 @@ namespace OSF::UI
 			bool a_stayFaded, float a_secsBeforeFade, void* a_doneCallback,
 			bool a_setGlobalFadedFlag, std::uint32_t a_flags);
 
+		// Held-fade caps run on frame time: Tick reads this every frame while a hold is pending, and a
+		// stopped game thread (focus loss, pause) cannot release a transition cover behind its back.
 		int64_t NowMs()
 		{
-			using namespace std::chrono;
-			return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+			static Util::StallClampedClock clock;
+			return static_cast<int64_t>(clock.Now());
 		}
 	}
 
@@ -158,6 +160,12 @@ namespace OSF::UI
 		releaseAtMs.store(0);
 		PostFade(false, 0.5f, false);
 		return true;
+	}
+	void FadeService::ExtendTransition(std::uint64_t token, std::uint64_t ms)
+	{
+		std::lock_guard guard{transitionLock};
+		if (!token || token != transitionOwner) return;
+		if (const auto deadline = releaseAtMs.load()) releaseAtMs.store(deadline + static_cast<int64_t>(ms));
 	}
 	void FadeService::EndTransition(std::uint64_t token)
 	{

@@ -39,10 +39,12 @@ The runtime acquires one exclusive screen-fade token, posts a 250 ms fade-out, a
 300 ms before preparing the destination. It holds source motion during preparation and holds
 destination clip/stage progression through reveal. Pose blending still advances at speed zero.
 Once every participant graph has stamped the full destination pose, it posts a 500 ms fade-in,
-then releases the hold and token. A five-second wall-clock deadline from acceptance bounds
+then releases the hold and token. A five-second deadline from acceptance bounds
 preparation and blending; the fade service has a separate six-second held-fade safety cap.
-These deadlines are checked on engine frames, not by a timer that runs during a stopped game
-thread. A long stall cannot authorize a late commit on resume.
+These deadlines run on frame time and are checked on engine frames: any gap between two
+frames counts at most 100 ms, so a pause, focus loss or long hitch neither consumes them nor
+authorizes a late commit on resume. A save window is also added back to them when it closes
+(see the preparer contract). `startedMs` is on this frame clock, not wall time.
 
 `ReadScenePreparation` additionally returns `cover: null` or `{phase,token,startedMs}`, with
 phases `closing`, `preparing`, `blending`, `revealing`. `pending` includes the cover lifetime;
@@ -61,12 +63,12 @@ Register a version-3 `ScenePreparer` on the verified frame drain. Registration c
 
 All callbacks receive a borrowed context with attempt and provider tokens, scene, kind, origin, coverage, both destinations and the exact ordered cast. Copy anything needed beyond the callback.
 
-1. **Plan.** Each provider runs once and approves or vetoes. Declare up to 256 equipment requests for destination actors through `RequirePreparedEquipment`. Animation previews the combined equipment plan and prepares playback resources before firing exit effects.
+1. **Plan.** Each provider runs once and approves or vetoes. Declare up to 256 equipment requests for destination actors through `RequirePreparedEquipment`. Animation previews the combined equipment plan and prepares playback resources before firing exit effects. Destination clips that are not yet in the import caches are decoded on a worker before the attempt begins (resource reads stay on the game thread); the source keeps playing meanwhile, and after two seconds the attempt proceeds and decodes the remainder inline.
 2. **Apply.** Animation fires the source exit when applicable and applies the change list. Required provider items, authored equipment, optional equips and optional hides retain their priority. Each provider has its own lane within the scene equipment scope.
 3. **Ready.** On each drain Animation checks cast 3D and reconciles inventory. Each provider polls its readiness and returns Approve, Pending or Veto. All must approve in the same drain. The borrowed `equipment` array reports this provider’s requests in submission order. Optional equips may report Missing or Conflict. Readiness callbacks must leave managed actor state unchanged.
 4. **Commit.** Animation records actor revisions after all approvals and reconciles once more. Each optional `commit` runs once in provider order and may refuse or hold a short publication lease. Animation compares revisions after the callbacks, immediately before publishing playback. Each entered commit receives a reverse-order `release`, including on refusal, cancellation or exception. Both callbacks can inspect equipment results. An unreported external inventory change can only be detected when observed.
 5. **Finish.** Each provider whose plan was entered receives a reverse-order `finish` after release and before scene events. Consumers promote tentative reservations on Committed, discard tentative reservations on refusal, and release committed reservations at scene end. World replacement revokes old-world state.
 
-The shortest registered timeout bounds the entire attempt, up to five seconds. The coordinator checks the deadline between external calls. An on-time publication runs to completion. Call `SetPreparationFailure` during plan, ready or commit to supply a diagnostic. A preflight refusal can resume an untouched manual source. A failure after application starts terminates the scene and closes its equipment scope. Automatic boundaries terminate on refusal. Saving cancels pending preparation and suspends scene equipment for the save window.
+The shortest registered timeout bounds the entire attempt, up to five seconds. The coordinator checks the deadline between external calls. An on-time publication runs to completion. Call `SetPreparationFailure` during plan, ready or commit to supply a diagnostic. A preflight refusal can resume an untouched manual source. A failure after application starts terminates the scene and closes its equipment scope. Automatic boundaries terminate on refusal. Saving suspends pending preparation and scene equipment for the save window: no attempt starts or is polled inside it, and the attempt, cover and held-fade deadlines are extended by its length when it closes. Equipment that was already applied is restored for the save and reapplied afterwards, so `ready` can report Pending again.
 
 For equipment provenance, restoration and observation limits, see [actor state](ACTOR_STATE.md). The implementation and migration rationale are in the [services 6.0 RFC](RFC-preparation-simplification.md).

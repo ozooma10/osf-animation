@@ -771,6 +771,12 @@ namespace OSF::Serialization
 		return std::nullopt;
 	}
 
+	bool AFImport::RigCached(std::string_view a_rigKey)
+	{
+		std::scoped_lock l{ g_cacheLock };
+		return RigCache().contains(std::string(a_rigKey));
+	}
+
 	void AFImport::ClearCache()
 	{
 		std::scoped_lock l{ g_cacheLock };

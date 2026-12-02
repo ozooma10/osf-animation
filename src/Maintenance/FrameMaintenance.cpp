@@ -67,6 +67,11 @@ namespace OSF::Maintenance
 
 	bool InstallFrameMaintenance()
 	{
+		Util::NativeMainThreadQueue::SetFailureHandler([](const char* a_what) noexcept {
+			try {
+				REX::ERROR("[Anim] frame task failed and was skipped: {}", a_what ? a_what : "unknown exception");
+			} catch (...) {}
+		});
 		const REL::ID mainLoop{ 99488 };
 		g_frameHook.emplace("[Anim] Frame::MainUpdate", mainLoop, kMainUpdateCallOffset, &FrameThunk);
 		if (!g_frameHook->Init() || !g_frameHook->Enable()) {

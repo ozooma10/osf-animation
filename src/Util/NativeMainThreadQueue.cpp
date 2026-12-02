@@ -2,6 +2,8 @@
 
 #include "Profiling/Profile.h"
 
+#include <atomic>
+#include <exception>
 #include <iterator>
 #include <mutex>
 #include <utility>
@@ -13,7 +15,16 @@ namespace OSF::Util::NativeMainThreadQueue
 		thread_local bool                  g_draining = false;
 		std::mutex g_lock;
 		std::vector<std::function<void()>> g_pending;
+		std::atomic<FailureHandler>        g_failure{ nullptr };
+
+		void Report(const char* a_what) noexcept
+		{
+			if (const auto handler = g_failure.load(std::memory_order_acquire))
+				handler(a_what);
+		}
 	}
+
+	void SetFailureHandler(FailureHandler a_handler) { g_failure.store(a_handler, std::memory_order_release); }
 
 	void Post(std::function<void()> a_task)
 	{
@@ -49,7 +60,15 @@ namespace OSF::Util::NativeMainThreadQueue
 		for (auto& task : batch) {
 			// Untagged tasks are measured here; OSF_PROFILE_TASK call sites add their own named scope.
 			OSF_PROFILE_SCOPE("MainQueue.Task");
-			task();
+			// The frame hook is noexcept: one failing task must not terminate the game or strand
+			// the cleanup tasks (ledger undo, lock release) queued behind it.
+			try {
+				task();
+			} catch (const std::exception& e) {
+				Report(e.what());
+			} catch (...) {
+				Report(nullptr);
+			}
 		}
 	}
 }

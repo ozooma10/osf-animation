@@ -60,6 +60,8 @@ namespace OSF::Preparation
         void Tick();
         bool Cancel(Token attempt, Outcome reason = Outcome::Cancelled);
         void Reset();
+        // Time during which the owner did not tick (a save window) is handed back to every pending attempt.
+        void Extend(std::uint64_t ms) { for (auto& [id, a] : _attempts) a->deadline += ms; }
         bool Contains(Token attempt) const { return _attempts.contains(attempt); }
         std::size_t PendingCount() const { return _attempts.size(); }
 		std::optional<Token> CurrentProvider(Token attempt, std::optional<Phase> phase = {}) const;
@@ -78,6 +80,8 @@ namespace OSF::Preparation
             bool applied{}, pumping{}, finishing{};
         };
         Token Next();
+        // nullopt while the owner still recognizes the attempt; otherwise the outcome to report.
+        static std::optional<Outcome> Invalidated(const Attempt&);
         bool Valid(const std::shared_ptr<Attempt>&);
         bool CanContinue(const std::shared_ptr<Attempt>&);
         void Advance(const std::shared_ptr<Attempt>&);

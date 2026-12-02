@@ -1,4 +1,5 @@
 #include "Audio/WwiseBackend.h"
+#include "Util/MonotonicClock.h"
 
 #include <array>
 #include <cmath>
@@ -16,10 +17,14 @@ namespace OSF::Audio::Wwise
         ObjectFn registerObject{}, unregisterObject{};
         bool supported{};
         constexpr std::size_t kMaxEmitters = 256;
+        // An emitter with no new cue for this long is unregistered (stopping anything still playing
+        // on it), so a long session only ticks and holds slots for recently voiced actors.
+        constexpr std::uint64_t kIdleRetireMs = 60000;
         constexpr std::uint64_t kNamespace = 0x4F53464100000000ull;
         std::uint32_t nextObject = 1; // Never reused, including across world replacement.
         struct Emitter {
             std::uint32_t actor; RE::Actor* identity;
+            std::uint64_t lastUseMs{};
 #ifdef OSF_ANIMATION_SMOKE
             RE::BGSAudio::AkSoundPosition position{}; std::uint64_t updates{};
 #endif
@@ -68,9 +73,12 @@ namespace OSF::Audio::Wwise
     {
         RE::BGSAudio::AkSoundPosition position{};
         if (!supported || !Position(actor,position)) return 0;
-        for (const auto& [id, emitter] : emitters) {
-            if (emitter.actor == actor->formID && emitter.identity == actor)
+        const auto now = Util::MonotonicMs();
+        for (auto& [id, emitter] : emitters) {
+            if (emitter.actor == actor->formID && emitter.identity == actor) {
+                emitter.lastUseMs = now;
                 return RE::BGSAudio::AkSoundEngine::SetPosition(id,position) == 1 ? id : 0;
+            }
         }
         if (!nextObject || emitters.size() >= kMaxEmitters) return 0;
         const auto id = kNamespace | nextObject++;
@@ -79,7 +87,7 @@ namespace OSF::Audio::Wwise
             unregisterObject(id);
             return 0;
         }
-        emitters.emplace(id,Emitter{actor->formID,actor});
+        emitters.emplace(id,Emitter{actor->formID,actor,now});
 #ifdef OSF_ANIMATION_SMOKE
         emitters.at(id).position = position; emitters.at(id).updates = 1;
 #endif
@@ -92,11 +100,13 @@ namespace OSF::Audio::Wwise
     std::vector<std::uint64_t> TickRoleEmitters()
     {
         std::vector<std::uint64_t> retired;
+        const auto now = Util::MonotonicMs();
         for (auto it = emitters.begin(); it != emitters.end();) {
-            auto* form = RE::TESForm::LookupByID(it->second.actor);
+            const bool idle = now - it->second.lastUseMs >= kIdleRetireMs;
+            auto* form = idle ? nullptr : RE::TESForm::LookupByID(it->second.actor);
             auto* actor = form ? form->As<RE::Actor>() : nullptr;
             RE::BGSAudio::AkSoundPosition position{};
-            if (actor != it->second.identity || !Position(actor,position) ||
+            if (idle || actor != it->second.identity || !Position(actor,position) ||
                 RE::BGSAudio::AkSoundEngine::SetPosition(it->first,position) != 1) {
                 retired.push_back(it->first);
                 unregisterObject(it->first);

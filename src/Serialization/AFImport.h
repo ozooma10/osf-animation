@@ -56,6 +56,9 @@ namespace OSF::Serialization
 		// Cache probe with the byte overload's key; lets callers skip reading bytes a hit would discard.
 		static std::optional<AFLoadResult> TryCached(std::string_view a_clipKey, std::string_view a_rigKey);
 
+		// Whether a decode against this rig would skip its RigBytesProvider.
+		static bool RigCached(std::string_view a_rigKey);
+
 		static void ClearCache();
 	};
 }

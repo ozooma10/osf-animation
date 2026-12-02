@@ -12,6 +12,7 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -229,6 +230,23 @@ int main()
 		Check(onOwnerThread && ordered, "concurrent producers retain their order and execute on the drain owner");
 		Check(std::ranges::all_of(next, [](int count) { return count == commandsPerProducer; }),
 			"concurrent posts are neither lost nor duplicated");
+	}
+
+	{
+		namespace Queue = OSF::Util::NativeMainThreadQueue;
+		static int reported = 0;
+		Queue::SetFailureHandler([](const char*) noexcept { ++reported; });
+		std::vector<int> events;
+		Queue::PostBatch({
+			[&] { events.push_back(1); },
+			[] { throw std::runtime_error("task"); },
+			[] { throw 7; },
+			[&] { events.push_back(2); }
+		});
+		Queue::Drain();
+		Check(events == std::vector<int>{ 1, 2 } && reported == 2 && !Queue::IsDraining(),
+			"a throwing task is reported and the rest of its batch still runs");
+		Queue::SetFailureHandler(nullptr);
 	}
 
 	return Finish("Core runtime");
