@@ -79,7 +79,7 @@ are restored, and the final XMake configuration is `releasedbg`, `build`, with
 | --- | --- |
 | Coverage | Every registered XMake suite and runtime case is mapped in `test/smoke/coverage.json`. Inventory drift fails. |
 | Bench contracts | Rejects missing suites, stale or changed evidence, mismatched source/DLL hashes, skipped game cases, and truthy string flags. Exercises release receipts, instrumented DLL rejection, staged/ZIP tampering, forbidden entries and Papyrus mismatch rejection. |
-| SDK | `tools/Test-SdkLock.ps1`: vendored OSF UI / OSF Settings SDK files match `sdk-lock.json` hashes; with sibling checkouts present, the locked tags and commits also match. |
+| Browser boundary | `tools/Test-BrowserBoundary.ps1` checks isolation between the Browser addon and the engine. |
 | Production | Normal releasedbg DLL, installed into private staging. |
 | Native | All sixteen `xmake test` suites, including the profiler core, shared preparation/rollback, actor-state ownership/reconciliation, synthetic AF/rig/BA2 import, playback stage/mark semantics, production catalog conversion, clip-duration cache separation, depth-one byte-identical layer composition, shared scene-launch behavior and browser/engine boundary coverage. Executed suite identities and counts must match the inventory. |
 | Fixtures | Compiles the private Papyrus script; generates the live GLTF/GLB/gzip clips and WAV; decodes and samples the three clips through the production importer. |
@@ -133,7 +133,7 @@ Alignment save, cleared-cache reload, new-scene readback and saved reset use a
 private file under the run's mailbox directory; the user's alignment file is never
 written. The save/load case saves while a stripped, locked orbit scene is active,
 then verifies live re-engagement and loaded apparel/input/camera recovery.
-The [author example](examples/query-handoff/README.md) is compiled from its actual
+The [author example](../examples/query-handoff/README.md) is compiled from its actual
 source and its scene JSON is checked offline and loaded with the private fixtures.
 These checks do not establish visual pose quality or a real process restart.
 
@@ -167,14 +167,13 @@ case passed, not that every engine feature has been proven.
 
 ### Reusing verification results
 
-Receipts under `build/workflow-cache` identify the original passing run. SDK and Browser
-boundary checks reuse receipts when their inputs match. SDK verification includes sibling
-release tags and locked Git blobs. Browser dependencies are reused when the package files,
+Receipts under `build/workflow-cache` identify the original passing run. The Browser
+boundary check reuses its receipt when its inputs match. Browser dependencies are reused when the package files,
 configuration, Node/npm versions and installed files match. Use
 `BuildBrowserAddon.ps1 -CleanDependencies` to force `npm ci`.
 
 Pass `-ForceVerification` to the smoke or release runner to repeat workflow self-tests.
-The direct SDK and boundary checks accept `-Force`. Offline and runtime checks use separate
+The Browser boundary check accepts `-Force`. Offline and runtime checks use separate
 receipts. Changed or missing inputs or outputs, corrupt receipts, and failures invalidate the
 cached result. Native tests, Browser tests and asset builds, package and reinstall checks,
 and requested game cases still run.

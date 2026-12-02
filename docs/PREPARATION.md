@@ -1,75 +1,55 @@
-# Shared scene preparation
+# Scene preparation
 
-Engine services **6.0** coordinates equipment and playback for scene starts and destination changes. Consumers supply their own admission policy and attachment checks.
+OSF reserves the cast before starting playback. Register your scene callback before calling a start
+function. A nonzero handle means OSF accepted the request. Wait for `SCENE_BEGIN` before acting on
+the playing scene. If preparation fails or the start is cancelled, you can receive `SCENE_END`
+without a begin event. Loading another world clears the old scene without sending callbacks.
 
-## Admission and observable completion
+## Changing nodes or stages
 
-Every registered-scene start (native, Papyrus, matched or Browser), ad-hoc files/staged start,
-same-cast handoff, explicit/edge/automatic node transition, and runtime-owned internal playback
-stage change enters the same coordinator. Standalone low-level animation playback without a
-scene owner has no scene preparation contract.
+OSF holds the current pose while preparing the destination. A successful request can still fail
+during preparation. For a node change, `NODE_TRANSITION` and the destination's `NODE_ENTER` confirm
+the switch. A stage change within the same node emits neither event.
 
-A nonzero start handle now means **reserved and queued**, not already playing. A true transition
-result means **accepted for preparation**. Actors are exclusive from reservation through
-termination. Definitions and the exact destination cast are retained for the attempt. Source
-motion freezes on the verified frame drain while readiness is pending; speed and user pause
-remain independent. Sampling hooks only queue stage requests and hold the current stage.
+A manual transition refused before OSF applies any changes can resume the source. Once application
+has started, failure ends the scene and releases its equipment. Refusal at an automatic boundary
+also ends the scene.
 
-Successful `SCENE_BEGIN`, `NODE_TRANSITION` and destination `NODE_ENTER` follow preparation
-and playback admission. An internal playback segment does not invent a node-enter event.
-A rejected queued start emits `SCENE_END` with interrupted/cancelled cause, without a preceding
-begin/enter, so callers holding its reserved handle receive a terminal acknowledgement.
-World replacement emits no old-world scene events.
+## Writing a native preparer
 
-Subscribe to lifecycle events before issuing a start. Native callers can also use
-`ReadScenePreparation` through `Post`. Its copied JSON text contains
-`{scene,status,reason,pending,playing,attempt?}`. Status is `pending`, `committed`,
-`vetoed`, `failed`, `cancelled`, `timed-out` or `owner-withdrawn`.
-Before the first drain, a pending attempt ID can be zero. Playing reports a published runtime
-playback identity; it is not renderer evidence. Terminal results are retained with the bounded
-ended-roster cache, and disappear on world replacement or handle retirement.
+Use a preparer when your plugin needs equipment or an attachment ready before playback starts.
+Register a `ScenePreparer` (descriptor version 3) with `RegisterScenePreparer` from an engine `Post`
+callback. The engine services ABI is 1.0. See [OSFPreparation.h](../src/API/OSFPreparation.h) and
+[OSFEngineAPI.h](../src/API/OSFEngineAPI.h).
+
+| Callback | What your plugin does |
+|---|---|
+| `plan` | Approve or veto once. Declare up to 256 equipment requests for actors in the destination cast with `RequirePreparedEquipment`. OSF checks the combined plan before it applies equipment. |
+| `ready` | Check your attachment or other prerequisites after OSF applies equipment. Return `Pending` to check again next frame, `Approve` to proceed, or `Veto` to stop. Keep this check read-only for managed equipment. |
+| `commit` / `release` | Optional pair. Use `commit` for a final check or to hold a resource while OSF starts playback. Every entered `commit` gets a `release`, even if it refused. |
+| `finish` | Handle the outcome for every attempt that entered your `plan`. Keep successful reservations until scene end and discard tentative ones on failure. |
+
+The context lists actors in destination role order. During `ready`, `commit`, and `release`, it also
+contains your equipment results in request order. Copy anything you need after the callback. See
+[equipment requests and restoration](ACTOR_STATE.md).
+
+Preparers run in ascending `order`, with registration order breaking ties. Every preparer must
+return `Approve` from `ready` in the same frame. OSF calls `release` and then `finish` in reverse
+order before sending scene events. The shortest provider timeout applies to the attempt (maximum
+five seconds). Saving pauses the timeout and equipment checks. Use `SetPreparationFailure` to tell
+the caller why your plugin refused.
+
+Registration survives a world load. Unregistering cancels attempts involving your preparer and stops
+scenes it helped commit. Keep your callbacks and context alive until unregistration and outstanding
+callbacks finish.
 
 ## Covered node transitions
 
-`ReplaceNode` with `OSFTransitionOptions.covered = true`, or an authored edge with `covered: true`,
-uses the same admission, roles, scopes and failure policy as a seamless transition. Null roles with
-zero count retain positional order. Invoke caller transitions on the verified `Post` drain.
+Set `OSFTransitionOptions.covered` on `ReplaceNode`, or `"covered": true` on an authored edge, to
+change nodes behind a fade. OSF needs exclusive use of its screen fade. It holds the destination
+until all participants have reached their new pose, then fades back in.
 
-The runtime acquires one exclusive screen-fade token, posts a 250 ms fade-out, and waits
-300 ms before preparing the destination. It holds source motion during preparation and holds
-destination clip/stage progression through reveal. Pose blending still advances at speed zero.
-Once every participant graph has stamped the full destination pose, it posts a 500 ms fade-in,
-then releases the hold and token. A five-second deadline from acceptance bounds
-preparation and blending; the fade service has a separate six-second held-fade safety cap.
-These deadlines run on frame time and are checked on engine frames: any gap between two
-frames counts at most 100 ms, so a pause, focus loss or long hitch neither consumes them nor
-authorizes a late commit on resume. Both run on one process frame clock, advanced once per frame
-by the frame hook, which stands still for a save window (see the preparer contract). `startedMs`
-is on this frame clock, not wall time.
-
-`ReadScenePreparation` additionally returns `cover: null` or `{phase,token,startedMs}`, with
-phases `closing`, `preparing`, `blending`, `revealing`. `pending` includes the cover lifetime;
-`status: committed` and `NODE_TRANSITION` can precede reveal completion. New handoffs are refused
-until release. Authored OSF fade actions cannot override the token. Another held OSF fade refuses
-admission; direct game/third-party fades outside this service are not arbitrated.
-
-Cancellation, veto, timeout and lost ownership release cover and use the normal conservative
-stop/rollback policy. World replacement revokes the token and clears the held engine fade latch
-before loading; old callbacks cannot release a newer token or commit into the new world.
-The coordinator does not add camera restoration, pool selection or content-specific pose policy.
-
-## Preparer contract
-
-Register a version-3 `ScenePreparer` on the verified frame drain. Registration copies the descriptor. Keep the callbacks and their context alive through unregistration and outstanding finalizers. Registrations survive world replacement. The coordinator copies the provider list at the start of each attempt and sorts by ascending order, breaking ties by registration order. Withdrawing a provider cancels its attempts and stops its committed scenes.
-
-All callbacks receive a borrowed context with attempt and provider tokens, scene, kind, origin, coverage, both destinations and the exact ordered cast. Copy anything needed beyond the callback.
-
-1. **Plan.** Each provider runs once and approves or vetoes. Declare up to 256 equipment requests for destination actors through `RequirePreparedEquipment`. Animation previews the combined equipment plan and prepares playback resources before firing exit effects. Destination clips that are not yet in the import caches are decoded on a worker before the attempt begins (resource reads stay on the game thread); the source is held at its current pose meanwhile, so it neither fires timed marks nor completes, and after two seconds the attempt proceeds and decodes the remainder inline.
-2. **Apply.** Animation fires the source exit when applicable and applies the change list. Required provider items, authored equipment, optional equips and optional hides retain their priority. Each provider has its own lane within the scene equipment scope.
-3. **Ready.** On each drain Animation checks cast 3D and reconciles inventory. Each provider polls its readiness and returns Approve, Pending or Veto. All must approve in the same drain. The borrowed `equipment` array reports this provider’s requests in submission order. Optional equips may report Missing or Conflict. Readiness callbacks must leave managed actor state unchanged.
-4. **Commit.** Animation records actor revisions after all approvals and reconciles once more. Each optional `commit` runs once in provider order and may refuse or hold a short publication lease. Animation compares revisions after the callbacks, immediately before publishing playback. Each entered commit receives a reverse-order `release`, including on refusal, cancellation or exception. Both callbacks can inspect equipment results. An unreported external inventory change can only be detected when observed.
-5. **Finish.** Each provider whose plan was entered receives a reverse-order `finish` after release and before scene events. Consumers promote tentative reservations on Committed, discard tentative reservations on refusal, and release committed reservations at scene end. World replacement revokes old-world state.
-
-The shortest registered timeout bounds the entire attempt, up to five seconds. The coordinator checks the deadline between external calls. An on-time publication runs to completion. Call `SetPreparationFailure` during plan, ready or commit to supply a diagnostic. A preflight refusal can resume an untouched manual source. A failure after application starts terminates the scene and closes its equipment scope. Automatic boundaries terminate on refusal. Saving suspends pending preparation and scene equipment for the save window: no attempt starts or is polled inside it, and the attempt, cover and held-fade deadlines do not count it, however many frames it spans. A save window with no end event is closed after 30 seconds of running frames. Equipment that was already applied is restored for the save and reapplied afterwards, so `ready` can report Pending again.
-
-For equipment provenance, restoration and observation limits, see [actor state](ACTOR_STATE.md). See the [preparer regression results](RELEASE_2.0.0_ACCEPTANCE.md#preparer-regression-runs-2026-12-02) for the measured commit and cleanup behavior.
+For diagnostics, call `ReadScenePreparation` through `Post`. It reports `status`, `reason`,
+`pending`, `playing`, and the attempt ID when available. During a covered change, `cover.phase` runs
+through `closing`, `preparing`, `blending`, and `revealing`. A node can already be committed while
+the screen is still fading in. Wait for `pending` to clear before requesting another handoff.

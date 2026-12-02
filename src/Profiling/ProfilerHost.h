@@ -1,6 +1,6 @@
 #pragma once
 
-// Engine side of the development-only profiler (docs/PROFILING.md): output directory, the
+// Engine side of the development-only profiler (docs/internal/PROFILING.md): output directory, the
 // command.json control channel, automatic dumps and [Profile] logging. Every macro below compiles to
 // nothing unless OSF_PROFILING=1, and ProfilerHost.cpp is only built into the profiling override.
 

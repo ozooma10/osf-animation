@@ -14,7 +14,7 @@
     mark    add a labelled instant to the trace timeline
     reset   start a new capture window without changing the mode
     status  only report the current state
-  See docs/PROFILING.md.
+  See docs/internal/PROFILING.md.
 .EXAMPLE
   .\tools\profiling\Invoke-Profiler.ps1 -Command start -Mode trace -Label orbit -Focus
 .EXAMPLE

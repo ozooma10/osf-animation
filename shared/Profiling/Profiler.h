@@ -1,6 +1,6 @@
 #pragma once
 
-// Development-only in-house profiler core (docs/PROFILING.md). Engine-free: no SFSE/RE includes,
+// Development-only in-house profiler core (docs/internal/PROFILING.md). Engine-free: no SFSE/RE includes,
 // so osf-profiler-test compiles it directly. Instrument code through Profiling/Profile.h, never
 // by calling this header from production code paths.
 //

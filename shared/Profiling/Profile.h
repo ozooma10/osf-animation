@@ -1,6 +1,6 @@
 #pragma once
 
-// Development-only profiler instrumentation (docs/PROFILING.md).
+// Development-only profiler instrumentation (docs/internal/PROFILING.md).
 //
 // Only the "OSF Animation" profiling override build (`xmake f --profiling=y`) and osf-profiler-test
 // define OSF_PROFILING=1. Everywhere else every macro below is a no-op or its plain C++ equivalent,

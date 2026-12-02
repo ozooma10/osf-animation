@@ -3,7 +3,7 @@
 .SYNOPSIS
   Summarize an OSF Animation profiler stats dump, optionally against a baseline dump.
 .DESCRIPTION
-  Reads <stamp>-<label>.stats.json written by the profiling override (docs/PROFILING.md). -Path may be
+  Reads <stamp>-<label>.stats.json written by the profiling override (docs/internal/PROFILING.md). -Path may be
   a file or a directory; a directory selects its newest *.stats.json. -Compare adds per-scope deltas
   against a second dump (for before/after checks of an optimization).
 .EXAMPLE

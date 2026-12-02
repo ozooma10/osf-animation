@@ -27,7 +27,6 @@ try {
         [IO.Directory]::CreateDirectory($directory) | Out-Null
     }
     Set-Content "$scratch/source.txt" 'initial'
-    Set-Content "$scratch/sdk-lock.json" '{}'
     $dll = Join-Path $output 'OSF Animation.dll'
     [IO.File]::WriteAllText($dll, 'MZ production fixture')
     $before = Get-SmokeSourceIdentity $scratch

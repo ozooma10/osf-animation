@@ -7,7 +7,7 @@
   meta.ini + OSF Animation.dll + .pdb to "<mods>\OSF Animation Profiling". Enable that MO2 mod at a
   higher conflict priority than "OSF Animation"; it inherits every other file from the normal mod.
   The normal mod is never written, and the script verifies its DLL hash is unchanged.
-  See docs/PROFILING.md.
+  See docs/internal/PROFILING.md.
 #>
 [CmdletBinding()]
 param()
@@ -84,4 +84,4 @@ if ($failure) { throw $failure }
 Write-Host 'Profiling override built and verified.' -ForegroundColor Green
 Write-Host "  $deployedDll"
 Write-Host 'In MO2, enable "OSF Animation Profiling" below (higher priority than) "OSF Animation", then start the game.'
-Write-Host 'Disable it again after profiling. See docs/PROFILING.md.'
+Write-Host 'Disable it again after profiling. See docs/internal/PROFILING.md.'

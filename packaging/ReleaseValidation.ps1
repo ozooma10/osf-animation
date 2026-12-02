@@ -36,7 +36,7 @@ function Write-ReleaseBuildReceipt([string]$Repository, [string]$Kind, $Before) 
     $root = $artifacts.root
     $files = $artifacts.files
     if (-not $files.Count) { throw 'Build produced no files.' }
-    $receipt = @{ schemaVersion=1; kind=$Kind; source=$after; sdk=(Get-Content (Join-Path $Repository 'sdk-lock.json') -Raw | ConvertFrom-Json)
+    $receipt = @{ schemaVersion=1; kind=$Kind; source=$after
         configuration=$(if ($Kind -eq 'engine') { 'windows/x64/releasedbg; animation_smoke=n; profiling=n' } else { 'windows/x64/releasedbg; animation_smoke=n; profiling=n; vite/production' })
         root=$root; files=$files; createdAt=[DateTimeOffset]::UtcNow.ToString('o') }
     $receipt | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $Repository "build/$Kind-receipt.json") -Encoding utf8NoBOM

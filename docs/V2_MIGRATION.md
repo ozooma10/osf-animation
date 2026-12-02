@@ -1,12 +1,15 @@
 # Animation 2.0 migration
 
 The 2.0 registry, Browser and consumer APIs address motion by global node ID. Rebuild native
-consumers against scene ABI 2.0 and services ABI 1.0. See the [candidate acceptance record](RELEASE_2.0.0_ACCEPTANCE.md)
+consumers against scene ABI 2.0 and services ABI 1.0. See the [candidate acceptance record](internal/RELEASE_2.0.0_ACCEPTANCE.md)
 for tested build combinations and open live checks.
 
-Published 1.4 clients have a [bounded compatibility adapter](COMPATIBILITY_1.4.md).
-The rules below describe canonical schema-2 content and current APIs. Legacy imports
-retain container stage mappings and Papyrus local callback names; no second runtime is used.
+## Published 1.4 compatibility
+
+Existing schema-1 packs can start scenes by their original IDs. Stage indices and Papyrus callback
+node names keep their 1.4 meanings. The engine also accepts published scene ABI 1.0–1.2 and the
+legacy Papyrus options. Starts use the 2.0 preparation path: a handle reserves the cast, and
+`SCENE_BEGIN` confirms playback. Registered schema-1 scenes retain their apparel and gear defaults.
 
 ## Registry and addresses
 
@@ -90,7 +93,7 @@ explicit navigation still works. Intimacy enforces its own navigation window and
 Schema-2 and ad-hoc starts apply authored equipment and explicit `osf.equipment` actions.
 Intimacy owns automatic apparel, held-item and gear selection for current-format encounters.
 Registered schema-1 starts (including tag and Browser starts) retain the
-[published apparel defaults, caller overrides and registered gear](COMPATIBILITY_1.4.md).
+[published apparel defaults, caller overrides and registered gear](#published-14-compatibility).
 For these starts, Animation reads `.osfgear.json` registrations and `scene-gear.json` actor
 overrides when `gear.autoEquip` is enabled (the default).
 
@@ -110,9 +113,8 @@ See the [preparer contract](PREPARATION.md) and [equipment ownership rules](ACTO
 
 ## Layers and verification
 
-Playback uses one OSF graph per actor. The [layer contract](LAYER_CONTRACT.md) records how
-future simultaneous layers must compose with the existing single-layer pose math.
+Animation 2.0 plays one OSF graph per actor. Simultaneous layers are a proposed extension.
 
 Builds and pure suites establish the offline implementation boundary. Subsequent live runs are
-recorded separately in [candidate acceptance](RELEASE_2.0.0_ACCEPTANCE.md) and qualify only their
+recorded separately in [candidate acceptance](internal/RELEASE_2.0.0_ACCEPTANCE.md) and qualify only their
 recorded binaries. Visual, audio/controller, upgrade and current-candidate live gates remain open.

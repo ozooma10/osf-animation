@@ -11,7 +11,7 @@ The split is deliberate: OSF is content-neutral, so animation **data** lives in 
 Terms in this guide follow [OSF domain vocabulary](VOCABULARY.md). New Animation 2.0 content uses schema 2
 and the canonical JSON keys `playerInputLock` and `sceneControls`. Retired
 `stripActors`, `lockPlayer`, and `playerControl` spellings are rejected in schema 2. Published schema-1 packs can use the
-[1.4 compatibility adapter](COMPATIBILITY_1.4.md).
+[1.4 compatibility adapter](V2_MIGRATION.md#published-14-compatibility).
 See [migration](V2_MIGRATION.md) before converting existing content.
 
 ---

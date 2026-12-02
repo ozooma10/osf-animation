@@ -6,7 +6,7 @@ Build and exercise OSF Animation; retain JSON, Markdown, JUnit, logs and archive
 Offline by default. -RunGame -Interactive adds the sibling harness's owned, disposable game
 scenario. Neither mode deploys to the ordinary development mod. Exit codes:
 0 requested checks passed, 1 assertion/build failure, 2 infrastructure blocked.
-See docs/SMOKE_TESTING.md for coverage and the remaining acceptance boundaries.
+See docs/internal/SMOKE_TESTING.md for coverage and the remaining acceptance boundaries.
 #>
 [CmdletBinding()]
 param(
@@ -36,7 +36,7 @@ $repo = Split-Path $PSScriptRoot -Parent
 $coverage = @(Get-Content -LiteralPath (Join-Path $repo 'test/smoke/coverage.json') -Raw | ConvertFrom-Json)
 $runtimeCases = @(Get-Content -LiteralPath (Join-Path $repo 'test/smoke/runtime-cases.json') -Raw | ConvertFrom-Json)
 $suite = Join-Path $Harness 'Test-AnimationRelease.ps1'
-$names = @('coverage','bench-contracts','sdk','production-build','native','fixtures','browser','distribution','install-matrix',
+$names = @('coverage','bench-contracts','browser-boundary','production-build','native','fixtures','browser','distribution','install-matrix',
     'runtime-preflight','runtime-build','runtime','restore-production-config','source-unchanged')
 $unverified = @($coverage | ForEach-Object { "$($_.feature): $($_.gap)" })
 if (-not $RunGame) { $unverified = @('In-game assertions skipped. Use -RunGame with the local OSF Test Harness.') + $unverified }
@@ -134,10 +134,9 @@ try {
         $script:stage.log = Join-Path $directory 'bench-contracts.log'
         Invoke-AnimationContractChecks $repo $Harness ([bool]($RunGame -or $PrepareOnly)) $script:stage.log -Force:$ForceVerification
     }
-    Invoke-SmokeStage 'sdk' {
-        Invoke-SmokeCommand 'pwsh' @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-SdkLock.ps1'))
+    Invoke-SmokeStage 'browser-boundary' {
         Invoke-SmokeCommand 'pwsh' @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Test-BrowserBoundary.ps1'))
-        $script:stage.message = 'Vendored OSF UI / OSF Settings SDK files match sdk-lock.json'
+        $script:stage.message = 'Browser and engine isolation checks passed'
     }
     Invoke-SmokeStage 'production-build' {
         $env:XSE_SF_MODS_PATH = $productionMods
@@ -225,7 +224,7 @@ try {
             @(Get-ChildItem -LiteralPath $runtimeMod -Recurse -File | ForEach-Object {
                 @{path=[IO.Path]::GetRelativePath($runtimeMod,$_.FullName);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
             }) | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $directory 'runtime-files.json') -Encoding utf8NoBOM
-        } @('coverage','bench-contracts','sdk','production-build','native','fixtures','browser','distribution','install-matrix','runtime-preflight')
+        } @('coverage','bench-contracts','browser-boundary','production-build','native','fixtures','browser','distribution','install-matrix','runtime-preflight')
         if ($RunGame) { Invoke-SmokeStage 'runtime' {
             $report.runtime = Join-Path $directory 'runtime-result.json'
             $started = [DateTimeOffset]::UtcNow

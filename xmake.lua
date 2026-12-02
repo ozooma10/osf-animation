@@ -46,8 +46,7 @@ target("OSF Animation")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
 
-    -- CommonLib deploys the DLL/PDB and these payloads through its install rule. The profiling
-    -- override inherits every payload from the normal mod through MO2's virtual file system.
+    -- CommonLib deploys the DLL/PDB and these payloads through its install rule. The profiling override inherits every payload from the normal mod through MO2's virtual file system.
     if not has_config("profiling") then
         for _, script in ipairs({"OSF", "OSFTypes", "OSFAdvanced"}) do
             add_installfiles("dist/Scripts/" .. script .. ".pex", { prefixdir = "Scripts" })

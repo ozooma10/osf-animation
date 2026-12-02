@@ -6,8 +6,8 @@ Browser sources and installer definitions live in `extensions/browser/`; the roo
 
 The unpublished 2.0.0 candidate consists of **OSF Animation v2.0.0.zip** and the optional
 **OSF Animation Browser v2.0.0.zip**, each with its checksum and manifest.
-Player-facing replacement and settings instructions are in [UPGRADING.md](UPGRADING.md).
-The [changelog](../CHANGELOG.md) remains marked unreleased until publication.
+Player-facing replacement and settings instructions are in [UPGRADING.md](../UPGRADING.md).
+The [changelog](../../CHANGELOG.md) remains marked unreleased until publication.
 
 ```powershell
 packaging\build-archive.ps1
@@ -18,7 +18,7 @@ packaging\build-browser-addon.ps1
 
 `build-browser-addon.ps1` runs `tools/BuildBrowserAddon.ps1 -NoDeploy`, which builds the separate production `OSF Animation Browser.dll`, installs npm dependencies, and runs the browser tests/typecheck/build. The required FOMOD folder contains the addon DLL, web view, and Photo Mode catalog. The remaining vanilla library and wheel emotes are optional. The packager writes `packaging/out/OSF Animation Browser v<version>.zip`. `-SkipBuild`, `-Version`, `-Tag`, and `-ResultPath` are available. To deploy development builds, use ordinary `xmake` for the engine and `tools/BuildBrowserAddon.ps1` for the browser.
 
-Both packagers require PowerShell 7.2+. Builds record source fingerprints (including dirty files and submodules), released SDK provenance, configuration, and output hashes in `build/engine-receipt.json` or `build/browser-receipt.json`. `-SkipBuild` rejects missing receipts, changed source, changed artifacts, and instrumented DLLs. Ordinary `xmake` and `npm run build` do not issue release receipts; use `tools/BuildProduction.ps1`, `tools/BuildBrowserAddon.ps1 -NoDeploy`, or the smoke bench.
+Both packagers require PowerShell 7.2+. Builds record source fingerprints (including dirty files and submodules), configuration, and output hashes in `build/engine-receipt.json` or `build/browser-receipt.json`. `-SkipBuild` rejects missing receipts, changed source, changed artifacts, and instrumented DLLs. Ordinary `xmake` and `npm run build` do not issue release receipts; use `tools/BuildProduction.ps1`, `tools/BuildBrowserAddon.ps1 -NoDeploy`, or the smoke bench.
 
 The engine packager rejects a PSC newer than its PEX and compares all compiled native signatures with the shipped PSC declarations and C++ registration names. Use `-CompilePapyrus` to refresh the scripts before building. These checks do not establish VM binding or `OSFTypes` struct layout in a running game.
 
@@ -28,6 +28,6 @@ The browser receipt binds the DLL, browser schema, and all generated view files 
 
 The engine archive installs `OSF Animation.dll`, `OSF`/`OSFTypes`/`OSFAdvanced` `.pex` and `.psc` files, `OSF/internal.osf.json`, the Settings schema, and license documents. It contains no browser view or vanilla/emote pack. The addon installs `OSF Animation Browser.dll`, the browser view and can optionally install the library and emote pack; it depends on OSF Animation, OSF UI, and OSF Settings.
 
-The native bridge, world picking, browser sessions, wheel persistence, preferences, and hotkey registration live in the addon DLL. It consumes scene API 2.0 and engine services API 4.0, with no private engine sources or import library. `OSF.OpenBrowser()` is an optional forwarder. Core ships `osf.animation.engine.json` for playback, alignment, and diagnostics. Browser ships `osf.animation.browser.json`. OSF Settings loads and saves engine values with schema defaults when unsaved; Browser saves its preferences separately and its hotkeys need rebinding after the ID change. Replace the old engine/browser mods on upgrade so the obsolete `osf.animation.json` schema is removed. See [BROWSER_ADDON.md](BROWSER_ADDON.md) for the boundary and lifetimes.
+The native bridge, world picking, browser sessions, wheel persistence, preferences, and hotkey registration live in the addon DLL. It consumes scene API 2.0 and engine services API 1.0, with no private engine sources or import library. `OSF.OpenBrowser()` is an optional forwarder. Core ships `osf.animation.engine.json` for playback, alignment, and diagnostics. Browser ships `osf.animation.browser.json`. OSF Settings loads and saves engine values with schema defaults when unsaved; Browser saves its preferences separately and its hotkeys need rebinding after the ID change. Replace the old engine/browser mods on upgrade so the obsolete `osf.animation.json` schema is removed. See [the engine services header](../../src/API/OSFEngineAPI.h) for callback and data lifetimes.
 
 Neither archive includes player settings, source maps, the developer-only `OSFTest` Papyrus script, nor the browser's source and `node_modules`.

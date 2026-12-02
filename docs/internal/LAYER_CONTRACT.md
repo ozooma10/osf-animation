@@ -1,4 +1,4 @@
-# Layer contract (2.0)
+# Design proposal: simultaneous animation layers
 
 Animation 2.0 plays one OSF graph per actor. Simultaneous layers are deferred to 2.x.
 This design lets a gesture affect selected bones while the rest of the body keeps playing

@@ -7,8 +7,8 @@
 > See [equipment migration](V2_MIGRATION.md#equipment-ownership) for the current contract.
 
 
-Published schema-1 content is accepted through the [1.4 import adapter](COMPATIBILITY_1.4.md),
-subject to its retired equipment-policy limits. Canonical schema 2 remains strict.
+Published schema-1 scenes retain their apparel and gear defaults through the
+[1.4 import adapter](V2_MIGRATION.md#published-14-compatibility). The fields below describe schema 2.
 
 Animation 2.0 loads schema **2** files recursively below `Data/OSF`, at startup and on
 `OSF.ReloadPacks()`. JSON comments are accepted. Invalid entries are diagnosed and skipped.
@@ -55,11 +55,11 @@ case-insensitive union. `playerInputLock`, `fade`, `placement`,
 Every node independently participates in matching: put an entry tag only on intended start nodes,
 or select their exact IDs. Pack/folder are presentation groups, not address or inheritance scopes.
 
-`section: "library"` selects reference content and defaults apparel hiding off. `unlisted` removes
-a node from ordinary matchmaking. File-local role and prop templates are described below.
+`section: "library"` selects reference content. Set `unlisted: true` to exclude a node from ordinary
+matchmaking. File-local role and prop templates are described below.
 Each node needs a globally unique ID; duplicate IDs keep the first loaded definition and report
-an error. Schema 1, nested `scenes`, `entry`, `linearStages`, node `use`, `allowManualHold`, and the
-retired policy/attachment aliases are rejected. Prop-template `use` is still supported.
+an error. Schema 2 rejects nested `scenes`, `entry`, `linearStages`, node `use`, `allowManualHold`, and
+the retired policy/attachment aliases. Prop-template `use` is still supported.
 
 ---
 
@@ -1071,7 +1071,7 @@ participant** (the same default as the `sound` lane). A named `role` must be dec
 | Action `type` | Effect | Targets a role | Extra fields |
 |---------------|--------|:---:|---|
 | `osf.control.lock` / `osf.control.release` | Player input lock (ref-counted). **On by default when the player participates** — see *Player input lock*; author these only to override. | ✓ | |
-| `osf.equipment.hide` / `osf.equipment.restore` | Hide / restore the role's worn apparel (skin kept). **All participants' apparel is hidden by default** — see *Hide apparel*; author these only to override. | ✓ | |
+| `osf.equipment.hide` / `osf.equipment.restore` | Hide the role's worn apparel (skin kept), or release the scene's apparel hides. Schema-2 scenes keep apparel equipped by default. | ✓ | |
 | `osf.equipment.equip` / `osf.equipment.unequip` | Equip an arbitrary item on the role for the scene, then take it back off. A missing copy is added and removed on cleanup only while its provenance remains known. Pre-owned items remain in inventory; other owners' claims survive. `unequip` releases authored claims only. See [actor-state ownership](ACTOR_STATE.md). | ✓ | `item` (required on `equip`: form ref `"<Plugin>\|0xLOCAL"`) |
 | `osf.weapon.sheathe` / `osf.weapon.restore` | Holster / re-draw the role's weapon. | ✓ | |
 | `osf.prop.attach` / `osf.prop.destroy` | Clone a render-only visual, attach it to an actor attachment node under a scene-local id, or destroy that named visual. Re-attaching the same id moves it to the new role/attachment node without cloning it again. | ✓ | `prop`; attach also requires `source` and `attachmentNode` — inline or inherited from the file-level `props` registry (`use` names a template) — with optional `position`, `rotation`, `scale` |

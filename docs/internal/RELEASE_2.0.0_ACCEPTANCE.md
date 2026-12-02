@@ -295,7 +295,7 @@ These findings supersede earlier claims that all sibling consumers were already 
 
 ## Published 1.4 compatibility, 2026-11-11
 
-The [compatibility adapter](COMPATIBILITY_1.4.md) changes native/Papyrus code after the
+The [compatibility adapter](../V2_MIGRATION.md#published-14-compatibility) changes native/Papyrus code after the
 initial documentation-only preparation below. Both production DLLs and fresh PEX are
 built/deployed for this change; no game run, commit or publication is implied.
 The candidate gate for this revision is `build/smoke/v2-compat14-offline-20261111-01`.
@@ -433,7 +433,7 @@ The disposable Intimacy qualification reproduced third-person zoom loss with a
 stable wheel-selected baseline of 1.0: scene free-camera entry changed it to 0.0,
 and cleanup restored camera mode 20 but left zoom at 0.0. The failure is retained
 as `q3-h4-zoom-01` / `20261023-010355-849-H4-Active` in the
-[Intimacy execution record](../../OSF%20Intimacy/docs/ANIMATION_2_LIVE_QUALIFICATION.md).
+[Intimacy execution record](../../../OSF%20Intimacy/docs/ANIMATION_2_LIVE_QUALIFICATION.md).
 The measured gameplay interval contained only the recorded setup wheel input;
 previous unrelated injected events occurred before gameplay.
 
@@ -457,7 +457,7 @@ from a later checkout.
 
 ## Subsequent live checkpoint, 2026-10-23
 
-The [Intimacy execution record](../../OSF%20Intimacy/docs/ANIMATION_2_LIVE_QUALIFICATION.md)
+The [Intimacy execution record](../../../OSF%20Intimacy/docs/ANIMATION_2_LIVE_QUALIFICATION.md)
 records the later results; its chronological entries supersede earlier pending notes:
 
 - The zoom fix passed all 12 nonzero-zoom H4 cases. Q1's 69 assertions, both Q2 interruption

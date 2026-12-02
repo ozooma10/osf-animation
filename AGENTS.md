@@ -7,8 +7,10 @@ voice/sound, camera hold).
 The current candidate is **2.0.0 (unreleased)**: motion schema 2 global nodes, scene ABI 2.0,
 services ABI 1.0, catalog schema 1 and compact provider input 1. The unpublished 1.5 baseline
 was superseded. Published 1.4 content and clients have a bounded boundary adapter; see
-`docs/COMPATIBILITY_1.4.md` (asynchronous admission remains, live compatibility is unqualified). Use `docs/V2_MIGRATION.md` and `docs/RELEASE_2.0.0_ACCEPTANCE.md` for the
+`docs/V2_MIGRATION.md#published-14-compatibility` (asynchronous admission remains, live compatibility is unqualified). Use `docs/V2_MIGRATION.md` and `docs/internal/RELEASE_2.0.0_ACCEPTANCE.md` for the
 implemented contract and candidate-specific evidence; dated design/profiling records are historical.
+
+Keep player and mod-author guides in `docs/`. Engine design notes and release workflows belong in `docs/internal/`.
 
 ## Build
 
@@ -27,27 +29,26 @@ implemented contract and candidate-specific evidence; dated design/profiling rec
   Animation scenario (71 live assertions). `-Hosts Deployed` tests the currently deployed UI/Settings
   hosts; the default uses the pinned releases. `-Plan` is read-only. Runtime instrumentation requires `--animation_smoke=y`,
   defaults off, and must never be deployed to the normal mod or packaged. The bench uses separate
-  `build/smoke-native` output and restores production configuration. See `docs/SMOKE_TESTING.md`.
+  `build/smoke-native` output and restores production configuration. See `docs/internal/SMOKE_TESTING.md`.
 - **Profiling:** `pwsh -NoProfile -File tools/profiling/Build-ProfilingOverride.ps1` builds the development-only
   profiler (`--profiling=y`, output `build/profile`) and deploys only its DLL/PDB to the separate MO2 mod
   `OSF Animation Profiling`, then restores production configuration. Never deploy it to the normal mod or
   package it (the `OSFAnimationProfilingBuild` marker is rejected). Production stays `--profiling=n`; every
   scripted `xmake f` passes it. Instrument only through `shared/Profiling/Profile.h` macros (no-ops in
   production). Commands: `tools/profiling/Invoke-Profiler.ps1`; results: `Show-ProfileStats.ps1`. See
-  `docs/PROFILING.md`.
+  `docs/internal/PROFILING.md`.
 - **UI build:** `extensions/browser/ui` uses a local Vite/Octane build. Run `npm ci`
   there before UI scripts. The retired OSF UI authoring CLI is no longer required.
 - **UI / Settings SDKs:** vendored from *released* tags, never a sibling's working tree:
   `OSF UI/sdk/OSFUI.h` + `osfui.d.ts` (UI v2.0.0, native API 2.0) and
-  `OSF Settings/sdk/OSFSettings{,_Diagnostics}.h` (Settings v1.0.0). `sdk-lock.json` records each
-  file's source tag, commit, and LF-normalized SHA-256; `tools/Test-SdkLock.ps1` checks it (smoke
-  stage `sdk`). Re-vendor with `git show <tag>:sdk/<file>` and update the lock in the same change.
+  `OSF Settings/sdk/OSFSettings{,_Diagnostics}.h` (Settings v1.0.0).
+  Re-vendor with `git show <tag>:sdk/<file>`.
   The UI API has no readiness callback: the view fetches its data on document init, and retained
   preferences go out via `SetState` immediately. OSF UI renders views; OSF Settings owns engine values,
   hotkeys, launchers, and issues. Browser saves its preferences separately. The engine schema ships
   under `dist/SFSE/Plugins/OSF/Settings/schemas`.
 - **Release archive:** `packaging\build-archive.ps1` (build → stage FOMOD → verify → zip; see
-  `docs/PACKAGING.md`). Output: `packaging\out\OSF Animation v<version>.zip`.
+  `docs/internal/PACKAGING.md`). Output: `packaging\out\OSF Animation v<version>.zip`.
   Packaging uses private staging, never MO2. `-SkipBuild` requires a current build receipt;
   PSC/PEX freshness and compiled native signatures must match. `-ResultPath` identifies
   the verified ZIP manifest. Ordinary `xmake` remains the build-and-deploy workflow.
@@ -175,7 +176,7 @@ Each entry: **system** (`path`) — role.
 - **Browser addon** (`extensions/browser/src/API/BrowserSession.*`, `BrowserSessionQueue.h`) — separate optional
   `OSF Animation Browser.dll`, built without private engine implementation. It consumes scene ABI 2.0
   and engine services ABI 1.0 (`src/API/OSFEngineAPI.h`). Owns browser/wheel presentation, picking, pins,
-  preferences and hotkeys; see `docs/BROWSER_ADDON.md`. It is an
+  preferences and hotkeys; see `extensions/browser/src/API/BrowserSession.cpp`. It is an
   OSF UI consumer. Native shown/hidden callbacks own browser lifetime; copied commands and
   pointer input drain on the frame queue with a generation check. Hide/world replacement
   invalidate pending work. `UIBridge` owns game behavior; document initialization replays data.
@@ -192,7 +193,7 @@ Each entry: **system** (`path`) — role.
   session equipment claims, selective cleanup, save suspension and world-reset revocation.
   Scene apparel/held/authored/gear groups use this store; `EquipmentService` is only its inventory
   backend. Base-form/count provenance is conservative, not exact-instance ownership. Native failure
-  tests cover the production core. See `docs/ACTOR_STATE.md`; pose layers remain future work.
+  tests cover the production core. See `docs/ACTOR_STATE.md`; the future layer design is in `docs/internal/LAYER_CONTRACT.md`.
 - **Shared preparation** (`src/Preparation/Coordinator.*`, `SceneRuntime_Preparation.cpp`, services ABI 1.0) —
   reserved starts and all scene-owned handoff/node/segment changes use plan, polled ready and optional commit/release callbacks
   on the verified frame drain. Equipment preflight, bounded polling and cancellation
