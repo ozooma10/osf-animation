@@ -366,7 +366,16 @@ namespace OSF::Scene
 		if (p->defaults && p->target) {
 			for (std::size_t i=0;i<p->cast.size() && i<p->target->roles.size();++i) {
 				const auto& ref=p->target->roles[i].equip.ForGender(Matchmaking::ActorGenderTag(p->cast[i]));
-				if(!ref.empty() && !addEquip(p->cast[i],Util::ResolveBoundObject(ref))) return false;
+				if (ref.empty())
+					continue;
+				auto* object = Util::ResolveBoundObject(ref);
+				// Published 1.4 skipped an unresolvable role item (plugin not installed) and played on.
+				if (!object && !p->target->legacyScene.empty()) {
+					REX::WARN("[Scene] scene {:#010x} role '{}' equip '{}' did not resolve to a loaded bound object; skipped",
+						p->context.scene, p->target->roles[i].name, ref);
+					continue;
+				}
+				if (!addEquip(p->cast[i], object)) return false;
 			}
 		}
 		// A published scene stripped its participants once on admission. Keep these claims

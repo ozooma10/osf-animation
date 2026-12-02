@@ -42,7 +42,8 @@ Ordinary files default to true and files with `section: "library"` default to fa
 can override the file. Papyrus `StripMode` and the frozen native `stripMode` override that
 result at start (0 forces off, 1 forces on, other values inherit). Preparation hides worn
 non-skin armor and weapons for each participant once on admission. The scene owns those
-claims through its local stages and releases them on termination. Current-format scenes and
+claims through its local stages and releases them on termination. A schema-1 role `equip` whose
+plugin or form is not loaded is logged and skipped, as in 1.4; it does not refuse the scene. Current-format scenes and
 ad-hoc playback retain their equipment-neutral defaults. Independent held-item clearing and
 automatic gear selection remain encounter policies owned by Intimacy.
 

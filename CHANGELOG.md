@@ -15,6 +15,8 @@ Offline and historical live passes do not imply acceptance of the final candidat
   original scene launch IDs and stage mappings, local Papyrus callback node names,
   legacy SceneOptions members, and a frozen native scene ABI-1.2 adapter (including
   its older request/prefix support). All paths use the current runtime.
+- A schema-1 role `equip` naming a plugin that is not installed is skipped with a log
+  warning, as in 1.4, instead of refusing the scene during preparation.
 - Starts and transitions retain asynchronous preparation. Existing compiled mods
   still require in-game qualification. Unpublished 1.5 APIs and old settings/alignment
   persistence are outside this layer. The breaking changes below describe canonical 2.0.
