@@ -77,7 +77,8 @@ numbers: development builds made against the interim numbers (scene 3.0, service
 and the special services-3.13 negotiation branch and old prefix table are removed.
 Rebuild Animation, Browser, Intimacy and Suit Protocol together. Services 1.0 has none of the development-era scope mutation, resource reservation, JSON equipment result or per-attempt guard slots. Preparers register version 3. See [shared preparation](PREPARATION.md).
 A separate published scene-1.2 adapter accepts its 1.0/1.1 prefixes, subject to retired equipment-policy limits.
-Fields and methods may still append within the new majors under the existing stability policy.
+Services 1.1 appends typed scene controls, preparation state, cast matches and anchor matches.
+Intimacy requires 1.1. Clients using the 1.0 table prefix, including Browser, remain compatible.
 
 Authoring uses `playerInputLock`, `placement`, `sceneControls` and `attachmentNode`.
 Their retired aliases produce migration diagnostics. Browser records use `sourceKind`; the active

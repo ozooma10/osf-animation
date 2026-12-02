@@ -57,6 +57,7 @@ namespace OSF::Scene
 		bool               PlanEquipment(Preparation::Token attempt, Preparation::Token provider, const API::ActorEquipmentRequest&);
 		std::span<const API::PreparedEquipmentResult> EquipmentResults(Preparation::Token attempt, Preparation::Token provider);
 		bool               PreparationFailure(Preparation::Token attempt, Preparation::Token provider, std::string_view reason);
+		bool ReadPreparationState(std::int32_t scene, bool& pending, std::uint64_t& cover, std::string* reason);
 		std::string        ReadPreparation(std::int32_t scene);
 		bool               OnPlaybackStage(Animation::PlaybackId, std::int32_t stage, bool automatic);
 

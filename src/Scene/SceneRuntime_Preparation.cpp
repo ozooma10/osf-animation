@@ -104,6 +104,16 @@ namespace OSF::Scene
 		it->second->failureReason = reason;
 		return true;
 	}
+	bool SceneRuntime::ReadPreparationState(std::int32_t scene, bool& pending, std::uint64_t& cover, std::string* reason)
+	{
+		std::lock_guard guard{_lock};
+		const auto* slot = Resolve(scene, true);
+		if (!slot) return false;
+		if (reason) *reason = slot->preparationError;
+		pending = static_cast<bool>(slot->preparation || slot->cover);
+		cover = slot->cover ? slot->cover->coverToken : 0;
+		return true;
+	}
 	std::string SceneRuntime::ReadPreparation(std::int32_t scene)
 	{
 		std::lock_guard l{ _lock };

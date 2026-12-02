@@ -14,7 +14,7 @@ namespace
 		OSF::API::Health::Connect();
 		if (!OSF::API::EngineClient::Connect()) {
 			REX::WARN("[Boot] OSF Animation engine services {}.{} unavailable; Browser is inactive",
-				OSF::API::kOSFEngineAPIVersion >> 16, OSF::API::kOSFEngineAPIVersion & 0xFFFFu);
+				OSF::API::EngineClient::kRequiredServices >> 16, OSF::API::EngineClient::kRequiredServices & 0xFFFFu);
 			return;
 		}
 		if (!OSF::API::BrowserClipLibrary::Install()) REX::ERROR("[Registry] Browser clip provider could not register");

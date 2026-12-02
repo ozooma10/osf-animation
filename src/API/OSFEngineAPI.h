@@ -8,7 +8,7 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010000;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010001;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -53,6 +53,17 @@ namespace OSF::API
 	enum class EngineEvent : std::uint32_t { WorldReset = 1, CatalogChanged = 2, ScenesChanged = 4, ContentReloaded = 8 };
 	using EngineCallback = void (*)(EngineEvent, void*);
 	using TextCallback = void (*)(const char*, void*);
+	struct ControlEdge { const char* id; const char* label; const char* to; bool isDefault; };
+	struct SceneControls {
+		const char* node;
+		std::int32_t stage;
+		bool automatic;
+		float speed;
+		const ControlEdge* edges;
+		std::uint32_t edgeCount;
+	};
+	using ControlsCallback = void (*)(const SceneControls*, void*);
+	using MatchesCallback = void (*)(const char* const*, std::uint32_t, void*);
 	// Receives the immutable base ClipSourceSnapshot (OSFCatalog.h, schema 1), excluding provider scenes.
 	// Emit exactly one JSON array of OSFClipScene.h records, synchronously. No registry/API reentry.
 	using ClipSceneProvider = void (*)(const char*, TextCallback emit, void* emitContext, void* context);
@@ -191,7 +202,21 @@ namespace OSF::API
 		bool (*RegisterClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
 		// Output written only on Ok; overflow fails without a partial inventory.
 		ActorStateStatus (*ReadActorInventory)(RE::Actor*, ActorInventory*);
+		// Services 1.1. Borrowed arrays and strings last through one synchronous callback,
+		// including an empty array for a valid match with no results.
+		bool (*ReadControlState)(std::int32_t, ControlsCallback, void*);
+		bool (*ReadCastMatches)(RE::Actor* const*, std::uint32_t, MatchesCallback, void*);
+		bool (*ReadAnchorMatches)(RE::TESObjectREFR*, MatchesCallback, void*);
+		// Verified frame. Pending includes cover-only transitions. Ended handles retain their reason.
+		// Pass a null reason callback for scalar-only polling. Outputs are written on success.
+		bool (*ReadPreparationState)(std::int32_t, bool* pending, std::uint64_t* cover, TextCallback reason, void*);
 	};
+
+	// 1.0 consumers only require the prefix ending at ReadActorInventory.
+	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
+	{
+		return version == 0x00010000 ? offsetof(OSFEngineAPI, ReadControlState) : sizeof(OSFEngineAPI);
+	}
 
 	inline const OSFEngineAPI* RequestEngineAPI(std::uint32_t version = kOSFEngineAPIVersion) noexcept
 	{
@@ -199,6 +224,6 @@ namespace OSF::API
 		using Request = const OSFEngineAPI* (*)(std::uint32_t);
 		const auto fn = mod ? reinterpret_cast<Request>(REX::W32::GetProcAddress(mod, "OSF_RequestEngineAPI")) : nullptr;
 		const auto* api = fn ? fn(version) : nullptr;
-		return api && EngineTableSupported(version, api->version, api->size, sizeof(OSFEngineAPI)) ? api : nullptr;
+		return api && EngineTableSupported(version, api->version, api->size, EngineRequiredSize(version)) ? api : nullptr;
 	}
 }

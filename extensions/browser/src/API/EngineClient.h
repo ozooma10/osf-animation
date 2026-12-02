@@ -8,7 +8,8 @@
 
 namespace OSF::API::EngineClient
 {
-	bool Connect(const OSFEngineAPI* api = RequestEngineAPI());
+	inline constexpr std::uint32_t kRequiredServices = 0x00010000;
+	bool Connect(const OSFEngineAPI* api = RequestEngineAPI(kRequiredServices));
 	const OSFEngineAPI& Get();
 	bool Post(std::function<void()> task);
 	void ReadJson(const char* text, void* context) noexcept;

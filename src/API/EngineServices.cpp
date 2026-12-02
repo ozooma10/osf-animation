@@ -61,7 +61,17 @@ namespace OSF::API::EngineServices
 				return true;
 			} catch (...) { REX::ERROR("[API] Could not read catalog metadata"); return false; }
 		}
-		bool MatchCast(RE::Actor* const* actors, std::uint32_t count, TextCallback callback, void* context)
+		using Matches = std::vector<std::string>;
+		bool SendMatches(const Matches& ids, MatchesCallback callback, void* context)
+		{
+			std::vector<const char*> view;
+			view.reserve(ids.size());
+			for (const auto& id : ids) view.push_back(id.c_str());
+			callback(view.data(), static_cast<std::uint32_t>(view.size()), context);
+			return true;
+		}
+		template<class SendResult>
+		bool MatchCast(RE::Actor* const* actors, std::uint32_t count, SendResult sendResult)
 		{
 			OSF_PROFILE_SCOPE("API.MatchCast");
 			if (!actors || count == 0 || count > 32) return false;
@@ -70,26 +80,27 @@ namespace OSF::API::EngineServices
 				for (std::uint32_t j=0; j<i; ++j) if (actors[i] == actors[j]) return false;
 			}
 			try {
-				json ids=json::array();
+				Matches ids;
 				Registry::ContentRegistry::GetSingleton().ForEachDef([&](const Registry::NodeDef& d) {
 					if (!d.clipsAvailable || CatalogBuilder::ActorCount(d) != count) return;
 					for (std::size_t i=0; i<d.roles.size(); ++i) if (!Matchmaking::RoleAccepts(d.roles[i], actors[i])) return;
 					ids.push_back(d.id);
 				});
-				return Send(ids, callback, context);
+				return sendResult(ids);
 			} catch (...) { return false; }
 		}
-		bool MatchAnchor(RE::TESObjectREFR* ref, TextCallback callback, void* context)
+		template<class SendResult>
+		bool MatchAnchor(RE::TESObjectREFR* ref, SendResult sendResult)
 		{
 			OSF_PROFILE_SCOPE("API.MatchAnchor");
 			if (!ref) return false;
 			try {
-				json ids=json::array();
+				Matches ids;
 				Matchmaking::AnchorMatchCache cache(ref);
 				Registry::ContentRegistry::GetSingleton().ForEachDef([&](const Registry::NodeDef& d) {
 					if (d.clipsAvailable && d.RequiresAnchor() && cache.Accepts(d)) ids.push_back(d.id);
 				});
-				return Send(ids, callback, context);
+				return sendResult(ids);
 			} catch (...) { return false; }
 		}
 		bool ReadActiveScenes(TextCallback callback, void* context)
@@ -149,7 +160,13 @@ namespace OSF::API::EngineServices
 					return 0;
 				}
 			},
-			[](std::uint64_t token) { return g_state.Unsubscribe(token); }, &ReadCatalog, &ReadClipDurations, &ProbeClipDuration, &Content::ReloadAll, &MatchCast, &MatchAnchor, &ReadActiveScenes,
+			[](std::uint64_t token) { return g_state.Unsubscribe(token); }, &ReadCatalog, &ReadClipDurations, &ProbeClipDuration, &Content::ReloadAll,
+			[](RE::Actor* const* cast, std::uint32_t count, TextCallback cb, void* ctx) {
+				return cb && MatchCast(cast, count, [&](const Matches& ids) { return Send(ids, cb, ctx); });
+			},
+			[](RE::TESObjectREFR* ref, TextCallback cb, void* ctx) {
+				return cb && MatchAnchor(ref, [&](const Matches& ids) { return Send(ids, cb, ctx); });
+			}, &ReadActiveScenes,
 			[](std::int32_t handle) {
 				auto& rt = Scene::SceneRuntime::GetSingleton();
 				if (rt.GetParticipants(handle).empty())
@@ -333,7 +350,40 @@ namespace OSF::API::EngineServices
 			&PreparationAPI::Failure, &PreparationAPI::Read, &ActorStateAPI::ReadEquipment,
 			&ActorStateAPI::ReadChanges,
 			&RegisterClipProvider,
-			&ActorStateAPI::ReadInventory };
+			&ActorStateAPI::ReadInventory,
+			[](std::int32_t handle, ControlsCallback callback, void* ctx) {
+				if (!callback) return false;
+				try {
+					auto& rt = Scene::SceneRuntime::GetSingleton();
+					const auto node = rt.GetNode(handle);
+					if (node.empty()) return false;
+					const auto edges = rt.AdvanceEdges(handle);
+					std::vector<ControlEdge> view;
+					view.reserve(edges.size());
+					for (const auto& edge : edges)
+						view.push_back({edge.id.c_str(), edge.label.c_str(), edge.to.c_str(), edge.isDefault});
+					const SceneControls controls{node.c_str(), rt.GetStage(handle), rt.GetAutoAdvance(handle),
+						rt.GetSpeed(handle), view.data(), static_cast<std::uint32_t>(view.size())};
+					callback(&controls, ctx);
+					return true;
+				} catch (...) { return false; }
+			},
+			[](RE::Actor* const* cast, std::uint32_t count, MatchesCallback cb, void* ctx) {
+				return cb && MatchCast(cast, count, [&](const Matches& ids) { return SendMatches(ids, cb, ctx); });
+			},
+			[](RE::TESObjectREFR* ref, MatchesCallback cb, void* ctx) {
+				return cb && MatchAnchor(ref, [&](const Matches& ids) { return SendMatches(ids, cb, ctx); });
+			},
+			[](std::int32_t scene, bool* pending, std::uint64_t* cover, TextCallback reason, void* ctx) {
+				if (!pending || !cover || !Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					std::string detail;
+					if (!Scene::SceneRuntime::GetSingleton().ReadPreparationState(scene, *pending, *cover, reason ? &detail : nullptr))
+						return false;
+					if (reason) reason(detail.c_str(), ctx);
+					return true;
+				} catch (...) { return false; }
+			} };
 	}
 	void WorldReset() { ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }
