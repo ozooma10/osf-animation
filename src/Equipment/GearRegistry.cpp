@@ -45,7 +45,6 @@ namespace OSF::Equipment::Gear
 		std::mutex               g_lock;  // LoadAll vs game-thread selection
 		std::vector<Entry>       g_items;
 		std::vector<OverrideRow> g_overrides;
-		std::atomic<bool>        g_autoEquip{ true };
 
 		constexpr std::size_t kMaxGearRows = 8192;
 		constexpr std::size_t kMaxGearStringBytes = 4096;
@@ -303,16 +302,6 @@ namespace OSF::Equipment::Gear
 			REX::INFO("[Equip] gear registry: {} item(s), {} override(s) loaded", itemCount, overrideCount);
 		}
 	}
-	bool AutoEquip()
-	{
-		return g_autoEquip.load(std::memory_order_relaxed);
-	}
-
-	void SetAutoEquip(bool a_enabled)
-	{
-		g_autoEquip.store(a_enabled, std::memory_order_relaxed);
-	}
-
 	std::string SlotOfForm(RE::TESFormID a_formId)
 	{
 		if (!a_formId) {
@@ -331,7 +320,7 @@ namespace OSF::Equipment::Gear
 	std::vector<RE::TESFormID> SelectForActor(RE::Actor* a_actor, const std::vector<std::string>& a_takenSlots)
 	{
 		std::vector<RE::TESFormID> picks;
-		if (!a_actor || !AutoEquip()) {
+		if (!a_actor) {
 			return picks;
 		}
 		std::lock_guard l{ g_lock };

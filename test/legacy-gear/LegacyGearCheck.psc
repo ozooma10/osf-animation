@@ -1,5 +1,5 @@
 Scriptname LegacyGearCheck Hidden
-; Run on a disposable save with the Data fixture, OSF Settings, Autonomous 1.2,
+; Run on a disposable save with the Data fixture, Autonomous 1.2,
 ; Cumstellation 2 (vanilla body option) and OSF Attachments 1.0 with Robert S Body Replacer.
 Function Check(string label, string name, bool result) Global
     Debug.TraceUser(label, "CHECK " + name + " " + result)
@@ -86,12 +86,6 @@ Function Run(string label) Global
     Check(label,"schema2_neutral",h > 0 && WaitPlaying(player,true) && !player.IsEquipped(overlay) && !player.IsEquipped(attachment))
     Check(label,"stop_neutral_scene",OSF.StopScene(h) && WaitPlaying(player,false))
 
-    Check(label,"disable_legacy_gear",OSFSettings.SetBool("osf.animation.engine","gear.autoEquip",false))
-    Utility.Wait(0.5)
-    h = OSF.StartScene(cast, legacy)
-    Check(label,"disabled_gear_skipped",h > 0 && WaitPlaying(player,true) && !player.IsEquipped(overlay) && !player.IsEquipped(attachment))
-    Check(label,"stop_disabled_scene",OSF.StopScene(h) && WaitPlaying(player,false))
-    Check(label,"restore_setting",OSFSettings.SetBool("osf.animation.engine","gear.autoEquip",true))
     Debug.TraceUser(label,"DONE")
     Debug.CloseUserLog(label)
 EndFunction

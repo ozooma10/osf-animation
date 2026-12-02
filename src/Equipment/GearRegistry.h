@@ -11,10 +11,6 @@ namespace OSF::Equipment::Gear
 	// User lane first (wins ref collisions); Data files sorted, first-loaded wins.
 	void LoadAll();
 
-	// When off, SelectForActor returns nothing; registrations stay loaded.
-	bool AutoEquip();
-	void SetAutoEquip(bool a_enabled);
-
 	// Game thread (resolves the form ref on first use). "" if the form isn't registered gear.
 	std::string SlotOfForm(RE::TESFormID a_formId);
 

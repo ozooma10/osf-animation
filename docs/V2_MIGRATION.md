@@ -95,8 +95,9 @@ Schema-2 and ad-hoc starts apply authored equipment and explicit `osf.equipment`
 Intimacy owns automatic apparel, held-item and gear selection for current-format encounters.
 Registered schema-1 starts (including tag and Browser starts) retain the
 [published apparel defaults, caller overrides and registered gear](#published-14-compatibility).
-For these starts, Animation reads `.osfgear.json` registrations and `scene-gear.json` actor
-overrides when `gear.autoEquip` is enabled (the default).
+For these starts, Animation automatically equips carried items registered in `.osfgear.json`
+or the user's `scene-gear.json`. A per-actor override in `scene-gear.json` can select an item
+or suppress a slot with `"none"`. Animation ignores the former global auto-equip preference.
 
 For current-format encounters, migrate those files using Intimacy’s `tools/MigrateEquipmentPolicy.py`
 and `docs/EQUIPMENT_POLICY.md`. Intimacy's public apparel provider handles armor. Its built-in

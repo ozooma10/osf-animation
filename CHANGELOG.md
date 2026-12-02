@@ -17,6 +17,8 @@ Offline and historical live passes do not imply acceptance of the final candidat
   its older request/prefix support). All paths use the current runtime.
 - A schema-1 role `equip` naming a plugin that is not installed is skipped with a log
   warning, as in 1.4, instead of refusing the scene during preparation.
+- Registered schema-1 scenes now automatically equip eligible gear participants already carry.
+  This replaces the global checkbox. Per-actor gear overrides still apply.
 - Starts and transitions retain asynchronous preparation. Existing compiled mods
   still require in-game qualification. Unpublished 1.5 APIs and old settings/alignment
   persistence are outside this layer. The breaking changes below describe canonical 2.0.
@@ -118,6 +120,8 @@ Offline and historical live passes do not imply acceptance of the final candidat
 - The Keybindings page in OSF Settings lists all scene hotkeys, including the twelve alignment controls.
   Each binding is active while the scene grants its capability. The alternate speed keys (top-row `=` / `-`)
   and free-camera toggle (middle mouse / R3) can also be rebound or cleared.
+- **OSF Animation → Playback → Playback speed step** sets how much each press of Speed up or
+  Speed down changes scene speed. Choose 0.05×, 0.10× or the original 0.25×.
 - Browser preferences are edited inside Browser and saved separately in `SFSE/OSF/browser-preferences.json`.
   It reopens on its last tab, unavailable entries sit behind the reveal button, and launch speed
   starts at 1x unless overridden for that launch. Stay open is the default after launch; existing

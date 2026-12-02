@@ -403,7 +403,7 @@ namespace OSF::Scene
 		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
 			return false;
 		std::vector<ActorState::Store::Change> gear;
-		if (p->defaults && p->target && !p->target->legacyScene.empty() && Equipment::Gear::AutoEquip()) {
+		if (p->defaults && p->target && !p->target->legacyScene.empty()) {
 			for (auto* actor : p->cast) {
 				const auto actorId = actor->GetFormID();
 				std::vector<std::string> taken;

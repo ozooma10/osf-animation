@@ -30,13 +30,18 @@
     "alignSave": { "label": "Save offsets", "context": "Scene alignment", "key": "keys.alignSave" }
   },
   "groups": {
-    "Legacy scenes": [
+    "Playback": [
       {
-        "key": "gear.autoEquip",
-        "type": "bool",
-        "default": true,
-        "label": "Auto-equip registered gear",
-        "hint": "Equip carried items registered by gear mods during schema-1 scenes."
+        "key": "playback.speedStep",
+        "type": "enum",
+        "label": "Playback speed step",
+        "hint": "How much one press of Speed up or Speed down changes scene speed. At 0.05×, one press of Speed up takes normal speed to 1.05×.",
+        "default": "0.25",
+        "options": {
+          "0.05": "0.05×",
+          "0.10": "0.10×",
+          "0.25": "0.25×"
+        }
       }
     ],
     "Controls - Playback": [

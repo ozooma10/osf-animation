@@ -1,11 +1,12 @@
-#include "Equipment/GearRegistry.h"
 #include "API/EngineSettings.h"
 #include "API/OSFSettings.h"
+#include "Input/PlaybackSpeedStep.h"
 #include "Input/SceneKeymap.h"
 #include "Input/InputService.h"
 
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <string_view>
 #include <vector>
@@ -52,10 +53,12 @@ namespace OSF::API
 			// Initial reads and SFSE worker callbacks may overlap. Read after subscribing.
 			std::lock_guard lock(g_refreshMutex);
 			const bool everyKey = a_key.empty();
-			if (everyKey || a_key == "gear.autoEquip") {
-				bool enabled{};
-				if (g_settings.GetBool(kModId, "gear.autoEquip", &enabled) == Status::Ok)
-					Equipment::Gear::SetAutoEquip(enabled);
+			if (everyKey || a_key == "playback.speedStep") {
+				std::string option;
+				if (g_settings.GetEnum(kModId, "playback.speedStep", option) == Status::Ok &&
+					!Input::g_playbackSpeedStep.Set(option)) {
+					REX::ERROR("[Config] Invalid playback speed step '{}'", option);
+				}
 			}
 			if (everyKey || a_key == "logLevel") {
 				std::string level;
