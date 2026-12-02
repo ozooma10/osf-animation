@@ -46,10 +46,12 @@ Offline and historical live passes do not imply acceptance of the final candidat
   together. The persistence C ABI is unchanged, and Animation remains its host. Browser, Intimacy, Seduce
   and workspace examples have been migrated; downstream consumer acceptance remains separate.
 - **Equipment is neutral by default.** Current-format scenes and ad-hoc playback no longer
-  strips apparel, clears held items or selects gear. Literal authored equipment and explicit
+  strip apparel, clear held items or select gear. Literal authored equipment and explicit
   `osf.equipment` actions remain. OSF Intimacy owns the gear registry, apparel providers and encounter
-  preparation policy; Animation no longer reads `.osfgear.json` or `scene-gear.json`, and the Browser's
-  `launch.strip` preference is retired. Registered schema-1 scenes retain their published `stripActors` defaults and per-start `StripMode` overrides. See [equipment migration](docs/V2_MIGRATION.md#equipment-ownership).
+  preparation policy for current-format scenes. Registered schema-1 scenes retain their published
+  `stripActors` defaults, per-start `StripMode` overrides, gear registrations and per-actor gear
+  overrides. The Browser's `launch.strip` preference is retired.
+  See [equipment migration](docs/V2_MIGRATION.md#equipment-ownership).
 - Use `playerInputLock`, `hideApparel`, `placement`, `sceneControls` and `attachmentNode`.
   Retired policy/placement/prop aliases produce migration diagnostics. Runtime C++ playback
   aliases `Stage`/`StageData` are replaced by `Segment`/`SegmentData`.

@@ -88,10 +88,13 @@ explicit navigation still works. Intimacy enforces its own navigation window and
 ## Equipment ownership
 
 Schema-2 and ad-hoc starts apply authored equipment and explicit `osf.equipment` actions.
-Intimacy owns automatic apparel, held-item and gear selection. Registered schema-1 starts
-(including tag and Browser starts) retain the [published apparel defaults and caller overrides](COMPATIBILITY_1.4.md).
+Intimacy owns automatic apparel, held-item and gear selection for current-format encounters.
+Registered schema-1 starts (including tag and Browser starts) retain the
+[published apparel defaults, caller overrides and registered gear](COMPATIBILITY_1.4.md).
+For these starts, Animation reads `.osfgear.json` registrations and `scene-gear.json` actor
+overrides when `gear.autoEquip` is enabled (the default).
 
-Migrate `.osfgear.json` and `scene-gear.json` using Intimacy’s `tools/MigrateEquipmentPolicy.py`
+For current-format encounters, migrate those files using Intimacy’s `tools/MigrateEquipmentPolicy.py`
 and `docs/EQUIPMENT_POLICY.md`. Intimacy's public apparel provider handles armor. Its built-in
 held-item planner handles weapons. Browser discards its old `launch.strip` preference on the next save.
 

@@ -42,10 +42,12 @@ Ordinary files default to true and files with `section: "library"` default to fa
 can override the file. Papyrus `StripMode` and the frozen native `stripMode` override that
 result at start (0 forces off, 1 forces on, other values inherit). Preparation hides worn
 non-skin armor and weapons for each participant once on admission. The scene owns those
-claims through its local stages and releases them on termination. A schema-1 role `equip` whose
-plugin or form is not loaded is logged and skipped, as in 1.4; it does not refuse the scene. Current-format scenes and
-ad-hoc playback retain their equipment-neutral defaults. Independent held-item clearing and
-automatic gear selection remain encounter policies owned by Intimacy.
+claims through its local stages and releases them on termination. If a schema-1 role references an unavailable equipment form, the engine logs the missing item and continues the scene. Current-format scenes and
+ad-hoc playback retain their equipment-neutral defaults. Registered schema-1 scenes also honor `gear.autoEquip` (default on). Animation reads
+`Data/OSF/**/*.osfgear.json` and the published SFSE/OSF/scene-gear.json user overrides.
+Each participant can use one carried armor item per registered slot. An actor override wins,
+then an already-worn item, then stable item-ref order. Authored equipment takes priority.
+The scene equipment scope restores prior wear on stop or cancellation.
 
 **Admission is asynchronous.** A nonzero start reserves a handle; playback begins
 only after preparation commits. Subscribe before starting, wait for SCENE_BEGIN,

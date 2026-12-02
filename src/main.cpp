@@ -1,3 +1,4 @@
+#include "Equipment/GearRegistry.h"
 #include "Scene/AlignmentStore.h"
 #include "Audio/WwiseBackend.h"
 #include "Testing/D3OutputBuffers.h"
@@ -53,6 +54,7 @@ namespace
 			OSF::API::Health::ReportRegistryLoad();
 			{
 				OSF_PROFILE_SCOPE("Boot.Gear");
+				OSF::Equipment::Gear::LoadAll();
 			}
 			{
 				OSF_PROFILE_SCOPE("Boot.Alignment");

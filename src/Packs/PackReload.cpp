@@ -1,3 +1,4 @@
+#include "Equipment/GearRegistry.h"
 #include "Packs/PackReload.h"
 #include "Profiling/Profile.h"
 
@@ -20,6 +21,7 @@ namespace OSF::Content
 
 		auto& registry = Registry::ContentRegistry::GetSingleton();
 		registry.LoadAll();
+		Equipment::Gear::LoadAll();
 		Registry::SoundRegistry::GetSingleton().LoadAll();
 		Scene::Alignment::Load();
 		API::Health::ReportRegistryLoad();

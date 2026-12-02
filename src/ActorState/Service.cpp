@@ -22,7 +22,8 @@ namespace OSF::ActorState
 		if (!actor || !object) return {};
 		auto& state = Get();
 		const auto externalBefore = state.ExternalChanges();
-		const auto result = state.Acquire(scope, {actor->GetFormID(), object->GetFormID(), operation, group, allowAdd}, replaceGroup);
+		const auto result = state.Acquire(scope, {actor->GetFormID(), object->GetFormID(), operation, group, allowAdd}, replaceGroup,
+			group == Authored ? std::optional<std::uint32_t>{LegacyGear} : std::nullopt);
 		Report(result.status, "acquire");
 		if (state.ExternalChanges() != externalBefore)
 			REX::WARN("[Equip] actor {:08X}: external equipment change observed; ambiguous inventory destruction relinquished", actor->GetFormID());

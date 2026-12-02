@@ -235,6 +235,17 @@ int main()
 		CHECK(s.CloseScope(scope)==Status::Ok);
 		CHECK(f.Get(10,4).worn && !f.Get(10,2).count && !f.Get(10,1).worn);
 	}
+	// A later authored cue can displace optional gear owned by the same scene.
+	{
+		Fake f; f.Seed(10,1); Store s(f);
+		const auto scene = s.CreateScope(1), other = s.CreateScope(2);
+		const Request gear{10,1,Operation::Equip,4}, authored{10,2,Operation::Equip,3,true};
+		CHECK(s.Acquire(scene,gear));
+		CHECK(s.Acquire(other,authored,true,gear.group).status == Status::Conflict);
+		CHECK(s.Acquire(scene,authored,true,gear.group));
+		CHECK(!s.Owns(scene,10,1,gear.group) && f.Get(10,2).worn);
+		CHECK(s.CloseScope(scene) == Status::Ok && !f.Get(10,2).count);
+	}
 	for (int lost : {1,2}) {
 		Fake f; Store s(f);
 		auto scope=s.CreateScope(1);

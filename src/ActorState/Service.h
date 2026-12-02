@@ -5,7 +5,7 @@
 namespace RE { class Actor; class TESBoundObject; }
 namespace OSF::ActorState
 {
-	enum Group : std::uint32_t { Apparel = 1, Held = 2, Authored = 3 };
+	enum Group : std::uint32_t { Apparel = 1, Held = 2, Authored = 3, LegacyGear = 4, FirstProvider = 5 };
 	Store& Get();
 	Result Acquire(Handle scope, RE::Actor* actor, RE::TESBoundObject* object,
 		Operation operation, std::uint32_t group, bool allowAdd = false, bool replaceGroup = false);
