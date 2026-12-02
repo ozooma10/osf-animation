@@ -30,6 +30,15 @@
     "alignSave": { "label": "Save offsets", "context": "Scene alignment", "key": "keys.alignSave" }
   },
   "groups": {
+    "Legacy scenes": [
+      {
+        "key": "gear.autoEquip",
+        "type": "bool",
+        "default": true,
+        "label": "Auto-equip registered gear",
+        "hint": "Equip carried items registered by gear mods during schema-1 scenes."
+      }
+    ],
     "Controls - Playback": [
       {
         "key": "keys.advance",

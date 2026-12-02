@@ -157,7 +157,7 @@ Each entry: **system** (`path`) — role.
   `osf.*` action dispatch (`RunAction`), and the **per-handle undo ledger** (reverses every reversible
   mechanism in reverse order, once, idempotently, on ANY termination). Talks to Layer A only via its public surface, to Layer C via services.
   **Scene-start defaults**: input lock applies after admission (opt out `playerInputLock:false`).
-  Current-format playback does not automatically strip, clear held items or select gear. Registered schema-1 scenes honor the published apparel policy during preparation. Explicit authored
+  Current-format playback does not automatically strip, clear held items or select gear. Registered schema-1 scenes honor the published apparel and registered-gear policies during preparation. Explicit authored
   equipment and consumer requests are prepared before playback; H2 scopes and the ledger
   reverse only owned demands on end. Intimacy owns automatic encounter equipment policy.
   See `docs/EQUIPMENT_MIGRATION.md` for scene ABI 2, services ABI 1 and motion schema 2.

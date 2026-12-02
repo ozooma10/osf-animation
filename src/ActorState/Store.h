@@ -65,7 +65,8 @@ namespace OSF::ActorState
         Status ApplyPlan(const std::vector<Change>& changes, std::vector<Status>* outcomes = nullptr);
 		explicit Store(Backend& backend) : _backend(backend) {}
 		Handle CreateScope(std::uint64_t session);
-		Result Acquire(Handle scope, const Request& request, bool replaceGroup = false);
+		Result Acquire(Handle scope, const Request& request, bool replaceGroup = false,
+			std::optional<std::uint32_t> fallbackGroup = std::nullopt);
 		Status Release(Handle scope, Handle claim);
 		Status ReleaseGroup(Handle scope, std::uint32_t group);
 		Status CloseScope(Handle scope);

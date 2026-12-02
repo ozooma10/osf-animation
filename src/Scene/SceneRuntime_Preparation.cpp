@@ -1,3 +1,4 @@
+#include "Equipment/GearRegistry.h"
 #include "Animation/GraphManager.h"
 #include "Animation/GraphManagerClipLoad.h"
 #include "Profiling/Profile.h"
@@ -292,16 +293,19 @@ namespace OSF::Scene
 				return false;
 			// Lanes are local to this scene. Release the old destination before reusing them.
 			for (std::size_t i = 0; i < slot->preparedProviders.size(); ++i)
-				p->changes.push_back({scope, {0, 0, ActorState::Operation::Equip, static_cast<std::uint32_t>(ActorState::Authored + 1 + i)}, true});
+				p->changes.push_back({scope, {0, 0, ActorState::Operation::Equip, static_cast<std::uint32_t>(ActorState::FirstProvider + i)}, true});
 			p->providers = _preparers.Providers(p->context.attempt);
 		}
+		// Settle the new destination's authored and provider claims before optional legacy gear.
+		if (p->context.kind == Kind::Transition && p->old.definition && !p->old.definition->legacyScene.empty())
+			p->changes.push_back({scope, {0, 0, ActorState::Operation::Equip, ActorState::LegacyGear}, true});
 		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object) {
 			if (!actor || !object)
 				return false;
 			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false });
 			return true;
 		};
-		const auto hide = [&](RE::Actor* actor, bool held) {
+		const auto hide = [&](RE::Actor* actor, bool held, std::vector<ActorState::Store::Change>& changes) {
 			const auto inventory = backend.Read(actor->GetFormID());
 			if (!inventory)
 				return false;
@@ -311,7 +315,7 @@ namespace OSF::Scene
 					continue;
 				if (held ? item.armor : !(item.armor || item.weapon))
 					continue;
-				p->changes.push_back({ scope, { actor->GetFormID(), item.object, ActorState::Operation::HideOptional, held ? ActorState::Held : ActorState::Apparel, false }, false, false, true });
+				changes.push_back({ scope, { actor->GetFormID(), item.object, ActorState::Operation::HideOptional, held ? ActorState::Held : ActorState::Apparel, false }, false, false, true });
 			}
 			return true;
 		};
@@ -336,7 +340,7 @@ namespace OSF::Scene
 					if (!addEquip(actor, Util::ResolveBoundObject(action.item)))
 						return false;
 				} else if (action.kind == K::kEquipmentHide) {
-					if (!actor || !hide(actor, false))
+					if (!actor || !hide(actor, false, p->changes))
 						return false;
 				} else {
 					const auto group = action.kind == K::kEquipmentRestore ? ActorState::Apparel : ActorState::Authored;
@@ -358,7 +362,7 @@ namespace OSF::Scene
 					if ((optional ? 1 : operation == ActorState::Operation::HideOptional ? 2 : 0) != lane) continue;
 					entry.changeIndex = p->changes.size();
 					p->changes.push_back({scope, {r.actor->GetFormID(), r.object->GetFormID(), operation,
-						static_cast<std::uint32_t>(ActorState::Authored + 1 + i), (r.flags & API::ActorEquipmentAllowAdd) != 0}, false, false, optional});
+						static_cast<std::uint32_t>(ActorState::FirstProvider + i), (r.flags & API::ActorEquipmentAllowAdd) != 0}, false, false, optional});
 				}
 			}
 		};
@@ -378,15 +382,42 @@ namespace OSF::Scene
 				if (!addEquip(p->cast[i], object)) return false;
 			}
 		}
+		std::vector<ActorState::Store::Change> apparel;
 		// A published scene stripped its participants once on admission. Keep these claims
 		// in the scene's apparel scope across local stage jumps and release them on teardown.
 		if (p->context.kind == Kind::Start && p->target && p->target->ShouldStripLegacyApparel(p->overrides.legacyStripMode)) {
 			for (auto* actor : p->cast)
-				if (!hide(actor, false)) return false;
+				if (!hide(actor, false, apparel)) return false;
 		}
+		const auto beforeEntry = p->changes.size();
 		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
 			return false;
+		std::vector<ActorState::Store::Change> gear;
+		if (p->defaults && p->target && !p->target->legacyScene.empty() && Equipment::Gear::AutoEquip()) {
+			for (auto* actor : p->cast) {
+				const auto actorId = actor->GetFormID();
+				std::vector<std::string> taken;
+				for (const auto& change : p->changes) {
+					const auto& request = change.request;
+					if (request.actor != actorId || (request.operation != ActorState::Operation::Equip &&
+						request.operation != ActorState::Operation::Preserve)) continue;
+					auto slot = Equipment::Gear::SlotOfForm(request.object);
+					if (!slot.empty()) taken.push_back(std::move(slot));
+				}
+				const auto picks = Equipment::Gear::SelectForActor(actor, taken);
+				// Already-worn gear was strip-exempt in 1.4. A pending hide would take it
+				// off when a later destination releases the gear claim.
+				std::erase_if(apparel, [&](const auto& change) {
+					return change.request.actor == actorId && std::ranges::find(picks, change.request.object) != picks.end();
+				});
+				for (auto item : picks)
+					gear.push_back({scope, {actorId, item, ActorState::Operation::Equip, ActorState::LegacyGear, false},
+						false, false, true});
+			}
+		}
+		p->changes.insert(p->changes.begin() + beforeEntry, apparel.begin(), apparel.end());
 		addRequests(1);
+		p->changes.insert(p->changes.end(), gear.begin(), gear.end());
 		addRequests(2);
 		const auto result = state.PreviewPlan(p->changes);
 		if (result != ActorState::Status::Ok && p->failureReason.empty())

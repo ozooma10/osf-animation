@@ -112,7 +112,8 @@ namespace OSF::ActorState
 		return out;
 	}
 
-	Result Store::Acquire(Handle scope, const Request& request, bool replaceGroup)
+	Result Store::Acquire(Handle scope, const Request& request, bool replaceGroup,
+		std::optional<std::uint32_t> fallbackGroup)
 	{
 		OSF_PROFILE_SCOPE("ActorState.Acquire");
 		if (!HasScope(scope) || !request.actor || !request.object || request.operation > Operation::HideOptional ||
@@ -155,7 +156,7 @@ namespace OSF::ActorState
 					(otherPositive && request.operation == Operation::Hide)));
 			if (!conflict) continue;
 			// Replacement may retire only this owner's equip lanes.
-			const bool replaceLane = replaceGroup && c.request.group == request.group;
+			const bool replaceLane = replaceGroup && (c.request.group == request.group || c.request.group == fallbackGroup);
 			if (replaceLane && c.scope == scope &&
 				request.operation == Operation::Equip && c.request.operation == Operation::Equip) replaced.emplace_back(id, c);
 			else return {Status::Conflict};

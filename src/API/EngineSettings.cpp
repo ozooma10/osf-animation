@@ -1,3 +1,4 @@
+#include "Equipment/GearRegistry.h"
 #include "API/EngineSettings.h"
 #include "API/OSFSettings.h"
 #include "Input/SceneKeymap.h"
@@ -51,6 +52,11 @@ namespace OSF::API
 			// Initial reads and SFSE worker callbacks may overlap. Read after subscribing.
 			std::lock_guard lock(g_refreshMutex);
 			const bool everyKey = a_key.empty();
+			if (everyKey || a_key == "gear.autoEquip") {
+				bool enabled{};
+				if (g_settings.GetBool(kModId, "gear.autoEquip", &enabled) == Status::Ok)
+					Equipment::Gear::SetAutoEquip(enabled);
+			}
 			if (everyKey || a_key == "logLevel") {
 				std::string level;
 				if (g_settings.GetEnum(kModId, "logLevel", level) == Status::Ok) SetLogLevel(level);

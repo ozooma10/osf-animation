@@ -10,8 +10,9 @@ authored equipment and explicit osf.equipment actions remain available.
 
 Published schema-1 scenes retain their [1.4 apparel policy](COMPATIBILITY_1.4.md) on registered starts, including tag-selected and Browser starts.
 
-Intimacy owns the gear registry, global toggle, apparel providers and destination
-preparation policy. Animation no longer reads .osfgear.json or scene-gear.json.
+Animation reads the published .osfgear.json registrations and scene-gear.json overrides for
+registered schema-1 scenes. Intimacy owns gear selection, apparel providers and destination
+preparation for current-format encounters.
 Use Intimacy's tools/MigrateEquipmentPolicy.py and docs/EQUIPMENT_POLICY.md.
 
 Generic services added by this migration:
