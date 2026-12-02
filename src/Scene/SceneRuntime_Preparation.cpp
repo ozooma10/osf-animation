@@ -369,6 +369,12 @@ namespace OSF::Scene
 				if(!ref.empty() && !addEquip(p->cast[i],Util::ResolveBoundObject(ref))) return false;
 			}
 		}
+		// A published scene stripped its participants once on admission. Keep these claims
+		// in the scene's apparel scope across local stage jumps and release them on teardown.
+		if (p->context.kind == Kind::Start && p->target && p->target->ShouldStripLegacyApparel(p->overrides.legacyStripMode)) {
+			for (auto* actor : p->cast)
+				if (!hide(actor, false)) return false;
+		}
 		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
 			return false;
 		addRequests(1);

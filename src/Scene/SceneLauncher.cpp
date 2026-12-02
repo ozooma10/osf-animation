@@ -64,6 +64,7 @@ namespace OSF::Scene
 	{
 		auto over = MakeOverrides(a_opts.playerInputLockMode, a_opts.sceneControlsMode,
 			a_opts.fadeMode, a_opts.followActorMode, a_opts.camera, a_opts.loopScale);
+		over.legacyStripMode = a_opts.legacyStripMode;
 		over.anchorRef = a_opts.anchor;
 		over.anchorBase = MakeAnchor(a_opts);
 		return over;

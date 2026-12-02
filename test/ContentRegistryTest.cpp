@@ -252,9 +252,20 @@ namespace
 			rejected = true;
 		}
 		Check(rejected, "ambiguous legacy/canonical overrides refuse conversion");
-		const auto neutral = Legacy14::Convert(nlohmann::json::parse(R"({"schema":1,"id":"neutral","clip":"a.af","stripActors":true,"clearHeldItems":true})"));
-		Check(neutral.document.at("schema") == 2 && !neutral.document.contains("hideApparel") &&
-			!neutral.document.contains("clearHeldItems"), "legacy import preserves neutral schema-2 equipment ownership");
+		const auto pack = Legacy14::Convert(nlohmann::json::parse(R"({
+			"schema":1,"stripActors":true,"scenes":[{"id":"inherit","clip":"a.af"},
+			{"id":"clothed","stripActors":false,"stages":[["a.af"],["b.af"]]}]})"));
+		Check(pack.identities.at("inherit").stripActors && !pack.identities.at("clothed").stripActors &&
+			!pack.identities.at(Legacy14::Address("clothed", "#s1")).stripActors &&
+			!pack.document.contains("stripActors") && !pack.document.at("nodes")[1].contains("stripActors"),
+			"legacy strip policy inherits from the file, applies to every local stage and stays private to schema 1");
+		auto ordinary = nlohmann::json::parse(R"({"schema":1,"id":"ordinary","clip":"a.af"})");
+		Check(Legacy14::Convert(ordinary).identities.at("ordinary").stripActors, "ordinary legacy scenes default to strip");
+		ordinary["section"] = "Library";
+		Check(!Legacy14::Convert(ordinary).identities.at("ordinary").stripActors, "legacy library scenes default to clothed");
+		Check(solo && !solo->ShouldStripLegacyApparel(-1) && solo->ShouldStripLegacyApparel(1) &&
+			!solo->ShouldStripLegacyApparel(0) && !NodeDef{}.ShouldStripLegacyApparel(1),
+			"published caller overrides apply only to legacy scene definitions");
 		for (const auto* broken : { R"({"schema":1,"id":"bad","nodes":[{"id":"a","stages":[["a.af"]],"edges":[{"to":"missing"}]}]})", R"({"schema":1,"id":"bad","nodes":[{"id":"a","stages":[["a.af"]]},{"id":"A","stages":[["a.af"]]}]})" }) {
 			rejected = false;
 			try {

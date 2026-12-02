@@ -29,10 +29,26 @@ struct FeatureState
 	Json browserReport=Json::object();
 	Clock::time_point browserProbeAt{};
 	int resumePhase{};
-	int policyIndex{};
+	std::size_t policyIndex{};
 	std::int32_t beforeLoadScene{};
 	bool privateAlignment{};
 } feature;
+
+struct PolicyCase {
+	const char* check;
+	const char* scene;
+	std::int32_t inputOverride;
+	bool locksInput;
+	bool stripsApparel;
+};
+constexpr PolicyCase kPolicyCases[]{
+	{ "policy.defaults", "osf.smoke.defaults", -1, true, false },
+	{ "policy.opt-outs", "osf.smoke.optout", -1, false, false },
+	{ "policy.override-off", "osf.smoke.defaults", 0, false, false },
+	{ "policy.override-on", "osf.smoke.optout", 1, true, false },
+	{ "policy.legacy-apparel", "osf.smoke.legacy.strip", -1, false, true },
+	{ "policy.legacy-clothed", "osf.smoke.legacy.clothed", -1, false, false },
+};
 constexpr std::uint64_t kSmokeVoice = 0x4F5346534D4F4B45ull;
 constexpr std::uint32_t kSmokeClient = OSF_PERSISTENCE_FOURCC('O','A','T','S');
 
@@ -469,24 +485,21 @@ void AdvanceFeatures()
 		if (feature.worn == feature.retainedWorn || !(feature.inputFlags & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement))) {
 			Finish("blocked","Default policy checks require worn apparel and initially enabled movement"); return;
 		}
-		auto options=Options(); options.playerInputLockMode=-1;
-		// The first two inherit content policy; the latter two explicitly reverse it.
-		const bool optOut = feature.policyIndex == 1 || feature.policyIndex == 3;
-		if (feature.policyIndex >= 2) options.playerInputLockMode=optOut ? 1 : 0;
-		g.scene=g.sceneAPI->StartScene(&actor,1,optOut ? "osf.smoke.optout" : "osf.smoke.defaults",options);
-		constexpr const char* names[]{"policy.defaults","policy.opt-outs","policy.override-off","policy.override-on"};
-		if (!g.scene) { Check(names[feature.policyIndex],false,"Policy fixture could not start"); return; }
+		const auto& policy = kPolicyCases[feature.policyIndex];
+		auto options = Options();
+		options.playerInputLockMode = policy.inputOverride;
+		g.scene=g.sceneAPI->StartScene(&actor,1,policy.scene,options);
+		if (!g.scene) { Check(policy.check,false,"Policy fixture could not start"); return; }
 		Phase(191); break;
 	}
 	case 191: {
-		constexpr const char* names[]{"policy.defaults","policy.opt-outs","policy.override-off","policy.override-on"};
-		const bool expectEngaged = feature.policyIndex == 0 || feature.policyIndex == 3;
-		const bool matched = expectEngaged ?
-			!(InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)) && Worn(actor) == feature.worn :
-			InputFlags() == feature.inputFlags && Worn(actor) == feature.worn;
-		if (!WaitFeature(names[feature.policyIndex],matched && PoseStamped(actor) && PhaseSeconds() >= 0.3f,6,
+		const auto& policy = kPolicyCases[feature.policyIndex];
+		const bool inputMatched = policy.locksInput ?
+			!(InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)) : InputFlags() == feature.inputFlags;
+		const auto& expectedWorn = policy.stripsApparel ? feature.retainedWorn : feature.worn;
+		if (!WaitFeature(policy.check,inputMatched && Worn(actor) == expectedWorn && PoseStamped(actor) && PhaseSeconds() >= 0.3f,6,
 			"Live input mask/equipped inventory did not match the inherited or overridden start policy")) break;
-		if (!Check(names[feature.policyIndex],true,
+		if (!Check(policy.check,true,
 			"Started scene stamped the live rig with the expected real input mask and worn inventory")) return;
 		if (!g.sceneAPI->StopScene(g.scene)) { Check("policy.restore",false,"Policy scene could not stop"); return; }
 		Phase(192); break;
@@ -495,9 +508,9 @@ void AdvanceFeatures()
 		if (!WaitFeature("policy.restore",!manager.IsPlaying(actor) && InputFlags() == feature.inputFlags && Worn(actor) == feature.worn,8,
 			"Stopping a policy scene failed to restore the exact input mask and worn inventory")) break;
 		g.scene=0;
-		if (++feature.policyIndex < 4) Phase(190);
+		if (++feature.policyIndex < std::size(kPolicyCases)) Phase(190);
 		else {
-			if (!Check("policy.restore",true,"All four inherited/override starts restored their original input mask and worn form IDs")) return;
+			if (!Check("policy.restore",true,"All inherited/override starts restored their original input mask and worn form IDs")) return;
 			Phase(170);
 		}
 		break;

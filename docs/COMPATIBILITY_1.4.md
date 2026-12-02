@@ -13,8 +13,7 @@ Those results do not qualify this merged build, every compiled consumer, or migr
   stage-scoped lanes), scene containers, graph entries/local routes, `linearStages`,
   role inference/templates, and single-inline-scene `use` references across files.
   Old `lockPlayer`, `playerControl` and `inPlace` policies translate only in schema 1.
-  Conflicting old/new policy fields are diagnosed, not guessed. Retired equipment
-  policy keys are consumed without applying automatic stripping (see below).
+  Conflicting old/new policy fields are diagnosed. Schema-1 apparel behavior is described below.
 - The original scene ID starts its entry. Interior nodes get deterministic global
   `osf.compat14/...` IDs and are unlisted so ordinary tag matching does not select
   them as extra scenes. Those IDs are implementation addresses, not new authoring IDs.
@@ -30,7 +29,7 @@ Those results do not qualify this merged build, every compiled consumer, or migr
 - All 44 published OSF/OSFAdvanced native signatures are retained. SceneOptions
   again exposes `StripMode`, `LockPlayerMode`, `PlayerControlMode`, `InPlaceMode`.
   For retained controls/placement, an explicit canonical 0/1 override wins; otherwise
-  the legacy member is read. `StripMode` is binding-only and has no equipment effect.
+  the legacy member is read. `StripMode` overrides apparel handling for registered schema-1 scenes.
 - The exported scene request serves a separate frozen ABI-1.2 vtable, including
   its earlier 1.0/1.1 request/prefix compatibility. Old field names map to current
   start options; absent appended fields inherit. Current clients receive ABI 2.0.
@@ -38,11 +37,14 @@ Those results do not qualify this merged build, every compiled consumer, or migr
 
 ## Deliberate limits
 
-**Automatic equipment policy remains retired.** The local schema-2 migration takes
-precedence over the upstream shim's old stripping behavior. Legacy `StripMode`, native
-`stripMode`, and schema-1 `stripActors`/`hideApparel`/`clearHeldItems` do not strip or
-clear equipment. Explicit authored equipment/actions still work; consumers requiring
-automatic encounter preparation must use Intimacy. No old gear selection is restored.
+**Published scene apparel.** Schema-1 registered scenes inherit `stripActors` from their file.
+Ordinary files default to true and files with `section: "library"` default to false. A scene
+can override the file. Papyrus `StripMode` and the frozen native `stripMode` override that
+result at start (0 forces off, 1 forces on, other values inherit). Preparation hides worn
+non-skin armor and weapons for each participant once on admission. The scene owns those
+claims through its local stages and releases them on termination. Current-format scenes and
+ad-hoc playback retain their equipment-neutral defaults. Independent held-item clearing and
+automatic gear selection remain encounter policies owned by Intimacy.
 
 **Admission is asynchronous.** A nonzero start reserves a handle; playback begins
 only after preparation commits. Subscribe before starting, wait for SCENE_BEGIN,
@@ -76,7 +78,7 @@ The candidate release evidence is recorded in
 [2.0 acceptance](RELEASE_2.0.0_ACCEPTANCE.md). Before releasing compatibility:
 
 1. Install an unchanged real 1.4 animation pack and its already-compiled consumer
-   PEX. Exercise all four legacy SceneOptions members, the retained control/placement forced values and inheritance, plus the retired StripMode no-op,
+   PEX. Exercise all four legacy SceneOptions members, the retained control/placement forced values and inheritance, plus forced and inherited apparel policy,
    and save/reload of a script holding the old struct. Check native binding logs.
 2. Start linear content at a nonzero stage; advance, jump backwards, navigate a
    graph, and verify local node names in callbacks. Reload packs while active and

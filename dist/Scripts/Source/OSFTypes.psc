@@ -9,7 +9,7 @@ Struct SceneOptions
     float BlendIn = 0.4       ; OSFAdvanced dynamic file/stage starts
 
     ; Tri-states: use OSF.INHERIT()/OFF()/ON(); 0 forces off. Default -1 inherits the scene's value.
-    ; Published 1.4 aliases. Stripping is retired; StripMode is retained for struct binding only.
+    ; Published 1.4 aliases. StripMode overrides apparel handling when starting a registered schema-1 scene.
     int StripMode = -1
     int LockPlayerMode = -1
     int PlayerControlMode = -1

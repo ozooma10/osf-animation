@@ -2195,6 +2195,7 @@ namespace OSF::Registry
 							node.legacyStages = it->second.stages;
 							node.legacyUse = it->second.use;
 							node.legacySingleNode = it->second.single;
+							node.legacyStripActors = it->second.stripActors;
 							if (it->second.synthetic)
 								for (auto& edge : node.edges) {
 									if (edge.when == EdgeWhen::kAdvance) {

@@ -96,7 +96,7 @@ GLTF/GLB/gzip decoding and ozz sampling without copyrighted game assets or a
 developer's local clip library. Existing standalone `osf-import-test` and
 `osf-af-import-test` remain useful for specific content.
 
-The game suite currently has **69 assertions** across the 19 areas in the coverage
+The game suite currently has **71 assertions** across the 19 areas in the coverage
 manifest. It uses installed vanilla assets plus generated test content:
 
 - Native API validation; compiled Papyrus calls, scene callbacks and post-load rebind.
@@ -168,7 +168,7 @@ case passed, not that every engine feature has been proven.
 ## Coverage boundaries
 
 The coverage manifest lists every major subsystem and its remaining gaps. Passing
-all 69 cases is **not** proof of every feature, asset or failure path. Manual or
+all 71 cases is **not** proof of every feature, asset or failure path. Manual or
 additional fixture acceptance remains for visual sync/pose/culling/prop fit,
 creature rigs, audible mixing/spatialization, visible fade/subtitle quality,
 physical controllers and the full launcher/hotkey matrix, weapon draw/sheath,

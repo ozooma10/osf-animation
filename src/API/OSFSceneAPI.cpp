@@ -156,27 +156,31 @@ namespace OSF::API
 		std::int32_t StartScene(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId,
 			const OSFStartOptions& a_opts) override
 		{
-			std::vector<RE::Actor*> actors;
-			if (!a_sceneId || !ValidStartOptions(a_opts) || !CollectActors(a_actors, a_count, actors)) {
-				return 0;
-			}
-			return Scene::LaunchDef(a_sceneId, actors, MakeDefLaunchOptions(a_opts), "[API] StartScene");
+			return StartRegistered(a_actors, a_count, a_sceneId, a_opts, nullptr, 0, -1);
 		}
 
 		std::int32_t StartSceneRoles(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId,
 			const char* const* a_roles, std::uint32_t a_roleCount, const OSFStartOptions& a_opts) override
 		{
+			return a_roles ? StartRegistered(a_actors, a_count, a_sceneId, a_opts, a_roles, a_roleCount, -1) : 0;
+		}
+
+		// Both public ABIs share launch validation. Only the frozen 1.4 caller supplies a strip override.
+		std::int32_t StartRegistered(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId,
+			const OSFStartOptions& a_opts, const char* const* a_roles, std::uint32_t a_roleCount, std::int32_t legacyStripMode)
+		{
 			std::vector<RE::Actor*> actors;
-			if (!a_sceneId || !ValidStartOptions(a_opts) || !CollectActors(a_actors, a_count, actors) ||
-				!a_roles || a_roleCount != a_count) {
+			if (!a_sceneId || !ValidStartOptions(a_opts) || (a_roles && a_roleCount != a_count) || !CollectActors(a_actors, a_count, actors))
 				return 0;
-			}
+			auto launch = MakeDefLaunchOptions(a_opts);
+			launch.overrides.legacyStripMode = legacyStripMode;
+			if (!a_roles)
+				return Scene::LaunchDef(a_sceneId, actors, launch, "[API] StartScene");
 			std::vector<std::string> roles;
 			roles.reserve(a_roleCount);
-			for (std::uint32_t i = 0; i < a_roleCount; i++) {
+			for (std::uint32_t i = 0; i < a_roleCount; i++)
 				roles.emplace_back(a_roles[i] ? a_roles[i] : "");
-			}
-			return Scene::LaunchDef(a_sceneId, actors, MakeDefLaunchOptions(a_opts), "[API] StartSceneRoles", &roles);
+			return Scene::LaunchDef(a_sceneId, actors, launch, "[API] StartSceneRoles", &roles);
 		}
 
 		std::int32_t StartSceneFiles(RE::Actor* const* a_actors, const char* const* a_files, std::uint32_t a_count,

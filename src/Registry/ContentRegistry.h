@@ -291,6 +291,7 @@ namespace OSF::Registry
 		// Import-only metadata for the published 1.4 boundary; never authored by schema 2.
 		std::string                                     legacyScene, legacyNode, legacyUse;
 		bool                                            legacySingleNode = false;
+		bool                                            legacyStripActors = false;
 		std::shared_ptr<const std::vector<std::string>> legacyStages;
 		std::string              provider;  // optional native content-provider owner
 		std::string              id;
@@ -335,6 +336,10 @@ namespace OSF::Registry
 		std::vector<RE::TESFormID>      anchorBaseForms;
 		Animation::ParticipantPlacement anchorOffset{};
 
+		bool ShouldStripLegacyApparel(std::int32_t mode) const
+		{
+			return !legacyScene.empty() && (mode == 1 || (mode != 0 && legacyStripActors));
+		}
 		[[nodiscard]] bool RequiresAnchor() const noexcept { return !anchorKeywords.empty() || !anchorBaseForms.empty(); }
 
 	};

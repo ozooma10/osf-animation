@@ -48,6 +48,8 @@ namespace OSF::Testing::AnimationSmoke
 		"policy.opt-outs",
 		"policy.override-off",
 		"policy.override-on",
+		"policy.legacy-apparel",
+		"policy.legacy-clothed",
 		"policy.restore",
 		"persistence.save",
 		"persistence.load-remap",

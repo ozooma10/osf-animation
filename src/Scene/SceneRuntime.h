@@ -39,6 +39,7 @@ namespace OSF::Scene
 
 		struct StartOverrides
 		{
+			std::int32_t legacyStripMode = -1;  // Only schema-1 registered starts consult this override.
 			std::optional<bool> playerInputLock;
 			std::optional<bool> fade;
 			std::optional<bool> sceneControls;     // false revokes OSF scene commands

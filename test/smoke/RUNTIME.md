@@ -60,7 +60,7 @@ Every case must occur exactly once with `passed` status for a runtime pass. Miss
 prerequisites produce `blocked`; pending dependent cases become blocked after a
 failure. A test API or graph returning success alone is insufficient: playback
 clock advancement, freeze, bounded fade completion, exact callback counts, and
-released actor state are asserted. The full 69-case run has a 240-second deadline.
+released actor state are asserted. The full 71-case run has a 240-second deadline.
 
 The baseline uses the game's `cower_idle.af` without redistributing game assets.
 It covers ABI/readiness, invalid handles, solo playback, speed freeze, anchor/release,
@@ -72,7 +72,7 @@ native starts without side effects, busy-actor rejection, exact callback order,
 bounded caller-owned roster buffers, inherited lock/apparel defaults, explicit
 content opt-outs, both directions of per-start override, and exact restoration
 after each policy combination. The policy fixtures are in
-`animation-contracts.osf.json`. Post-load checks reject the old generational handle
+`animation-contracts.osf.json` and `legacy-apparel.osf.json`. The schema-1 cases verify worn form IDs during playback and after cancellation. Post-load checks reject the old generational handle
 and require a native callback registered before quickload to receive the full
 ordered lifecycle of a newly started scene afterward.
 `runtime-cases.json` lists the individual checks.

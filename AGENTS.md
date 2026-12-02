@@ -24,7 +24,7 @@ implemented contract and candidate-specific evidence; dated design/profiling rec
   disposable game scenario. `-Offline` explicitly omits the game; `-Plan` is read-only.
 - **Smoke bench:** `pwsh -NoProfile -File tools/test-smoke.ps1` builds production, tests native/browser,
   and checks release archives with retained evidence. `-RunGame -Interactive` adds the sibling harness's private
-  Animation scenario (69 live assertions). `-Hosts Deployed` tests the currently deployed UI/Settings
+  Animation scenario (71 live assertions). `-Hosts Deployed` tests the currently deployed UI/Settings
   hosts; the default uses the pinned releases. `-Plan` is read-only. Runtime instrumentation requires `--animation_smoke=y`,
   defaults off, and must never be deployed to the normal mod or packaged. The bench uses separate
   `build/smoke-native` output and restores production configuration. See `docs/SMOKE_TESTING.md`.
@@ -157,7 +157,7 @@ Each entry: **system** (`path`) — role.
   `osf.*` action dispatch (`RunAction`), and the **per-handle undo ledger** (reverses every reversible
   mechanism in reverse order, once, idempotently, on ANY termination). Talks to Layer A only via its public surface, to Layer C via services.
   **Scene-start defaults**: input lock applies after admission (opt out `playerInputLock:false`).
-  Playback does not automatically strip, clear held items or select gear. Explicit authored
+  Current-format playback does not automatically strip, clear held items or select gear. Registered schema-1 scenes honor the published apparel policy during preparation. Explicit authored
   equipment and consumer requests are prepared before playback; H2 scopes and the ledger
   reverse only owned demands on end. Intimacy owns automatic encounter equipment policy.
   See `docs/EQUIPMENT_MIGRATION.md` for scene ABI 2, services ABI 1 and motion schema 2.

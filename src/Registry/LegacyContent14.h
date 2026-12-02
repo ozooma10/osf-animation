@@ -15,7 +15,7 @@ namespace OSF::Registry::Legacy14
 		std::string                                     scene, local;
 		std::shared_ptr<const std::vector<std::string>> stages;
 		std::string                                     use;
-		bool                                            single = false, synthetic = false;
+		bool                                            single = false, synthetic = false, stripActors = false;
 	};
 	struct Conversion
 	{
@@ -36,11 +36,11 @@ namespace OSF::Registry::Legacy14
 		}
 		return out;
 	}
-	inline void Aliases(Json& value)
+	inline void Aliases(Json& value, bool keepScenePolicy = false)
 	{
 		if (!value.is_object())
 			return;
-		for (const auto& [oldName, newName] : { std::pair{ "stripActors", "hideApparel" }, { "lockPlayer", "playerInputLock" }, { "playerControl", "sceneControls" } }) {
+		for (const auto& [oldName, newName] : { std::pair{ "lockPlayer", "playerInputLock" }, { "playerControl", "sceneControls" } }) {
 			if (value.contains(oldName)) {
 				if (value.contains(newName))
 					throw std::runtime_error("conflicting legacy and canonical policy fields");
@@ -48,7 +48,10 @@ namespace OSF::Registry::Legacy14
 				value.erase(oldName);
 			}
 		}
-		// The published spelling remains readable, but schema 2 no longer owns automatic stripping.
+		if (value.contains("stripActors") && value.contains("hideApparel"))
+			throw std::runtime_error("conflicting legacy and canonical policy fields");
+		if (!keepScenePolicy)
+			value.erase("stripActors");
 		value.erase("hideApparel");
 		value.erase("clearHeldItems");
 		if (value.contains("inPlace")) {
@@ -60,16 +63,18 @@ namespace OSF::Registry::Legacy14
 		// Only policy-bearing objects; custom action payloads are not rewritten.
 		for (const char* key : { "roles", "scenes", "nodes" }) {
 			if (auto it = value.find(key); it != value.end() && (it->is_array() || it->is_object()))
-				for (auto& child : *it) Aliases(child);
+				for (auto& child : *it) Aliases(child, std::string_view(key) == "scenes");
 		}
 	}
 	inline Conversion Convert(Json input)
 	{
 		Conversion out;
-		Aliases(input);
+		Aliases(input, true);
+		const bool stripDefault = input.value("stripActors", Key(input.value("section", std::string{})) != "library");
 		out.document = input;
 		out.document["schema"] = 2;
 		out.document.erase("scenes");
+		out.document.erase("stripActors");
 		out.document.erase("id");
 		out.document.erase("nodes");
 		out.document.erase("entry");
@@ -86,6 +91,7 @@ namespace OSF::Registry::Legacy14
 			throw std::runtime_error("legacy scene limit exceeded");
 		for (const auto& scene : scenes) {
 			const auto id = scene.at("id").get<std::string>();
+			const bool stripActors = scene.value("stripActors", stripDefault);
 			if (id.empty())
 				throw std::runtime_error("empty legacy scene id");
 			const bool graph = scene.contains("nodes");
@@ -193,7 +199,7 @@ namespace OSF::Registry::Legacy14
 				const auto local = node.at("id").get<std::string>();
 				const auto global = addresses.at(Key(local));
 				Json       merged = scene;
-				for (const char* field : { "nodes", "scenes", "entry", "linearStages", "clip", "stages", "schema" }) merged.erase(field);
+				for (const char* field : { "nodes", "scenes", "entry", "linearStages", "clip", "stages", "schema", "stripActors" }) merged.erase(field);
 				merged.update(node);
 				merged["id"] = global;
 				merged["roles"] = roles;
@@ -209,7 +215,7 @@ namespace OSF::Registry::Legacy14
 				}
 				if (merged["edges"].is_null())
 					merged.erase("edges");
-				if (!out.identities.emplace(Key(global), Identity{ id, local, stageMap, use, nodes.size() == 1, !graph }).second)
+				if (!out.identities.emplace(Key(global), Identity{ id, local, stageMap, use, nodes.size() == 1, !graph, stripActors }).second)
 					throw std::runtime_error("legacy generated ID collision");
 				out.document["nodes"].push_back(std::move(merged));
 				if (out.identities.size() > 8192)

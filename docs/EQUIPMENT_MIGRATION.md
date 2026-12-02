@@ -4,9 +4,11 @@ Animation scene ABI 2.0 / services ABI 1.0 / motion schema 2 / catalog schema 1.
 Build all native callers and Papyrus scripts together. Builds and content made against
 the interim development numbers must be rebuilt; struct offsets must not be mixed.
 
-Direct, tag-selected, ad-hoc and Browser playback does not automatically strip,
+Current-format and ad-hoc playback does not automatically strip,
 clear held items or select gear. Matchmaking/tag filters are unchanged. Literal
 authored equipment and explicit osf.equipment actions remain available.
+
+Published schema-1 scenes retain their [1.4 apparel policy](COMPATIBILITY_1.4.md) on registered starts, including tag-selected and Browser starts.
 
 Intimacy owns the gear registry, global toggle, apparel providers and destination
 preparation policy. Animation no longer reads .osfgear.json or scene-gear.json.

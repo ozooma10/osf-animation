@@ -166,6 +166,8 @@
       "policy.opt-outs",
       "policy.override-off",
       "policy.override-on",
+      "policy.legacy-apparel",
+      "policy.legacy-clothed",
       "policy.restore"
     ],
     "gap": "Live inventory/input masks and camera state must restore after stop; fade scheduling must expire. Visible fades, every default policy and every termination cause remain separate."

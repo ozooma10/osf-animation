@@ -19,6 +19,7 @@ namespace OSF::Scene
 		std::int32_t       stage = 0;
 		float              speed = 1.0f;
 		float              blendIn = 0.4f;
+		std::int32_t       legacyStripMode = -1;
 		std::int32_t       playerInputLockMode = -1;
 		std::int32_t       sceneControlsMode = -1;
 		std::int32_t       fadeMode = -1;

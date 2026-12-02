@@ -16,6 +16,14 @@ namespace
 			a_patch = 0;
 		}
 		bool         IsReady() override { return {}; }
+		std::int32_t stripMode = -1;
+		std::int32_t StartRegistered(RE::Actor* const*, std::uint32_t, const char*, const OSF::API::OSFStartOptions& opts,
+			const char* const*, std::uint32_t, std::int32_t mode)
+		{
+			seen = opts;
+			stripMode = mode;
+			return 42;
+		}
 		std::int32_t StartScene(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId, const OSFStartOptions& a_opts) override
 		{
 			seen = a_opts;
@@ -82,19 +90,19 @@ void RunLegacySceneAdapterTests()
 	opts.speed = 2;
 	opts.anchorRef = reinterpret_cast<RE::TESObjectREFR*>(0x5678);
 	std::memset(opts.camera, 'x', sizeof(opts.camera));
-	Check(old->StartScene(&current.actor, 1, "legacy", opts) == 42 && current.seen.playerInputLockMode == 1 && current.seen.sceneControlsMode == 0 && current.seen.followActorMode == 1 && current.seen.startStage == 3 &&
+	Check(old->StartScene(&current.actor, 1, "legacy", opts) == 42 && current.stripMode == 0 && current.seen.playerInputLockMode == 1 && current.seen.sceneControlsMode == 0 && current.seen.followActorMode == 1 && current.seen.startStage == 3 &&
 			  current.seen.speed == 2 && current.seen.anchorRef == opts.anchorRef && std::memcmp(opts.camera, current.seen.camera, sizeof(opts.camera)) == 0,
 		"old start options map retained controls and placement without losing anchors or bounded camera bytes");
 	opts.stripMode = 1;
-	old->StartScene(nullptr, 0, "legacy", opts);
-	Check(current.seen.size == sizeof(current.seen) && current.seen.playerInputLockMode == 1 && current.seen.sceneControlsMode == 0,
-		"retired strip slot does not corrupt the smaller neutral ABI control fields");
+	const char* roles[] = { "solo" };
+	old->StartSceneRoles(&current.actor, 1, "legacy", roles, 1, opts);
+	Check(current.stripMode == 1 && current.seen.size == sizeof(current.seen) && current.seen.playerInputLockMode == 1 && current.seen.sceneControlsMode == 0,
+		"role-based legacy starts forward StripMode independently of the current ABI fields");
 	opts.size = 128;
 	old->StartScene(nullptr, 0, "legacy", opts);
 	Check(current.seen.size == sizeof(current.seen) && current.seen.followActorMode == -1, "published prefix sizes inherit absent appended placement rather than reading it");
 	opts.size = 4;
-	old->StartScene(nullptr, 0, "legacy", opts);
-	Check(current.seen.size == 0, "truncated options reach current validation as invalid");
+	Check(old->StartScene(nullptr, 0, "legacy", opts) == 0, "truncated legacy options refuse admission before reading stripMode");
 	Check(old->SetStage(9, 2) && current.handle == 9 && current.stage == 2 && old->GetSceneStage(9) == 16, "old navigation/query vtable slots forward correctly");
 	RE::Actor* result = nullptr;
 	Check(old->GetSceneParticipants(9, &result, 1) == 1 && result == current.actor, "last published vtable slot preserves the roster");

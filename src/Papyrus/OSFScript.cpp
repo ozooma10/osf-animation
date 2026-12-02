@@ -116,7 +116,8 @@ namespace OSF::Papyrus
 			if (const auto* v = member("LoopScale"); v && v->is<float>()) {
 				out.loopScale = RE::BSScript::get<float>(*v);
 			}
-			// Legacy StripMode is retained in the Papyrus struct, but automatic equipment policy is retired.
+			if (const auto* v = member("StripMode"); v && v->is<std::int32_t>())
+				out.legacyStripMode = RE::BSScript::get<std::int32_t>(*v);
 			if (out.playerInputLockMode != 0 && out.playerInputLockMode != 1) {
 				if (const auto* v = member("LockPlayerMode"); v && v->is<std::int32_t>())
 					out.playerInputLockMode = RE::BSScript::get<std::int32_t>(*v);

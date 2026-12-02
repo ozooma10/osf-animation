@@ -13,10 +13,11 @@ namespace OSF::API
 	static_assert(offsetof(Compat14::OSFStartOptions, startStage) == 96);
 	static_assert(offsetof(Compat14::OSFStartOptions, anchorRef) == 120);
 	static_assert(offsetof(Compat14::OSFStartOptions, inPlaceMode) == 128);
+	template <class Current>
 	class LegacySceneAdapter14 final : public Compat14::IOSFSceneAPI
 	{
 	public:
-		explicit LegacySceneAdapter14(OSF::API::IOSFSceneAPI& current) : _current(current) {}
+		explicit LegacySceneAdapter14(Current& current) : _current(current) {}
 		static OSFStartOptions Convert(const Compat14::OSFStartOptions& in)
 		{
 			OSFStartOptions out;
@@ -36,7 +37,6 @@ namespace OSF::API
 			out.anchorZ = in.anchorZ;
 			out.anchorHeadingRad = in.anchorHeadingRad;
 			out.anchorRef = in.anchorRef;
-			// Retired automatic strip policy has no equivalent in the neutral scene ABI.
 			out.playerInputLockMode = in.lockPlayerMode;
 			out.sceneControlsMode = in.playerControlMode;
 			if (in.size >= offsetof(Compat14::OSFStartOptions, inPlaceMode) + sizeof(in.inPlaceMode))
@@ -47,10 +47,13 @@ namespace OSF::API
 		std::uint32_t GetInterfaceVersion() override { return 0x00010002; }
 		void          GetPluginVersion(std::uint32_t& a_major, std::uint32_t& a_minor, std::uint32_t& a_patch) override { _current.GetPluginVersion(a_major, a_minor, a_patch); }
 		bool          IsReady() override { return _current.IsReady(); }
-		std::int32_t  StartScene(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId, const Compat14::OSFStartOptions& a_opts) override { return _current.StartScene(a_actors, a_count, a_sceneId, Convert(a_opts)); }
+		std::int32_t  StartScene(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId, const Compat14::OSFStartOptions& a_opts) override
+		{
+			return StartRegistered(a_actors, a_count, a_sceneId, a_opts, nullptr, 0);
+		}
 		std::int32_t  StartSceneRoles(RE::Actor* const* a_actors, std::uint32_t a_count, const char* a_sceneId, const char* const* a_roles, std::uint32_t a_roleCount, const Compat14::OSFStartOptions& a_opts) override
 		{
-			return _current.StartSceneRoles(a_actors, a_count, a_sceneId, a_roles, a_roleCount, Convert(a_opts));
+			return a_roles ? StartRegistered(a_actors, a_count, a_sceneId, a_opts, a_roles, a_roleCount) : 0;
 		}
 		std::int32_t  StartSceneFiles(RE::Actor* const* a_actors, const char* const* a_files, std::uint32_t a_count, const Compat14::OSFStartOptions& a_opts) override { return _current.StartSceneFiles(a_actors, a_files, a_count, Convert(a_opts)); }
 		bool          StopScene(std::int32_t a_handle) override { return _current.StopScene(a_handle); }
@@ -68,7 +71,14 @@ namespace OSF::API
 		std::uint32_t GetSceneParticipants(std::int32_t a_handle, RE::Actor** a_out, std::uint32_t a_cap) override { return _current.GetSceneParticipants(a_handle, a_out, a_cap); }
 
 	private:
-		OSF::API::IOSFSceneAPI& _current;
+		std::int32_t StartRegistered(RE::Actor* const* actors, std::uint32_t count, const char* scene,
+			const Compat14::OSFStartOptions& opts, const char* const* roles, std::uint32_t roleCount)
+		{
+			const auto converted = Convert(opts);
+			if (!converted.size) return 0;
+			return _current.StartRegistered(actors, count, scene, converted, roles, roleCount, opts.stripMode);
+		}
+		Current& _current;
 	};
 
 }
