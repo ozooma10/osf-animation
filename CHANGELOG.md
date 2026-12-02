@@ -30,16 +30,23 @@ Offline and historical live passes do not imply acceptance of the final candidat
   The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus
   consumers do not require Browser or UI. Rebind the two Browser hotkeys after leaving the combined
   settings provider; old combined settings are not imported.
-- **Schema 2:** each registry entry is one globally named node with one clip timeline.
+- **Motion schema 3:** each registry entry is one globally named node with one clip timeline.
   File defaults resolve onto each node, and edges can connect nodes across files and packs.
   The running scene handle retains cast, preparation and cleanup ownership across transitions.
+  Schema 3 also moves equipment policy out of Animation (below). Published schema-1 files
+  import through the 1.4 layer; unpublished schema-2 development files are rejected.
 - The nested scene/node address, `entry`, `linearStages`, node `use` splice and synthetic `#s`
   addresses are retired. A single-node `id` plus `clip`/`stages` shorthand remains. Prop-template
   `use` remains supported. Stage indices address actual playback segments inside a node.
-- **Scene ABI 2.0, services ABI 4.0, catalog schema 4 and compact provider input schema 2** replace
-  the previous baselines. Development native consumers must rebuild; update Papyrus and authored content
-  together. The persistence C ABI is unchanged. Browser, Intimacy, Seduce and workspace examples
-  have been migrated; downstream consumer acceptance remains separate.
+- **Scene ABI 3.0, engine services ABI 6.0, catalog schema 5 and compact provider input schema 2**
+  replace the previous baselines. Development native consumers must rebuild; update Papyrus and authored content
+  together. The persistence C ABI is unchanged, and Animation remains its host. Browser, Intimacy, Seduce
+  and workspace examples have been migrated; downstream consumer acceptance remains separate.
+- **Equipment is neutral by default.** Direct, tag-selected, ad-hoc and Browser playback no longer
+  strips apparel, clears held items or selects gear. Literal authored equipment and explicit
+  `osf.equipment` actions remain. OSF Intimacy owns the gear registry, apparel providers and encounter
+  preparation policy; Animation no longer reads `.osfgear.json` or `scene-gear.json`, and the Browser's
+  `launch.strip` preference is retired. See [equipment migration](docs/EQUIPMENT_MIGRATION.md).
 - Use `playerInputLock`, `hideApparel`, `placement`, `sceneControls` and `attachmentNode`.
   Retired policy/placement/prop aliases produce migration diagnostics. Runtime C++ playback
   aliases `Stage`/`StageData` are replaced by `Segment`/`SegmentData`.
@@ -64,6 +71,12 @@ Offline and historical live passes do not imply acceptance of the final candidat
   release, save suspension, resource reservations, readiness, cancellation and rollback are public
   services. Starts return reserved handles; successful lifecycle events follow committed admission.
   Ownership confirms inventory state, not exact item-instance provenance or mesh readiness.
+  Services 6.0 gives each preparer its own scene-owned equipment lane, typed per-request results and
+  a version-3 preparer context. See [preparation](docs/PREPARATION.md).
+- **Pair contact alignment:** a stage can name one contact between two roles. Animation keeps the
+  reference role at its authored placement and moves the other within `maxDistance`, during a declared
+  window. Targets can be a constant offset, sampled phases, or derived from both clips through shared
+  `contactLandmarks`; standing feet can stay planted, and a declared segment can aim at the reference.
 - **Partial-body masks:** upper body, arms, hands or lower body can animate while other bones remain
   engine-driven. Feathered seams work with additive poses, `poseWeight` and `preserveBones`.
   Additive playback itself was already available in 1.4.
@@ -82,11 +95,9 @@ Offline and historical live passes do not imply acceptance of the final candidat
   search problems and repair hints, reload, compare results, and copy a report.
 - **Development-only profiler** for scopes, lock waits, allocations, per-frame cost and trace dumps.
   Its separate override build is excluded from normal deployment and release packages.
-- **Repeatable release validation:** 16 native suites, Browser verification, private Papyrus/import
+- **Repeatable release validation:** 15 native suites, Browser verification, private Papyrus/import
   fixtures, archive verification, five repeated installer combinations and an optional 69-case
   disposable game suite. Exact results and acceptance limits live in each retained report.
-- **Engine-free depth-one layer composer** with byte-parity tests and deeper-stack refusal.
-  Runtime hookup and simultaneous OSF layers remain deferred to a later 2.x release.
 
 ### Changed
 
@@ -106,8 +117,13 @@ Offline and historical live passes do not imply acceptance of the final candidat
   It reopens on its last tab, unavailable entries sit behind the reveal button, and launch speed
   starts at 1x unless overridden for that launch. Stay open is the default after launch; existing
   saved close behavior remains. Old `openTo` and `unavailableScenes` preferences are ignored.
-- Frame maintenance drains a finite FIFO batch on the normal game update. Sampling/stamping stay
-  in animation hooks; related marks and end commands remain ordered.
+- Frame maintenance drains a finite FIFO batch on the normal game update, then advances pending
+  scene preparation once. Sampling/stamping stay in animation hooks; related marks and end commands
+  remain ordered. A task that throws is logged and skipped instead of stopping the batch.
+- Preparation, transition-cover and held-fade deadlines share one frame clock, advanced once per
+  frame. A pause, focus loss or long hitch counts at most 100 ms.
+- Uncached destination clips decode on a worker before a start or transition begins, so preparation
+  no longer stalls the frame on a cold clip. After two seconds the remainder loads inline as before.
 
 ### Fixed
 
@@ -115,6 +131,14 @@ Offline and historical live passes do not imply acceptance of the final candidat
   identity even after role swaps. Session speed and pause survive node changes.
 - Saving during playback suspends scene-owned equipment/input state for serialization, then
   reapplies live demands. World replacement revokes active state; sidecars follow save-path settings.
+- A save no longer cancels or times out a pending start or transition, even when it spans many
+  frames: preparation pauses and its deadlines stand still for the save. A save window whose end
+  event never arrives is closed after 30 seconds of running frames.
+- The source of a transition holds its pose while the destination prepares, so its timed cues are
+  not dropped and it cannot finish mid-transition.
+- Role-positioned sounds are no longer cut 60 seconds after their last cue. Emitters now retire
+  when their actor unloads, or the least recently used one when all 256 are in use.
+- A content reload during clip warm-up no longer leaves clips decoded from the old files in the cache.
 - Camera handback waits for queued holds, restores captured third-person zoom, and recovers stale
   scene camera state. A historical intermittent first-person restoration failure remains unexplained;
   later clean-input repetitions passed only on their recorded binary.
