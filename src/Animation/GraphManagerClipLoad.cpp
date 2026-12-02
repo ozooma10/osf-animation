@@ -141,6 +141,7 @@ namespace OSF::Animation
 			std::filesystem::path                    parent;
 			std::vector<std::uint8_t>                bytes;
 			std::optional<std::vector<std::uint8_t>> rig;
+			std::uint64_t                            generation = 0;  // the importer's CacheGeneration() at read time
 		};
 
 		// Leaked on purpose, like the audio worker: a detached decoder must not race static destruction.
@@ -338,7 +339,8 @@ namespace OSF::Animation
 					if (!bytes) {
 						continue;
 					}
-					ColdClip entry{ af, cand.resourcePath, clip.animationId, rig.key, cand.filePath.parent_path(), std::move(*bytes), std::nullopt };
+					ColdClip entry{ af, cand.resourcePath, clip.animationId, rig.key, cand.filePath.parent_path(), std::move(*bytes), std::nullopt,
+						af ? Serialization::AFImport::CacheGeneration() : Serialization::GLTFImport::CacheGeneration() };
 					// The rig is an engine resource too: read it here, once per batch, never on the worker.
 					if (af && !Serialization::AFImport::RigCached(rig.key) && rigs.insert(rig.key).second) {
 						entry.rig = rig.provider();
@@ -360,11 +362,13 @@ namespace OSF::Animation
 				} finished{ *done };
 				OSF_PROFILE_SCOPE("Load.Warm.Decode");
 				// Successes land in the import caches. A failure caches nothing, so Load repeats it and reports it.
+				// Bytes read before a content reload are stale: the importer keeps those results out of the cache.
 				for (const auto& clip : cold) {
 					if (clip.af) {
-						(void)Serialization::AFImport::LoadAnimation(clip.key, clip.bytes, clip.rigKey, [&clip] { return clip.rig; });
-					} else {
-						(void)Serialization::GLTFImport::LoadAnimation(clip.key, ToByteVector(clip.bytes), clip.parent, clip.animId);
+						if (clip.generation == Serialization::AFImport::CacheGeneration())
+							(void)Serialization::AFImport::LoadAnimation(clip.key, clip.bytes, clip.rigKey, [&clip] { return clip.rig; }, clip.generation);
+					} else if (clip.generation == Serialization::GLTFImport::CacheGeneration()) {
+						(void)Serialization::GLTFImport::LoadAnimation(clip.key, ToByteVector(clip.bytes), clip.parent, clip.animId, clip.generation);
 					}
 				}
 			});

@@ -556,7 +556,8 @@ namespace OSF::Serialization
 	{
 		// No logging in this file: it also builds into the standalone import-test tool.
 		// Cache is leaked: freeing ozz objects after ozz's statics die crashed at exit.
-		std::mutex g_clipCacheLock;
+		std::mutex    g_clipCacheLock;
+		std::uint64_t g_clipCacheGeneration{};  // guarded by g_clipCacheLock; ClearCache advances it
 		auto& ClipCache()
 		{
 			static auto* cache = new std::unordered_map<std::string, LoadResult>();
@@ -602,7 +603,7 @@ namespace OSF::Serialization
 	}
 
 	LoadResult GLTFImport::LoadAnimation(std::string_view a_cacheKey, std::vector<std::byte> a_bytes,
-		const std::filesystem::path& a_parentPath, std::string_view a_animId)
+		const std::filesystem::path& a_parentPath, std::string_view a_animId, std::optional<std::uint64_t> a_generation)
 	{
 		const auto key = ClipCacheKey(a_cacheKey, a_animId);
 		{
@@ -616,7 +617,8 @@ namespace OSF::Serialization
 		auto result = LoadAnimationUncached(std::move(a_bytes), a_parentPath, a_animId);
 		if (result.error == GLTFError::kSuccess) {
 			std::scoped_lock l{ g_clipCacheLock };
-			ClipCache().emplace(key, result);
+			if (!a_generation || *a_generation == g_clipCacheGeneration)
+				ClipCache().emplace(key, result);
 		}
 		return result;
 	}
@@ -632,10 +634,17 @@ namespace OSF::Serialization
 		return std::nullopt;
 	}
 
+	std::uint64_t GLTFImport::CacheGeneration()
+	{
+		std::scoped_lock l{ g_clipCacheLock };
+		return g_clipCacheGeneration;
+	}
+
 	void GLTFImport::ClearCache()
 	{
 		std::scoped_lock l{ g_clipCacheLock };
 		ClipCache().clear();
+		++g_clipCacheGeneration;
 	}
 
 	LoadResult GLTFImport::LoadAnimationUncached(const std::filesystem::path& a_file, std::string_view a_animId)

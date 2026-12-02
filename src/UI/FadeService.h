@@ -29,8 +29,8 @@ namespace OSF::UI
 		bool OwnsTransition(std::uint64_t token);
 		bool RevealTransition(std::uint64_t token);
 		void EndTransition(std::uint64_t token);
-		// Pushes the owner's safety-net release out by a suspended interval. No-op for a stale token.
-		void ExtendTransition(std::uint64_t token, std::uint64_t ms);
+		// A save window stops the held-fade caps: the time it spans never releases a hold.
+		void SetSaveWindow(bool saving);
 
 #ifdef OSF_ANIMATION_SMOKE
 		bool HoldingForSmoke() const { return releaseAtMs.load() != 0; }

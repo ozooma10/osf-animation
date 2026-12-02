@@ -316,7 +316,7 @@ function Measure-Node([string]$Node,[bool]$Scaled) {
     $null = Invoke-ConsoleCommand ('cgf "'+$probeScript+'.Begin" '+$token+' "'+$Node+'" '+$probeFlags+' '+[int]$Scaled)
     try {
         Wait-ProbeToken $token 'ACTIVE'
-        $pattern = '\[ContactObserved\] node='+[regex]::Escape($Node)+' playback=(\d+) phase=([\d.]+) error=([\d.]+) unaidedError=([\d.]+)(?: feet=(\d+) footMaxError=([\d.]+))?'
+        $pattern = '\[Anim\] contact observed node='+[regex]::Escape($Node)+' playback=(\d+) phase=([\d.]+) error=([\d.]+) unaidedError=([\d.]+)(?: feet=(\d+) footMaxError=([\d.]+))?'
         $null = Wait-Observed "First contact observation for $Node" {Get-FreshContacts $log $offset $pattern} {param($s) $s.samples.Count -ge 1} 45
         $capture = $Node.Replace('/','-')
         if ($Scaled) { $capture += '-scaled' }

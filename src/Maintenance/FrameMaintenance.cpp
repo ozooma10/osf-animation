@@ -6,6 +6,7 @@
 #include "Camera/CameraService.h"
 #include "Profiling/Profile.h"
 #include "Profiling/ProfilerHost.h"
+#include "Serialization/SaveSafety.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
 #include "Util/NativeMainThreadQueue.h"
@@ -36,6 +37,7 @@ namespace OSF::Maintenance
 #endif
 				{
 					OSF_PROFILE_SCOPE("Frame.Drain");
+					Serialization::SaveSafety::Tick();
 					Util::NativeMainThreadQueue::Drain();
 					API::HostRequirements::Tick();
 					Audio::SoundService::GetSingleton().TickRoleEmitters();

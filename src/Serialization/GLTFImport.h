@@ -39,13 +39,17 @@ namespace OSF::Serialization
 		// Successes are cached process-wide, keyed on (normalized path, animId).
 		static LoadResult LoadAnimation(const std::filesystem::path& a_file, std::string_view a_animId);
 
-		// `a_parentPath` resolves external buffers of a text .gltf.
+		// `a_parentPath` resolves external buffers of a text .gltf. With `a_generation` (the
+		// CacheGeneration() the bytes were read in), a ClearCache since then keeps the result uncached.
 		static LoadResult LoadAnimation(std::string_view a_cacheKey, std::vector<std::byte> a_bytes,
-			const std::filesystem::path& a_parentPath, std::string_view a_animId);
+			const std::filesystem::path& a_parentPath, std::string_view a_animId,
+			std::optional<std::uint64_t> a_generation = std::nullopt);
 
 		// Cache probe with the byte overload's key; lets callers skip reading bytes a hit would discard.
 		static std::optional<LoadResult> TryCached(std::string_view a_cacheKey, std::string_view a_animId);
 
+		// Advanced by every ClearCache.
+		static std::uint64_t CacheGeneration();
 		static void ClearCache();
 
 	private:

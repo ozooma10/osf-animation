@@ -23,20 +23,29 @@ namespace OSF::Util {
             m_source(std::move(source)), m_maxStep(maxStepMs) {}
         std::uint64_t Now() {
             std::lock_guard lock{m_lock};
+            return Advance();
+        }
+        // While paused (a save window), reads return the time the pause began; the span never counts.
+        void SetPaused(bool paused) {
+            std::lock_guard lock{m_lock};
+            Advance();
+            m_paused = paused;
+        }
+    private:
+        std::uint64_t Advance() {
             const auto raw = m_source();
             if (!m_primed) {
                 m_primed = true;
                 m_value = raw;
-            } else if (raw > m_last) {
+            } else if (raw > m_last && !m_paused) {
                 m_value += std::min(raw - m_last, m_maxStep);
             }
             m_last = std::max(m_last, raw);
             return m_value;
         }
-    private:
         std::mutex m_lock;
         std::function<std::uint64_t()> m_source;
         std::uint64_t m_maxStep, m_last{}, m_value{};
-        bool m_primed{};
+        bool m_primed{}, m_paused{};
     };
 }

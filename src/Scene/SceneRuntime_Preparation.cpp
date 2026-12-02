@@ -172,18 +172,30 @@ namespace OSF::Scene
 	void SceneRuntime::StartPreparation(const std::shared_ptr<PreparedTransition>& p)
 	{
 		OSF_PROFILE_SCOPE("Prep.Start");
-		// Equipment is suspended for the save; admission waits for the window to close.
-		if (_preparationSaving && !p->cancelled && !p->reset) {
-			Util::NativeMainThreadQueue::Post([this, p] { StartPreparation(p); });
-			return;
-		}
 		if (!PreparationValid(p)) {
 			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut : Outcome::Cancelled, false);
 			return;
 		}
+		// Hold the source before anything below waits. The slot is transitioning, so a source that
+		// kept advancing would drop its timed marks and could complete with nobody to follow it.
+		auto& gm = Animation::GraphManager::GetSingleton();
+		if (!p->sourceHeld) {
+			p->sourceHeld = true;
+			if (p->old.playbackId && !gm.HoldForPreparation(p->old.participants.front(), p->old.playbackId, true)) {
+				p->interrupted = true;
+				p->cancelled = true;
+				FinishPreparation(p, Outcome::Failed, false);
+				return;
+			}
+		}
+		// Equipment is suspended for the save; admission waits for the window to close.
+		if (_preparationSaving) {
+			Util::NativeMainThreadQueue::Post([this, p] { StartPreparation(p); });
+			return;
+		}
 		const auto now = _preparationClock.Now();
-		// Cold clips decode on the worker while the source keeps playing and any cover closes, so
-		// preflight builds the session from the import caches instead of stalling this frame.
+		// Cold clips decode on the worker while the held source keeps its pose and any cover closes,
+		// so preflight builds the session from the import caches instead of stalling this frame.
 		// Past the budget the attempt proceeds and decodes whatever is still cold inline.
 		if (!p->clipsRequested) {
 			p->clipsRequested = true;
@@ -198,13 +210,6 @@ namespace OSF::Scene
 			return;
 		}
 		p->clipsWarm.reset();
-		auto& gm = Animation::GraphManager::GetSingleton();
-		if (p->old.playbackId && !gm.HoldForPreparation(p->old.participants.front(), p->old.playbackId, true)) {
-			p->interrupted = true;
-			p->cancelled = true;
-			FinishPreparation(p, Outcome::Failed, false);
-			return;
-		}
 		Hooks hooks;
 		hooks.valid = [this, p] { return PreparationValid(p); };
 		hooks.invalidReason = [p] {
@@ -592,7 +597,8 @@ namespace OSF::Scene
 				}
 			}
 		}
-		_preparationSaving = false;
+		if (_preparationSaving.exchange(false))
+			_preparationClock.SetPaused(false);
 		Util::NativeMainThreadQueue::Post([this, pending] {
 			for (const auto& p : pending)
 				if (p->context.attempt)

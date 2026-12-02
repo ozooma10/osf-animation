@@ -127,9 +127,6 @@ int main()
         CHECK(!cover.Finished(5999) && cover.Finished(6000));
         OSF::Scene::TransitionCover delayed{.started=1000};
         CHECK(!delayed.PreparationReady(6000)); // stalled frame cannot start a late handoff
-        OSF::Scene::TransitionCover saved{.started=1000};
-        saved.Extend(2000); // a save window is handed back to the cover
-        CHECK(!saved.Expired(7999) && saved.Expired(8000) && saved.PreparationReady(3300));
     }
     // A stalled frame counts at most one clamp step.
     {
@@ -141,20 +138,24 @@ int main()
         raw = 7000; CHECK(clock.Now() == 1116); // never runs backwards
         raw = 7050; CHECK(clock.Now() == 1150);
     }
-    // A save window does not count against a pending attempt.
+    // A save window, however many frames it spans, does not count against a pending attempt.
     {
-        std::uint64_t now = 0;
-        Coordinator c{ [&] { return now; } };
+        std::uint64_t raw = 0;
+        OSF::Util::StallClampedClock clock{ 100, [&] { return raw; } };
+        Coordinator c{ [&] { return clock.Now(); } };
         Outcome got = Outcome::Committed;
-        c.Register({ 0, 10, [](const Context&, Phase phase) { return phase == Phase::Ready ? Decision::Pending : Decision::Approve; },
+        c.Register({ 0, 100, [](const Context&, Phase phase) { return phase == Phase::Ready ? Decision::Pending : Decision::Approve; },
             [](const Context&, Outcome) {} });
         Context ctx; ctx.scene = 1; ctx.actors = { 14 };
         c.Begin(ctx, { [] { return true; }, [] { return true; }, [] { return true; },
             [] { return Decision::Approve; }, [] { return true; }, [&](Outcome outcome, bool) { got = outcome; } });
         c.Tick();
-        now = 25; c.Extend(20); c.Tick();
-        CHECK(c.PendingCount() == 1);
-        now = 30; c.Tick();
+        raw = 50; clock.SetPaused(true);
+        for (int frame = 0; frame < 300; ++frame) { raw += 16; CHECK(clock.Now() == 50); }
+        clock.SetPaused(false);
+        raw += 16; c.Tick();
+        CHECK(c.PendingCount() == 1 && clock.Now() == 66);
+        raw += 50; c.Tick();
         CHECK(!c.PendingCount() && got == Outcome::TimedOut);
     }
     for (auto kind : {Kind::Start, Kind::Transition, Kind::Stage}) {

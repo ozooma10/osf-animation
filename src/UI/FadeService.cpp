@@ -30,12 +30,13 @@ namespace OSF::UI
 			bool a_setGlobalFadedFlag, std::uint32_t a_flags);
 
 		// Held-fade caps run on frame time: Tick reads this every frame while a hold is pending, and a
-		// stopped game thread (focus loss, pause) cannot release a transition cover behind its back.
-		int64_t NowMs()
+		// stopped game thread (focus loss, pause) or a save cannot release a transition cover behind its back.
+		Util::StallClampedClock& Clock()
 		{
 			static Util::StallClampedClock clock;
-			return static_cast<int64_t>(clock.Now());
+			return clock;
 		}
+		int64_t NowMs() { return static_cast<int64_t>(Clock().Now()); }
 	}
 
 	FadeService& FadeService::GetSingleton()
@@ -161,12 +162,7 @@ namespace OSF::UI
 		PostFade(false, 0.5f, false);
 		return true;
 	}
-	void FadeService::ExtendTransition(std::uint64_t token, std::uint64_t ms)
-	{
-		std::lock_guard guard{transitionLock};
-		if (!token || token != transitionOwner) return;
-		if (const auto deadline = releaseAtMs.load()) releaseAtMs.store(deadline + static_cast<int64_t>(ms));
-	}
+	void FadeService::SetSaveWindow(bool saving) { Clock().SetPaused(saving); }
 	void FadeService::EndTransition(std::uint64_t token)
 	{
 		std::lock_guard guard{transitionLock};

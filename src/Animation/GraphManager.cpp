@@ -218,11 +218,11 @@ namespace OSF::Animation
 				}
 			}
 			if (markers) {
-				REX::DEBUG("[ContactTrajectory] node={} playback={} stage={} target=clips reference={} sourceBone={} liveBone={} moving={} sourceBone={} liveBone={}",
+				REX::DEBUG("[Anim] contact trajectory node={} playback={} stage={} target=clips reference={} sourceBone={} liveBone={} moving={} sourceBone={} liveBone={}",
 					session.animId, session.playbackId, stage, ref.landmark, ref.bone, (*markers)[0].bone,
 					moving.landmark, moving.bone, (*markers)[1].bone);
 			} else {
-				REX::DEBUG("[ContactTrajectory] node={} playback={} stage={} skipped=unresolved-live-landmarks reference={} moving={}",
+				REX::DEBUG("[Anim] contact trajectory node={} playback={} stage={} skipped=unresolved-live-landmarks reference={} moving={}",
 					session.animId, session.playbackId, stage, ref.landmark, moving.landmark);
 			}
 			auto& track = session.contactTracking;

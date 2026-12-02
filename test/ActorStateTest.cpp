@@ -515,5 +515,16 @@ int main()
 		CHECK(!f.Get(10,1).worn && f.Get(10,3).worn);
 		CHECK(s.CloseScope(scene)==Status::Ok && f.Get(10,1).worn && f.Get(10,3).worn);
 	}
+	// An optional request sees an item an earlier change in the same plan adds, in preview and apply alike.
+	{
+		Fake f; Store s(f);
+		const auto scene = s.CreateScope(1);
+		const std::vector<Store::Change> plan{{scene,Equip(2)},{scene,Hide(2,5),false,false,true}};
+		std::vector<Status> results;
+		CHECK(s.PreviewPlan(plan)==Status::Ok);
+		CHECK(s.ApplyPlan(plan,&results)==Status::Ok && results==std::vector<Status>(2,Status::Ok));
+		CHECK(f.Get(10,2).count==1 && f.Get(10,2).worn);
+		CHECK(s.CloseScope(scene)==Status::Ok && !f.Get(10,2).count);
+	}
 	return OSF::Test::Finish("actor-state");
 }

@@ -49,9 +49,11 @@ namespace OSF::Serialization
 		static AFLoadResult LoadAnimation(const std::filesystem::path& a_afFile, std::string_view a_rigKey,
 			const RigBytesProvider& a_rigProvider);
 
-		// `a_clipKey` is the cache/log identity for caller-supplied bytes.
+		// `a_clipKey` is the cache/log identity for caller-supplied bytes. With `a_generation` (the
+		// CacheGeneration() the bytes were read in), a ClearCache since then keeps the result uncached.
 		static AFLoadResult LoadAnimation(std::string_view a_clipKey, const std::vector<std::uint8_t>& a_afBytes,
-			std::string_view a_rigKey, const RigBytesProvider& a_rigProvider);
+			std::string_view a_rigKey, const RigBytesProvider& a_rigProvider,
+			std::optional<std::uint64_t> a_generation = std::nullopt);
 
 		// Cache probe with the byte overload's key; lets callers skip reading bytes a hit would discard.
 		static std::optional<AFLoadResult> TryCached(std::string_view a_clipKey, std::string_view a_rigKey);
@@ -59,6 +61,8 @@ namespace OSF::Serialization
 		// Whether a decode against this rig would skip its RigBytesProvider.
 		static bool RigCached(std::string_view a_rigKey);
 
+		// Advanced by every ClearCache.
+		static std::uint64_t CacheGeneration();
 		static void ClearCache();
 	};
 }

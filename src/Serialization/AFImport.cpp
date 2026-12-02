@@ -629,7 +629,11 @@ namespace OSF::Serialization
 			return result;
 		}
 
-		std::mutex g_cacheLock;
+		std::mutex    g_cacheLock;
+		std::uint64_t g_cacheGeneration{};  // guarded by g_cacheLock; ClearCache advances it
+
+		// Whether a decode of bytes read in `a_generation` may still be cached. Caller holds g_cacheLock.
+		bool Current(const std::optional<std::uint64_t>& a_generation) { return !a_generation || *a_generation == g_cacheGeneration; }
 
 		struct RigEntry
 		{
@@ -688,7 +692,7 @@ namespace OSF::Serialization
 	}
 
 	AFLoadResult AFImport::LoadAnimation(std::string_view a_clipKey, const std::vector<std::uint8_t>& a_afBytes,
-		std::string_view a_rigKey, const RigBytesProvider& a_rigProvider)
+		std::string_view a_rigKey, const RigBytesProvider& a_rigProvider, std::optional<std::uint64_t> a_generation)
 	{
 		const std::string rigKey{ a_rigKey };
 		const std::string cacheKey = LowerKey(a_clipKey) + '|' + rigKey;
@@ -736,7 +740,8 @@ namespace OSF::Serialization
 			rig = parsed;
 			skeleton = skel;
 			std::scoped_lock l{ g_cacheLock };
-			RigCache().emplace(rigKey, RigEntry{ rig, skeleton });
+			if (Current(a_generation))
+				RigCache().emplace(rigKey, RigEntry{ rig, skeleton });
 		}
 
 		AfClip clip;
@@ -756,7 +761,8 @@ namespace OSF::Serialization
 		result.error = AFError::kSuccess;
 
 		std::scoped_lock l{ g_cacheLock };
-		ClipCache().emplace(cacheKey, result);
+		if (Current(a_generation))
+			ClipCache().emplace(cacheKey, result);
 		return result;
 	}
 
@@ -777,10 +783,17 @@ namespace OSF::Serialization
 		return RigCache().contains(std::string(a_rigKey));
 	}
 
+	std::uint64_t AFImport::CacheGeneration()
+	{
+		std::scoped_lock l{ g_cacheLock };
+		return g_cacheGeneration;
+	}
+
 	void AFImport::ClearCache()
 	{
 		std::scoped_lock l{ g_cacheLock };
 		ClipCache().clear();
 		RigCache().clear();
+		++g_cacheGeneration;
 	}
 }

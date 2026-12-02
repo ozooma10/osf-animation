@@ -298,7 +298,7 @@ namespace OSF::Scene
 			std::uint64_t                                                  clipsWarmUntil{};
 			std::string                                                    failureReason;
 			std::atomic<bool>                                              automatic{}, cancelled{}, reset{}, interrupted{}, timedOut{};
-			bool                                                           defaults{}, exitFired{}, committed{};
+			bool                                                           defaults{}, exitFired{}, committed{}, sourceHeld{};
 			bool                                                           playerInputLock{ true }, fade{};
 			Animation::PlaybackId                                          published{};
 			bool covered{}, coverReleased{};
@@ -321,13 +321,12 @@ namespace OSF::Scene
 		void                                                              ResetPreparation();
 		static bool                                                       PreparedEquipmentAction(Registry::ActionKind);
 		static bool                                                       LifecycleValid(std::int32_t, std::string_view, bool enter);
-		// Attempt, cover and save-window timing share one stall-clamped clock (see MonotonicClock.h).
+		// Attempt and cover deadlines share one stall-clamped clock, paused for a save window (see MonotonicClock.h).
 		Util::StallClampedClock                                           _preparationClock;
 		Preparation::Coordinator                                          _preparers{ [this] { return _preparationClock.Now(); } };
 		std::map<Preparation::Token, std::shared_ptr<PreparedTransition>> _preparations;
 		bool                                 _preparationPollQueued{};
 		std::atomic<bool>                    _preparationSaving{};
-		std::uint64_t                        _preparationSaveBegan{};  // _preparationClock ms; game thread
 
 		// token = (generation << 16) | slot; generation >= 1 keeps tokens nonzero.
 		static std::int32_t MakeToken(std::uint16_t a_gen, std::uint16_t a_slot)

@@ -430,7 +430,7 @@ namespace OSF::Animation
 			if (!track.solution) return;
 			track.acquired = now;
 			const auto& d = *track.solution;
-			REX::DEBUG("[ContactAlignment] node={} playback={} stage={} ref={:08X} moving={:08X} phase={:.5f} errorBefore={:.6f} correction=({:.6f},{:.6f},{:.6f}) referenceMarker={} movingMarker={}",
+			REX::DEBUG("[Anim] contact alignment node={} playback={} stage={} ref={:08X} moving={:08X} phase={:.5f} errorBefore={:.6f} correction=({:.6f},{:.6f},{:.6f}) referenceMarker={} movingMarker={}",
 				playbackSession->animId, frame.playback, frame.stage, a.actor, b.actor, frame.phase, error->Length(),
 				d.x, d.y, d.z, a.midpoint ? "midpoint" : "bone-offset", b.midpoint ? "midpoint" : "bone-offset");
 		} else if (paired) {
@@ -443,19 +443,19 @@ namespace OSF::Animation
 			track.reportedPhaseBin = bin;
 			const auto& shift = b.applied;
 			if (segment) {
-				REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f}) source=({:.6f},{:.6f},{:.6f}) sourceDepth={:.6f} liveDepth={:.6f} lateral={:.6f} segmentMiss={:.6f} axisWeight={:.5f} aimDegrees={:.4f} reachableDepth={:.6f} unaidedLateral={:.6f} aimStatus={} supports={} supportMaxError={:.6f}",
+				REX::DEBUG("[Anim] contact observed node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f}) source=({:.6f},{:.6f},{:.6f}) sourceDepth={:.6f} liveDepth={:.6f} lateral={:.6f} segmentMiss={:.6f} axisWeight={:.5f} aimDegrees={:.4f} reachableDepth={:.6f} unaidedLateral={:.6f} aimStatus={} supports={} supportMaxError={:.6f}",
 					playbackSession->animId, frame.playback, b.phase, error->Length(), unaidedError ? unaidedError->Length() : 0, b.feet, b.footMaxError,
 					desired.x, desired.y, desired.z, shift.x, shift.y, shift.z, source.x, source.y, source.z,
 					segment->sourceDepth, segment->liveDepth, segment->lateral, segment->segmentMiss, segment->weight,
 					b.aimDegrees, b.reachableDepth, unaided ? unaided->lateral : 0.0f, b.aimStatus, b.supports, b.supportMaxError);
 				return;
 			}
-			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f})",
+			REX::DEBUG("[Anim] contact observed node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f} target=({:.6f},{:.6f},{:.6f}) applied=({:.6f},{:.6f},{:.6f})",
 				playbackSession->animId, frame.playback, b.phase, error->Length(), (*error + shift).Length(), b.feet, b.footMaxError,
 				desired.x, desired.y, desired.z, shift.x, shift.y, shift.z);
 		} else if (nearCenter && !track.reported && now - track.acquired > std::chrono::milliseconds(140)) {
 			track.reported = true;
-			REX::DEBUG("[ContactObserved] node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f}",
+			REX::DEBUG("[Anim] contact observed node={} playback={} phase={:.5f} error={:.6f} unaidedError={:.6f} feet={} footMaxError={:.6f}",
 				playbackSession->animId, frame.playback, frame.phase, error->Length(), (*error + b.applied).Length(), b.feet, b.footMaxError);
 		}
 	}

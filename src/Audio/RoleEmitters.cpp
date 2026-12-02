@@ -1,6 +1,7 @@
 #include "Audio/WwiseBackend.h"
 #include "Util/MonotonicClock.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -16,10 +17,9 @@ namespace OSF::Audio::Wwise
         using ObjectFn = std::uint32_t (*)(std::uint64_t);
         ObjectFn registerObject{}, unregisterObject{};
         bool supported{};
+        // Emitters live while their actor stays loaded: a loop or long clip can outlast any idle
+        // limit, and nothing reports when a sound ends. Only a full registry evicts, oldest cue first.
         constexpr std::size_t kMaxEmitters = 256;
-        // An emitter with no new cue for this long is unregistered (stopping anything still playing
-        // on it), so a long session only ticks and holds slots for recently voiced actors.
-        constexpr std::uint64_t kIdleRetireMs = 60000;
         constexpr std::uint64_t kNamespace = 0x4F53464100000000ull;
         std::uint32_t nextObject = 1; // Never reused, including across world replacement.
         struct Emitter {
@@ -80,7 +80,15 @@ namespace OSF::Audio::Wwise
                 return RE::BGSAudio::AkSoundEngine::SetPosition(id,position) == 1 ? id : 0;
             }
         }
-        if (!nextObject || emitters.size() >= kMaxEmitters) return 0;
+        if (!nextObject) return 0;
+        if (emitters.size() >= kMaxEmitters) {
+            // Unregistering stops whatever still plays on it; a stale playing ID stops harmlessly.
+            const auto oldest = std::min_element(emitters.begin(), emitters.end(),
+                [](const auto& a, const auto& b) { return a.second.lastUseMs < b.second.lastUseMs; });
+            REX::DEBUG("[Audio] role emitters full; evicting {:#x} for actor {:08X}", oldest->first, oldest->second.actor);
+            unregisterObject(oldest->first);
+            emitters.erase(oldest);
+        }
         const auto id = kNamespace | nextObject++;
         if (registerObject(id) != 1) return 0;
         if (RE::BGSAudio::AkSoundEngine::SetPosition(id,position) != 1) {
@@ -100,13 +108,11 @@ namespace OSF::Audio::Wwise
     std::vector<std::uint64_t> TickRoleEmitters()
     {
         std::vector<std::uint64_t> retired;
-        const auto now = Util::MonotonicMs();
         for (auto it = emitters.begin(); it != emitters.end();) {
-            const bool idle = now - it->second.lastUseMs >= kIdleRetireMs;
-            auto* form = idle ? nullptr : RE::TESForm::LookupByID(it->second.actor);
+            auto* form = RE::TESForm::LookupByID(it->second.actor);
             auto* actor = form ? form->As<RE::Actor>() : nullptr;
             RE::BGSAudio::AkSoundPosition position{};
-            if (idle || actor != it->second.identity || !Position(actor,position) ||
+            if (actor != it->second.identity || !Position(actor,position) ||
                 RE::BGSAudio::AkSoundEngine::SetPosition(it->first,position) != 1) {
                 retired.push_back(it->first);
                 unregisterObject(it->first);

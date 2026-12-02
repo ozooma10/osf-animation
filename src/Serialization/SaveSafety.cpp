@@ -8,9 +8,12 @@
 #include "Scene/SceneEventRelay.h"
 #include "Scene/SceneRuntime.h"
 #include "Serialization/PersistenceHost.h"
+#include "UI/FadeService.h"
 #include "Util/Hooking.h"
+#include "Util/MonotonicClock.h"
 #include "REL/THook.h"
 
+#include <atomic>
 #include <optional>
 
 namespace OSF::Serialization::SaveSafety
@@ -20,17 +23,28 @@ namespace OSF::Serialization::SaveSafety
 		using RequestedSave = bool(RE::BGSSaveLoadManager*, const char*, std::int32_t, std::uint32_t);
 		std::optional<REL::THook<RequestedSave>> g_requestedSaveHook;
 
+		// A save runs within a few frames; one this long without its end event is treated as ended.
+		// Frame time, not wall time: a save that blocks the game thread, or focus loss, counts one step.
+		constexpr std::uint64_t kMaxSaveWindowMs = 30000;
+		Util::StallClampedClock    g_saveClock;
+		std::atomic<bool>          g_saveOpen{};
+		std::atomic<std::uint64_t> g_saveBegan{};
+
 		void BeginSave()
 		{
 			OSF_PROFILE_SCOPE("Save.Begin");
+			if (!g_saveOpen.exchange(true)) g_saveBegan = g_saveClock.Now();
 			Animation::GraphManager::GetSingleton().OnSaveBegin();
 			Scene::SceneRuntime::GetSingleton().OnSaveBegin();
 			Player::PlayerInputLockService::GetSingleton().OnSaveBegin();
+			UI::FadeService::GetSingleton().SetSaveWindow(true);
 		}
 
 		void EndSave()
 		{
 			OSF_PROFILE_SCOPE("Save.End");
+			g_saveOpen = false;
+			UI::FadeService::GetSingleton().SetSaveWindow(false);
 			Scene::SceneRuntime::GetSingleton().OnSaveEnd();
 			Player::PlayerInputLockService::GetSingleton().OnSaveEnd();
 			Animation::GraphManager::GetSingleton().OnSaveEnd();
@@ -159,6 +173,14 @@ namespace OSF::Serialization::SaveSafety
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
+	}
+
+	void Tick()
+	{
+		if (!g_saveOpen.load(std::memory_order_relaxed) || g_saveClock.Now() - g_saveBegan < kMaxSaveWindowMs)
+			return;
+		REX::WARN("[Save] save window still open after {} s with no end event; closing it", kMaxSaveWindowMs / 1000);
+		EndSave();
 	}
 
 	void RegisterLoadEventSinks()

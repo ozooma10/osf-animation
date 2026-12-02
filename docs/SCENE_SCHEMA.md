@@ -758,7 +758,8 @@ positioned Wwise game object associated with the actor selected by `role`:
 On Starfield 1.16.244, OSF registers its own Wwise object and updates its position from the
 role actor on the verified frame hook. The position uses the game's XZY audio coordinate order.
 Actor unload retires the emitter and its voices; world replacement revokes pending work and
-unregisters all owned emitters. Normal scene completion preserves moving sound tails.
+unregisters all owned emitters. Normal scene completion preserves moving sound tails. With 256
+emitters live, a new one evicts the least recently cued.
 Missing/unloaded actors, unsupported runtimes, or registration failure skip the positioned cue.
 They never fall back to a loud listener-relative sound. The emitter controls where audio is heard;
 `role` still owns

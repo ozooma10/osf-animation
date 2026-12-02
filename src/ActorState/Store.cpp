@@ -123,7 +123,13 @@ namespace OSF::ActorState
 		if (!described || !inventory) return {Status::Unavailable};
 		const auto item = Find(*inventory, request.object, *described);
 		if (item.skin && !Positive(request.operation)) return {Status::Conflict};
-		if (!item.count && !(request.operation == Operation::Equip && request.allowAdd)) return {Status::Missing};
+		// An item a held claim may add counts as present: a batched or previewed plan settles
+		// ownership before any engine write, so the inventory cannot show the add yet.
+		const bool added = std::any_of(_claims.begin(), _claims.end(), [&](const auto& entry) {
+			const auto& c = entry.second.request;
+			return c.actor == request.actor && c.object == request.object && c.allowAdd;
+		});
+		if (!item.count && !added && !(request.operation == Operation::Equip && request.allowAdd)) return {Status::Missing};
 
 		std::vector<std::pair<Handle, Claim>> replaced;
 		for (const auto& [id, c] : _claims) {
