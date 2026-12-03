@@ -79,6 +79,27 @@ namespace OSF::API
 			catch (...) { REX::ERROR("[Config] Could not refresh OSF Settings values"); }
 		}
 
+		void OnTestAnimation(OSFSettings::API::Invocation invocation, const char*, const char*, void*) noexcept
+		{
+			try {
+				auto* ui = RE::UI::GetSingleton();
+				if (!ui || ui->IsMenuOpen("MainMenu") || ui->IsMenuOpen("LoadingMenu")) {
+					g_settings.CompleteAction(invocation, false, "Load a save before testing animation.");
+					return;
+				}
+				auto* game = RE::GameVM::GetSingleton();
+				auto* vm = game ? game->GetVM() : nullptr;
+				if (vm && vm->DispatchStaticCall("OSF", "TestAnimationFromSettings",
+					[token = std::to_string(invocation)](RE::BSScrapArray<RE::BSScript::Variable>& args) {
+						args.resize(1);
+						RE::BSScript::PackVariable(args[0], RE::BSFixedString(token));
+						return true;
+					}, RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>{}, 0)) return;
+			} catch (...) {}
+			REX::ERROR("[Config] Could not dispatch the animation test to Papyrus");
+			g_settings.CompleteAction(invocation, false, "Could not start the test. Check that OSF.pex is installed and up to date.");
+		}
+
 	}
 
 	bool UsesContextualSceneHotkeys() { return g_contextEnabled.load() != nullptr; }
@@ -101,6 +122,10 @@ namespace OSF::API
 		if (status != Status::Ok) {
 			REX::ERROR("[Config] OSF Settings subscription failed (status {}); check osf.animation.engine.json", static_cast<unsigned>(status));
 			return;
+		}
+		const auto actionStatus = g_settings.RegisterAction(kModId, "testAnimation", OnTestAnimation, nullptr);
+		if (actionStatus != Status::Ok) {
+			REX::ERROR("[Config] Test Animation registration failed (status {}); check osf.animation.engine.json", static_cast<unsigned>(actionStatus));
 		}
 		// Probe the optional extension separately from the released Settings 1.0 ABI.
 		const auto module = REX::W32::GetModuleHandleW(OSFSettings::API::kModuleName);

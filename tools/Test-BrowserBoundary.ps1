@@ -50,7 +50,7 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
         $browserSchema.dependencies.osfui -ne '2.1.0' -or $browserSchema.dependencies.osfsettings -ne $coreSchema.dependencies.osfsettings) {
         throw 'Both components require Settings 1.2.0. Only Browser requires UI 2.1.0.'
     }
-    $coreKeys = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
+    $coreKeys = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { if ($control.type -ne 'action') { $control.key } } })
     $browserKeys = @(foreach ($group in $browserSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
     $coreHotkeys = $coreSchema.PSObject.Properties['hotkeys']
     $browserHotkeys = $browserSchema.PSObject.Properties['hotkeys']

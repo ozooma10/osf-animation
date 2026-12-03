@@ -36,6 +36,8 @@ Install **OSF Animation v2.0.0.zip** for the engine. For the browser and wheel, 
 The Browser installer includes Starfield's Photo Mode poses. The full vanilla and creature animation library and
 the wheel emotes are optional. 
 
+To check playback with just the engine and its requirements, load a save and choose **OSF Settings → OSF Animation → Playback → Test Animation**. Return to gameplay to see your character cower for five seconds and receive a pass or fail notification. You can also run `cgf "OSF.Health"` from the console.
+
 ### Build (to compile from source)
 
 - XMake 3.0.0+

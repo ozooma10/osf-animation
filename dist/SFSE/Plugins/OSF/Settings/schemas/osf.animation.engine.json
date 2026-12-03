@@ -32,6 +32,12 @@
   "groups": {
     "Playback": [
       {
+        "type": "action",
+        "id": "testAnimation",
+        "label": "Test Animation",
+        "hint": "Close Settings and return to the game to watch your character cower for five seconds. A notification shows the result."
+      },
+      {
         "key": "playback.speedStep",
         "type": "enum",
         "label": "Playback speed step",

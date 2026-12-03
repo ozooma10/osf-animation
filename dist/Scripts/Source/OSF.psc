@@ -162,6 +162,10 @@ bool Function Health() Global
     endif
 
     Actor player = Game.GetPlayer()
+    if IsPlaying(player)
+        Debug.Notification("OSF Health: Finish your current animation before running the test.")
+        return False
+    endif
     Actor[] actors = new Actor[1]
     actors[0] = player
 
@@ -174,8 +178,11 @@ bool Function Health() Global
 
     Utility.Wait(5.0)
 
-    bool animating = IsPlaying(player)
-    StopSceneForActor(player)
+    bool animating = False
+    if GetNode(handle) == "solo"
+        animating = IsPlaying(player)
+        StopScene(handle)
+    endif
 
     if animating
         Debug.Notification("OSF Health: PASS - all systems nominal (v" + GetVersion() + ")")
@@ -183,9 +190,24 @@ bool Function Health() Global
         return True
     endif
 
-    Debug.Notification("OSF Health: FAIL - scene started but player never animated")
-    Debug.Trace("[OSF] Health FAIL: IsPlaying() == False after StartScene (handle " + handle + ")")
+    Debug.Notification("OSF Health: FAIL - the test animation was not playing after five seconds.")
+    Debug.Trace("[OSF] Health FAIL: 'solo' was not playing after five seconds (handle " + handle + ")")
     return False
+EndFunction
+
+; Settings keeps the action pending until playback finishes. Wait advances only in gameplay.
+Function TestAnimationFromSettings(string asInvocation) Global
+    Utility.Wait(0.1)
+    bool passed = Health()
+    Var[] result = new Var[3]
+    result[0] = asInvocation
+    result[1] = passed
+    if passed
+        result[2] = "Animation playback passed."
+    else
+        result[2] = "Animation test did not pass. See the in-game notification for details."
+    endif
+    Utility.CallGlobalFunction("OSFSettings", "CompleteAction", result)
 EndFunction
 
 ; Event-type bits (compose into aiEventMask; EVENT_ALL = every type). 
