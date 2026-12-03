@@ -2,8 +2,7 @@
 
 Local two-actor test content for Hunter/Walter, Constellation survivor/victim,
 and the Key confrontation. Ten scenes, using the installed base-game AF files.
-Requires the OSF Animation engine with the 2026-10-22 placement-yaw correction
-described below. No new Papyrus, ESP, copied game animation, or DLC is required.
+Requires OSF Animation 2.0 for schema-2 motion nodes.
 
 ## Audition in game
 
@@ -56,8 +55,7 @@ checkpoint is an inspection pose, not a trimmed moving clip.
   way while the rendered actor basis rotated the other. The engine correction
   and this pack's revised headings must be installed together. Restart the game
   after updating the engine, then start the scene again.
-- Apparel stays visible. Held items are cleared for the scene through OSF's owned
-  equipment mechanism. Player input lock and scene orbit use normal OSF cleanup;
+- Actors keep their equipped apparel and held items. Player input lock and scene orbit use normal OSF cleanup;
   all scene-control capabilities remain available.
 - The pack plays **body animation only**. It does not replay the vanilla AFX
   weapon props, gunshots, damage/death/ragdoll events, facial dialogue, or quest
@@ -118,7 +116,7 @@ python experiments/vanilla-pairs/generate.py
 python experiments/vanilla-pairs/verify.py
 ```
 
-The verifier checks the limited scene vocabulary used here, cast sizes, timing,
+The verifier loads all ten IDs with the production registry and checks cast sizes, timing,
 unique IDs, the four original furniture records and their role placements, actual
 archive paths/frame counts, and native import/sample results
 for every referenced clip. It writes evidence and a standalone ZIP under

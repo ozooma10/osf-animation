@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "OSF Vanilla Pairs - Audition - 03 The Key",
   "pack": "OSF Vanilla Pairs - Audition",
   "folder": "03 The Key",
@@ -11,7 +11,7 @@
   "placement": "anchorAndPin",
   "camera": "scene_orbit",
   "fade": false,
-  "scenes": [
+  "nodes": [
     {
       "id": "osf.audition.vanilla-pairs.key.full",
       "name": "The Key | Full confrontation once (43s)",

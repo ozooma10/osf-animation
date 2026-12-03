@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "OSF Vanilla Pairs - Audition - 01 Hunter-Walter",
   "pack": "OSF Vanilla Pairs - Audition",
   "folder": "01 Hunter-Walter",
@@ -11,7 +11,7 @@
   "placement": "anchorAndPin",
   "camera": "scene_orbit",
   "fade": false,
-  "scenes": [
+  "nodes": [
     {
       "id": "osf.audition.vanilla-pairs.hunter-walter.sequence",
       "name": "Hunter-Walter | Hold > Next: bash",

@@ -14,6 +14,7 @@ ROOT = HERE.parents[1]
 OUT = ROOT / "build/vanilla-pairs-audition"
 ARCHIVE = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Starfield\Data\Starfield - Animations.ba2")
 PROBE = ROOT / "build/windows/x64/releasedbg/osf-af-import-test.exe"
+REGISTRY = PROBE.with_name("osf-scene-registry-test.exe")
 sys.path.insert(0, str(ROOT / "tools/vanilla-packs"))
 from generate_vanilla_packs import Ba2Reader, parse_af_header
 from placements import SOURCES, read_installed_markers, rebase
@@ -31,6 +32,7 @@ def digest(path):
 
 def main():
     check(PROBE.is_file(), "Build the existing native AF import probe before validation.")
+    check(REGISTRY.is_file(), "Build the scene registry test before validation.")
     OUT.mkdir(parents=True, exist_ok=True)
     furniture = read_installed_markers(ARCHIVE.parent / "Starfield.esm")
     expected_placements = {}
@@ -51,13 +53,12 @@ def main():
     try:
         for file in files:
             pack = json.loads(file.read_text(encoding="utf-8"))
-            check(pack["schema"] == 1 and pack["pack"] == "OSF Vanilla Pairs - Audition", str(file))
-            check(pack["unlisted"] is True and pack["hideApparel"] is False, "Audition policies changed.")
-            check(pack["clearHeldItems"] is True and pack["playerInputLock"] is True, "Ownership policies changed.")
+            check(pack["schema"] == 2 and pack["pack"] == "OSF Vanilla Pairs - Audition", str(file))
+            check(pack["unlisted"] is True and pack["playerInputLock"] is True, "Audition policies changed.")
             check(pack["placement"] == "anchorAndPin" and pack["camera"] == "scene_orbit", "Placement/camera mismatch.")
             check(pack["fade"] is False, "Audition start should remain visible.")
-            check(set(pack) == {"schema", "name", "pack", "folder", "tags", "unlisted", "hideApparel", "clearHeldItems", "playerInputLock", "placement", "camera", "fade", "scenes"}, "Unexpected pack field.")
-            for scene in pack["scenes"]:
+            check(set(pack) == {"schema", "name", "pack", "folder", "tags", "unlisted", "playerInputLock", "placement", "camera", "fade", "nodes"}, "Unexpected pack field.")
+            for scene in pack["nodes"]:
                 sid = scene["id"]
                 check(sid.startswith("osf.audition.vanilla-pairs.") and "#" not in sid and sid not in scenes, sid)
                 check(set(scene) == {"id", "name", "roles", "stages"}, "Unexpected scene field.")
@@ -105,6 +106,12 @@ def main():
     finally:
         archive.f.close()
 
+    run = subprocess.run([str(REGISTRY), "--inspect", str(HERE)], capture_output=True, text=True)
+    check(run.returncode == 0, "Registry rejected audition content:\n" + run.stdout + run.stderr)
+    registry = json.loads(run.stdout)
+    check(not registry["problems"] and registry["entries"].keys() == scenes.keys(),
+          "Registry must load all ten audition IDs without diagnostics.")
+
     for path, details in clips.items():
         run = subprocess.run([str(PROBE), "--json", str(OUT / "source-clips" / path), str(rig)], capture_output=True, text=True)
         check(run.returncode == 0, "Native import failed: " + path + "\n" + run.stdout + run.stderr)
@@ -126,7 +133,8 @@ def main():
             check(hashlib.sha256(z.read(relative)).hexdigest() == expected, "ZIP payload mismatch.")
     report = {
         "status": "passed",
-        "scope": "Structural pack checks, installed FURN marker placements, archive paths/frame counts, and offline native decoding/sampling. Production registry/game acceptance not run.",
+        "scope": "Production registry import, installed FURN marker placements, archive paths/frame counts, and offline native decoding/sampling.",
+        "registry_nodes": registry["nodes"], "registry_problems": registry["problems"],
         "furniture_sources": {f"{fid:08X}": value for fid, value in furniture.items()},
         "role_placements": expected_placements,
         "scene_count": len(scenes), "stage_count": stage_count, "unique_clips": len(clips),

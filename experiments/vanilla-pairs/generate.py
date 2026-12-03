@@ -32,20 +32,18 @@ def scene(identifier, name, roles, stages):
 
 def envelope(folder, scenes):
     return {
-        "schema": 1,
+        "schema": 2,
         "name": PACK + " - " + folder,
         "pack": PACK,
         "folder": folder,
         "tags": ["osf.audition.vanilla-pairs"],
         # Direct browser starts only: exclude temporary material from tag matchmaking.
         "unlisted": True,
-        "hideApparel": False,
-        "clearHeldItems": True,
         "playerInputLock": True,
         "placement": "anchorAndPin",
         "camera": "scene_orbit",
         "fade": False,
-        "scenes": scenes,
+        "nodes": scenes,
     }
 
 
@@ -120,4 +118,4 @@ if __name__ == "__main__":
     packs = make_packs()
     for name, pack in packs.items():
         (OUT / name).write_text(json.dumps(pack, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {len(packs)} content files / {sum(len(p['scenes']) for p in packs.values())} scenes to {OUT}")
+    print(f"Wrote {len(packs)} content files / {sum(len(p['nodes']) for p in packs.values())} scenes to {OUT}")

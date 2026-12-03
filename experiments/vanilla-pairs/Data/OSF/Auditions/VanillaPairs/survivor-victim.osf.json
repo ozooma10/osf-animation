@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "OSF Vanilla Pairs - Audition - 02 Survivor-Victim",
   "pack": "OSF Vanilla Pairs - Audition",
   "folder": "02 Survivor-Victim",
@@ -11,7 +11,7 @@
   "placement": "anchorAndPin",
   "camera": "scene_orbit",
   "fade": false,
-  "scenes": [
+  "nodes": [
     {
       "id": "osf.audition.vanilla-pairs.survivor-victim.male-female",
       "name": "Survivor-Victim | Male / Female takes",
