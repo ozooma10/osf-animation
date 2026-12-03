@@ -15,6 +15,10 @@ String v = OSF.GetVersion()         ; semver "major.minor.patch"
 
 Mods that require v2 can call `OSF.ReportMinimumVersion("My Mod", 2, 0, 0)` at startup.
 
+## Native clip pose callback
+
+A native plugin can resolve `OSF_RegisterClipPoseV1` from the OSF Animation DLL and register a callback before the clip is bound. The service allows one registration per AF resource and copies the ordered joint names during registration. The callback receives the actor's form ID, clip time in seconds and borrowed local transforms after sampling and before the rig blend. A missing joint has a null slot. Keep the callback loaded throughout the process and limit its work to the supplied pose. The ABI and matrix convention are in [OSFClipPose.h](../src/API/OSFClipPose.h).
+
 ## Handles
 
 A start returns `0` on failure. A nonzero handle reserves the actors while OSF prepares playback.

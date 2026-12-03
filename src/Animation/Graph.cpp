@@ -111,6 +111,7 @@ namespace OSF::Animation
 			}
 		}
 
+		clipPoseFilter.Bind(currentFile, jointMap);
 		InvalidateBinding();
 	}
 
@@ -498,6 +499,7 @@ namespace OSF::Animation
 			OSF_PROFILE_SCOPE("Anim.Stamp.Unpack");
 			UnpackSoaTransforms({ localPose.data(), localPose.size() }, { outputPose.data(), outputPose.size() }, skeleton->data.get());
 		}
+		clipPoseFilter.Apply(target ? target->formID : 0, localTime, reinterpret_cast<float*>(outputPose.data()));
 
 		auto* rig = a_modelNode->rig;
 		if (!rig || !rig->local || !rig->local->data) {

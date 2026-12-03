@@ -4,6 +4,7 @@
 // - The ozz plumbing is adapted from NativeAnimationFrameworkSF (GPL-3.0, Copyright (C) Deweh); 
 
 #include "Animation/BoneMask.h"
+#include "Animation/ClipPoseFilter.h"
 #include "Animation/BlendSource.h"
 #include "Animation/FrameClock.h"
 #include "Animation/LiveBasePose.h"
@@ -153,6 +154,7 @@ namespace OSF::Animation
 		std::vector<PoseMath::OverrideBlendState> overrideBlendStates;
 		std::vector<ozz::math::Float4x4> referencePose;  // local rest pose
 		std::unordered_map<std::string, uint16_t> jointMap;
+		ClipPoseFilter clipPoseFilter;
 		std::unordered_set<std::string> preserveBones;
 		const BoneMask::Mask* boneMask = nullptr;            // static storage; null = every body bone binds
 		PoseMode poseMode = PoseMode::kOverride;
