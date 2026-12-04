@@ -11,6 +11,9 @@
 #include "API/ContactLandmarkResolver.h"
 
 extern "C" bool __cdecl OSF_RegisterContactLandmarkResolverV1(OSF::API::ContactLandmarkResolverV1);
+#include "Animation/ClipPoseFilter.h"
+
+extern "C" bool __cdecl OSF_RegisterClipPoseV1(const char*, const char* const*, std::uint32_t, OSF::API::ClipPoseCallbackV1);
 #include "Matchmaking/RoleBinding.h"
 #include "Preparation/Coordinator.h"
 
@@ -527,6 +530,30 @@ int main()
 			marker.landmark = invalid;
 			Check(!ResolveContactLandmark(actor, marker), "missing and invalid provider facts preserve authored placement");
 		}
+	});
+	Run("clip pose callback binds by clip spec and loses its binding on non-finite output", [] {
+		const std::unordered_map<std::string, std::uint16_t> joints{{"root", 0}, {"c_spine", 2}};
+		std::array<float, 48> pose{};
+		OSF::Animation::ClipPoseFilter filter;
+		filter.Bind("OSF/Animations/pose.af", joints);
+		Check(!filter.Bound(), "a clip without a registration stays unbound");
+		static bool poison = false;
+		const auto callback = +[](std::uint32_t actor, float seconds, float* const* locals, std::uint32_t count) noexcept {
+			if (actor != 0x14 || seconds != 1.5f || count != 2 || locals[1]) return;
+			locals[0][12] = poison ? std::numeric_limits<float>::quiet_NaN() : 7.0f;
+		};
+		const char* names[]{"C_Spine", "Missing"};
+		Check(OSF_RegisterClipPoseV1("Data\\OSF\\Animations\\Pose.af", names, 2, callback) &&
+			OSF_RegisterClipPoseV1("osf/animations/pose.af", names, 2, callback),
+			"registration is idempotent for its owner across spellings of one clip");
+		Check(!OSF_RegisterClipPoseV1("osf/animations/pose.af", names, 1, callback) &&
+			!OSF_RegisterClipPoseV1("other.af", names, OSF::API::kClipPoseMaxJoints + 1, callback),
+			"a different registration cannot displace the owner, and the joint limit holds");
+		filter.Bind("osf\\animations\\POSE.af", joints);
+		Check(filter.Bound() && filter.Apply(0x14, 1.5f, pose.data()) && pose[2 * 16 + 12] == 7.0f,
+			"the callback edits the requested joint in place and sees a null slot for a missing joint");
+		poison = true;
+		Check(!filter.Apply(0x14, 1.5f, pose.data()) && !filter.Bound(), "non-finite output drops the binding");
 	});
 
 	Run("contact alignment targets the authored separation in the scene anchor basis", [] {

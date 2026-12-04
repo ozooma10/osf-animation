@@ -499,7 +499,15 @@ namespace OSF::Animation
 			OSF_PROFILE_SCOPE("Anim.Stamp.Unpack");
 			UnpackSoaTransforms({ localPose.data(), localPose.size() }, { outputPose.data(), outputPose.size() }, skeleton->data.get());
 		}
-		clipPoseFilter.Apply(target ? target->formID : 0, localTime, reinterpret_cast<float*>(outputPose.data()));
+		if (clipPoseFilter.Bound()) {
+			// Third-party code under the manager and graph locks; its cost gets its own scope.
+			OSF_PROFILE_SCOPE("Anim.Stamp.ClipPose");
+			if (!clipPoseFilter.Apply(target ? target->formID : 0, localTime, reinterpret_cast<float*>(outputPose.data()))) {
+				REX::ERROR("[API] clip pose callback for '{}' left a non-finite transform — callback dropped until the clip restarts (actor {:08X})",
+					currentFile, target ? target->formID : 0);
+				UnpackSoaTransforms({ localPose.data(), localPose.size() }, { outputPose.data(), outputPose.size() }, skeleton->data.get());
+			}
+		}
 
 		auto* rig = a_modelNode->rig;
 		if (!rig || !rig->local || !rig->local->data) {

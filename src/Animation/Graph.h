@@ -110,7 +110,7 @@ namespace OSF::Animation
 
 		// Call before replacement teardown clears the binding.
 		void PrepareBlendSource();
-		// a_file is diagnostics only.
+		// a_file is the clip spec: diagnostics, and the key a registered clip pose callback binds by.
 		void SetAnimation(std::shared_ptr<const OzzSkeleton> a_skeleton, std::shared_ptr<const OzzAnimation> a_anim, std::string a_file = "");
 		void SetPosePolicy(PoseMode a_mode, float a_weight, std::string a_roleName = "");
 		// Case-insensitive rig bone names left engine-driven; replaced at every solo/scene start.

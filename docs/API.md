@@ -17,7 +17,9 @@ Mods that require v2 can call `OSF.ReportMinimumVersion("My Mod", 2, 0, 0)` at s
 
 ## Native clip pose callback
 
-A native plugin can resolve `OSF_RegisterClipPoseV1` from the OSF Animation DLL and register a callback before the clip is bound. The service allows one registration per AF resource and copies the ordered joint names during registration. The callback receives the actor's form ID, clip time in seconds and borrowed local transforms after sampling and before the rig blend. A missing joint has a null slot. Keep the callback loaded throughout the process and limit its work to the supplied pose. The ABI and matrix convention are in [OSFClipPose.h](../src/API/OSFClipPose.h).
+A native plugin can resolve `OSF_RegisterClipPoseV1` from the OSF Animation DLL and register a callback before the clip starts playing. The service allows one registration per clip and copies the ordered joint names (64 at most) during registration. Name the clip as scenes and `Play` calls spell it; case, slash direction and a leading `Data` folder are ignored. The callback receives the actor's form ID, clip time in seconds and borrowed local transforms after sampling and before the rig blend. A missing joint has a null slot.
+
+The callback runs on engine job threads with OSF locks held. It can run concurrently for different actors and more than once per frame for one actor, so keep it stateless per call and fast. Limit its work to the supplied pose: calling OSF or game services from it can deadlock. A callback that leaves a non-finite transform is dropped until the clip next starts, and that frame uses the sampled pose. Keep the callback loaded throughout the process. The ABI and matrix convention are in [OSFClipPose.h](../src/API/OSFClipPose.h).
 
 ## Handles
 
