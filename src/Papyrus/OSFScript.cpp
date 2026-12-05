@@ -1,14 +1,14 @@
 #include "OSFScript.h"
+#include "Profiling/Profile.h"
 
 #include "API/MinimumVersion.h"
-#include "API/UIBridge.h"  // OpenBrowser
+#include "API/BrowserForwarder.h"
 #include "Animation/GraphManager.h"
-#include "Animation/Scene.h"  // ParticipantPlacement + PlacementToWorld (anchor-offset composition)
+#include "Animation/Scene.h"
 #include "Audio/SoundService.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Packs/PackReload.h"
-#include "Registry/SceneRegistry.h"
-#include "Scene/AnchorResolve.h"
+#include "Registry/ContentRegistry.h"
 #include "Scene/SceneEventRelay.h"
 #include "Scene/SceneLauncher.h"
 #include "Scene/SceneRuntime.h"
@@ -40,9 +40,7 @@ namespace OSF::Papyrus
 			return out;
 		}
 
-		// Tag-query variant: lowercases each tag (satisfying Matchmaker's "query is
-		// already lowercased" precondition) and drops empty entries from unfilled
-		// Papyrus array slots that would otherwise poison an allOf match.
+		// Lowercased (Matchmaker precondition); drops empty slots that would poison an allOf match.
 		std::vector<std::string> ToTags(const std::vector<RE::BSFixedString>& a_in)
 		{
 			std::vector<std::string> out;
@@ -56,12 +54,11 @@ namespace OSF::Papyrus
 			return out;
 		}
 
-		// --- OSFTypes:SceneOptions (the trailing `SceneOptions akOpts = None` on the Start* natives) ----
-		// A struct parameter arrives as this wrapper; the `= None` default makes it optional.
+		// Optional trailing `OSFTypes:SceneOptions akOpts = None` on the Start* natives.
 		using SceneOptionsArg = std::optional<RE::BSScript::structure_wrapper<"OSFTypes", "SceneOptions">>;
 
-		// Read an OSF:SceneOptions: pull the raw struct proxy and map member name -> slot by ITERATING varNameIndexMap, rather than trusting structure_wrapper::find / varNameIndexMap.find
-		// Field defaults live on Scene::LaunchOpts (kept in sync with OSFTypes.psc SceneOptions).
+		// Map members by iterating varNameIndexMap; don't trust structure_wrapper::find / varNameIndexMap.find.
+		// Defaults live on Scene::LaunchOpts (mirrors OSFTypes.psc).
 		Scene::LaunchOpts ReadSceneOptions(const SceneOptionsArg& a_opts)
 		{
 			Scene::LaunchOpts out;
@@ -74,14 +71,15 @@ namespace OSF::Papyrus
 				return out;
 			}
 
-			std::unordered_map<std::string, std::uint32_t> index;
-			for (const auto& kv : proxy->type->varNameIndexMap) {
-				index[Util::ToLower(kv.key.c_str())] = kv.value;
-			}
+			// Scan the small engine map case-insensitively instead of building a lowercase copy per call.
 			const auto count = proxy->type->variables.size();
 			const auto member = [&](const char* a_name) -> const RE::BSScript::Variable* {
-				const auto it = index.find(Util::ToLower(a_name));
-				return (it != index.end() && it->second < count) ? &proxy->variables[it->second] : nullptr;
+				for (const auto& kv : proxy->type->varNameIndexMap) {
+					if (Util::IEquals(kv.key.c_str(), a_name)) {
+						return kv.value < count ? &proxy->variables[kv.value] : nullptr;
+					}
+				}
+				return nullptr;
 			};
 
 			if (const auto* v = member("Anchor"); v && v->is<RE::BSScript::Object>() && RE::BSScript::get<RE::BSScript::Object>(*v)) {
@@ -99,19 +97,17 @@ namespace OSF::Papyrus
 			if (const auto* v = member("BlendIn"); v && v->is<float>()) {
 				out.blendIn = RE::BSScript::get<float>(*v);
 			}
-			if (const auto* v = member("StripMode"); v && v->is<std::int32_t>()) {
-				out.hideApparelMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (const auto* v = member("LockPlayerMode"); v && v->is<std::int32_t>()) {
+
+			if (const auto* v = member("PlayerInputLockMode"); v && v->is<std::int32_t>()) {
 				out.playerInputLockMode = RE::BSScript::get<std::int32_t>(*v);
 			}
-			if (const auto* v = member("PlayerControlMode"); v && v->is<std::int32_t>()) {
+			if (const auto* v = member("SceneControlsMode"); v && v->is<std::int32_t>()) {
 				out.sceneControlsMode = RE::BSScript::get<std::int32_t>(*v);
 			}
 			if (const auto* v = member("FadeMode"); v && v->is<std::int32_t>()) {
 				out.fadeMode = RE::BSScript::get<std::int32_t>(*v);
 			}
-			if (const auto* v = member("InPlaceMode"); v && v->is<std::int32_t>()) {
+			if (const auto* v = member("FollowActorMode"); v && v->is<std::int32_t>()) {
 				out.followActorMode = RE::BSScript::get<std::int32_t>(*v);
 			}
 			if (const auto* v = member("Camera"); v && v->is<RE::BSFixedString>()) {
@@ -120,38 +116,26 @@ namespace OSF::Papyrus
 			if (const auto* v = member("LoopScale"); v && v->is<float>()) {
 				out.loopScale = RE::BSScript::get<float>(*v);
 			}
+			if (const auto* v = member("StripMode"); v && v->is<std::int32_t>())
+				out.legacyStripMode = RE::BSScript::get<std::int32_t>(*v);
+			if (out.playerInputLockMode != 0 && out.playerInputLockMode != 1) {
+				if (const auto* v = member("LockPlayerMode"); v && v->is<std::int32_t>())
+					out.playerInputLockMode = RE::BSScript::get<std::int32_t>(*v);
+			}
+			if (out.sceneControlsMode != 0 && out.sceneControlsMode != 1) {
+				if (const auto* v = member("PlayerControlMode"); v && v->is<std::int32_t>())
+					out.sceneControlsMode = RE::BSScript::get<std::int32_t>(*v);
+			}
+			if (out.followActorMode != 0 && out.followActorMode != 1) {
+				if (const auto* v = member("InPlaceMode"); v && v->is<std::int32_t>())
+					out.followActorMode = RE::BSScript::get<std::int32_t>(*v);
+			}
 			return out;
-		}
-
-		// Resolve + ENFORCE a start's anchor requirement
-		std::optional<Scene::SceneRuntime::AnchorOverride> ResolveSceneAnchor(const std::string& a_sceneId, const Scene::LaunchOpts& a_opts)
-		{
-			return Scene::ResolveSceneAnchor(a_sceneId, a_opts.anchor, Scene::OptHeadingRad(a_opts), /*a_emitHud*/ true);
-		}
-
-		// SceneOptions.Stage (> 0) -> the linear-stage entry node for a def start, so the scene ENTERS on
-		// that stage instead of playing its entry first and jumping. Returns nullopt on a hard failure
-		// (stage out of range — the caller fails the start loudly); "" = enter at the scene's own entry
-		// (stage 0, or warn-and-ignore when the scene has no linear stages).
-		std::optional<std::string> ResolveStageEntryNode(const Registry::SceneDef& a_def, std::int32_t a_stage, const char* a_tag)
-		{
-			if (a_stage <= 0) {
-				return std::string{};
-			}
-			if (a_def.linearStages.empty()) {
-				REX::WARN("[Papyrus] {}: scene '{}' has no linear stages — SceneOptions.Stage {} ignored", a_tag, a_def.id, a_stage);
-				return std::string{};
-			}
-			if (a_stage >= static_cast<std::int32_t>(a_def.linearStages.size())) {
-				REX::WARN("[Papyrus] {}: stage {} out of range for scene '{}' ({} stages)", a_tag, a_stage, a_def.id, a_def.linearStages.size());
-				UI::HudMessage::Error(std::format("scene '{}' has no stage {}", a_def.id, a_stage));
-				return std::nullopt;
-			}
-			return a_def.linearStages[a_stage];
 		}
 
 		bool Play(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor, RE::BSFixedString a_file, RE::BSFixedString a_animId)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.Play");
 			if (!a_actor) {
 				REX::DEBUG("[Papyrus] Play: no actor given");
 				return false;
@@ -165,6 +149,7 @@ namespace OSF::Papyrus
 
 		bool Stop(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.Stop");
 			if (!a_actor) {
 				REX::DEBUG("[Papyrus] Stop: no actor given");
 				return false;
@@ -172,71 +157,68 @@ namespace OSF::Papyrus
 			return Animation::GraphManager::GetSingleton().StopAnimation(a_actor);
 		}
 
-		// Group the actors' independently-played solo graphs onto one clock. With abAnchor=true (default) it also
-		// promotes them into a single anchored, co-located scene at actor[0]'s transform, so each clip's baked root
-		// offset arranges the actors about one shared origin+heading (the NAF/SAF "play each solo, then sync" pattern).
-		// abAnchor=false is the legacy clock-only merge (actors stay at their own world positions). Needs >= 2 actors.
 		bool Sync(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors, bool a_anchor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.Sync");
 			return Animation::GraphManager::GetSingleton().Sync(a_actors, a_anchor);
 		}
 
-		// Jump a linear scene (by handle) to a given stage. False on a non-linear graph, an out-of-range stage, or an invalid handle.
 		bool SetSceneStage(OSFVM&, uint32_t, std::monostate, int32_t a_scene, int32_t a_stage)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.SetSceneStage");
 			return Scene::SceneRuntime::GetSingleton().SetStage(a_scene, a_stage);
 		}
 
-		// Actor convenience: jump the live GraphManager scene a_actor is in to a stage (0-based).
-		// Reaches any GraphManager scene including a PlaySequence solo sequence (no handle).
 		bool SetSceneStageForActor(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor, int32_t a_stage)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.SetSceneStageForActor");
 			if (!a_actor) {
 				REX::DEBUG("[Papyrus] SetSceneStageForActor: no actor given");
 				return false;
 			}
-			return Animation::GraphManager::GetSingleton().SetSceneStage(a_actor, a_stage);
+			auto&      rt = Scene::SceneRuntime::GetSingleton();
+			const auto handle = rt.GetSceneForActor(a_actor);
+			return handle ? rt.SetStage(handle, a_stage) : Animation::GraphManager::GetSingleton().SetSceneStage(a_actor, a_stage);
 		}
 
-		// Rescans Data/OSF/**/*.osf.json (dev convenience: edit a scene, reload, replay without
-		// restarting the game). Returns the number of scenes loaded. Also drops the clip caches so
-		// edited animation files re-import. (Name kept for the existing Papyrus binding.)
 		int32_t ReloadPacks(OSFVM&, uint32_t, std::monostate)
 		{
-			return Content::ReloadAll();  // Papyrus name remains ReloadPacks for compatibility
+			OSF_PROFILE_SCOPE("Papyrus.ReloadPacks");
+			return Content::ReloadAll();  // Papyrus name kept for compatibility
 		}
 
-		// Current stage of a LINEAR scene (by handle), or -1 (non-linear graph / invalid handle).
 		int32_t GetSceneStage(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneStage");
 			return Scene::SceneRuntime::GetSingleton().GetStage(a_scene);
 		}
 
-		// Actor convenience: current stage of the live GraphManager scene a_actor is in, or -1.
-		// Reaches any GraphManager scene including a PlaySequence solo sequence (no handle).
 		int32_t GetSceneStageForActor(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
-			return Animation::GraphManager::GetSingleton().GetSceneStage(a_actor);
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneStageForActor");
+			auto&      rt = Scene::SceneRuntime::GetSingleton();
+			const auto handle = rt.GetSceneForActor(a_actor);
+			return handle ? rt.GetStage(handle) : Animation::GraphManager::GetSingleton().GetSceneStage(a_actor);
 		}
 
 		bool IsPlaying(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.IsPlaying");
 			return Animation::GraphManager::GetSingleton().IsPlaying(a_actor);
 		}
 
-		// Current source file path playing on a_actor (as the caller passed it), or "" if the actor has no live graph.
 		RE::BSFixedString GetCurrentAnimation(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetCurrentAnimation");
 			if (!a_actor) {
 				return "";
 			}
 			return RE::BSFixedString(Animation::GraphManager::GetSingleton().GetCurrentAnimation(a_actor).c_str());
 		}
 
-		// Per-graph playback speed (1.0 = authored; 0 = freeze; clamped 0..100).
-		// For a scene participant this sets the shared scene clock speed.
 		bool SetSpeed(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor, float a_speed)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.SetSpeed");
 			if (!a_actor) {
 				REX::DEBUG("[Papyrus] SetSpeed: no actor given");
 				return false;
@@ -246,18 +228,52 @@ namespace OSF::Papyrus
 
 		float GetSpeed(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSpeed");
 			if (!a_actor) {
 				return 0.0f;
 			}
 			return Animation::GraphManager::GetSingleton().GetSpeed(a_actor);
 		}
 
-		// Pin akActor's solo graph to a WORLD point + heading (degrees). 
-		// aiRootMode: 0 pin / 1 follow. Legacy 2 is accepted as follow for 1.x callers.
-		// Also moves the capsule there. Refused for scene participants (their placement is scene-driven).
+		bool SetSceneAlignment(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene, RE::BSFixedString a_role,
+			float a_x, float a_y, float a_z, float a_heading)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.SetSceneAlignment");
+			return Scene::SceneRuntime::GetSingleton().SetAlignment(a_scene, a_role.c_str(), { a_x, a_y, a_z, a_heading * Util::kDegToRadF });
+		}
+		std::vector<float> GetSceneAlignment(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene, RE::BSFixedString a_role)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneAlignment");
+			const auto value = Scene::SceneRuntime::GetSingleton().GetAlignment(a_scene, a_role.c_str());
+			return value ? std::vector<float>{ value->x, value->y, value->z, value->heading / Util::kDegToRadF } : std::vector<float>{};
+		}
+		bool SaveSceneAlignment(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.SaveSceneAlignment");
+			return Scene::SceneRuntime::GetSingleton().SaveAlignment(a_scene);
+		}
+		bool ResetSceneAlignment(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene, RE::BSFixedString a_role)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.ResetSceneAlignment");
+			return Scene::SceneRuntime::GetSingleton().SetAlignment(a_scene, a_role.c_str(), {});
+		}
+
+		bool SetSceneSpeed(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene, float a_speed)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.SetSceneSpeed");
+			return Scene::SceneRuntime::GetSingleton().SetSpeed(a_scene, a_speed);
+		}
+
+		float GetSceneSpeed(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneSpeed");
+			return Scene::SceneRuntime::GetSingleton().GetSpeed(a_scene);
+		}
+
 		bool SetAnchor(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor,
 			float a_x, float a_y, float a_z, float a_headingDeg, int32_t a_rootMode)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.SetAnchor");
 			if (!a_actor) {
 				REX::DEBUG("[Papyrus] SetAnchor: no actor given");
 				return false;
@@ -265,25 +281,24 @@ namespace OSF::Papyrus
 			return Animation::GraphManager::GetSingleton().SetAnchor(a_actor, a_x, a_y, a_z, a_headingDeg, a_rootMode);
 		}
 
-		// Releases akActor's anchor — the graph returns to "follow" (rides the actor's live transform). No-op if no anchor was set.
 		bool ClearAnchor(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.ClearAnchor");
 			if (!a_actor) {
 				return false;
 			}
 			return Animation::GraphManager::GetSingleton().ClearAnchor(a_actor);
 		}
 
-		// Stop a live scene by its handle (from a Start* call). False if the handle is invalid/ended. Fires NODE_EXIT + SCENE_END to registered callbacks.
 		bool StopScene(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StopScene");
 			return Scene::SceneRuntime::GetSingleton().Stop(a_scene);
 		}
 
-		// Actor convenience: stop the live scene a_actor participates in. Tries the SceneRuntime handle first (fires NODE_EXIT + SCENE_END, invalidates it);
-		// falls back to a raw GraphManager scene with no handle (a PlaySequence solo sequence). False if in neither.
 		bool StopSceneForActor(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StopSceneForActor");
 			if (!a_actor) {
 				REX::DEBUG("[Papyrus] StopSceneForActor: no actor given");
 				return false;
@@ -294,20 +309,18 @@ namespace OSF::Papyrus
 			return Animation::GraphManager::GetSingleton().StopScene(a_actor);
 		}
 
-		// Framework semver "major.minor.patch" (string so it can't be misread).
 		RE::BSFixedString GetVersion(OSFVM&, uint32_t, std::monostate)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetVersion");
 			const auto v = SFSE::GetPluginVersion();
 			return RE::BSFixedString(std::format("{}.{}.{}", v.major(), v.minor(), v.patch()));
 		}
 
-		// Report the minimum OSF Animation version this consumer supports. False
-		// means the installed engine is older (and has raised the shared warning)
-		// or the request itself was invalid.
 		bool ReportMinimumVersion(OSFVM&, uint32_t, std::monostate,
 			RE::BSFixedString a_consumer, std::int32_t a_major,
 			std::int32_t a_minor, std::int32_t a_patch)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.ReportMinimumVersion");
 			if (a_major < 0 || a_minor < 0 || a_patch < 0) {
 				REX::WARN("[Papyrus] ReportMinimumVersion rejected negative version component");
 				return false;
@@ -317,115 +330,129 @@ namespace OSF::Papyrus
 				static_cast<std::uint32_t>(a_patch)) == API::MinimumVersionResult::kSupported;
 		}
 
-		// True once OSF is loaded and initialized (playback hooks installed).
 		bool IsReady(OSFVM&, uint32_t, std::monostate)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.IsReady");
 			return Animation::GraphManager::GetSingleton().HooksInstalled();
 		}
 
-		// Open the in-game scene browser (the OSF UI "osf" view), exactly as F10 would.
-		// A public convenience for consumers that want to open the browser from Papyrus.
-		// False if OSF UI is absent or too old to open a menu from native code.
 		bool OpenBrowser(OSFVM&, uint32_t, std::monostate)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.OpenBrowser");
 			return API::OpenBrowser();
 		}
 
-		// Start a scene by id, returning an opaque scene HANDLE (0 = failed).
-		// Routes through SceneRuntime so callbacks fire and the handle drives GetSceneId/Node/StopScene/etc.
-		// akOpts.Anchor world-anchors the scene at a ref instead of co-locating at actor[0].
-		// For named-role binding use StartSceneRoles.
 		int32_t StartScene(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors, RE::BSFixedString a_id,
 			SceneOptionsArg a_opts)
 		{
-			if (a_actors.empty()) {
-				REX::DEBUG("[Papyrus] StartScene: no actors given");
-				return 0;
-			}
-			const std::string sid = a_id.c_str();
-			const auto def = Registry::ContentRegistry::GetSingleton().Find(sid);
-			if (!def) {
-				// ERROR, not DEBUG: a typo'd scene id is an author mistake and must be visible at the
-				// shipped Info level (every sibling by-id path reports it via StartFromDef's ERROR).
-				REX::ERROR("[Papyrus] StartScene: no scene '{}'", sid);
-				return 0;
-			}
-			const auto opts = ReadSceneOptions(a_opts);
-			// SceneOptions.Stage: enter the scene directly on this linear stage instead of its entry (0 = the scene's own entry).
-			// Lets a browser open a sequence on one animation. Out of range is a caller error → fail loudly; a non-linear graph has no stages → warn and ignore.
-			const auto entryNode = ResolveStageEntryNode(*def, opts.stage, "OSF.StartScene");
-			if (!entryNode) {
-				return 0;
-			}
-			const auto anchor = ResolveSceneAnchor(sid, opts);  // enforces an anchor-bound scene's furniture requirement
-			if (!anchor) {
-				return 0;  // anchor-bound scene with no / incompatible anchor ref (logged in ResolveSceneAnchor)
-			}
-			const auto over = Scene::MakeOverrides(opts);
-			auto& rt = Scene::SceneRuntime::GetSingleton();
-			if (anchor->set) {
-				return rt.StartFromDefAt(sid, a_actors, anchor->pos, anchor->heading, over, *entryNode);  // anchored at the ref
-			}
-			return rt.StartFromDef(sid, a_actors, over, *entryNode);
+			OSF_PROFILE_SCOPE("Papyrus.StartScene");
+			return Scene::LaunchDef(a_id.c_str(), a_actors, Scene::MakeDefLaunchOptions(ReadSceneOptions(a_opts)),
+				"[Papyrus] OSF.StartScene");
 		}
 
-		// Start a scene binding actors to NAMED roles: asRoles[i] is the role for akActors[i]
-		// (equal lengths). Returns the handle (0 = no such scene / validation fail). Its own native rather
-		// than a SceneOptions field because Papyrus structs cannot carry the role array.
+		// Separate native: Papyrus structs can't hold the role array.
+		bool ReplaceScene(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene, RE::BSFixedString a_id, SceneOptionsArg a_opts)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.ReplaceScene");
+			const auto opts = ReadSceneOptions(a_opts);
+			return Scene::SceneRuntime::GetSingleton().Replace(a_scene, a_id.c_str(), {},
+				{ opts.anchor, Scene::OptHeadingRad(opts), opts.stage });
+		}
+		bool ReplaceSceneRoles(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene,
+			RE::BSFixedString a_id, std::vector<RE::BSFixedString> a_roles)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.ReplaceSceneRoles");
+			return Scene::SceneRuntime::GetSingleton().Replace(a_scene, a_id.c_str(), ToStrings(a_roles), {});
+		}
+		bool ReplaceSceneByTagsQuery(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene,
+			std::vector<RE::BSFixedString> a_allOf, std::vector<RE::BSFixedString> a_anyOf, std::vector<RE::BSFixedString> a_noneOf)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.ReplaceSceneByTagsQuery");
+			return Scene::SceneRuntime::GetSingleton().ReplaceByQuery(a_scene, { ToTags(a_allOf), ToTags(a_anyOf), ToTags(a_noneOf) });
+		}
+		// asRoles[i] constrains participant i (GetSceneParticipants order); an empty array = unconstrained.
+		bool ReplaceSceneByQuery(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene,
+			std::vector<RE::BSFixedString> a_allOf, std::vector<RE::BSFixedString> a_anyOf, std::vector<RE::BSFixedString> a_noneOf,
+			std::vector<RE::BSFixedString> a_roles, RE::TESObjectREFR* a_anchor, bool a_requireAnchor)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.ReplaceSceneByQuery");
+			if (a_requireAnchor && !a_anchor) {
+				REX::DEBUG("[Papyrus] ReplaceSceneByQuery: abRequireAnchor needs akAnchor");
+				return false;
+			}
+			return Scene::SceneRuntime::GetSingleton().ReplaceByQuery(a_scene, { ToTags(a_allOf), ToTags(a_anyOf), ToTags(a_noneOf) },
+				ToStrings(a_roles), a_anchor, a_requireAnchor ? Matchmaking::AnchorMode::kRequire : Matchmaking::AnchorMode::kAllow);
+		}
+
+		RE::BSFixedString GetNode(OSFVM&, uint32_t, std::monostate, std::int32_t a_scene)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.GetNode");
+			return RE::BSFixedString(Scene::SceneRuntime::GetSingleton().GetNode(a_scene));
+		}
+
 		int32_t StartSceneRoles(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors,
 			RE::BSFixedString a_id, std::vector<RE::BSFixedString> a_roles)
 		{
-			if (a_actors.empty()) {
-				REX::DEBUG("[Papyrus] StartSceneRoles: no actors given");
-				return 0;
-			}
-			const std::string sid = a_id.c_str();
-			// StartSceneRoles carries no SceneOptions, so it can't supply the anchor an anchor-bound scene
-			// needs. Reject early with a clear pointer to StartScene rather than failing the placement later.
-			if (const auto def = Registry::ContentRegistry::GetSingleton().Find(sid); def && def->RequiresAnchor()) {
-				REX::WARN("[Papyrus] StartSceneRoles: scene '{}' is anchor-bound — use StartScene with SceneOptions.Anchor", sid);
-				UI::HudMessage::Error(std::format("scene '{}' needs a furniture anchor (use StartScene)", sid));
-				return 0;
-			}
-			std::vector<std::string> roles;
-			roles.reserve(a_roles.size());
-			for (const auto& r : a_roles) {
-				roles.emplace_back(r.c_str());
-			}
-			return Scene::SceneRuntime::GetSingleton().StartFromDefRoles(sid, a_actors, roles);
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneRoles");
+			const auto roles = ToStrings(a_roles);
+			return Scene::LaunchDef(a_id.c_str(), a_actors, {}, "[Papyrus] OSF.StartSceneRoles", &roles);
 		}
 
-		// Matchmake by tags + role/gender fit across BOTH registries (composed scene defs + packs), pick by priority tier + weighted-random, and start it with the matchmade binding.
-		// Returns the scene handle (0 = no match / start failed); GetSceneId(handle) recovers the chosen id.
-		// akOpts.Anchor world-anchors the matchmade scene at a ref (furniture/bed/marker) instead of co-locating at actor[0].
 		int32_t StartSceneByTags(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors, std::vector<RE::BSFixedString> a_tags, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneByTags");
 			Matchmaking::TagQuery q;
 			q.allOf = ToTags(a_tags);
 			const auto opts = ReadSceneOptions(a_opts);
-			const auto over = Scene::MakeOverrides(opts);
-			return Scene::LaunchMatched(a_actors, q, opts, over, "[Papyrus] OSF.StartSceneByTags");
+			return Scene::LaunchMatched(a_actors, q, opts, "[Papyrus] OSF.StartSceneByTags");
 		}
 
-		// Boolean-query form of StartSceneByTags: all-of / any-of / none-of tag sets, otherwise identical (filter-aware matchmaking across both registries, priority + weighted pick).
-		// akOpts.Anchor world-anchors the matchmade scene.
 		int32_t StartSceneByTagsQuery(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors,
 			std::vector<RE::BSFixedString> a_allOf, std::vector<RE::BSFixedString> a_anyOf,
 			std::vector<RE::BSFixedString> a_noneOf, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneByTagsQuery");
 			Matchmaking::TagQuery q{ ToTags(a_allOf), ToTags(a_anyOf), ToTags(a_noneOf) };
 			const auto opts = ReadSceneOptions(a_opts);
-			const auto over = Scene::MakeOverrides(opts);
-			return Scene::LaunchMatched(a_actors, q, opts, over, "[Papyrus] OSF.StartSceneByTagsQuery");
+			return Scene::LaunchMatched(a_actors, q, opts, "[Papyrus] OSF.StartSceneByTagsQuery");
 		}
 
-		// Anchor-FIRST matchmaking: given a furniture/object ref, start a scene BUILT for it. 
-		// Restricts the pool to anchor-bound scenes whose keyword/base matcher akFurniture satisfies AND whose roles/tags/gender fit the actors,
-		// asTags optionally narrows the pool (empty = any fit).
-		// akOpts is read for overrides + heading; its Anchor field is ignored (akFurniture is the anchor).
-		// Returns the scene handle (0 = no furniture / no actors / no fitting scene / start failed).
+		// Returns the matched scene id without starting it, or "" for no fit or bad input.
+		RE::BSFixedString FindSceneByQuery(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors,
+			std::vector<RE::BSFixedString> a_allOf, std::vector<RE::BSFixedString> a_anyOf, std::vector<RE::BSFixedString> a_noneOf,
+			std::vector<RE::BSFixedString> a_roles, RE::TESObjectREFR* a_anchor, bool a_requireAnchor)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.FindSceneByQuery");
+			const auto roles = ToStrings(a_roles);
+			if (a_actors.empty() || std::ranges::find(a_actors, nullptr) != a_actors.end() ||
+				!Matchmaking::RoleConstraintsFit(roles, a_actors.size()) || (a_requireAnchor && !a_anchor)) {
+				REX::DEBUG("[Papyrus] FindSceneByQuery: empty/null cast, role count mismatch, or abRequireAnchor without akAnchor");
+				return RE::BSFixedString();
+			}
+			const auto pick = Matchmaking::Pick(a_actors, { ToTags(a_allOf), ToTags(a_anyOf), ToTags(a_noneOf) }, a_anchor,
+				a_requireAnchor ? Matchmaking::AnchorMode::kRequire : Matchmaking::AnchorMode::kAllow, roles);
+			return pick ? RE::BSFixedString(pick->id.c_str()) : RE::BSFixedString();
+		}
+
+		int32_t StartSceneByQuery(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors,
+			std::vector<RE::BSFixedString> a_allOf, std::vector<RE::BSFixedString> a_anyOf, std::vector<RE::BSFixedString> a_noneOf,
+			std::vector<RE::BSFixedString> a_roles, SceneOptionsArg a_opts, bool a_requireAnchor)
+		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneByQuery");
+			const auto opts = ReadSceneOptions(a_opts);
+			if (a_requireAnchor && !opts.anchor) {
+				REX::DEBUG("[Papyrus] StartSceneByQuery: abRequireAnchor needs SceneOptions.Anchor");
+				return 0;
+			}
+			Matchmaking::TagQuery q{ ToTags(a_allOf), ToTags(a_anyOf), ToTags(a_noneOf) };
+			return Scene::LaunchMatched(a_actors, q, ToStrings(a_roles), Scene::MakeDefLaunchOptions(opts),
+				"[Papyrus] OSF.StartSceneByQuery",
+				a_requireAnchor ? Matchmaking::AnchorMode::kRequire : Matchmaking::AnchorMode::kAllow);
+		}
+
 		int32_t StartSceneAtAnchor(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors, RE::TESObjectREFR* a_furniture, std::vector<RE::BSFixedString> a_tags, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneAtAnchor");
 			if (a_actors.empty()) {
 				REX::DEBUG("[Papyrus] StartSceneAtAnchor: no actors given");
 				return 0;
@@ -438,14 +465,13 @@ namespace OSF::Papyrus
 			Matchmaking::TagQuery q;
 			q.allOf = ToTags(a_tags);
 			auto opts = ReadSceneOptions(a_opts);
-			opts.anchor = a_furniture;  // the anchor-first ref drives BOTH the matchmaking filter and the compose
-			const auto over = Scene::MakeOverrides(opts);
-			return Scene::LaunchMatched(a_actors, q, opts, over, "[Papyrus] OSF.StartSceneAtAnchor", Matchmaking::AnchorMode::kRequire);
+			opts.anchor = a_furniture;  // drives both the matchmaking filter and the compose
+			return Scene::LaunchMatched(a_actors, q, opts, "[Papyrus] OSF.StartSceneAtAnchor", Matchmaking::AnchorMode::kRequire);
 		}
 
-		// --- Scene-event callbacks (OSFTypes:SceneEvent payload) --------------------
 		int32_t RegisterSceneCallback(OSFVM&, uint32_t, std::monostate, RE::BSTSmartPointer<RE::BSScript::Object> a_receiver, RE::BSFixedString a_fn, int32_t a_scene, int32_t a_eventMask)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.RegisterSceneCallback");
 			if (!a_receiver.get()) {
 				REX::DEBUG("[Papyrus] RegisterSceneCallback: null receiver");
 				return 0;
@@ -453,11 +479,9 @@ namespace OSF::Papyrus
 			return Scene::SceneEventRelay::GetSingleton().Register(a_receiver, a_fn.c_str(), a_scene, a_eventMask);
 		}
 
-		// Instance-free variant for Papyrus script libraries: dispatch to the GLOBAL function
-		// asScript.asFn(OSFTypes:SceneEvent). Same scene filter / event mask / token semantics as
-		// RegisterSceneCallback; use UnregisterSceneCallback to drop the token.
 		int32_t RegisterSceneCallbackStatic(OSFVM&, uint32_t, std::monostate, RE::BSFixedString a_script, RE::BSFixedString a_fn, int32_t a_scene, int32_t a_eventMask)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.RegisterSceneCallbackStatic");
 			if (a_script.empty()) {
 				REX::DEBUG("[Papyrus] RegisterSceneCallbackStatic: empty script name");
 				return 0;
@@ -467,49 +491,43 @@ namespace OSF::Papyrus
 
 		bool UnregisterSceneCallback(OSFVM&, uint32_t, std::monostate, int32_t a_token)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.UnregisterSceneCallback");
 			return Scene::SceneEventRelay::GetSingleton().Unregister(a_token);
 		}
 
-		// --- Navigation (def-backed scenes) -----------------------------------------
-		// Handle-based, mirroring SetSceneStage/GetSceneStage: the SceneRuntime resolves the
-		// handle and returns contract sentinels (false / 0 / "") for an invalid or non-def scene.
-
-		// Take the current node's DEFAULT advance edge (or end the scene if it targets "$end").
-		// False if the handle is invalid or the node has no default advance edge.
 		bool AdvanceScene(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.AdvanceScene");
 			return Scene::SceneRuntime::GetSingleton().Advance(a_scene);
 		}
 
-		// Take the current node's branchable advance edge whose id == asEdgeId.
-		// False if the handle is invalid or the current node has no such edge.
 		bool NavigateScene(OSFVM&, uint32_t, std::monostate, int32_t a_scene, RE::BSFixedString a_edgeId)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.NavigateScene");
 			return Scene::SceneRuntime::GetSingleton().Navigate(a_scene, a_edgeId.c_str());
 		}
 
-		// Number of branchable (advance) edges on the current node, for building a choice menu. 0 if invalid.
 		int32_t GetSceneEdgeCount(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneEdgeCount");
 			return Scene::SceneRuntime::GetSingleton().EdgeCount(a_scene);
 		}
 
-		// Id of the a_index-th branchable edge (0 .. count-1) of the current node. "" if out of range/invalid.
 		RE::BSFixedString GetSceneEdgeId(OSFVM&, uint32_t, std::monostate, int32_t a_scene, int32_t a_index)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneEdgeId");
 			return RE::BSFixedString(Scene::SceneRuntime::GetSingleton().EdgeId(a_scene, a_index).c_str());
 		}
 
-		// Resolved label (labelKey or literal) of the a_index-th branchable edge of the current node. "" if out of range/invalid.
 		RE::BSFixedString GetSceneEdgeLabel(OSFVM&, uint32_t, std::monostate, int32_t a_scene, int32_t a_index)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneEdgeLabel");
 			return RE::BSFixedString(Scene::SceneRuntime::GetSingleton().EdgeLabel(a_scene, a_index).c_str());
 		}
 
-		// Participant roster of the live scene named by the handle, in scene-internal
-		// (role-declaration) order. Empty array if the handle is invalid/ended.
 		std::vector<RE::Actor*> GetSceneParticipants(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneParticipants");
 			return Scene::SceneRuntime::GetSingleton().GetParticipants(a_scene);
 		}
 
@@ -570,9 +588,7 @@ namespace OSF::Papyrus
 			return placements;
 		}
 
-		// Shared bodies for the four ad-hoc plan natives. The *Placed variants pass their placement
-		// arrays (a_placed = true); the plain variants pass empty ones. a_tag keeps the log lines
-		// accurate per native — the validation and timing rules exist exactly once.
+		// Shared by the plain and *Placed ad-hoc natives; a_tag names the caller in logs.
 		int32_t StartFilesImpl(const char* a_tag, const std::vector<RE::Actor*>& a_actors,
 			const std::vector<RE::BSFixedString>& a_files, bool a_placed, const std::vector<float>& a_x,
 			const std::vector<float>& a_y, const std::vector<float>& a_z, const std::vector<float>& a_headingDeg,
@@ -639,6 +655,7 @@ namespace OSF::Papyrus
 		int32_t StartSceneFiles(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors,
 			std::vector<RE::BSFixedString> a_files, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneFiles");
 			return StartFilesImpl("StartSceneFiles", a_actors, a_files, false, {}, {}, {}, {}, a_opts);
 		}
 
@@ -646,6 +663,7 @@ namespace OSF::Papyrus
 			std::vector<RE::BSFixedString> a_files, std::vector<float> a_x, std::vector<float> a_y, std::vector<float> a_z,
 			std::vector<float> a_headingDeg, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneFilesPlaced");
 			return StartFilesImpl("StartSceneFilesPlaced", a_actors, a_files, true, a_x, a_y, a_z, a_headingDeg, a_opts);
 		}
 
@@ -653,6 +671,7 @@ namespace OSF::Papyrus
 			std::vector<RE::BSFixedString> a_files, std::vector<float> a_timers, std::vector<int32_t> a_loops,
 			std::vector<float> a_blends, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneStages");
 			return StartStagesImpl("StartSceneStages", a_actors, a_files, a_timers, a_loops, a_blends, false, {}, {}, {}, {}, a_opts);
 		}
 
@@ -661,42 +680,23 @@ namespace OSF::Papyrus
 			std::vector<float> a_blends, std::vector<float> a_x, std::vector<float> a_y, std::vector<float> a_z,
 			std::vector<float> a_headingDeg, SceneOptionsArg a_opts)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneStagesPlaced");
 			return StartStagesImpl("StartSceneStagesPlaced", a_actors, a_files, a_timers, a_loops, a_blends, true, a_x, a_y, a_z, a_headingDeg, a_opts);
 		}
 
 		int32_t StartSceneRolesEx(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors,
 			RE::BSFixedString a_id, std::vector<RE::BSFixedString> a_roles, SceneOptionsArg a_opts)
 		{
-			if (a_actors.empty()) {
-				REX::DEBUG("[Papyrus] StartSceneRolesEx: no actors given");
-				return 0;
-			}
-			const auto opts = ReadSceneOptions(a_opts);
-			const std::string sid = a_id.c_str();
-			// SceneOptions.Stage enters directly on the stage node (same semantics as StartScene) instead of
-			// the old post-start SetStage jump, which played the entry node first (visible pop, double load).
-			std::string entryNode;
-			if (const auto def = Registry::ContentRegistry::GetSingleton().Find(sid)) {
-				auto resolved = ResolveStageEntryNode(*def, opts.stage, "OSF.StartSceneRolesEx");
-				if (!resolved) {
-					return 0;
-				}
-				entryNode = std::move(*resolved);
-			}
-			// Same anchor pass as every def-backed sibling (StartScene/StartSceneRoles): enforces an
-			// anchor-bound scene's furniture requirement and applies the scene's authored anchorOffset —
-			// the raw MakeAnchor pass-through skipped both.
-			const auto anchor = ResolveSceneAnchor(sid, opts);
-			if (!anchor) {
-				return 0;  // anchor-bound scene with no / incompatible anchor ref (logged in ResolveSceneAnchor)
-			}
-			return Scene::SceneRuntime::GetSingleton().StartFromDefRoles(
-				sid, a_actors, ToStrings(a_roles), *anchor, Scene::MakeOverrides(opts), entryNode);
+			OSF_PROFILE_SCOPE("Papyrus.StartSceneRolesEx");
+			const auto roles = ToStrings(a_roles);
+			return Scene::LaunchDef(a_id.c_str(), a_actors, Scene::MakeDefLaunchOptions(ReadSceneOptions(a_opts)),
+				"[Papyrus] OSF.StartSceneRolesEx", &roles);
 		}
 
 		bool PlaySequence(OSFVM&, uint32_t, std::monostate, RE::Actor* a_actor,
 			std::vector<RE::BSFixedString> a_files, std::vector<int32_t> a_loops, std::vector<float> a_blends, bool a_loopWhole)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.PlaySequence");
 			std::vector<std::string> files;
 			std::vector<std::string> animIds;
 			files.reserve(a_files.size());
@@ -711,16 +711,19 @@ namespace OSF::Papyrus
 
 		bool HideEquipment(OSFVM&, uint32_t, std::monostate, int32_t a_scene, RE::Actor* a_actor, int32_t a_slotMask)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.HideEquipment");
 			return Scene::SceneRuntime::GetSingleton().HideEquipment(a_scene, a_actor, static_cast<std::uint32_t>(a_slotMask));
 		}
 
 		bool RestoreEquipment(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.RestoreEquipment");
 			return Scene::SceneRuntime::GetSingleton().RestoreHiddenEquipment(a_scene);
 		}
 
 		int32_t StopAllForActors(OSFVM&, uint32_t, std::monostate, std::vector<RE::Actor*> a_actors)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.StopAllForActors");
 			std::vector<int32_t> handles;
 			int32_t stopped = 0;
 			for (auto* actor : a_actors) {
@@ -749,6 +752,7 @@ namespace OSF::Papyrus
 
 		std::vector<RE::BSFixedString> GetSceneLoadErrors(OSFVM&, uint32_t, std::monostate)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetSceneLoadErrors");
 			std::vector<RE::BSFixedString> out;
 			for (const auto& e : Registry::ContentRegistry::GetSingleton().LoadErrors()) {
 				out.emplace_back(e.c_str());
@@ -758,6 +762,7 @@ namespace OSF::Papyrus
 
 		std::vector<RE::BSFixedString> GetMissingClipRefs(OSFVM&, uint32_t, std::monostate)
 		{
+			OSF_PROFILE_SCOPE("Papyrus.GetMissingClipRefs");
 			std::vector<RE::BSFixedString> out;
 			for (const auto& e : Registry::ContentRegistry::GetSingleton().MissingClipRefs()) {
 				out.emplace_back(e.c_str());
@@ -768,8 +773,7 @@ namespace OSF::Papyrus
 
 	void RegisterFunctions(RE::BSScript::IVirtualMachine* a_vm)
 	{
-		// Force-load the OSFTypes script type so its SceneOptions + SceneEvent structs are registered
-		// BEFORE we bind the struct-typed Start* natives AND before the relay's CreateStruct("OSFTypes#SceneEvent") at dispatch time.
+		// Preload OSFTypes so its structs exist before struct-typed natives bind and before the relay's CreateStruct.
 		{
 			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typesType;
 			if (!a_vm->GetScriptObjectType(RE::BSFixedString(TYPES_SCRIPT_NAME.data()), typesType) || !typesType) {
@@ -779,16 +783,20 @@ namespace OSF::Papyrus
 			}
 		}
 
-		// a_taskletCallable=false on every native that mutates engine state: the VM then runs the
-		// call on the game thread (the calling tasklet suspends and still receives the return value).
-		// EquipmentService/WeaponService/Fade/HUD are GAME THREAD only — tasklet-callable start/stop
-		// natives were running equips, weapon draw and HUD notifies on a Papyrus VM worker.
-		// Pure readers (and the relay's own-lock token bookkeeping) stay tasklet-callable.
+		// a_taskletCallable=false on every engine-mutating native so the VM runs it on the game thread
+		// (equipment/weapon/fade/HUD services are game-thread only). Pure readers stay tasklet-callable.
+		a_vm->BindNativeMethod(SCRIPT_NAME, "GetNode", &GetNode, true, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByTags", &StartSceneByTags, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StartScene", &StartScene, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByTagsQuery", &StartSceneByTagsQuery, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneAtAnchor", &StartSceneAtAnchor, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneRoles", &StartSceneRoles, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceScene", &ReplaceScene, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneRoles", &ReplaceSceneRoles, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneByTagsQuery", &ReplaceSceneByTagsQuery, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneByQuery", &ReplaceSceneByQuery, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "FindSceneByQuery", &FindSceneByQuery, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByQuery", &StartSceneByQuery, false, false);
 
 		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneFiles", &StartSceneFiles, false, false);
 		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneFilesPlaced", &StartSceneFilesPlaced, false, false);
@@ -820,6 +828,12 @@ namespace OSF::Papyrus
 
 		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSpeed", &SetSpeed, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSpeed", &GetSpeed, true, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneSpeed", &SetSceneSpeed, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneSpeed", &GetSceneSpeed, true, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneAlignment", &SetSceneAlignment, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneAlignment", &GetSceneAlignment, true, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "SaveSceneAlignment", &SaveSceneAlignment, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "ResetSceneAlignment", &ResetSceneAlignment, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "SetAnchor", &SetAnchor, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "ClearAnchor", &ClearAnchor, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "GetCurrentAnimation", &GetCurrentAnimation, true, false);

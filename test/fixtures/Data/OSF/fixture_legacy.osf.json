@@ -1,20 +1,18 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "fixture legacy file-default roles",
-  "clearHeldItems": false,
   // ARRAY form: a file-level default cast inherited by scenes that omit their own roles.
   "roles": [
     { "name": "bottom" },
     { "name": "top", "equip": "Any.esm|0x123" }
   ],
-  "scenes": [
+  "nodes": [
     {
       "id": "test.legacy.inherit",
       "stages": [{ "clips": ["Fixture/a.glb", "Fixture/b.glb"] }]
     },
     {
       "id": "test.legacy.override",
-      "clearHeldItems": true,
       "roles": [{ "name": "only" }],
       "clip": "Fixture/x.glb"
     }

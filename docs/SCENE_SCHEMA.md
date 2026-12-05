@@ -1,1168 +1,327 @@
-# OSF scene schema (`*.osf.json`)
+# Scene schema (`*.osf.json`)
 
-Terminology in this document follows [OSF domain vocabulary](VOCABULARY.md). Established JSON and
-Papyrus spellings remain valid even where their names predate that vocabulary.
+To register a solo animation, save this as `Data/OSF/MyPack/wave.osf.json` and point `clip` at your animation:
 
-OSF loads all content from `Data/OSF/**` at startup and again on `OSF.ReloadPacks()` (the legacy
-Papyrus name for **reload content**). An `*.osf.json` content file may declare authored **scenes**,
-overlay **routes**, curated **animation entries**, or any combination; a secondary `*.sounds.json`
-file declares reusable **sound pools**.
-Both are plain JSON (`//` line comments are allowed):
-
-| File | Loaded by | Purpose |
-|------|-----------|---------|
-| `*.osf.json` | **Content registry** (implementation name `SceneRegistry`) | **Scenes**, **routes**, and optional curated `clipLibrary` entries for individually browsable raw clips. |
-| `*.sounds.json` | **SoundRegistry** | **Sound pools** — tagged, weighted clip sets a scene `sound`/`osf.voice.play` spec can draw from by tag (`$…`), optionally carrying subtitle text. See *Sound pools*. |
-
-All `*.osf.json` files are scanned recursively under `Data/OSF`. Bad files/entries are skipped and
-reported in `OSF Animation.log`. The current schema version is **1** (`"schema": 1`).
-
-A **clip** is one raw `.glb`/`.af` animation. An **animation clip spec** is the unresolved author-facing
-reference to that clip: its resource path plus an optional GLB animation id. A `clipLibrary` entry
-gives the asset a friendly catalog name and tags. A **scene** composes one or more clips for roles,
-timing, policy, and optional navigation. A *running* scene is a handle + world anchor + participants +
-undo ledger; `StartScene` starts one from a scene definition. The lower-level synchronized animation
-object used by scenes, routes, and previews is a **playback session**, not another domain scene.
-
-A scene is **minimal by default** (just clips) and **expands into graph features** (branches, tracks,
-roles, policy) only when needed. The two shapes share timing and track-lane rules, but their topology
-terms remain distinct:
-
-- **Linear** (the common case): a top-level `clip` or `stages[]`, no `nodes[]`. A **linear stage** is a clip
-  timeline with `timer`/`loops` timing; stages auto-advance in order and the last one completes the scene.
-  It desugars internally into a flow-node chain.
-- **Graph**: top-level `nodes[]` (+ `entry`). A **flow node** selects an inline timeline or reusable
-  scene, accepts the same `timer` / `loops` timing and `cue` / `action` / `sound` / `camera` lanes as
-  a linear stage, and adds **scene edges** (`edges`) to other flow nodes. The presence of `nodes[]` is
-  the discriminator.
-
-The playback layer may lower either form into one or more **playback segments**. Segment indexes are
-an implementation detail and are not the linear-stage indexes exposed by the public scene API.
-
-The keys never change meaning between the two forms: **`timer` is always seconds, `loops` is always the
-clip-loop count** (`0` = hold, omit = play once). You learn the timeline vocabulary once on the linear
-form and add `edges` only when you need branching.
-
----
-
-## File layout
-
-A content file may be a **single bare scene object**, an envelope with a `scenes[]` array, a
-route/animation-only document, or an envelope combining `scenes`, `routes`, and `clipLibrary`. Route
-authoring is documented separately in [ROUTE_SCHEMA.md](ROUTE_SCHEMA.md):
-
-```jsonc
-// single-scene file
-{ "schema": 1, "id": "author.wave", "clip": "OSF/Anims/Wave.glb" }
+```json
+{ "schema": 2, "id": "mypack/wave", "clip": "OSF/Anims/Wave.glb" }
 ```
 
-```jsonc
-// multi-scene file
+OSF loads these files anywhere under `Data/OSF` at startup and on `OSF.ReloadPacks()`. JSON comments are allowed. A **node** is the definition you start by ID. A **stage** is one segment of its timeline. A running **scene** keeps its handle as it moves between nodes. For published 1.4 packs, see [v2 migration](V2_MIGRATION.md#published-14-compatibility).
+
+## Files and node IDs
+
+Use `nodes` to put several definitions in one file. This example plays an intro once, then loops an idle until the player chooses **Finish**.
+
+```json
 {
-  "schema": 1,
-  "name": "My Content",                  // diagnostics only
-  "pack": "My Content Pack",             // optional: content-pack label the scene browser groups under
-  "hideApparel": true,                   // file-level hide-apparel default
-  "clearHeldItems": true,                // file-level default; each scene may override
-  "playerInputLock": true,               // file-level player-input-lock default
-  "fade": false,                         // optional file-level start-curtain default; each scene may override
-  "camera": "thirdperson_hold",          // file-level default camera posture (default "scene_orbit"; "none" opts out)
-  "placement": "anchorAndPin",           // file-level world-placement default
-  "sceneControls": false,                 // file-level scene-controls default
-  "priority": 0, "weight": 1,             // file-level matchmaking defaults; each scene may override
-  "tags": ["my-pack"],                    // file-level tags UNION-ed into every scene's own tags
-  "scenes": [
-    { "id": "author.one", "clip": "OSF/Anims/One.glb" },
-    { "id": "author.two", "stages": [ { "loops": 0, "clips": ["OSF/Anims/Two.glb"] } ] }
-  ]
-}
-```
-
-- File-level `playerInputLock` / `hideApparel` / `clearHeldItems` / `fade` / `placement` /
-  `sceneControls` / `priority` / `weight` are optional **defaults** every scene in the file may
-  override. Legacy aliases `lockPlayer` / `stripActors` / `inPlace` / `playerControl` remain accepted.
-- Use either the canonical or legacy spelling for a concept in one object, never both. A scene may
-  override a file-level default using either spelling because the file root and scene are separate
-  objects.
-- File-level `tags` are **added to** every scene's own tags rather than overridden by them (union,
-  de-duplicated case-insensitively) — see § Matchmaking.
-- File-level `anchor` (multi-scene envelope only) is a furniture world-anchor **default** every scene in
-  the file inherits unless it declares its own — see § Furniture world anchoring.
-- File-level `props` is a **registry** of reusable prop definitions an `osf.prop.attach` inherits
-  from — see § Scene props. Unlike `roles`, it is **also valid on a bare single-scene file** (a bare
-  file's top-level `roles` already means that scene's role list, so it has no room for a registry;
-  `props` has no scene-level meaning to collide with). Declaring `props` on a scene is a load error.
-- File-level `unlisted` holds every scene in the file out of the matchmaking pool by default.
-- File-level `section` accepts exactly one value, `"library"`, which routes the file into the browser's
-  ANIMATIONS **reference catalog**; it also flips the file's `hideApparel` default to **false**
-  (reference clips play on actors as-dressed). It is meant for generated packs — normal content packs
-  should omit it.
-- File-level `pack` (optional, string) names the **content pack** the file belongs to. The in-game scene
-  browser shows one collapsible group per pack, so a pack that spans many files (one per furniture, say)
-  reads as a single entry. Use the same string in every file of the pack; the browser shows it verbatim.
-  Without it, scenes group under the file they came from. Also valid on a bare single-scene file.
-- Every scene needs a unique `id`. Within the content registry's scene-id namespace, a duplicate id is **first-loaded-wins**
-  plus a logged warning.
-- Authored ids may **not** contain `#` (reserved for synthetic desugared flow nodes) — such an id is a load
-  error.
-
----
-
-
-## Curated animations (`clipLibrary`)
-
-Use the established `clipLibrary` key when the individual clips are the product—for example, a
-static-pose pack. Each curated animation entry becomes a one-actor item under **Animations**, grouped
-by the content file's `pack`. It is unlisted from matchmaking, follows the actor's live transform
-without hiding apparel or engaging the player input lock, and holds until the user advances or stops
-it. A clip-only file needs no dummy scene or `id`:
-
-```jsonc
-{
-  "schema": 1,
-  "pack": "Moods of Andromas",
-  "clipRoot": "OSF/Animations/MoodsOfAndromas",
-  "folder": "Standing",
-  "clipLibrary": [
-    {
-      "file": "arms-crossed.af",
-      "name": "Arms Crossed",
-      "tags": ["arms-crossed"]
-    },
-    {
-      "file": "contemplative.af",
-      "name": "Contemplative",
-      "folder": "Furniture/Seated"
-    },
-    "looking-away.af"
-  ]
-}
-```
-
-- An animation clip spec is a bare resource-path string, or the normal clip object
-  `{ file, anim?, sec? }`, plus optional
-  `name`, `folder`, and `tags` catalog metadata.
-- `name` is the friendly browser label. When omitted, OSF falls back to the clip filename and appends
-  the GLB animation id when present.
-- `tags` are copied onto the curated animation for browsing/filtering. OSF also adds the internal
-  `scene.clip` tag.
-- File-level `clipRoot` applies exactly as it does to scene clips.
-- `folder` organizes the browser within the pack. Use `/` for nesting, such as
-  `Furniture/Seated`. It is presentation-only and never affects playback or matchmaking.
-- A file-level `folder` is the default for every `clipLibrary` entry and for automatically exposed
-  clips from scenes in that file. An object entry's `folder` overrides that default. With no folder,
-  the item appears directly at the pack root.
-- Folder paths are relative: no leading/trailing `/`, backslashes, empty segments, `.` or `..`.
-  Display casing is preserved, while grouping is case-insensitive.
-- Use folders for hierarchy and `tags` only for optional cross-cutting facets that may span folders.
-  The pack already identifies the source mod, and `scene.clip` already identifies a raw clip.
-- A curated animation appears even when no scene references it, and it appears for every player —
-  unlike the entries OSF derives automatically from a scene's stages, which stay behind the
-  browser's **Show author details** switch because they are a raw-clip inspection surface. The two share
-  an id namespace. The catalog identifies an explicit registration with
-  `sourceKind:"curatedAnimation"` and an automatic entry with
-  `sourceKind:"derivedDebugAnimation"`; legacy consumers also receive `curated:true` or `false`.
-  A pack that ships nothing but a `clipLibrary` is normal, complete content.
-- When a scene in the same catalog group (the declared content pack, or the source content file when
-  no `pack` is declared) references the same file + animation id, OSF creates one
-  curated animation and the explicit registration's `name`/`folder`/`tags` win over derived metadata.
-- Duplicate explicit registrations for the same file + animation id in one such catalog group are a
-  load error; the first entry is kept.
-- A missing registered clip is reported and hidden from the Animations catalog.
-
-`clipLibrary` and `scenes` may coexist:
-
-```jsonc
-{
-  "schema": 1,
-  "pack": "My Pack",
-  "clipLibrary": [
-    { "file": "OSF/Animations/MyPack/pose.glb", "name": "Heroic Pose" }
-  ],
-  "scenes": [
-    { "id": "mypack.greeting", "clip": "OSF/Animations/MyPack/greeting.glb" }
-  ]
-}
-```
-
-Clips referenced by scenes in content files outside the reference catalog still receive automatic
-filename-based inspection entries when no explicit registration supplies metadata.
-
----
-
-## Linear scenes (`clip` / `stages[]`)
-
-This section uses **linear stage** for each author-facing `stages[]` entry. The lower playback layer's
-segments are an implementation detail and are not addressed by these indexes.
-
-```jsonc
-{
-  "schema": 1,
-  "id": "author.playthrough",
-  "name": "Solo play-through",                 // diagnostics only
-  "tags": ["solo"],                            // free-form matchmaking tags
-  "priority": 0,                               // matchmaking tier (higher wins); ties broken by "weight"
-  "weight": 1,                                 // weighted-random sampling within the top priority tier
-  "playerInputLock": true,                     // player input lock while participating (false to opt out)
-  "hideApparel": true,                         // hide every participant's apparel
-  "clearHeldItems": true,                      // temporarily unequip held weapons/items (false to opt out)
-  "fade": true,                                // opt into a start fade-to-black curtain when the player participates
-  "roles": [                                   // OPTIONAL; else inferred from the first stage's clips
-    {},
-    { "offset": { "y": 1.0, "heading": 180.0 } }
-  ],
-  "stages": [                                  // one or more stages; advance by timer/loops
-    { "clips": ["A.glb", "A.glb"] },                                       // play once, then advance
-    { "timer": 6.0, "clips": ["B.glb", { "file": "B2.glb", "offset": { "y": 1.5 } }] },
-    { "loops": 0,   "clips": ["C.glb", "C.glb"] }                          // hold; final linear stage completes the scene
-  ]
-}
-```
-
-- **`clip`** (an animation clip spec string) is sugar for a single one-clip linear stage with one inferred role:
-  `clip: "X.glb"` ≡ `roles: [{}], stages: [{ clips: ["X.glb"] }]`. A bare `clip` plays once, then completes.
-- **`stages[]`**: one or more linear stages, each `{ timer?, loops?, hold?, clips[] }`.
-- **`clips`** entries are animation clip specs: either a bare Data-relative resource-path string, or
-  `{ "file": ..., "offset": {...} }`
-  to override that role's placement for that stage. Every stage must have the same number of clips —
-  equal to `roles.length` when `roles` is given, otherwise to the first stage's clip count. Clips
-  **index-align** to role order. The JSON field `file` is the established serialization spelling; it
-  is not proof that the resource has already been resolved or loaded.
-- **Timing — the one timeline rule (linear _and_ graph).** A linear stage or a flow node
-  specifies `timer` and/or `loops`; this table is the whole vocabulary, with identical meaning in both
-  forms:
-
-  | You write | Behaviour | Auto-advance when | (Graph) arm a scene edge with |
-  |---|---|---|---|
-  | *omit `timer` & `loops`* | play through once | the clip ends | `"when": "end"` |
-  | `"loops": N`  (N ≥ 1) | loop N times | the Nth loop completes | `"when": "loops"` |
-  | `"loops": 0` | **hold** — loop forever | never (manual advance/stop only) | `"when": "advance"` / `"timer"` / `"trigger:…"` |
-  | `"timer": S` | run for S seconds | S seconds elapse | `"when": "timer"` |
-
-  `timer` and `loops` may combine (whichever fires first wins). In a **linear** scene these conditions
-  advance the linear stages automatically and the scene **completes after its final stage**; in a
-  **graph** scene you wire the matching scene `edges` yourself (right column). A single-stage looping
-  idle needs `"loops": 0`, or it plays once and completes.
-
-  When a final linear stage completes **by loop count** (including the play-once default), the
-  participants hold the **clip's final frame** while the scene's stop and fade-out complete — a
-  one-shot gesture settles on its
-  end pose and fades to the engine from there, it never flashes back to the clip's first frame.
-- **`hold` — freeze on one frame instead of playing.** `"hold": true` parks the stage on its clips'
-  **last** frame; `"hold": <0..1>` parks it on that normalized clip position (same axis as a track's
-  `at`). The clock does not advance, so the pose is dead still and the clip never wraps:
-
-  ```jsonc
-  { "clips": ["OSF/Anims/HelmetOff.af"] },              // play the take-off once
-  { "hold": true, "clips": ["OSF/Anims/HelmetOff.af"] } // then stand frozen on its final pose
-  ```
-
-  This is the way to author a **static hold state** — a "carrying it" or "waiting" beat between two
-  animations. Freezing the *previous* stage's own last frame costs nothing at the seam: the stage
-  change blends from a pose identical to the one it blends to, so there is no transition at all.
-  Borrowing some other clip's idle instead re-poses the body to whatever that clip was authored
-  against, which with a `mask` reads as the masked part popping to a different orientation.
-
-  Because a frozen clip never loops, `hold` **cannot combine with `loops`** (the scene is rejected at
-  load). `timer` still works and is the only automatic way out; otherwise the stage holds until a
-  manual advance (Space / `AdvanceScene`) or a scene edge fires. Marks at or before the hold position fire
-  once when the stage activates, so an `action`/`cue` at `at: 0` still runs; later marks never fire.
-  Track lanes, `name`, and `tags` behave as on any other linear stage. The browser's preview session
-  exposes the frozen stage's full clip as a transport; inspection mode does not replay the scene's
-  authored timing or side effects.
-- **Linear-stage shorthand:** a stage may be written as a bare array of animation clip specs instead of a
-  `{ timer, loops, clips }` object — e.g. `["a.glb", "b.glb"]` is exactly `{ "clips": ["a.glb", "b.glb"] }`
-  (no timing, so it uses the play-once default). The array entries are clips, so each may still be a
-  bare path or a `{ "file", "offset" }` object. Mix shorthand and full-object stages freely.
-- **Track lanes on a linear stage:** a full-object stage may carry `cue`, `action`, `sound`, and `camera`
-  lanes (same shape as on a flow node — see *Track lanes*); they run while that stage plays, forwarded
-  onto the stage's desugared flow node. So a linear scene can fire cues, run actions, play sound, and hold
-  a camera posture **without** dropping to the `nodes[]` graph form. The bare-array shorthand is
-  clips-only — use the `{ … }` object form to attach a lane.
-- **Linear-stage identity (`name`, `tags`) — a browsable animation.** A full-object stage may carry an
-  optional `name` (a label) and `tags` (an array of strings). They don't affect playback; they let the
-  UI catalog surface **each stage as an individually browsable animation**, so a many-stage sequence
-  scene doubles as a de-duped list of its animations without minting a standalone scene per stage.
-  `"name": "Missionary06", "tags": ["missionary", "mf"]`. To then play just that one animation, start
-  the scene with **`SceneOptions.Stage = <index>`** — it enters directly on that linear stage (a `loops:0`
-  linear stage holds there). Linear-stage `tags` are separate from the scene's `tags` (which drive
-  matchmaking).
-- **Clip-level inspection in Animations.** Every distinct, installed clip referenced by a scene in a
-  content file outside the reference catalog is also published automatically as a one-actor entry
-  under **Animations**, grouped by the scene file's `pack` label (or by its `*.osf.json` filename when
-  no pack is declared). Playing one runs only that raw clip and follows the actor's live transform.
-  It neither hides apparel nor engages the player input lock, and it does not apply fade, role offset,
-  or scene tracks.
-  Generated vanilla/reference-catalog scenes and emotes are excluded because they already populate
-  Animations.
-- **`offset`** (a placement) corrects alignment relative to the scene's world anchor: `x`/`y`/`z` (local units)
-  and `heading` (degrees). A role-level `offset` is the default for all stages; a clip-level `offset`
-  overrides it for that stage.
-- **Clip paths are Data-relative** and load directly (they do **not** have to live under `Data/OSF` —
-  e.g. `OSF/Animations/...` resolves to `Data/OSF/Animations/...`). Only *content JSON discovery* is
-  restricted to `Data/OSF`.
-- **NAF compatibility shortcuts:** an animation clip spec starting `naf:` resolves under `Data/NAF`, and if `Data/<path>`
-  is missing OSF also tries `Data/NAF/<path>`. A content file or scene may set `"clipRoot": "NAF"` so bare clip paths
-  in that scope are treated as NAF-relative.
-- **GLB animation ids:** a clip object may include `{ "file": "NAF/Gangbang.glb", "anim": "COM.001" }`.
-  The shorthand `"NAF/Gangbang.glb:COM.001"` is also accepted for `.glb`/`.gltf` paths.
-- A multi-stage linear scene supports `OSF.GetSceneStage`/`SetSceneStage` (by handle) for manual
-  linear-stage jumps.
-
----
-
-## Roles & filters
-
-`roles[]` is the authored role list. It replaces the old pack `actors` and earlier scene-role forms,
-but it is not itself the live participant roster. The caller's **cast** is bound to these roles at
-scene start; the bound actors then become the running scene's **participants**. `roles[]` is
-**optional**: omit it and the actor count is inferred from the first stage's clips, with every role
-defaulting to gender `"any"` and no offset. This works for both forms — a linear scene infers from its
-first stage, a graph scene from its **entry flow node's** first inline stage. The one exception: a
-graph scene whose entry flow node is a `use` reference must declare `roles` explicitly (the target
-resolves after load, so there is no clip list to count).
-
-```jsonc
-"roles": [
-  { "name": "lead",  "gender": "any" },
-  { "name": "other", "filters": { "race": ["Starfield.esm|0x0000347D"] }, "offset": { "y": 1.0, "heading": 180.0 } }
-]
-```
-
-Each role is `{ name?, gender?, filters?, poseMode?, poseWeight?, mask?, preserveBones?, offset?, equip? }`, where `filters` is `{ gender?, keyword?, race? }`.
-(A `roles` entry may also reference the file-level roles registry — a plain id **string**, or an
-`{ "id": ..., ...overrides }` object; see *File-level roles* below.)
-
-- **`name`** is **OPTIONAL**. Omit it for an anonymous positional role (`{}`); name it to bind via
-  `StartSceneRoles` and to reference from track entries (`"role": "lead"`).
-- **`gender`**: `"male"` | `"female"` | `"any"` (shorthand; or `"m"`/`"f"`). May be set directly on the
-  role (as shown above) **or** nested as `filters.gender`.
-- **`filters.keyword`**: a form-ref string or array of them; the actor's base **or race** must carry any
-  one. **Note the singular key, nested under `filters`** (a bare top-level `keywords` is not read).
-- **`filters.race`**: a form-ref string or array; the actor's race must equal any one. Singular, under
-  `filters` (a bare top-level `races` is not read).
-- **`poseMode`**: `"override"` (the default) or `"additive"`. Override is the historical behavior:
-  OSF writes the clip's sampled local pose on every driven bone. Additive treats the sample as a
-  gesture layered over Starfield's current locomotion/stance pose. For each joint, the reference is
-  that active animation skeleton's **local-to-parent rest transform** (`joint_rest_poses`, in the same
-  space as the sampled track): rotation delta is `inverse(reference) * sample`, translation delta is
-  `sample - reference`, and the weighted delta is composed as `live * delta`. A stage change loads
-  both its new sample and its new skeleton reference. Additive scale is intentionally ignored, so the
-  engine's live scale stays authoritative.
-- **`poseWeight`**: optional persistent layer strength, default `1.0`. It must be a finite JSON number
-  and is clamped to `[0, 1]`. It applies in **both** pose modes: additive scales the delta, override
-  blends the sampled pose against the engine's live pose per bone. During blend-in and blend-out the
-  effective strength is the transition weight multiplied by `poseWeight`; `blendIn` remains transition
-  **time**, not layer strength. At weight zero OSF leaves the live pose unchanged.
-- **`mask`**: optional named driven-bone whitelist for partial-body playback. With a mask the role
-  drives ONLY the mask's rig bones — every other bone stays fully engine-driven, so a gesture (an
-  equip, a wave, a held prop) plays **over** Starfield's own locomotion instead of replacing it (the
-  behavior-graph "upper body while moving" look). Weight-1 bones take the sampled pose absolutely;
-  fractional bones blend sampled-vs-live per bone every frame. Named masks (human rig):
-
-  | mask | covers |
-  |---|---|
-  | `"upperBody"` | chest/neck/head, both arms, weapon bones at full weight, over a feathered spine seam (`C_Spine` 0.25, `C_Spine1` 0.5, `C_Spine2` 0.75) so run/walk torso sway survives underneath |
-  | `"arms"` | both clavicle-down arm chains + weapon bones |
-  | `"leftArm"` / `"rightArm"` | one arm chain + its weapon bone |
-  | `"lowerBody"` | hips/waist/legs/feet (COM stays engine-driven, so root motion is untouched) |
-  | `"hands"` | both wrists + fingers + in-hand prop helpers |
-
-  The mask name is matched case-insensitively and validated at load (an unknown name rejects the
-  scene). Interplay: `preserveBones` still hard-excludes bones from a mask; in `"additive"` mode the
-  mask scales each bone's delta instead. Bone names match live rig nodes case-insensitively — bones a
-  species rig doesn't have simply never match, so a mask on an off-species rig degrades toward
-  stamping nothing. `Eye/face` nodes remain engine-driven as always. Typical equip-style gesture:
-
-  ```jsonc
-  { "name": "gesturer", "mask": "upperBody" }
-  ```
-
-  An object-form stage clip may override that role default for only that stage:
-
-  ```jsonc
-  { "clips": [{ "file": "OSF/Anims/HelmetHold.af", "mask": "rightArm" }] }
-  ```
-
-  The override is validated like a role mask and reverts to the role's mask on the next stage.
-
-- **`preserveBones`**: an array of exact, case-insensitive rig bone names that remain engine-driven
-  for this role. It is a hard write exclusion in both pose modes: OSF omits only those bone slots
-  while continuing to animate independently bound child bones. This is useful when a baked full-pose
-  clip contains an unwanted transform for a helper/root bone, without making the role gender-specific:
-
-  ```jsonc
-  { "name": "receiver", "preserveBones": ["C_GenitalsRoot"] }
-  ```
-
-  An additive full-body clip still contributes reference-relative deltas for every bound body joint;
-  additive composition does not infer an arm mask from the motion itself. For a gesture that should
-  only affect part of the body, use `mask` (the driven-bone whitelist) rather than enumerating
-  everything else in `preserveBones`.
-
-- **`offset`**: the role's default placement for all stages.
-- **`equip`**: an item to equip onto this role's actor for the scene's duration, **auto-removed on
-  every termination path**. Either a bare form-ref string (any gender) or an object keyed by the actor's
-  gender — `{ "male": ..., "female": ..., "any"?: ... }` (the bound actor's gender picks the ref;
-  `any` is the fallback). If the actor didn't already own the item a copy is added and **destroyed on
-  cleanup** (no inventory residue); a form the actor already wears is left untouched both ways.
-
-  ```jsonc
-  "roles": [
-    { "name": "bottom" },
-    { "name": "top", "equip": { "male": "Robert S Body Replacer.esm|0x804", "female": "Dick.esm|0x81D" } }
-  ]
-  ```
-
-A role's bound actor must satisfy **every present** constraint; within `filters.keyword`/`filters.race`
-the match is **any-of**. **Form-ref format:** `"Plugin.esm|0xLOCAL"` (e.g. `"Starfield.esm|0x0000347D"`).
-`filters.keyword` / `filters.race` resolve **once at scene load** — an unresolvable / wrong-type ref
-**rejects** the scene and is logged. `equip` refs resolve **at scene start** instead — one naming an
-uninstalled plugin is **warned + skipped**, not a load error (they usually target optional body
-replacers), so only the `"Plugin|0xLocal"` shape is checked at load.
-
-### File-level roles
-
-In a multi-scene file (`{ schema, "scenes": [ ... ] }`) the **file-level `roles`** key is read by its
-JSON type:
-
-- an **array** is a **default role list**;
-- an **object** is a **roles registry** of reusable, referenceable definitions.
-
-(In a bare single-scene file the top-level `roles` is simply that scene's roles, and must be an array.)
-
-#### Default role list (array)
-
-Every scene in `scenes` that omits its own `roles` inherits the complete array (including pose policy,
-filters, offsets, and `equip`). A scene that declares its own `roles` overrides the file-level roles
-entirely.
-
-```jsonc
-{
-  "schema": 1,
-  "roles": [ { "name": "bottom" }, { "name": "top", "equip": { "male": "...|0x804", "female": "...|0x81D" } } ],
-  "scenes": [
-    { "id": "author.scene.a", "stages": [ { "clips": ["A0.glb", "A1.glb"] } ] },   // inherits both roles + equip
-    { "id": "author.scene.b", "stages": [ { "clips": ["B0.glb", "B1.glb"] } ] }
-  ]
-}
-```
-
-#### Roles registry (object)
-
-An object maps an **exact, case-sensitive id** to a reusable role **template**. Scenes instantiate a
-template inside their own `roles` array in two forms, freely mixed with inline role objects:
-
-- a **string** — the bare id — copies the template as-is;
-- an **object containing `id`** — copies the template, then applies the entry's remaining keys as
-  overrides (the `id` key itself is consumed by the reference, not parsed as role data).
-
-Both expand to ordinary roles at load, so everything downstream (matchmaking, `StartSceneRoles`,
-track `"role"` refs) works exactly as with inline roles.
-
-```jsonc
-{
-  "schema": 1,
-  "roles": {
-    "m":  { "gender": "male", "equip": { "male": "...|0x804", "female": "...|0x81D" } },
-    "f":  {}                                                     // base name defaults to the id: "f"
-  },
-  "scenes": [
-    // MMF — the repeated template is auto-numbered: runtime names "m", "m2", "f".
-    { "id": "author.scene.mmf", "roles": ["m", "m", "f"], "stages": [ { "clips": ["A0.glb", "A1.glb", "A2.glb"] } ] },
-    // A named instance (e.g. a track target: "role": "lead") with a per-role offset override.
-    { "id": "author.scene.duo",
-      "roles": [ { "id": "m", "name": "lead", "offset": { "y": 1.0 } }, "f" ],
-      "stages": [ { "clips": ["B0.glb", "B1.glb"] } ] },
-    { "id": "author.scene.c", "stages": [ { "clips": ["C0.glb", "C1.glb"] } ] }   // no roles: normal inference
-  ]
-}
-```
-
-**Overrides** merge onto the template JSON-merge-patch style:
-
-- **Scalars replace** — `"gender": "female"` replaces the template's `gender`; `poseMode`,
-  `poseWeight`, and `mask` replace their inherited scalar values the same way.
-- **`filters`, `offset`, and `equip` merge by key** — `{ "offset": { "y": 1.0 } }` changes only `y`;
-  `{ "equip": { "female": "..." } }` changes only the `female` ref. Unspecified keys are inherited.
-- **Arrays replace wholesale** — a `preserveBones` override substitutes the whole list.
-- **`null` removes an inherited optional field** — `"equip": null` instantiates the template without
-  its equip.
-- `gender` and `filters.gender` are **aliases** for one constraint: overriding either drops the
-  inherited value on the other path, so the merged role can never trip the "they disagree" check.
-  (Supplying both in one override is validated exactly like an inline role.)
-
-**Runtime names** are assigned deterministically:
-
-- A template that omits `name` takes its **registry id** as its base name; an explicit `name: ""`
-  (on the template or an override) stays an **anonymous positional role**.
-- A **string** reference — or `{ "id": ... }` with no `name` — gets an **automatic** name: the
-  template's effective name, suffixed `2`, `3`, … past any name already used in the scene. Three
-  males and a female are simply `["m", "m", "m", "f"]` → `m`, `m2`, `m3`, `f`.
-- An **explicit** `name` (on an override object or an inline role) is kept **exactly** and reserved
-  first, so automatic names skip it: `["m", { "id": "m", "name": "m" }]` → `m2`, `m`. **Duplicate
-  explicit names reject the scene** (case-insensitive).
-- Anonymous roles are never numbered.
-
-**Validation:**
-
-- A malformed **template** (non-object value, or a role object that would be rejected inline)
-  rejects the **whole file** at load.
-- A scene with an **unknown, empty, or non-string `id`** (ids are case-sensitive), or with
-  **duplicate explicit role names**, rejects **only that scene**; diagnostics name the source file,
-  scene id, and role id.
-- **File-local, templates-only:** the registry is visible only to the scenes in its own file. There
-  are no aliases, cross-file references, or whole-role-set references.
-- **Not a default role list:** a scene that omits `roles` under a registry gets the usual clip-count
-  inference (anonymous roles), never the registry contents.
-
----
-
-## Graph scenes (`nodes[]` + `entry`)
-
-When a scene needs phases, branching, self-loops, cue-triggers, or per-flow-node tracks, give it `nodes[]`
-and an `entry` flow-node id:
-
-```jsonc
-{
-  "schema": 1,
-  "id": "author.scenes.demo",
-  "name": "Demo Scene",
-  "priority": 5, "weight": 2,                    // matchmaking
-  "tags": ["paired", "demo"],
-  "playerInputLock": true, "hideApparel": true,
-  "sceneControls": { "disable": ["speed"], "locked": true },
-  "roles": [
-    { "name": "lead",  "gender": "any" },
-    { "name": "other", "gender": "female" }
-  ],
-  "entry": "approach",                           // id of the flow node the scene starts on
+  "schema": 2,
+  "pack": "My Greetings",
+  "clipRoot": "OSF/Anims",
+  "roles": [{ "name": "speaker" }],
   "nodes": [
-    { "id": "approach",
-      "use": "author.shared.walkin",             // REUSE: play another scene by id
-      // no `loops` -> play once, then take the `end` scene edge
-      "edges": [ { "to": "main", "when": "end" } ] },
-
-    { "id": "main",
-      "stages": [ ["Main.glb", "Main2.glb"] ],   // INLINE timeline (bare-array stage = clips only)
-      "loops": 0,                                // hold — same key/meaning as a linear stage
-      "cue":    [ { "at": 0.5,     "id": "beat" } ],                     // track lanes are flat keys
-      "action": [ { "at": "enter", "type": "osf.fade.in" } ],
-      "sound":  [ { "at": 0.5,     "spec": "event:Music", "role": "lead" } ],
-      "camera": [ { "at": "enter", "state": "thirdperson_hold" } ],
-      "edges": [
-        { "id": "finish", "label": "Finish", "to": "climax", "when": "advance", "default": true },
-        { "id": "tease",  "label": "Tease",  "to": "main",   "when": "advance" }    // self-loop
-      ] },
-
-    { "id": "climax", "use": "author.shared.peak", "loops": 3,           // loop 3x -> take the `loops` scene edge
-      "edges": [ { "to": "cooldown", "when": "loops" } ] },
-
-    { "id": "cooldown", "use": "author.shared.winddown" }                // no `loops` -> play once -> completes
-  ]
-}
-```
-
-### Flow nodes (`nodes[]`)
-
-A flow node has **EXACTLY ONE playable source**:
-
-- **inline `stages[]`** — its own clip timeline (the default for one-offs), same shape as a linear
-  scene's stages; **or**
-- **`use: "<sceneId>"`** — reference another scene by id (see *Reuse* below).
-
-Authoring **both, or neither**, is a hard load error. Beyond its playable source, a flow node uses the
-**same `timer` / `loops` timing keys as a linear stage** (the timing table under *Linear scenes*
-applies verbatim) and adds scene `edges`:
-
-```jsonc
-{
-  "id": "main",
-  "stages": [ /* inline timeline */ ],   // OR "use": "<sceneId>"
-  "loops": 0,                            // omit = once, 0 = hold, N = loop N  (same as a linear stage)
-  "timer": 0.0,                          // seconds; arms a flow-node timer — pair with a {"when":"timer"} scene edge
-  "edges": [ /* see below */ ],
-  "cue": [], "action": [], "sound": [], "camera": []   // track lanes (flat keys)
-}
-```
-
-- **`loops`** is the flow node's loop count, identical to a linear stage: **omit** = play once (→ `end`
-  scene edge), **`0`** = hold (loop until advanced), **`N`** = loop N times (→ `loops` scene edge). For a
-  multi-stage inline flow node it bounds the **final** stage; earlier stages keep their own timing.
-- **`timer`** (seconds) only fires when the flow node also carries a `"when": "timer"` scene edge (a bare `timer`
-  is a warning). This is the auto-advance / auto-end timer.
-
-### Scene edges (`edges[]`)
-
-```jsonc
-{ "id": "finish", "label": "Finish", "labelKey": "", "to": "climax",
-  "when": "advance", "default": true, "priority": 0 }
-```
-
-- **`to`**: a flow-node id in this scene, or `"$end"` to complete the scene. (Scene edges cannot target
-  another scene.)
-- **`when`**: `end` (clip finished — the play-once case, `loops` omitted), `loops` (loop count reached,
-  `loops: N`), `timer` (flow-node `timer` elapsed), `advance` (manual via `AdvanceScene`/`NavigateScene`), or **`trigger:<cueId>`**
-  (fires when that cue fires — the cue id is part of the `when` string, e.g. `"when": "trigger:beat"`;
-  there is **no** separate `trigger` field, and a bare `"when": "trigger"` is a load error).
-- **Branchable** (`advance`) scene edges need `id` + `label` (for menus). `default: true` marks the scene edge
-  `AdvanceScene` takes.
-
-### Reuse (`use`)
-
-`use: "<sceneId>"` plays another scene's clips inside this flow node — the opt-in sharing path. Inline
-`stages` is the default; `use` is for genuine cross-scene reuse.
-
-- A `use` only splices the target's **entry flow node's stages**, so only a **single-flow-node inline-stage
-  scene** is a valid `use` target. A multi-way graph target is a load error.
-- A **dangling `use`** (target id in no file) is a **load error** and is logged.
-
-### Linear-stage getters on a graph scene (`linearStages`)
-
-A graph scene can opt into the linear stage API (`OSF.GetSceneStage`/`SetSceneStage`,
-`GetSceneStageForActor`/`SetSceneStageForActor`) by listing the flow-node ids that act as its sequential
-"stages":
-
-```jsonc
-"linearStages": ["approach", "main", "climax"]
-```
-
-Each id must be a flow node in this scene; the list defines the **linear-stage index ↔ flow-node**
-mapping used by the getters/setters. It does not expose a playback-segment index. The list is optional
-and is only needed when a graph scene wants the linear-stage controls.
-
----
-
-## Track lanes (`cue` / `action` / `sound` / `camera`)
-
-Track lanes are **flat keys** (`cue`, `action`, `sound`, `camera`) — there is no `tracks` wrapper
-object. They attach to a graph **flow node** or, equally, to a **linear stage** (a stage's lanes are
-forwarded onto its desugared flow node), so a linear scene gets the full lane vocabulary without
-`nodes[]`. Every track entry has a **track position** (`at` **or** `atFrame`) and optional **repeat**:
-
-- **`at`**: a named track position `"enter"` | `"exit"` | `"end"`, **or** a numeric **clip-fraction in
-  `[0,1)`** (e.g. `0.6` = 60% through the clip). `at` is **not** wall-clock seconds.
-- **`atFrame`**: a **zero-based clip frame** at 30 fps (e.g. `24` = 0.8 s into the clip). Use it
-  whenever you picked the moment in an animation tool — no dividing by the clip length. See
-  [Frames vs. fractions](#frames-vs-fractions) below.
-- **`repeat`**: `"none"` (default) or `"loop"` (re-fire every clip loop). `repeat:"loop"` is only valid
-  on numeric positions, not named track positions.
-
-`at` and `atFrame` are mutually exclusive — an entry that sets both is rejected.
-
-| Lane | Entry fields | Notes |
-|------|--------------|-------|
-| `cue` | `{ "at"\|"atFrame", "id", "repeat" }` | Fires `EVENT_CUE`; a `cue` id can drive a `trigger:<id>` scene edge. |
-| `action` | `{ "at"\|"atFrame", "type", "role", "emitter", "hold", "duration", "set", "item", "prop", "use", "source", "attachmentNode", "position", "rotation", "scale", "repeat" }` | `osf.*` built-ins (below); any other namespace fires `EVENT_ACTION`. Fields are mechanism-specific. For prop attach, `attachmentNode` names the actor **attachment node**, not a flow node; legacy alias `node` remains accepted. |
-| `sound` | `{ "at"\|"atFrame", "spec", "role", "emitter", "repeat" }` — an **array/object** position makes it a **ladder** (see below) | `spec` is a Data-relative file or `"event:<name>"` Wwise spec (`spec` is canonical; `sound`/`pool` are accepted aliases). `role` selects the actor's voice channel, gender substitution, and subtitle speaker. `emitter` is `"listener"` (default) or `"role"` for world-positioned audio that follows that actor. A clip can carry **subtitle text** (a spoken line) — see below. |
-| `camera` | `{ "at"\|"atFrame", "state", "repeat" }` | `state` is a held camera posture (see below). Player-only (NPC scenes ignore it). |
-
-#### Frames vs. fractions
-
-```jsonc
-"cue":    [ { "atFrame": 24, "id": "beat" } ],          // frame 24 = 0.8 s in
-"action": [ { "atFrame": 0,  "type": "osf.fade.in" } ]  // frame 0 = the clip start
-```
-
-`atFrame` must be a **whole number ≥ 0**. Frames are counted at **30 fps** — the rate an `.af`
-decodes at, and the rate the studio route compiler already bakes its `at` fractions with — so
-`atFrame: N` is exactly `N / 30` **clip-local seconds**.
-
-That makes the two positions behave differently when the clip length changes:
-
-| | `at: 0.5` | `atFrame: 15` |
-|---|---|---|
-| 1 s clip | fires at 0.5 s | fires at 0.5 s |
-| 2 s clip | fires at 1.0 s (**slides**) | fires at 0.5 s (**stays**) |
-
-So a frame keeps the moment you authored even if the clip is re-exported longer, while a fraction
-re-scales with it. The flip side: a frame **past the end** of the clip it plays on has nowhere to
-land and simply never fires (there is no clip length at load time to validate it against, so this is
-not a load error — check the frame against your clip). The browser's track rail flags such a mark
-as **PAST END** (dashed marker) and the inspector skips it, matching the runtime. Use
-`"at": "end"` for the clip's final frame.
-
-`repeat: "loop"` works the same for both: the position is measured from the start of **each** loop.
-
-#### Sound: one voice channel per actor
-
-A sound plays on the **voice channel of its `role`'s actor** (the player's channel when no role
-resolves). A channel plays **one sound at a time**: a new `sound`/`osf.voice.play` on an actor whose
-channel is busy **replaces** (cuts) that actor's prior clip, so a `repeat:"loop"` vocal cue never
-stacks over itself and a one-shot line cuts an ongoing loop. Different actors play independently. (The
-engine-native Wwise path tracks each voice's `AkPlayingID` and cuts it via the AK stop
-entry - `ExecuteActionOnPlayingID` - so the replace is an instant hard cut.)
-
-#### Sound emitters: listener or role actor
-
-Sound remains listener-relative by default for compatibility. `"emitter":"role"` requests a
-positioned Wwise game object associated with the actor selected by `role`:
-
-```jsonc
-{ "at": 0.35, "spec": "Sound/OSF/MyPack/voice01.wem",
-  "role": "other", "emitter": "role" }
-```
-
-If the role has no live actor, or no verified engine-owned Wwise object is available, OSF falls back
-to the listener. The current Starfield 1.16.244 backend takes this fallback: the former guessed
-registration entry point was removed rather than invoking an unverified ABI. The emitter controls
-where the audio is heard; `role` still owns
-voice-channel replacement and subtitle attribution. The Wwise event controls the actual attenuation
-and spatialization curve.
-
-#### Sound ladders: one lane fires at many positions
-
-A `sound` entry's `at` is normally a single position. Make `at` an **array** (or a tag-keyed **object**)
-instead and the entry becomes a **ladder** — one lane that fires at **many** positions. The lane's
-`spec` / `role` / `emitter` / `repeat` are shared defaults, and each hit appends its tag(s) to the base
-`spec` (so a tag/pool spec picks an intensity-tagged variant per hit). The array/object `at` is exactly
-what distinguishes a ladder from a flat entry (whose `at` is a scalar fraction or
-`"enter"`/`"exit"`/`"end"`). Two shapes:
-
-```jsonc
-// GROUPED - the `at` object is keyed by the tag to append, value = the clip-fraction positions:
-{ "spec": "event:Vocal", "role": "lead", "at": { "low": [0.1, 0.3], "loud": [0.8] } }
-
-// ARRAY - ordered, heterogeneous; each entry is a bare position, [pos, "tag", …], or a per-hit object:
-{ "spec": "event:Vocal", "role": "lead",
-  "at": [ 0.2, [0.5, "loud"], { "at": 0.9, "tags": ["loud"] } ] }
-```
-
-The lane's `at` carries the positions; inside a per-hit object the inner `at` is that one hit's position,
-a per-hit `spec` replaces the base, and a per-hit `emitter` can override the lane's shared emitter.
-
-A ladder can carry its positions under **`atFrame`** instead (same two shapes), in which case every
-bare position is a clip frame. A per-hit object still picks its own key, so a single ladder can mix
-the two:
-
-```jsonc
-{ "spec": "event:Vocal", "role": "lead",
-  "atFrame": [ 6, [15, "loud"], { "at": 0.9, "tags": ["loud"] } ] }
-```
-
-#### Sound pools (`*.sounds.json`) and `$` specs
-
-A `*.sounds.json` file (loaded by **SoundRegistry**, `"schema": 1`) declares reusable **sound pools** —
-tagged, weighted clip sets a `sound` lane or `osf.voice.play` can draw from by tag instead of naming a file:
-
-```jsonc
-{ "schema": 1, "pools": [
-  { "name": "seduce-f",                      // optional, diagnostics only
-    "tags": ["seduce", "female", "moan"],    // REQUIRED; lowercased; how specs find this pool
-    "clips": [                               // array (or the path -> text object form, see below)
-      { "spec": "Sound/OSF/Seduce/F/a.wav", "weight": 2, "text": "Mmm..." },  // weight: sampling weight (default 1)
-      "Sound/OSF/Seduce/F/b.wav"                                              // bare path = weight 1, no subtitle
-    ] } ] }
-```
-
-A scene draws from a pool with a **`$`-prefixed, comma-separated tag spec** in any `sound`/`osf.voice.play`
-`spec` — e.g. `"$seduce,{gender},moan"`. At **fire time** OSF substitutes `{gender}` (the role actor's
-gender), finds the pool whose tags cover the query, and picks a clip **weighted-random** — so a looping or
-repeated cue re-rolls each time. A plain path or `"event:<name>"` spec plays verbatim (no pool lookup). A
-pool clip's path key is `spec` (canonical), or `file` as an alias.
-
-#### Voice lines: text on a sound clip
-
-A "voice" line is just a **sound clip that carries subtitle text**: when that clip plays — through any
-path (the `sound` lane, `osf.voice.play`, or a `$pool` query) — the text shows in the dialogue box,
-attributed to the actor selected by `role`. There is no separate lane: audio and the box are
-the same clip. The text lives **with the clip in its `*.sounds.json` pool**, so authoring it once gives
-that clip a subtitle everywhere it's used.
-
-In a pool, the `clips` value may be the usual **array**, or — the shorthand for subtitled lines — an
-**object mapping each clip path to its spoken text**:
-
-```jsonc
-// Data/OSF/seduce.sounds.json
-{
-  "schema": 1,
-  "pools": [
     {
-      "tags": ["seduce", "female"],
-      // object form: path -> the line spoken when that clip plays
-      "clips": {
-        "Sound/OSF/Seduce/Female/00CCBA79.wav": "MMMMhhhmmm....",
-        "Sound/OSF/Seduce/Female/00BD343F.wav": "This text is spoken by the actor"
-      }
+      "id": "mypack/greeting",
+      "tags": ["greeting"],
+      "clip": "Intro.glb",
+      "edges": [{ "when": "end", "to": "mypack/idle" }]
     },
     {
-      "tags": ["seduce", "male"],
-      // array form still works; add `text` to give an entry a subtitle, omit it for a silent clip
-      "clips": [
-        { "spec": "Sound/OSF/Seduce/Male/aa.wav", "text": "Come here.", "weight": 2 },
-        "Sound/OSF/Seduce/Male/bb.wav"
-      ]
+      "id": "mypack/idle",
+      "unlisted": true,
+      "clip": "Idle.glb",
+      "loops": 0,
+      "edges": [{ "id": "finish", "label": "Finish", "to": "$end", "default": true }]
     }
   ]
 }
 ```
 
-- The map **value** is the subtitle string (`null` / `""` = that clip plays with no box). The map **key**
-  is the clip path; object-form clips have weight 1 (use the array `{ spec, weight, text }` form for a
-  weight).
-- Lookup is by the **final resolved spec**, so a `$pool` pick shows the picked clip's line and a direct
-  path shows its own. A clip with no text just plays silently (no box) — nothing else changes.
-- The same clip is still subject to the **one-voice-channel-per-actor** rule above, so a new line cuts
-  that actor's previous one — line and box replace together.
+Node IDs are global and case-insensitive. Prefix yours with your mod name. `pack` groups content in the Browser. File defaults apply only to nodes in that file. A node can override its `name`, `clipRoot`, cast, placement, controls, camera, and matchmaking settings.
 
-> **Subtitle renderer.** Both halves are engine-native now. The **audio** rides Wwise; the **box** renders
-> through the vanilla subtitle UI — `UI::Subtitle::Show` Notify()s the engine's `ShowSubtitleEvent`
-> (AddrLib 86874, runtime-proven on 1.16.244, osf-re `ui.subtitle`), so the line shows in the standard
-> bottom-of-screen list reading `speakerName: text` regardless of the user's subtitle settings. It is the
-> shared list, **not** 3D-positioned on the speaker. The line is hidden (`HideSubtitleEvent`, 86875) once
-> its hold elapses or on save-load teardown. If the event source can't resolve on a runtime, `Show` falls
-> back to the HUD-message channel so a line is never lost. The authoring above is unchanged either way
-> (`UI/Subtitle.cpp` is the one spot that knows how a line reaches the screen).
+| Matchmaking field | How OSF uses it |
+| --- | --- |
+| `tags` | Combines file and node tags, ignoring case and duplicates. Put entry tags on the nodes you want a query to start. |
+| `priority`, `weight` | Among nodes matching the tags, cast and anchor, the highest priority wins (default `0`). OSF draws from that tier by weight (integer `1`–`1000000`, default `1`). |
+| `unlisted` | `true` excludes a node from ordinary matchmaking. It remains available by ID and as an edge destination. |
 
-#### Camera `state` values
+At file level, `section: "library"` puts content in the reference catalog. For a Browser emote or default Quick Access wheel entry, tag a listed, solo, free-space node `player.emote.<name>` and give it a natural ending. The wheel uses the suffix as its label. `immersion` is an ordinary tag used by the shipped pack.
 
-Camera postures are **held**: ledger-tracked and auto-restored to the player's prior POV after any
-scene termination. Supported states: `freefly` (pure engine-native free camera using the `tfc` driver),
-`scene_orbit` (the default; enters native TFC to retain its close-actor rendering behavior, then uses
-the OSF-driven transform to frame and center the
-participants — while the scene browser is open, hold **LMB and drag** to orbit so free mouse movement keeps
-driving the UI cursor; on a controller use right stick to orbit, left stick to pan, LT/RT to move
-vertically, and LB/RB to zoom), `thirdperson_hold` (force and hold third person, bouncing the player back if
-they zoom to first person), and `vanity_orbit`.
+## Clips and stages
 
-During a player scene, **MMB** or controller **R3** toggles the engine-native free camera (the same
-camera path as `tfc`); pressing it again returns to the scene's prior orbit/vanity/held posture.
-
-A file with no `"camera"` key defaults to **`scene_orbit`** on each scene's entry flow node. It first enters
-the engine's TFC path so the native close-camera actor rendering policy remains active, then switches
-transform control to OSF: it centers on the participants' midpoint, pulls back until everyone fits,
-and opens side-on to the participants' long axis. Authors can explicitly select `"camera": "freefly"` when they want the
-engine's native movement driver instead. Use
-`"camera": "none"` at the file root to opt out and leave the player's camera untouched. An explicit
-flow-node-level `camera` track on the entry flow node always wins over the file-level default.
-
-**`thirdperson_hold` opening distance.** By default `thirdperson_hold` opens the camera **as far
-zoomed out as the third-person axis allows**, so the scene doesn't start pinned on the player's back
-when it forces third person from first person. The engine glides the camera out over ~1–2 s, and the
-player can scroll-zoom freely afterward.
-
-To open at a **specific** framing instead of fully out, author an optional numeric `distance`:
+Each node needs exactly one of `clip` (one actor, one stage) or `stages` (one or more stages). Give every stage one clip per role, in cast order. Omit `roles` to infer anonymous roles from the first stage.
 
 ```json
-"camera": [ { "at": "enter", "state": "thirdperson_hold", "distance": 1.5 } ]
-```
-
-`distance` is on the engine's **normalized third-person zoom axis `[0 .. 2]`** (not meters): ~`0` is
-closest (pinned on the back), `2` is the farthest. It is **clamped** into range, and very small values
-may cull the player's head, so prefer `~1.0` or higher. Omitting it (or `0`) means "fully out" — the
-default. It is ignored by `freefly` / `vanity_orbit` / `scene_orbit` (those set their own framing). The
-seed is applied per scene start and does not permanently change the player's own zoom.
-
----
-
-## Policy
-
-Set on a scene (or as a file-level default for `playerInputLock` / `hideApparel` /
-`clearHeldItems` / `fade` / `placement` / `sceneControls`). Legacy aliases `lockPlayer` /
-`stripActors` / `inPlace` / `playerControl` remain accepted. A single object may not specify both
-spellings of the same concept.
-
-### Player input lock (`playerInputLock`; legacy `lockPlayer`, default-on)
-
-When the **player is a participant**, the scene engages the player input lock automatically at start,
-suppressing normal movement/combat input while leaving camera look available. You do **not** need to
-author `osf.control.lock`. The lock is ledger-tracked, so it auto-releases on every termination path.
-
-- Set **`"playerInputLock": false`** to leave the player free (e.g. a scene they only spectate).
-- The default never engages for an **NPC-only** scene (no player participant).
-- Authored `osf.control.lock` / `osf.control.release` still work: the lock is idempotent (re-locking is
-  a no-op), and an authored release can drop it mid-scene.
-
-### Hide apparel (`hideApparel`; legacy `stripActors`, default-on)
-
-At scene start the runtime hides **every participant's** worn apparel (the base skin/body is always
-kept, so an actor is never made invisible) — you do **not** need to author `osf.equipment.hide`. It is
-ledger-tracked, so each actor is re-dressed on every termination path.
-
-- Set **`"hideApparel": false`** to keep actors clothed (then author per-role `osf.equipment.hide` for
-  selective apparel hiding).
-- Unlike the player input lock, this applies to **all** participants, including NPC-only scenes.
-- Authored `osf.equipment.hide` / `osf.equipment.restore` still work.
-
-**User scene gear** (`docs/RFC-scene-gear.md`) composes with apparel hiding: items registered as scene gear
-(via `Data/OSF/**/*.osfgear.json` or the user's `scene-gear.json`) that a participant carries are
-auto-equipped for the scene's duration — a worn one is exempted from default apparel hiding instead. A role's
-authored `equip` wins over user gear for the slot it occupies; gear fills the slots the scene didn't
-touch. Players can disable this globally (settings → Scene gear → Auto-equip scene gear).
-
-### Held-item clear (`clearHeldItems`, default-on)
-
-At scene start the runtime temporarily unequips each participant's equipped **non-apparel** items —
-weapons, slates, tools, consumables, and similar held props — so they cannot remain welded to a hand
-through an unrelated animation. The exact items are ledger-tracked and re-equipped on every
-termination path.
-This policy is independent of `hideApparel` (legacy `stripActors`): keeping apparel does not
-implicitly keep held items.
-
-- Set **`"clearHeldItems": false`** for a partial-body or equipment gesture that deliberately needs to
-  preserve the actor's current equipped item.
-- Opting out is safest when the scene or its caller already rejects incompatible states such as a drawn
-  or aimed weapon; OSF will leave those items completely untouched for that scene.
-
-### Screen fade (`fade`, default-off)
-
-When **`"fade": true`** and the player is a participant, the scene posts a screen fade-to-black curtain
-at start — a **self-releasing** fade (short ramp + bounded hold, then an automatic fade back in via the
-per-frame tick). It is *not* ledger-held, so it un-fades a beat into the scene rather than staying
-black until the end.
-
-- Omit `fade` or set **`"fade": false`** to start without the curtain.
-- Set **`"fade": true`** on a scene or at the file root to opt in for player-participant scenes.
-- The default never engages for an **NPC-only** scene (the player's screen is never blacked out for a
-  scene they're not in), and is a no-op where screen fades are unavailable on the runtime.
-- **Caveat — this is a curtain, not a snap-hider.** The fade is posted to the UI queue (async) while the
-  scene's actor teleport/apparel-hide/camera-cut run synchronously *this* frame, so the initial snap is already
-  on screen before black arrives. The default gives a cinematic dip + settle, not a hidden start.
-- Authored `osf.fade.out` / `osf.fade.in` still work (e.g. a held end-fade), independent of this default.
-
-### World placement (`placement`; legacy `inPlace`)
-
-`placement` governs each participant's **world/root placement** and accepts exactly
-`"anchorAndPin"` (the default) or `"followActor"`. Legacy `inPlace: false` maps to
-`"anchorAndPin"`; legacy `inPlace: true` maps to `"followActor"`. World placement is independent of
-role `poseMode`, which only decides how sampled local bone transforms combine with the live engine
-pose. Setting `poseMode: "additive"` does not enable root motion or change `placement`.
-
-By default the runtime uses **anchor-and-pin placement**: participants are teleported to the world
-anchor (participant[0]'s transform, or the furniture world anchor) and their rendered root position
-**and heading are re-pinned every frame** so multi-actor placements stay aligned. That pin overwrites
-the player's heading each frame —
-and in vanilla third person the *camera* writes the player's heading, so the two fight and the camera
-judders.
-
-Set **`"placement": "followActor"`** for scenes that should play on each actor **exactly where they
-stand**:
-
-- No teleport, no per-frame root/heading pin, no animation-driven AI flag — the rig follows the actor's
-  live transform.
-- The player keeps vanilla camera behavior entirely (pair it with `"camera": "none"` and
-  `"playerInputLock": false` for the full hands-off posture — this is the emote-pack recipe).
-- Meant for **solo flourishes** (emotes, gestures). A multi-actor follow-actor scene gets no relative
-  alignment — each actor animates wherever they happen to be.
-- Incompatible with an `anchor` requirement (load error): a world anchor's whole job is positioning
-  the participants.
-
-### Scene controls (`sceneControls`; legacy `playerControl`)
-
-`sceneControls` configures the scene-control grant; it does **not** control the normal player input
-lock described by `playerInputLock`. Scene controls are **enabled by default**: with no
-`sceneControls` block the player gets every OSF capability while participating. A scene opts out
-wholesale (`"sceneControls": false`) or narrows it:
-`{ "disable": ["speed", "end"], "locked": true }`. Capabilities
-are advance / navigate / speed / freecam / end; `locked: true` means the player may not end
-the scene via the scene-control channel (story scenes).
-
-The object form also accepts **`"enabled": <bool>`**, an explicit on/off toggle with the same effect
-as the boolean `"sceneControls": true|false` form.
-
-`sceneControls` may also sit at **content-file level**, where it seeds every scene in that file —
-`"sceneControls": false` at the document root revokes scene controls for all scenes in that one file,
-and the object form narrows the file-level grant. A scene's own `sceneControls` applies **on top of**
-what it inherited: a boolean re-enables/revokes wholesale, and a scene `disable` list composes with
-the content file's list (both sets of capabilities come off). The file's `pack` label does not extend
-this inheritance to other files in the same content pack.
-
-### Furniture world anchoring (`anchor`)
-
-A **world-anchor-bound** scene declares WHAT it plays on with an inline `anchor` block — on the scene, or
-at the file level of a multi-scene envelope (a file-level `anchor` is the default every scene in the
-file inherits unless it declares its own). Works for linear AND graph scenes; 475 shipped scenes
-(the vanilla furniture packs) use it.
-
-```jsonc
 {
-  "id": "mypack.scenes.barstool",
-  "anchor": {
-    "keyword": "Starfield.esm|0x0EF961",            // any-of keyword matchers (KYWD form refs; this is one the shipped furniture packs use)
-    "base":    ["MyMod.esm|0x800", "MyMod.esm|0x801"], // and/or any-of base-form matchers
-    "offset":  { "x": 0, "y": -12, "z": 0, "heading": 180 }  // corrects the ref's transform
-  },
-  "stages": [ ... ]
+  "schema": 2,
+  "id": "mypack/handshake",
+  "clipRoot": "OSF/Anims",
+  "roles": [{ "name": "lead" }, { "name": "partner", "offset": { "heading": 180 } }],
+  "stages": [
+    ["ReachA.glb", "ReachB.glb"],
+    { "name": "Shake", "loops": 2, "clips": ["ShakeA.glb", "ShakeB.glb"] }
+  ]
 }
 ```
 
-- **`keyword`** — a `"Plugin.esm|0xLocalID"` form ref (or an array of them) naming keyword(s) the
-  anchor ref must carry (any-of). The vanilla furniture packs key on the game's `AnimFurn*` keywords.
-- **`base`** — a form ref (or array) the anchor ref's base object must match (any-of).
-- At least **one of `keyword`/`base` is required** (an empty block could never be satisfied).
-- **`offset`** — optional placement correction relative to the resolved anchor: `x`/`y`/`z` local
-  units + `heading` degrees.
-- Refs resolve **at load**; a malformed/unresolvable ref **rejects the scene** (a file-level one
-  rejects the file) with a load error.
-- At start, an anchor-bound scene **requires** a satisfying ref: `SceneOptions.Anchor` (Papyrus),
-  the browser's furniture pick, or anchor-first matchmaking (`StartSceneAtAnchor`). Starting one
-  with no/incompatible anchor fails with handle 0.
-- Incompatible with `placement: "followActor"` (or legacy `inPlace: true`; load error — see above).
+A clip can be a Data-relative path or an object with `file`. For a named animation inside a GLB or glTF, use `{"file":"Wave.glb","anim":"WaveLeft"}` or `"Wave.glb:WaveLeft"`. Use `clipRoot` to share a path prefix. `naf:Wave.glb` resolves under `Data/NAF`. Object clips also accept a premeasured duration in seconds (`sec`, positive) and per-stage role overrides (`offset`, `mask`).
 
-### Matchmaking (`tags`, `priority`, `weight`)
+A stage can be a clip array or an object with `clips`. Optional `name` and `tags` label the stage in the Browser. Stage indices start at zero.
 
-- **`tags[]`**: free-form matchmaking tags (matched by `StartSceneByTags*`).
-- **`priority`** (int, default `0`): matchmaking tier — higher wins.
-- **`weight`** (int, default `1`): weighted-random sampling within the top priority tier.
+| Stage timing | When the stage advances |
+| --- | --- |
+| Omit timing | Plays through once. |
+| `"loops": 3` | Completes three cycles. `"loops": 0` keeps playing until a timer, route or caller moves it on. |
+| `"timer": 4.5` | Advances after 4.5 seconds. |
+| `"hold": true` or `"hold": 0.5` | Freezes on the last frame or at the given fraction (`0`–`1`). Use a timer or manual advance to leave. A frozen stage rejects `loops`. Timed marks up to the held position fire once. |
 
-All three may be set at **file level**. `priority` / `weight` are plain defaults a scene overrides.
-`tags` are the exception to file-level-is-a-default: they are **UNION-ed** with each scene's own tags
-(content-file tags first, de-duplicated case-insensitively), so a tag every scene in that content file
-must carry is authored once at the document root rather than repeated per scene. The `pack` label does
-not propagate tags to other files in the content pack.
-- **`unlisted`** (bool, default `false`): hold the scene **out of the matchmaking pool**  .
+For a configurable count, use `"loops": {"global":"MyPack.esm|0x800","default":3}` on a stage or node. OSF reads the game global on each node entry. A missing global or a value outside the integer range `0`–`2147483647` uses `default`, which must also be in range. When a stage has both a timer and a loop count, the first limit reached advances it. A caller's `LoopScale` scales positive counts after the lookup. Zero still loops indefinitely.
 
-Matchmaking is over the content registry's scene namespace: a single query (tags + per-role
-gender/keyword/race fit)
-returns the best candidate, ranked purely by `priority` tier then `weight`. A richer scene simply sets
-a higher `priority` than a barer one. An `unlisted` scene sits outside this entirely.
+## Roles and filters
 
----
+Name a role to address it from a cue, action, sound, or named-cast start. An empty object (`{}`) accepts any actor. Use `Plugin.esm|0xLOCAL` for form references, with the form's local hexadecimal ID.
 
-## `osf.*` action vocabulary (built-in mechanisms)
+| Role field | What to write |
+| --- | --- |
+| `gender` or `filters.gender` | `male`, `female`, or `any` (default). `m` and `f` also work. |
+| `filters.keyword`, `filters.race` | One form reference or an array per filter. A keyword may be on the actor's base or race. The actor must match at least one value in **each** supplied filter. Unresolved or wrong-type filter forms fail at load. |
+| `offset` | Local `x`, `y`, `z` and `heading` in degrees, relative to the scene anchor. A clip's `offset` replaces the role offset for that stage. |
+| `poseMode`, `poseWeight` | `override` (default) uses the sampled pose. `additive` layers the clip's rest-relative rotation and translation over the actor's live pose. A finite `poseWeight` controls strength in either mode, clamped to `0`–`1` (default `1`). |
+| `mask`, `preserveBones` | Limit playback to `upperBody` (feathered at the spine), `arms`, `leftArm`, `rightArm`, `lowerBody`, or `hands`. A clip can override the role's mask for one stage. List individual bones in `preserveBones` to leave them engine-driven. Names match case-insensitively and each excluded bone must be named separately. |
+| `equip` | An item form reference or an object keyed by `male`, `female`, and optional `any` fallback. Schema 2 keeps existing equipment by default. An explicit role item must resolve during preparation. OSF releases the scene's equipment claims on cleanup. See [actor state](ACTOR_STATE.md). |
 
-All are **recorded in the per-handle undo ledger and auto-reversed on any scene termination** — you do
-**not** need to author the restore half.
+A file-level `roles` **array** supplies the default cast. A node's own array replaces it. Use a file-level **object** to define reusable role templates instead:
 
-`role` is **optional on every action**: an omitted/empty `role` targets the scene's **first
-participant** (the same default as the `sound` lane). A named `role` must be declared in `roles[]`
-(an undeclared name is a load error). The ✓ below marks which actions act on a role's actor at all.
-
-| Action `type` | Effect | Targets a role | Extra fields |
-|---------------|--------|:---:|---|
-| `osf.control.lock` / `osf.control.release` | Player input lock (ref-counted). **On by default when the player participates** — see *Player input lock*; author these only to override. | ✓ | |
-| `osf.equipment.hide` / `osf.equipment.restore` | Hide / restore the role's worn apparel (skin kept). **All participants' apparel is hidden by default** — see *Hide apparel*; author these only to override. | ✓ | |
-| `osf.equipment.equip` / `osf.equipment.unequip` | Equip an arbitrary item on the role for the scene, then take it back off. A copy is added if the actor doesn't own one and **destroyed on cleanup** (no inventory residue); a form the actor already wears is left untouched both ways. | ✓ | `item` (required on `equip`: form ref `"<Plugin>\|0xLOCAL"`) |
-| `osf.weapon.sheathe` / `osf.weapon.restore` | Holster / re-draw the role's weapon. | ✓ | |
-| `osf.prop.attach` / `osf.prop.destroy` | Clone a render-only visual, attach it to an actor attachment node under a scene-local id, or destroy that named visual. Re-attaching the same id moves it to the new role/attachment node without cloning it again. | ✓ | `prop`; attach also requires `source` and `attachmentNode` (legacy `node`) — inline or inherited from the file-level `props` registry (`use` names a template) — with optional `position`, `rotation`, `scale` |
-| `osf.fade.out` / `osf.fade.in` | Fade screen to/from black. | | `hold` (stay faded on cleanup), `duration` (ramp secs, 0 = default) |
-| `osf.voice.play` | Play a sound spec on the role's voice channel. If the clip carries subtitle text, the role actor is its speaker (see *Voice lines*). | ✓ | `set` (required: Data-relative path or `"event:<name>"`); `emitter` (`"listener"` default or `"role"`) |
-
-> **Cleanup is automatic.** The ledger reverses control/camera/weapon/equipment/equipped-items/props/fade in
-> reverse order after every termination cause (natural completion, `StopScene` cancellation, runtime
-> interruption, or world-load teardown) — you never
-> author a restore.
-
-### Scene props
-
-A prop belongs to one live scene handle. Its `prop` value is an author-local id within that scene,
-not a persistent object identity. OSF destroys every remaining prop before it dispatches the scene-end
-event and also detaches them explicitly during world-load teardown. A consumer that wants a visual to
-remain after the animation should create and own a separate persistent object.
-
-```jsonc
-"action": [
-  {
-    "at": 0.101,
-    "type": "osf.prop.attach",
-    "role": "player",
-    "prop": "helmet",
-    "source": {
-      "equippedArmor": {
-        "keyword": ["ArmorTypeSpacesuitHelmet", "ArmorTypeHelmet"]
-      }
-    },
-    "attachmentNode": "R_Wrist",
-    "position": [0, 0, 0],
-    "rotation": [0, -90, -90],
-    "scale": 1
-  },
-  { "at": 0.758, "type": "osf.prop.destroy", "prop": "helmet" }
-]
+```json
+{
+  "schema": 2,
+  "roles": { "speaker": { "mask": "upperBody" } },
+  "nodes": [{
+    "id": "mypack/conversation",
+    "roles": ["speaker", { "id": "speaker", "name": "listener", "mask": "hands" }],
+    "stages": [["OSF/Anims/Talk.glb", "OSF/Anims/Listen.glb"]]
+  }]
+}
 ```
 
-`source` contains exactly one selector:
+Template IDs are case-sensitive. Use an ID string to copy a template, or an object with `id` to override fields. Nested objects merge by key, arrays replace, and `null` removes a field. An unnamed template takes its ID as its role name. Repeated implicit names become `speaker`, `speaker2`, and so on. Explicit names must be unique regardless of case. With a template map, a node that omits `roles` still infers its cast.
 
-- `{ "form": "<Plugin>|0xLOCAL" }` clones a fixed bound object's ground visual.
-- `{ "equippedArmor": { "keyword": "<EditorID>" } }` selects the first equipped armor carrying
-  that keyword. `keyword` may be an array of alternative editor IDs.
+## Routes between nodes
 
-`attachmentNode` is the preferred field; legacy `node` remains accepted. Supplying both on one action
-or prop template is a load error.
+An edge's `to` names any registered node, including one in another file, or `$end` to stop. Within a node, automatic playback works through the stages in order. Node-level `loops` and `timer` change the timing of the **last** stage.
 
-`position` and `rotation` are three-number arrays in attachment-node-local units and degrees; both default to
-zero. `scale` defaults to `1` and must be in `(0,10]`. All three are optional — omitting them is
-exactly equivalent to authoring `[0,0,0]` / `[0,0,0]` / `1`, so an identity attachment can drop them.
-The visual is best-effort: a missing source,
-actor 3D, or attachment node logs the failed action without terminating the scene.
+| Edge `when` | When OSF takes it |
+| --- | --- |
+| `end` | The timeline finishes with its own stage timing. With no matching edge, the scene ends. |
+| `loops` | The node's positive loop count finishes. A global-backed count can use this edge even if its default is zero. |
+| `timer` | The node timer expires. Set a positive node `timer` for a timed route. |
+| `advance` (default) | Manual choice. Supply both `id` and `label`, plus optional `labelKey` for localization. Advance moves through remaining stages before taking a route. Named navigation selects a route directly. |
+| `trigger:<cueId>` | The matching cue fires on this node. |
 
-#### Prop registry (file-level `props`)
+Give at most one edge `default: true` for manual Advance. Higher `priority` wins between competing eligible edges, then declaration order. Set `covered: true` to fade out during the transition and reveal the destination once posed. For script-driven transitions, see the [query and handoff example](examples/query-handoff/README.md).
 
-Repeating a `source` + `attachmentNode` block on every attach is the common case, so a file may declare its
-props **once** at the top level and let each action name one. The registry is a file-local map of an
-**exact, case-sensitive id** to a prop definition:
+## Node tracks
 
-```jsonc
+Put `cue`, `action`, `sound`, and `camera` directly on the node. Use separate nodes when stages need different tracks. This node plays a line on entry and sends a cue half a second into the clip:
+
+```json
+{
+  "schema": 2,
+  "id": "mypack/hello",
+  "clip": "OSF/Anims/Hello.glb",
+  "roles": [{ "name": "speaker" }],
+  "sound": [{ "spec": "$greeting", "role": "speaker", "emitter": "role" }],
+  "cue": [{ "atFrame": 15, "id": "wave", "role": "speaker" }]
+}
+```
+
+| Position | Meaning |
+| --- | --- |
+| `"at": "enter"`, `"exit"`, or `"end"` | Node entry, node exit, or the first time the final stage reaches the end of its clip, respectively. Cues require an explicit position. Actions, sounds, and camera changes default to `enter`. |
+| `"at": 0.5` | Halfway through the clip. Fractions start at `0` and must be less than `1`. |
+| `"atFrame": 15` | Zero-based whole frame at 30 fps. A frame beyond the clip never fires. |
+
+Choose one of `at` and `atFrame`. Numeric and frame marks run on the node's final stage and fire once by default. Add `"repeat": "loop"` to fire on each loop. At the same timed mark OSF processes actions, camera changes, sounds, then cues.
+
+A **cue** requires an `id`. An optional `role` names the participant sent with the event. `delivery` defaults to `both` (native and Papyrus). Use `native` for native-only callbacks. Either setting can drive a `trigger:<cueId>` route. See [scene-event callbacks](API.md#scene-event-callbacks).
+
+### Sounds and subtitles
+
+A `sound` entry takes a `spec` (`sound` and `pool` are aliases). Supply a Data-relative audio path, `event:<WwiseEvent>`, or a pool query such as `$greeting,female`. Pool tags are case-insensitive. Each hit makes a weighted draw from clips matching all tags. In a query, `{gender}` expands to the role actor's gender or drops out if unknown.
+
+Each actor has one voice channel. A new sound on that channel replaces the previous one. `role` selects the channel and subtitle speaker, defaulting to the first participant. `emitter` defaults to `listener`. Set it to `role` for positional audio that follows the actor.
+
+Save pools separately under `Data/OSF` as **`*.sounds.json`, schema 1**. This pool supplies the `$greeting` query above:
+
+```json
 {
   "schema": 1,
+  "pools": [{
+    "tags": ["greeting"],
+    "clips": [
+      { "spec": "Sound/MyPack/Hello.wav", "text": "Hello there.", "weight": 2 },
+      "Sound/MyPack/Hi.wav"
+    ]
+  }]
+}
+```
+
+Each pool needs nonempty `tags` and `clips`. Its `name` is optional. A bare clip has weight `1`. For subtitles at equal weight, `clips` also accepts a map from path to subtitle text. Playing the same path directly can display its registered subtitle.
+
+To repeat a sound at several positions, group hits in a single entry. For example, `{"spec":"$step","at":{"soft":[0.1,0.3],"loud":[0.8]}}` fires `$step,soft` twice and `$step,loud` once. An ordered array can mix bare positions, tuples, and overrides, as in `"at": [0.1, [0.3,"soft"], {"atFrame":24,"spec":"$step,loud"}]`. Use `atFrame` as the outer key for frame-based hits. Each hit inherits the entry's `role`, `emitter`, and `repeat` unless overridden.
+
+### Actions and props
+
+An `action` entry requires a `type`. Actor-targeted actions default to the first participant. Use a declared role name to target someone else. Custom types outside the reserved `osf.` namespace emit an action event. Scene cleanup releases reversible effects automatically.
+
+| Built-in `type` | Effect and fields |
+| --- | --- |
+| `osf.control.lock` / `osf.control.release` | Lock or release player input. |
+| `osf.equipment.hide` / `osf.equipment.restore` | Hide the role's worn apparel, or release the scene's apparel hides. |
+| `osf.equipment.equip` / `osf.equipment.unequip` | Equip the `item` form reference, or release the role's scene-authored equipment claims. |
+| `osf.weapon.sheathe` / `osf.weapon.restore` | Holster or restore the role's weapon. |
+| `osf.fade.out` / `osf.fade.in` | Fade to or from black. `duration` is in seconds (`0` uses the default). `hold: true` on fade-out keeps the screen black through cleanup. |
+| `osf.voice.play` | Play the sound spec in `set`. Accepts the same `emitter` as the sound track. |
+| `osf.prop.attach` / `osf.prop.destroy` | Attach or remove a visual identified by its scene-local `prop` ID. Reattaching the same ID moves the existing visual. |
+
+An attach needs a `source` and an `attachmentNode` on the actor's rig. Supply them inline or reuse a file-level `props` template:
+
+```json
+{
+  "schema": 2,
   "props": {
     "helmet": {
-      "source": { "equippedArmor": { "keyword": ["ArmorTypeSpacesuitHelmet", "ArmorTypeHelmet"] } },
+      "source": { "equippedArmor": { "keyword": "ArmorTypeSpacesuitHelmet" } },
       "attachmentNode": "R_AnimObject1"
     }
   },
-  "scenes": [ /* ... */
+  "nodes": [{
+    "id": "mypack/helmet",
+    "clip": "OSF/Anims/LiftHelmet.af",
     "action": [
-      { "at": 0.058, "type": "osf.prop.attach", "role": "player", "prop": "helmet" },
-      { "at": 0.798, "type": "osf.prop.destroy", "prop": "helmet" }
+      { "at": 0.1, "type": "osf.prop.attach", "prop": "helmet" },
+      { "at": 0.9, "type": "osf.prop.destroy", "prop": "helmet" }
     ]
+  }]
+}
+```
+
+Choose one source. Use `form` with a form reference to clone its ground visual. `equippedArmor.keyword` takes one keyword EditorID or an array and uses the first matching equipped armor. Optional `position` and `rotation` are local XYZ arrays (rotation in degrees), both defaulting to zero. `scale` defaults to `1` and must be greater than zero and at most `10`.
+
+By default, `prop` also names the template. Use `"prop":"spare","use":"helmet"` for a second instance. Template IDs are case-sensitive. Inline fields override the template, and an inline `source` replaces its entire selector. If the visual or attachment bone is missing at playback, the scene continues without the prop.
+
+## Placement and player controls
+
+| Field | Default and overrides |
+| --- | --- |
+| `placement` | `anchorAndPin` places participants relative to the scene anchor and holds their positions and headings. `followActor` plays on each actor wherever they stand. For a mobile gesture, pair it with `playerInputLock: false` and `camera: "none"`. |
+| `anchor` | Normally the first participant supplies the anchor. To require furniture, supply a `keyword`, a `base`, or both, for example `{"keyword":"Starfield.esm\|0x0EF961","offset":{"y":-12}}`. Each selector accepts a form reference or array. The caller must supply a matching world reference. An anchor requirement is incompatible with `followActor`. |
+| `playerInputLock` | Defaults to `true` when the player participates. Set `false` to keep ordinary player input. |
+| `sceneControls` | Defaults to `true`, granting OSF scene controls. Use `false` to disable all, or an object such as `{"disable":["speed","align"],"locked":true}`. Capabilities are `advance`, `navigate`, `speed`, `align`, `freecam`, and `end`. `locked` prevents the player from ending the scene through these controls. The object also accepts `enabled`. File and node disable lists combine. |
+| `fade` | Defaults to `false`. Set `true` for a brief fade to black and back at the start of a player-participant scene. |
+| `camera` | Defaults to `scene_orbit`, framing the participants. Other postures are `freefly`, `vanity_orbit`, and `thirdperson_hold`. Use `none` to leave the camera alone. Camera changes apply to player-participant scenes. |
+
+A camera string sets the opening posture. To change posture during a node, provide a camera track, such as `"camera": [{"at":0.5,"state":"thirdperson_hold","distance":1.5}]`. A track replaces the file's opening posture. Its `state` must be one of the four active postures. For `thirdperson_hold`, `distance` uses the third-person zoom axis from `0` to `2`. Zero or omission opens fully zoomed out.
+
+## Pair contact alignment
+
+Use stage-level `contactAlignment` when two actors need to meet at specific points in a paired motion. Choose the `reference` and `moving` participants by distinct, zero-based role indices. The following stage brings their hand markers together during the middle half of a clip:
+
+```json
+{
+  "clips": ["OSF/Anims/Offer.glb", "OSF/Anims/Accept.glb"],
+  "contactAlignment": {
+    "reference": { "role": 0, "bone": "R_Hand", "offset": [0, 0.02, 0] },
+    "moving": { "role": 1, "bone": "L_Hand", "offset": [0, 0.02, 0] },
+    "targetOffset": [0, 0, 0],
+    "window": [0.25, 0.75],
+    "maxDistance": 0.12
+  }
+}
+```
+
+Bone offsets use each bone's local axes. Optional `midpointBones` takes two distinct names and uses their midpoint when both resolve. `targetOffset` gives the desired moving-minus-reference separation in **scene-anchor axes**. To vary separation through the motion, also supply `targetSamples`, an array of 2–65 XYZ vectors spaced evenly across the whole stage.
+
+Set `window` to `[start,end]` with `0 <= start < end <= 1`. `maxDistance` bounds the correction in game units. Zero disables correction. Automatic alignment requires `anchorAndPin` and yields to manual or saved offsets on either participant.
+
+To use the separation already in the clips, define file-level `contactLandmarks` and select `target: "clips"` in place of explicit offsets or samples:
+
+```json
+{
+  "schema": 2,
+  "contactLandmarks": {
+    "right.palm": { "bone": "R_Hand", "offset": [0, 0.02, 0] },
+    "left.palm": { "bone": "L_Hand", "offset": [0, 0.02, 0] }
+  },
+  "nodes": [{
+    "id": "mypack/pass",
+    "stages": [{
+      "clips": ["OSF/Anims/Offer.glb", "OSF/Anims/Accept.glb"],
+      "contactAlignment": {
+        "target": "clips",
+        "reference": { "role": 0, "landmark": "right.palm" },
+        "moving": { "role": 1, "landmark": "left.palm" },
+        "window": [0.25, 0.75],
+        "maxDistance": 0.12
+      }
+    }]
+  }]
+}
+```
+
+Use lowercase letters, digits, periods, underscores, or hyphens in landmark IDs and unique bone names in the source hierarchy. A native provider maps each landmark onto the actor's current body. When a required landmark is unavailable, playback keeps the authored placement. See the [native landmark resolver](../src/API/OSFContactLandmark.h).
+
+- `movingAxisBase` names a third landmark on the moving actor for clip-derived targets. Its live point must be at the base joint's origin, with the moving tip below it in the joint hierarchy. The base rotates toward the reference while the actor stays in place. Optional `movingSupportBones` lists one to eight distinct joints outside the rotated subtree.
+- `plantedFeet` takes one or two leg chains on the moving actor, for example `[{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"}]`. All joint names must be distinct. Use it to preserve the authored foot trajectory while the actor is translated.
+
+## Hand contact with another actor
+
+An anchored stage can declare one `handContact`. OSF fits the surface at stage entry using the other actor’s skin and equipped third-person armor addon models. During playback it skins the fitted garment patch with the actor’s current pose, aligns the palm to the outward direction, and solves the upper arm, forearm, and wrist. A stage can use this together with mouth alignment and planted feet.
+
+```json
+"handContact": {
+  "handRole": 0, "surfaceRole": 1,
+  "chain": ["R_Biceps", "R_Forearm", "R_Wrist"],
+  "palm": [0.06, 0.001, -0.0225], "palmNormal": [-0.12, -0.30, -1],
+  "handProbes": [[0.06, 0, -0.02], [0.15, 0.02, -0.01], [0.09, 0.05, -0.055]],
+  "surfaceBone": "L_Biceps", "center": [0.095, 0, 0], "normal": [0, 0.458, 0.889],
+  "patchRadius": 0.022, "fallbackDepth": 0.074, "clearance": 0.003, "maxDistance": 0.16,
+  "digits": [{"chain": ["R_Thumb", "R_Thumb1", "R_Thumb2"], "curl": [30, 9, 6], "probes": [[0.093, 0.052, -0.057]]}],
+  "window": [0, 1]
+}
+```
+
+Roles index the stage cast. The three arm joints must form a directly connected, animated chain. Measure `palm` on the skin in wrist-local coordinates and point `palmNormal` out of the palm toward the other actor. Optional `handProbes` are 1–64 wrist-local skin points in the authored hand pose. Sample the palm pads, thumb, fingertips, and wrist edge. These points seat the hand on folds and curved surfaces. The example uses three points for brevity.
+
+In the surface bone’s local coordinates, `center` is the origin of the outward measurement and `normal` points toward the palm. `patchRadius` spaces the initial surface samples. `clearance` is the skin-to-garment gap, `fallbackDepth` supplies an authored surface for unsupported assets, and `maxDistance` limits wrist correction. Distances are in game metres. The optional phase window defaults to the whole clip. The solver retains the elbow bend and respects arm reach.
+
+The seated hand is rigid, so a thumb or finger that reaches past the curve of an arm floats by an amount that depends on the garment. Optional `digits` lists up to five of them to close onto the surface. `chain` names the three joints from knuckle to tip, which must be animated and descend from the wrist. `curl` is each joint's flexion in degrees at full closure, turning towards `palmNormal`. `probes` are 1–16 wrist-local skin points on that digit in the authored hand pose. Each frame the digit closes from the authored pose until its nearest probe is `clearance` from the garment, and stays open where the authored pose already touches. This gap is a true distance, so a thumb can close around the side of an arm. Author the clip with these digits open, and leave their probes in `handProbes` so the open pose never cuts into a bulky garment. Debug logging reports the first digit's closure, from 0 to 1.
+
+Fitting reads loose or archived Starfield NIF models (streams 172, 173, and 175) and embedded or external LOD 0 skin geometry. Attached visible shapes take priority over equipped models whose render nodes cannot be identified. Outfit changes are picked up on the next stage entry. Cloth simulation and shape-key deformation are outside the skeletal fit. Debug logging reports the selected asset, measured depth, correction, and residual IK error.
+
+## Curated animations
+
+Use `clipLibrary` to publish individual animations in the Browser's **Animations** catalog. It can stand alone or share a file with `nodes`.
+
+```json
+{
+  "schema": 2,
+  "pack": "My Poses",
+  "clipRoot": "OSF/Anims",
+  "clipLibrary": [
+    "Wave.glb",
+    { "file": "Sit.glb", "anim": "Idle", "name": "Seated idle", "folder": "Furniture/Seated" }
   ]
 }
 ```
 
-**An attach's `prop` id is itself the lookup key** — the common case needs no reference syntax at
-all. `use: "<id>"` overrides which template to pull, for a second instance of one definition:
+Entries accept the usual clip syntax plus `name`, `tags`, and `folder`. The default label uses the filename and animation ID. A file-level `folder` supplies the default. Use relative folder names separated by `/`, without empty segments, `.`, `..`, or backslashes.
 
-```jsonc
-{ "at": 0, "type": "osf.prop.attach", "prop": "helmet_l", "use": "helmet", "attachmentNode": "L_AnimObject1" }
-```
+Curated entries play on one actor and hold until advanced or stopped. They follow the actor, leave input unlocked, and stay out of matchmaking. Within a pack (or file if `pack` is omitted), the first explicit registration of a file and animation ID wins. It takes precedence over any Browser-generated inspection entry for that clip. Missing clips are reported and hidden.
 
-`prop` stays the runtime id either way — it is what `osf.prop.destroy` addresses and what a
-re-attach matches. Two ids sharing one template are two independent clones.
+## Troubleshooting a pack
 
-- **Inline keys win.** Any of `source`, `attachmentNode` (or legacy `node`), `position`, `rotation`,
-  `scale` authored on the action overrides the template; the rest are inherited. An inline attachment
-  node under either spelling overrides a template attachment node under either spelling.
-- **`source` is inherited or overridden whole**, never merged key-by-key — so an action may select
-  `{ "form": … }` over an `equippedArmor` template without the two selectors colliding.
-- **Templates may be partial.** A definition carrying only `source` lets each action pick its own
-  `attachmentNode`. Only the *merged* result must be a complete attachment.
-- A template holds **only** those five concepts: `source`, `attachmentNode` (or legacy `node`),
-  `position`, `rotation`, and `scale`. Timing (`at`/`atFrame`/`repeat`), `type`, `role` and
-  `prop` are never inheritable, so a template can neither move an action in time nor retarget it;
-  any other key is a load error.
-- A `prop` id matching no template is an ordinary self-contained attach — **files without `props`
-  are entirely unaffected.**
+Reload with `OSF.ReloadPacks()`, then check **Imports** in the Browser or call `OSFAdvanced.GetSceneLoadErrors()`. Use `OSFAdvanced.GetMissingClipRefs()` for missing assets.
 
-The registry never leaves its file: there are no cross-file references, and a flow-node `use` splices
-only the target's stages, never its action lanes.
-
----
-
-## Validation (at load)
-
-Surfaced in `OSF Animation.log`:
-
-- A flow node with **both** `use` and `stages`, or **neither**, is a hard load error.
-- A **dangling `use`** (target id in no file) is a load error.
-- A `use` target that is **not a single-flow-node inline-stage scene** is a load error.
-- An authored id containing **`#`** is a load error (reserved for synthetic desugared flow nodes).
-- A **duplicate scene id** within the scene-id namespace → first-loaded-wins + a logged warning.
-- Both spellings of one vocabulary pair in the same object — including `attachmentNode` plus `node`
-  — are a load error.
-- A malformed **`props` template** (unknown key, bad `source`/attachment node/transform) rejects the
-  **whole content file** — a broken file-local shared definition is not isolated to one scene.
-- An attach whose **`use` names no template** is a load error for that **scene** only.
-- **`props` on a scene** (rather than at file level) is a load error.
-
----
-
-## Well-known tags (the immersion tag contract)
-
-These tags are **matched by name** by the browser and hotkey/wheel features, so third-party packs
-can join them without another schema layer (the shipped set lives in `Data/OSF/immersion/`):
-
-| Tag | Consumed by | Contract |
-|-----|-------------|----------|
-| `player.emote.<name>` | Browse as an Emote and the default Quick Access wheel | Solo, free-space, and **self-terminating** (`timer`/`loops`, not an unbounded hold); the emote's `name` is the wheel slice label. Older UI may call this category `Action`, which is unrelated to the authored `action` track. The same launch preset runs on a crosshair NPC target, so keep the role anonymous/unfiltered unless the clip demands otherwise. |
-| `immersion` | — | Umbrella tag for the shipped immersion pack; free for browsing/filtering. |
+- **A node is missing.** Check for duplicate global IDs (the first definition wins), mismatched role and clip counts, undeclared track roles, or an unknown template ID. A malformed shared template can reject its whole file.
+- **A route is missing.** A missing or invalid destination also rejects nodes that route to it. Cycles are allowed. A trigger edge must name a cue on its own node.
+- **The node loads but playback fails.** Check the cast, required anchor, clip paths, and explicit equipment. A start handle can be reserved before preparation finishes. See [preparation](PREPARATION.md) and the [API guide](API.md).

@@ -4,18 +4,70 @@
 #include "Animation/StallWatchdogSchedule.h"
 #include "Util/ClipPath.h"
 #include "Util/DiagnosticText.h"
-#include "Util/KeywordLabel.h"
+#include "Util/NativeMainThreadQueue.h"
 #include "Util/RegistryFiles.h"
+#include "Input/SceneKeymap.h"
+#include "Input/PlaybackSpeedStep.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
+#include <stdexcept>
+#include <thread>
+#include <vector>
 
 using OSF::Test::Check;
 using OSF::Test::Finish;
 
 int main()
 {
+	{
+		using namespace OSF::Input;
+		Grant old{ .handle = 42, .capabilities = kAllCapabilities, .revision = 1 };
+		auto current = old;
+		Check(GrantAllows(old, current, Verb::kEnd), "current grant accepts End");
+		current.revision++;
+		Check(!GrantAllows(old, current, Verb::kEnd), "handoff drops queued commands from the old grant");
+		current.locked = true;
+		Check(!GrantAllows(current, current, Verb::kEnd), "locked replacement cannot End");
+		Check(GrantAllows(current, current, Verb::kAdvance), "lock keeps allowed navigation");
+		current.capabilities &= ~CapabilityBit("align");
+		Check(!GrantAllows(current, current, Verb::kAlignSave), "revoked capability remains inert");
+		Check(!GrantAllows(old, {}, Verb::kAdvance), "disabled controls revoke queued Advance");
+		Check(!GrantAllows({}, {}, Verb::kAdvance), "empty grants never authorize commands");
+		SceneKeymap keys;
+		Check(keys.Lookup(0x20) == Verb::kAdvance && keys.Lookup(0x6B) == Verb::kSpeedUp,
+			"scene controls retain existing defaults");
+		Check(keys.Lookup(0x65) == Verb::kAlignSelect && RequiredCapability(keys.Lookup(0x69)) == CapabilityBit("align"),
+			"alignment keys require the revocable align capability");
+		for (std::size_t i = 0; i < kSceneKeys.size(); ++i) {
+			const auto& key = kSceneKeys[i];
+			Check(keys.Lookup(key.key) == key.verb && CanUse(old, key.verb), "every binding has a distinct default and a live grant");
+			auto revoked = old;
+			revoked.capabilities &= ~RequiredCapability(key.verb);
+			Check(!CanUse(revoked, key.verb) && !GrantAllows(old, revoked, key.verb), "revoking a capability disables every associated binding");
+		}
+		Check(keys.Lookup(0xBB) == Verb::kSpeedUp && keys.Lookup(0xBD) == Verb::kSpeedDown &&
+			keys.Lookup(0x04) == Verb::kFreecam, "alternate speed and middle mouse keep their defaults");
+		keys.Set(0, 0x41);
+		Check(keys.Lookup(0x20) == Verb::kNone && keys.Lookup(0x41) == Verb::kAdvance, "rebind replaces original key");
+		keys.Set(0, 0xFF);
+		Check(keys.Lookup(0x41) == Verb::kNone && keys.Lookup(0xFF) == Verb::kNone, "unbound is inert");
+	}
+	{
+		OSF::Input::PlaybackSpeedStep step;
+		Check(step.Increase(1.0f) == 1.25f && step.Decrease(1.0f) == 0.75f, "default playback hotkey step");
+		Check(step.Set("0.05") && step.Increase(1.0f) == 1.05f && step.Decrease(1.0f) == 0.95f,
+			"fine speed step applies to both hotkeys");
+		Check(step.Increase(0.0f) == 0.1f && step.Decrease(0.12f) == 0.1f && step.Increase(4.98f) == 5.0f,
+			"fine speed adjustments respect the hotkey limits, including from pause");
+		Check(step.Set("0.10") && step.Increase(1.0f) == 1.10f && step.Decrease(1.0f) == 0.90f,
+			"changing the option takes effect on the next adjustment");
+		Check(!step.Set("invalid") && step.Increase(1.0f) == 1.10f, "unknown option preserves the current step");
+		Check(step.Set("0.25") && step.Increase(1.0f) == 1.25f && step.Decrease(6.0f) == 5.75f,
+			"restoring the default keeps gradual slowdown from an authored speed above the hotkey range");
+	}
 	OSF::Animation::FrameClock clock;
 	int ownerToken = 0;
 	int survivorToken = 0;
@@ -80,6 +132,58 @@ int main()
 		Check(!OSF::Util::DataRelativePath(outside), "path outside Data is not archive-relative");
 	}
 	{
+		namespace fs = std::filesystem;
+		using OSF::Util::ClipCandidate;
+		const auto data = fs::current_path() / "Data";
+		const auto inside = data / "OSF/../folder/pose.af";
+		const auto outside = fs::current_path() / "Elsewhere/pose.af";
+		const fs::path unc{R"(\\server\share\pose.af)"};
+		struct Case { fs::path spec; std::string display; std::vector<ClipCandidate> expected; };
+		const std::vector<Case> cases{
+			{"Data/folder/pose.af", "folder\\pose.af", {
+				{"folder\\pose.af", data / "folder\\pose.af", true},
+				{"NAF\\folder\\pose.af", data / "NAF" / "folder\\pose.af", true},
+				{"OSF\\Animations\\pose.af", data / "OSF/Animations/pose.af", true}}},
+			{"nAf:folder/pose.glb", "NAF\\folder\\pose.glb", {
+				{"NAF\\folder\\pose.glb", data / "NAF\\folder\\pose.glb", true}}},
+			{inside, inside.string(), {{"folder\\pose.af", data / "folder\\pose.af", true}}},
+			{outside, outside.string(), {{"", outside, false}}},
+			{unc, unc.string(), {{"", unc, false}}},
+			{"C:relative.af", "C:relative.af", {
+				{"C:relative.af", data / "C:relative.af", true},
+				{"NAF\\C:relative.af", data / "NAF" / "C:relative.af", true},
+				{"OSF\\Animations\\relative.af", data / "OSF/Animations/relative.af", true}}},
+			{"", "", {{"", data / "", true}, {"NAF\\", data / "NAF" / "", true},
+				{"OSF\\Animations\\", data / "OSF/Animations" / "", true}}}
+		};
+		for (const auto& test : cases) {
+			const auto resolved = OSF::Util::ResolveClipSpec(test.spec);
+			Check(resolved.display == test.display && resolved.candidates.size() == test.expected.size(),
+				"materialized clip resolution retains display spelling and candidate count");
+			for (std::size_t i = 0; i < std::min(resolved.candidates.size(), test.expected.size()); ++i) {
+				const auto& got = resolved.candidates[i]; const auto& expected = test.expected[i];
+				Check(got.resource == expected.resource && got.resourcePath == expected.resourcePath &&
+					got.filePath == expected.filePath, "playback retains exact resource and filesystem candidates");
+			}
+			for (std::size_t hit = 0; hit <= test.expected.size(); ++hit) {
+				std::size_t calls = 0;
+				const auto matched = OSF::Util::ProbeClipSpec(test.spec,
+					[&](std::string_view resource) {
+						Check(calls < test.expected.size() && test.expected[calls].resource &&
+							test.expected[calls].resourcePath == resource, "lazy resource probe preserves candidate order");
+						return calls++ == hit;
+					},
+					[&](const fs::path& file) {
+						Check(calls < test.expected.size() && !test.expected[calls].resource &&
+							test.expected[calls].filePath == file, "external file probe receives the original absolute path");
+						return calls++ == hit;
+					});
+				Check(matched == (hit < test.expected.size()) && calls == std::min(hit + 1, test.expected.size()),
+					"lazy probing stops exactly at success and visits every fallback on a miss");
+			}
+		}
+	}
+	{
 		const std::filesystem::path root{ R"(C:\Game\Data\OSF)" };
 		const auto label = OSF::Util::RegistryPathLabel(root, root / "Packs" / "test.osf.json");
 		Check(label == "Packs/test.osf.json", "registry labels are root-relative");
@@ -90,11 +194,92 @@ int main()
 		Check(safe.find("C:\\Users") == std::string::npos, "health context removes absolute paths");
 		Check(safe.find("'bad.osf.json'") != std::string::npos, "health context keeps the filename");
 	}
+
+
 	{
-		Check(OSF::Util::AnimationKeywordLabel("AnimFurnChairScrappy") == "Chair Scrappy",
-			"animation keyword prefix and CamelCase are humanized");
-		Check(OSF::Util::AnimationKeywordLabel("AnimHVACUnit") == "HVAC Unit",
-			"animation keyword acronym boundary is preserved");
+		namespace Queue = OSF::Util::NativeMainThreadQueue;
+		std::vector<int> events;
+		Queue::PostBatch({
+			[&] {
+				Check(Queue::IsDraining(), "callback observes the verified drain boundary");
+				events.push_back(1);  // final timed mark
+				// A producer can publish during a callback without waiting on the drain's lock.
+				std::thread producer([&] { Queue::Post([&] { events.push_back(3); }); });
+				producer.join();
+				Queue::Post([&] { events.push_back(4); });
+				Queue::Drain();
+				Check(events == std::vector<int>{ 1 } && Queue::IsDraining(), "recursive drain cannot run future work");
+			},
+			[&] { events.push_back(2); }  // auto-end follows final marks
+		});
+		Check(events.empty() && !Queue::IsDraining(), "frame commands never execute on the posting thread");
+		Queue::Drain();
+		Check(events == std::vector<int>{ 1, 2 }, "drain completes its captured batch before callback-enqueued work");
+		Queue::Drain();
+		Check(events == std::vector<int>{ 1, 2, 3, 4 }, "worker and nested posts wait for the next frame in FIFO order");
+		Queue::Drain();
+		Check(events.size() == 4 && !Queue::IsDraining(), "commands execute once and drain context ends");
+	}
+	{
+		namespace Queue = OSF::Util::NativeMainThreadQueue;
+		constexpr int producerCount = 4;
+		constexpr int commandsPerProducer = 64;
+		std::array<int, producerCount> next{};
+		bool ordered = true;
+		bool onOwnerThread = true;
+		const auto owner = std::this_thread::get_id();
+		std::vector<std::thread> producers;
+		for (int producer = 0; producer < producerCount; ++producer) {
+			producers.emplace_back([&, producer] {
+				for (int command = 0; command < commandsPerProducer; ++command) {
+					Queue::Post([&, producer, command] {
+						onOwnerThread &= std::this_thread::get_id() == owner;
+						ordered &= next[producer]++ == command;
+					});
+				}
+			});
+		}
+		for (auto& producer : producers) producer.join();
+		Queue::Drain();
+		Check(onOwnerThread && ordered, "concurrent producers retain their order and execute on the drain owner");
+		Check(std::ranges::all_of(next, [](int count) { return count == commandsPerProducer; }),
+			"concurrent posts are neither lost nor duplicated");
+	}
+
+	{
+		namespace Queue = OSF::Util::NativeMainThreadQueue;
+		static int reported = 0;
+		Queue::SetFailureHandler([](const char*) noexcept { ++reported; });
+		std::vector<int> events;
+		Queue::PostBatch({
+			[&] { events.push_back(1); },
+			[] { throw std::runtime_error("task"); },
+			[] { throw 7; },
+			[&] { events.push_back(2); }
+		});
+		Queue::Drain();
+		Check(events == std::vector<int>{ 1, 2 } && reported == 2 && !Queue::IsDraining(),
+			"a throwing task is reported and the rest of its batch still runs");
+		Queue::SetFailureHandler(nullptr);
+	}
+
+	{
+		// The after-batch step runs once per drain, after the batch and still inside the drain;
+		// what it posts waits for the next frame.
+		namespace Queue = OSF::Util::NativeMainThreadQueue;
+		static std::vector<int> events;
+		static bool             inside = false;
+		events.clear();
+		Queue::Post([] { events.push_back(1); });
+		Queue::Drain([] {
+			inside = Queue::IsDraining();
+			events.push_back(2);
+			Queue::Post([] { events.push_back(3); });
+		});
+		Check(events == std::vector<int>{ 1, 2 } && inside && !Queue::IsDraining(),
+			"the after-batch step follows the batch inside the drain");
+		Queue::Drain();
+		Check(events == std::vector<int>{ 1, 2, 3 }, "work the step posts runs next frame");
 	}
 
 	return Finish("Core runtime");

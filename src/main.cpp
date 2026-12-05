@@ -1,22 +1,23 @@
+#include "Equipment/GearRegistry.h"
+#include "Scene/AlignmentStore.h"
+#include "Audio/WwiseBackend.h"
+#include "Testing/D3OutputBuffers.h"
 #include "API/Health.h"
+#include "API/HostRequirements.h"
 #include "API/MinimumVersion.h"
-#include "API/OverlayAPIControl.h"
 #include "API/SceneAPIControl.h"
-#include "API/UIBridge.h"
-#include "API/UISettings.h"
+#include "API/EngineSettings.h"
 #include "Animation/GraphManager.h"
 #include "Camera/CameraService.h"
-#include "Equipment/GearRegistry.h"
 #include "Input/InputService.h"
 #include "Maintenance/FrameMaintenance.h"
-#include "Overlay/OverlayService.h"
-#include "Props/PropService.h"
 #include "Papyrus/OSFScript.h"
+#include "Profiling/Profile.h"
+#include "Profiling/ProfilerHost.h"
 #include "Registry/RequirementRegistry.h"
-#include "Registry/SceneRegistry.h"
+#include "Registry/ContentRegistry.h"
 #include "Registry/SoundRegistry.h"
 #include "Scene/SceneRuntime.h"
-#include "Serialization/ClipDurations.h"
 #include "Serialization/PersistenceHost.h"
 #include "Serialization/SaveSafety.h"
 #include "Util/CrashHandler.h"
@@ -25,55 +26,64 @@
 
 namespace
 {
-	// Last game version whose offsets I checked by hand. Should keep working unless AddressLib ships a breaking update.
+	// Last game version whose raw offsets were hand-checked.
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
-	// Reserved for native entry-hook gateways. Per-save hooks belong to OSF Settings.
-	constexpr std::size_t kTrampolineBytes = 128;
+	// Persistence gateways/branches use 101 bytes; the main-loop and requested-save call hooks add up to 28.
+	constexpr std::size_t kTrampolineBytes = 192;
 
 	void MessageCallback(SFSE::MessagingInterface::Message* a_msg)
 	{
 		switch (a_msg->type) {
 		case SFSE::MessagingInterface::kPostDataLoad: {
-			const bool frameMaintenanceInstalled = OSF::Maintenance::InstallFrameMaintenance();
-			// Before the loaders: they are the first real producers, and
-			// connecting here also flushes what plugin load already buffered.
-			// Separate from InstallUIBridge because health reporting has to
-			// survive a host too old for the browser view.
+			OSF_PROFILE_SCOPE("Boot.PostDataLoad");
+			// Before the loaders, which are the first health producers; also flushes load-time reports.
 			OSF::API::Health::Connect();
-			OSF::Registry::RequirementRegistry::LoadAll();
+			{
+				OSF_PROFILE_SCOPE("Boot.RequirementRegistry");
+				OSF::Registry::RequirementRegistry::LoadAll();
+			}
 			OSF::API::MinimumVersion::EnablePrompts();
-			OSF::Registry::ContentRegistry::GetSingleton().LoadAll();
-			OSF::Registry::SoundRegistry::GetSingleton().LoadAll();
+			{
+				OSF_PROFILE_SCOPE("Boot.ContentRegistry");
+				OSF::Registry::ContentRegistry::GetSingleton().LoadAll();
+			}
+			{
+				OSF_PROFILE_SCOPE("Boot.SoundRegistry");
+				OSF::Registry::SoundRegistry::GetSingleton().LoadAll();
+			}
 			OSF::API::Health::ReportRegistryLoad();
-			OSF::Equipment::Gear::LoadAll();
+			{
+				OSF_PROFILE_SCOPE("Boot.Gear");
+				OSF::Equipment::Gear::LoadAll();
+			}
+			{
+				OSF_PROFILE_SCOPE("Boot.Alignment");
+				OSF::Scene::Alignment::Load();
+			}
 			OSF::Scene::SceneRuntime::GetSingleton().RegisterWithGraphManager();
-			OSF::Overlay::OverlayService::GetSingleton().Register();
-			if (!OSF::Papyrus::RegisterFunctions()) {
-				REX::ERROR("[Boot] GameVM not available at kPostDataLoad, papyrus natives not registered");
+			{
+				OSF_PROFILE_SCOPE("Boot.Papyrus");
+				if (!OSF::Papyrus::RegisterFunctions()) {
+					REX::ERROR("[Boot] GameVM not available at kPostDataLoad, papyrus natives not registered");
+				}
 			}
 			OSF::API::MarkReady();
-			OSF::API::MarkOverlayReady();
-			// Register the osf.* animation-browser commands on OSF UI's native bridge (no-op if OSF UI absent).
-			// Runs after the registry is loaded and the scene API is ready, so catalog/launch answer live.
-			OSF::API::InstallUIBridge();
-			// Settings + hotkeys live in OSF UI's MCM (schema registration, change
-			// subscription, hotkey dispatch); degrades loudly to defaults when OSF UI
-			// is absent/too old. After InstallUIBridge: same bridge singleton.
-			OSF::API::InstallUISettings();
-			// Probe clip loop lengths for the catalog's time estimates After InstallUIBridge so the push hook exists.
-			OSF::Serialization::ClipDurations::ScanSceneClipsAsync(&OSF::API::PushCatalogUpdate);
+			// After the registries so initial settings apply to loaded services.
+			{
+				OSF_PROFILE_SCOPE("Boot.EngineSettings");
+				OSF::API::InstallEngineSettings();
+			}
 			OSF::Serialization::SaveSafety::RegisterLoadEventSinks();
 
 			REX::INFO("[Feature] Main Animation Playback Hooks {}", OSF::Animation::GraphManager::GetSingleton().HooksInstalled() ? "INSTALLED" : "UNAVAILABLE");
-			REX::INFO("[Feature] Main-Thread Maintenance Queue {}", frameMaintenanceInstalled ? "INSTALLED" : "UNAVAILABLE");
+			REX::INFO("[Feature] Main-Loop Frame Hook INSTALLED");
 			REX::INFO("[Feature] Raw-layout Camera Controls {}",
 				OSF::Camera::CameraService::GetSingleton().RawLayoutSupport() ? "AVAILABLE" : "UNAVAILABLE");
-			REX::INFO("[Feature] Scene Props {}",
-				OSF::Props::PropService::GetSingleton().Available() ? "AVAILABLE" : "UNAVAILABLE");
+			REX::INFO("[Feature] Scene Props AVAILABLE");
 			break;
 		}
 		case SFSE::MessagingInterface::kPostPostDataLoad:
-			OSF::Serialization::PersistenceHost::RegisterClient();
+			OSF::API::HostRequirements::Check();
 			REX::INFO("[Feature] Input Hook {}", OSF::Input::InputService::GetSingleton().Install() ? "INSTALLED" : "UNAVAILABLE");
 			OSF::Animation::GraphManager::GetSingleton().RegisterConsolePauseSink();
 			break;
@@ -85,11 +95,13 @@ namespace
 
 SFSE_PLUGIN_PRELOAD(const SFSE::PreLoadInterface* a_sfse)
 {
-	// Earliest possible — before anything (ours or commonlib's) can assert/crash. Captures
-	// CRT asserts (which trainwreck cannot see) + a stack + minidump into the SFSE Logs folder.
 	OSF::Util::CrashHandler::Install();
 
 	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = kTrampolineBytes });
+
+#ifdef OSF_ANIMATION_SMOKE
+	OSF::Testing::D3OutputBuffers::Install(a_sfse->RuntimeVersion());
+#endif
 
 	return true;
 }
@@ -99,17 +111,17 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = kTrampolineBytes });
 
 	const auto runtime = a_sfse->RuntimeVersion();
+	OSF::Audio::Wwise::InitializeRoleEmitters(runtime);
 	OSF::Camera::CameraService::GetSingleton().SetRawLayoutSupport(runtime == kVerifiedGameVersion);
 	REX::INFO("[Boot] {} v{} loading — supported game version {}, running on {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
 		kVerifiedGameVersion.string(), runtime.string());
+	OSF_PROFILE_HOST_INIT(runtime.string());
 	if (runtime != kVerifiedGameVersion) {
 		REX::WARN("[Boot] Unsupported game version: OSF Animation was last tested against Starfield version {} only, but this is {}. "
 			"Not all features may be available",
 			kVerifiedGameVersion.string(), runtime.string(), kVerifiedGameVersion.string());
-		// True for the whole session and squarely the player's business: they
-		// updated Starfield (or downgraded), and anything that misbehaves from
-		// here has one likely cause. Buffered — the bridge does not exist yet.
+		// Buffered until Health::Connect at kPostDataLoad.
 		const nlohmann::json context{
 			{ "tested", kVerifiedGameVersion.string() },
 			{ "running", runtime.string() },
@@ -118,7 +130,11 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 			OSF::API::Health::Severity::kWarning, runtime.string(), &context);
 	}
 
+	if (!OSF::Maintenance::InstallFrameMaintenance()) {
+		return false;
+	}
 	OSF::Animation::GraphManager::GetSingleton().InstallHooks();
+	OSF::Serialization::PersistenceHost::Initialize();
 	SFSE::GetMessagingInterface()->RegisterListener(MessageCallback);
 
 	return true;

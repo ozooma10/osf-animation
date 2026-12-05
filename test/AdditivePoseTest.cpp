@@ -1,4 +1,5 @@
 #include "Check.h"
+#include "RotationSnapFixture.h"
 
 #include "Animation/BlendSource.h"
 #include "Animation/BoneMask.h"
@@ -58,43 +59,88 @@ int main()
 	using namespace OSF::Animation::PoseMath;
 	constexpr float kHalfPi = std::numbers::pi_v<float> * 0.5f;
 
-	// Expected-playback replacement must retain both the sampled pose and the old graph's
-	// driven-joint set after scene teardown clears the live binding.
+	// Captured player input changes smoothly while the shortest-arc override jumps
+	// 76 degrees for one sample. Replaying those exact matrices must stay continuous.
 	{
-		struct Binding
-		{
-			std::uint16_t rigIndex;
-			std::uint16_t jointIndex;
+		OverrideBlendState continuity;
+		Matrix previous{}, previousLegacy{};
+		bool first = true;
+		float legacyJump = 0.0f;
+		const auto separation = [](const Matrix& a, const Matrix& b) {
+			const auto qa = MatrixToUnitQuat(a.data()), qb = MatrixToUnitQuat(b.data());
+			return 2.0f * std::acos(std::clamp(std::abs(qa.w*qb.w + qa.x*qb.x + qa.y*qb.y + qa.z*qb.z), 0.0f, 1.0f));
 		};
+		for (const auto& frame : RotationSnapFixture::frames) {
+			Matrix out{}, legacy{};
+			WriteOverrideTransition(legacy.data(), frame.live.data(), frame.sampled.data(), nullptr, 1.0f, 0.25f);
+			Check(WriteOverrideTransition(out.data(), frame.live.data(), frame.sampled.data(), nullptr, 1.0f, 0.25f, &continuity),
+				"captured spine override is written");
+			if (!first) {
+				legacyJump = std::max(legacyJump, separation(previousLegacy, legacy));
+				Check(separation(previous, out) < 0.06f, "captured spine moves less than 3.5 degrees through the branch crossing");
+			}
+			Check(out[12] == legacy[12] && out[13] == legacy[13] && out[14] == legacy[14],
+				"continuity changes no translation");
+			previous = out; previousLegacy = legacy; first = false;
+		}
+		Check(legacyJump > 1.3f, "captured fixture reproduces the original greater-than-74-degree jump");
+	}
+	{
+		for (const float strength : { 0.25f, 0.5f, 0.75f }) {
+			OverrideBlendState continuity;
+			Matrix previous{};
+			bool first = true;
+			for (const float degrees : { 178.0f, 179.0f, 180.0f, 181.0f, 182.0f, 181.0f, 180.0f, 179.0f, 178.0f }) {
+				const Matrix live = Transform();
+				const Matrix sampled = Transform(AxisAngle(0, 0, 1, degrees * std::numbers::pi_v<float> / 180.0f));
+				Matrix out{};
+				WriteOverrideTransition(out.data(), live.data(), sampled.data(), nullptr, 1.0f, strength, &continuity);
+				if (!first) {
+					Check(std::abs(out[0]-previous[0]) < 0.04f && std::abs(out[1]-previous[1]) < 0.04f,
+						"feathered override remains continuous across 180 degrees in both directions");
+				}
+				previous = out; first = false;
+			}
+		}
+		RotationBlendState state;
+		state.valid = true;
+		state.from = {};
+		state.target = { -1.0f, 0.0f, 0.0f, 0.0f };
+		const Quat same = NlerpContinuous({}, {}, 0.5f, state);
+		Check(Near(same.w, 1.0f) && Near(same.x, 0.0f), "degenerate alternate arc cannot replace an identical endpoint");
+	}
 
+	{
 		OSF::Animation::BlendSource::Prepared<Matrix> prepared;
 		const std::vector<Matrix> sourcePose{
 			Transform({}, 1.0f), Transform({}, 2.0f), Transform({}, 3.0f), Transform({}, 4.0f)
 		};
-		std::vector<Binding> binding{ { 7, 1 }, { 12, 3 } };
-		Check(prepared.Capture(sourcePose, binding), "replacement captures its visible blend source");
-		binding.clear();  // StopSceneLocked -> DetachAndFadeOut -> InvalidateBinding
+		std::vector<std::uint8_t> driven{ 0, 1, 0, 1 };
+		Check(prepared.Capture(sourcePose, driven), "replacement captures its visible blend source");
+		driven.clear();  // graph teardown cannot invalidate the copied display ownership
 
 		std::vector<Matrix> capturedPose;
 		std::vector<std::uint8_t> capturedDriven;
 		Check(prepared.Consume(sourcePose.size(), capturedPose, capturedDriven),
 			"replacement consumes the source after binding teardown");
-		Check(capturedPose == sourcePose, "replacement preserves the sampled outgoing pose");
+		Check(capturedPose == sourcePose, "replacement preserves the displayed outgoing pose");
 		Check(capturedDriven == std::vector<std::uint8_t>{ 0, 1, 0, 1 },
 			"replacement preserves exactly the joints driven by the outgoing graph");
 		Check(!prepared.Consume(sourcePose.size(), capturedPose, capturedDriven),
 			"prepared replacement source is one-shot");
 
-		Check(prepared.Capture(sourcePose, std::vector<Binding>{ { 7, 1 } }),
+		Check(prepared.Capture(sourcePose, std::vector<std::uint8_t>{ 0, 1, 0, 0 }),
 			"replacement source can be prepared again");
 		Check(!prepared.Consume(sourcePose.size() - 1, capturedPose, capturedDriven),
 			"replacement rejects a source from a different skeleton");
 		Check(!prepared.Consume(sourcePose.size(), capturedPose, capturedDriven),
 			"a rejected replacement source is discarded");
+		Check(!prepared.Capture(sourcePose, std::vector<std::uint8_t>{ 0, 0, 0, 0 }),
+			"an entirely engine-driven display cannot become an outgoing layer");
+		Check(!prepared.Capture(sourcePose, std::vector<std::uint8_t>{ 1 }),
+			"capture rejects a mismatched display ownership table");
 	}
 
-	// Reference-pose sample: even with a non-identity reference, the zero delta is a byte-exact
-	// no-op on the complete live NiTransform (including padding and engine scale).
 	{
 		Matrix live = Transform(AxisAngle(1.0f, 0.0f, 0.0f, 0.63f), 3.0f, -2.0f, 7.0f, 1.75f);
 		live[3] = 11.0f;
@@ -107,7 +153,6 @@ int main()
 			"reference sample leaves the live pose byte-for-byte unchanged");
 	}
 
-	// Reference-relative translation at the contract's three boundary weights. Scale remains live.
 	{
 		const Matrix live = Transform({}, 10.0f, 20.0f, 30.0f, 2.25f);
 		const Matrix reference = Transform({}, 4.0f, 5.0f, 6.0f);
@@ -124,7 +169,6 @@ int main()
 		}
 	}
 
-	// True shortest-path SLERP of the reference-relative rotation.
 	{
 		const Matrix live = Transform();
 		const Matrix reference = Transform();
@@ -137,8 +181,7 @@ int main()
 		}
 	}
 
-	// Multiplication order proof: final = live(X90) * delta(Z90). Acting on +X, Z rotates it
-	// to +Y and the live X rotation then maps it to +Z.
+	// final = live(X90) * delta(Z90): +X -> +Y under Z, then -> +Z under X.
 	{
 		const Matrix live = Transform(AxisAngle(1.0f, 0.0f, 0.0f, kHalfPi));
 		const Matrix reference = Transform();
@@ -149,18 +192,6 @@ int main()
 			"rotation composition order is live * reference-relative delta");
 	}
 
-	// preserveBones is a binding exclusion: stamping the driven slot cannot touch the omitted slot.
-	{
-		std::array<Matrix, 2> slots{ Transform({}, 1.0f), Transform({}, 99.0f, 98.0f, 97.0f, 3.0f) };
-		const Matrix preservedBefore = slots[1];
-		const Matrix reference = Transform();
-		const Matrix sampled = Transform({}, 5.0f);
-		WriteAdditive(slots[0].data(), slots[0].data(), reference.data(), sampled.data(), 1.0f);
-		Check(std::memcmp(slots[1].data(), preservedBefore.data(), sizeof(Matrix)) == 0,
-			"a preserved/unbound bone stays byte-for-byte untouched");
-	}
-
-	// The extracted override cross-fade retains the old normalized-lerp result and translation.
 	{
 		const Matrix from = Transform({}, 2.0f, 4.0f, 6.0f);
 		const Matrix target = Transform(AxisAngle(0.0f, 0.0f, 1.0f, kHalfPi), 10.0f, 12.0f, 14.0f);
@@ -177,35 +208,59 @@ int main()
 			"override keeps its existing linear translation and unit scale");
 	}
 
-	// The override stamp's per-bone decision, especially the zero-weight stage-handoff boundary:
-	// a handoff resets the blend clock to exactly zero, and skipping there would expose the
-	// vanilla pose for the compose(s) before the next animation update (the "pose dropout at
-	// clip transitions" fix). A deliberately zero-strength role or bone must still skip.
+	// A feathered outgoing display is not the raw clip. Hold it through compose-before-evaluation,
+	// crossfade to the fully composed incoming layer, and release outgoing-only bones continuously.
 	{
-		using OSF::Animation::PoseMath::ClassifyOverrideStamp;
-		using OSF::Animation::PoseMath::OverrideStampKind;
-		Check(ClassifyOverrideStamp(0.0f, 1.0f, 1.0f, true) == OverrideStampKind::kSnapshot,
-			"zero-weight handoff with a valid snapshot stamps the snapshot, not vanilla");
-		Check(ClassifyOverrideStamp(0.0f, 1.0f, 0.25f, true) == OverrideStampKind::kSnapshot,
-			"a feathered (fractional-mask) bone also holds its snapshot across the handoff");
-		Check(ClassifyOverrideStamp(0.0f, 1.0f, 1.0f, false) == OverrideStampKind::kSkip,
-			"zero weight without a snapshot leaves the engine pose alone");
-		Check(ClassifyOverrideStamp(0.0f, 0.0f, 1.0f, true) == OverrideStampKind::kSkip,
-			"a deliberately zero-strength layer never stamps");
-		Check(ClassifyOverrideStamp(0.0f, 1.0f, 0.0f, true) == OverrideStampKind::kSkip,
-			"a zero-weight mask bone never stamps");
-		Check(ClassifyOverrideStamp(0.25f, 1.0f, 1.0f, true) == OverrideStampKind::kBlend,
-			"mid-blend keeps cross-fading even when a snapshot exists");
-		Check(ClassifyOverrideStamp(1.0f, 1.0f, 1.0f, false) == OverrideStampKind::kTarget,
-			"full weight stamps the sampled pose absolutely");
-		Check(ClassifyOverrideStamp(1.0f, 0.5f, 1.0f, false) == OverrideStampKind::kBlend,
-			"persistent partial strength blends at steady state");
+		const Matrix live = Transform({}, 2.0f);
+		const Matrix sampled = Transform(AxisAngle(0.0f, 0.0f, 1.0f, kHalfPi), 10.0f);
+		Matrix outgoing{};
+		WriteOverrideTransition(outgoing.data(), live.data(), sampled.data(), nullptr, 1.0f, 0.25f);
+		Check(Near(outgoing[12], 4.0f), "outgoing snapshot includes the feathered layer strength");
+		for (float strength : { 0.0f, 0.25f, 1.0f }) {
+			Matrix held = live;
+			Check(WriteOverrideTransition(held.data(), nullptr, sampled.data(), outgoing.data(), 0.0f, strength),
+				"first compose stamps the outgoing display even without a new engine base");
+			Check(held == outgoing, "zero-clock handoff preserves the displayed pose byte for byte");
+		}
+		Matrix waiting{};
+		WriteOverrideTransition(waiting.data(), nullptr, sampled.data(), outgoing.data(), 0.5f, 0.25f);
+		Check(waiting == outgoing, "a partial layer waits for an evaluated base without flashing vanilla");
+
+		const Matrix movingLive = Transform({}, 6.0f);
+		Matrix halfway{}, endpoint{}, steady{};
+		WriteOverrideTransition(halfway.data(), movingLive.data(), sampled.data(), outgoing.data(), 0.5f, 0.25f);
+		WriteOverrideTransition(endpoint.data(), movingLive.data(), sampled.data(), outgoing.data(), 1.0f, 0.25f);
+		WriteOverrideTransition(steady.data(), movingLive.data(), sampled.data(), nullptr, 1.0f, 0.25f);
+		Check(Near(halfway[12], 5.5f) && Near(endpoint[12], 7.0f),
+			"transition interpolates to the incoming layer rather than applying its mask twice");
+		Check(endpoint == steady, "dropping the transition snapshot at completion cannot change the pose");
+
+		Matrix releasedHalf{}, releasedEnd{};
+		WriteOverrideTransition(releasedHalf.data(), movingLive.data(), sampled.data(), outgoing.data(), 0.5f, 0.0f);
+		WriteOverrideTransition(releasedEnd.data(), movingLive.data(), sampled.data(), outgoing.data(), 1.0f, 0.0f);
+		Check(Near(releasedHalf[12], 5.0f) && releasedEnd == movingLive,
+			"upper-body bones omitted by a right-arm mask fade to the moving live pose");
+
+		OSF::Animation::BlendSource::Prepared<Matrix> interrupted;
+		Check(interrupted.Capture(std::vector<Matrix>{ halfway }, std::vector<std::uint8_t>{ 1 }),
+			"an interrupted blend captures its weighted display");
+		std::vector<Matrix> source;
+		std::vector<std::uint8_t> driven;
+		Check(interrupted.Consume(1, source, driven), "interrupted display survives replacement teardown");
+		Matrix reversed{};
+		WriteOverrideTransition(reversed.data(), nullptr, live.data(), source[0].data(), 0.0f, 1.0f);
+		Check(reversed == halfway, "reversal begins at the displayed blend instead of the raw outgoing clip");
+
+		Matrix untouched = movingLive;
+		Check(!WriteOverrideTransition(untouched.data(), nullptr, sampled.data(), nullptr, 0.5f, 0.25f) && untouched == movingLive,
+			"newly included bones wait for a proven engine base");
+		Check(!WriteOverrideTransition(untouched.data(), movingLive.data(), sampled.data(), nullptr, 0.0f, 1.0f),
+			"initial zero-weight playback leaves vanilla alone without a prior owned pose");
+		Check(!WriteOverrideTransition(untouched.data(), movingLive.data(), sampled.data(), nullptr, 1.0f, 0.0f),
+			"zero-strength layers do not acquire ownership");
 	}
 
-	// Transition weight and persistent role strength multiply; this covers both blend-in and fade-out.
 	{
-		Check(Near(EffectiveWeight(0.5f, 0.25f), 0.125f),
-			"blend transition and poseWeight multiply");
 		const Matrix live = Transform();
 		const Matrix reference = Transform();
 		const Matrix sampled = Transform({}, 8.0f);
@@ -217,8 +272,7 @@ int main()
 			"blend-in/out weights scale the persistent additive layer");
 	}
 
-	// A stage/skeleton change must replace both sample and reference. Two very different reference
-	// poses with the same authored delta therefore produce the same layer over the live pose.
+	// Different references with the same authored delta must yield the same layer.
 	{
 		const Matrix live = Transform({}, 20.0f);
 		const Matrix referenceA = Transform(AxisAngle(0.0f, 0.0f, 1.0f, 0.2f), 10.0f);
@@ -236,51 +290,68 @@ int main()
 		}
 	}
 
-	// Repeated model compose calls reuse the immutable post-engine base, never the prior OSF output.
+	// The engine can refresh one bound joint while a neighbour still contains OSF's stamp.
 	{
-		const Matrix immutableLive = Transform({}, 3.0f);
-		const Matrix reference = Transform();
-		const Matrix sampled = Transform({}, 2.0f);
-		Matrix first{};
-		Matrix repeated{};
-		WriteAdditive(first.data(), immutableLive.data(), reference.data(), sampled.data(), 1.0f);
-		WriteAdditive(repeated.data(), immutableLive.data(), reference.data(), sampled.data(), 1.0f);
-		Check(Near(first[12], 5.0f) && Near(repeated[12], 5.0f),
-			"repeated stamping does not accumulate an already-written delta");
+		namespace LiveBase = OSF::Animation::LiveBasePose;
+		struct Binding { std::uint16_t rigIndex, jointIndex; };
+		const std::array binding{ Binding{ 0, 2 }, Binding{ 1, 5 } };
+		LiveBase::Cache cache;
+		cache.ResetJoints(6);
+		std::array<float, 32> rig{};
+		float* root = rig.data();
+		float* arm = root + 16;
+		cache.BindRig(rig.data(), 2);
+		const Matrix rest = Transform();
+		std::memcpy(root, rest.data(), sizeof(Matrix));
+		std::memcpy(arm, rest.data(), sizeof(Matrix));
+		cache.CaptureEvaluated(binding);
+
+		const Matrix delta = Transform({}, 2.0f);
+		WriteAdditive(root, cache.Base(2), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(0, root);
+		WriteAdditive(arm, cache.Base(5), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(1, arm);
+		arm[12] = 5.0f;  // an engine write on the second joint only
+		cache.CaptureEvaluated(binding);
+		Check(Near(cache.Base(2)[12], 0.0f) && Near(cache.Base(5)[12], 5.0f),
+			"an unchanged first stamp keeps its own base while a moving neighbour refreshes");
+
+		WriteAdditive(root, cache.Base(2), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(0, root);
+		WriteAdditive(arm, cache.Base(5), rest.data(), delta.data(), 1.0f);
+		cache.RecordWrite(1, arm);
+		Check(Near(root[12], 2.0f) && Near(arm[12], 7.0f),
+			"additive re-stamp preserves the engine movement without doubling its own delta");
+		cache.CaptureEvaluated(binding);
+		Check(Near(cache.Base(2)[12], 0.0f) && Near(cache.Base(5)[12], 5.0f),
+			"an engine update leaving both OSF stamps in place cannot feed either stamp back");
+
+		arm[12] = 8.0f;
+		cache.CaptureEvaluated(binding);
+		Check(WriteOverrideTransition(arm, cache.Base(5), rest.data(), nullptr, 1.0f, 0.25f) &&
+			Near(arm[12], 6.0f), "a partially weighted override follows the fresh second joint");
+
+		cache.RecordWrite(1, arm);
+		const std::array rebound{ Binding{ 1, 2 }, Binding{ 0, 5 } };
+		cache.BindRig(rig.data(), 2);
+		cache.CaptureEvaluated(rebound);
+		Check(Near(cache.Base(2)[12], 0.0f) && Near(cache.Base(5)[12], 8.0f),
+			"a remap keeps bases by joint while both physical slots still hold previous writes");
+		const std::array handoff{ Binding{ 1, 1 } };
+		cache.CaptureEvaluated(handoff);
+		Check(!cache.Base(1), "a handoff stamp alone cannot prove a newly bound joint's base");
+		arm[12] = 4.0f;
+		cache.CaptureEvaluated(handoff);
+		Check(Near(cache.Base(1)[12], 4.0f), "a newly evaluated slot supplies the missing base");
+
+		std::array<float, 32> newRig = rig;
+		cache.BindRig(newRig.data(), 2);
+		cache.CaptureEvaluated(rebound);
+		Check(Near(cache.Base(2)[12], arm[12]) && Near(cache.Base(5)[12], root[12]),
+			"a replacement rig accepts evaluated bytes even when they match the old rig's stamp");
 	}
 
-	// A 3D rebuild can reorder every live rig slot. Preserve the proven vanilla base by stable
-	// skeleton joint identity so the feathered spine never blends against a new rig's rest pose.
-	{
-		struct Binding
-		{
-			std::uint16_t rigIndex;
-			std::uint16_t jointIndex;
-		};
-		const std::array oldBinding{ Binding{ 8, 2 }, Binding{ 3, 5 } };
-		const auto joint2 = Transform({}, 2.0f);
-		const auto joint5 = Transform({}, 5.0f);
-		std::array<float, 32> oldBase{};
-		std::copy(joint2.begin(), joint2.end(), oldBase.begin());
-		std::copy(joint5.begin(), joint5.end(), oldBase.begin() + 16);
-		OSF::Animation::LiveBasePose::Cache cache;
-		cache.Store(std::span{ oldBinding }, std::span<const float>{ oldBase }, 8);
-
-		const std::array rebound{ Binding{ 11, 5 }, Binding{ 1, 2 } };
-		std::array<float, 32> restored{};
-		const bool complete = cache.Restore(std::span{ rebound }, std::span<float>{ restored });
-		Check(complete && std::memcmp(restored.data(), joint5.data(), sizeof(Matrix)) == 0 &&
-			std::memcmp(restored.data() + 16, joint2.data(), sizeof(Matrix)) == 0,
-			"rig rebind restores the live base by joint identity, not old slot order");
-
-		const std::array missing{ Binding{ 4, 7 } };
-		std::array<float, 16> missingPose{};
-		Check(!cache.Restore(std::span{ missing }, std::span<float>{ missingPose }),
-			"rig rebind refuses an incomplete carried base");
-	}
-
-	// A post-engine evaluation belongs to one binding generation. Rebinding during compose must
-	// invalidate that authorization even when the engine revision counter has not advanced yet.
+	// A compose-time rebind must invalidate even before the engine revision counter advances.
 	{
 		OSF::Animation::LiveBasePose::Evaluation evaluated;
 		evaluated.Mark(12, 4);
@@ -292,7 +363,6 @@ int main()
 			"new binding becomes capture-ready after its own post-engine evaluation");
 	}
 
-	// Named driven-bone masks: the tables the registry validates against and the graph binds with.
 	{
 		namespace BoneMask = OSF::Animation::BoneMask;
 		const auto* upper = BoneMask::Find("upperBody");

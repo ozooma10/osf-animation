@@ -1,0 +1,393 @@
+{
+  "schema": 2,
+  "nodes": [
+    {
+      "id": "invalid/hand-same-role",
+      "stages": [{"clips":["a.glb","b.glb"], "handContact":{"handRole":0,"surfaceRole":0}}]
+    },
+    {
+      "id": "invalid/feet-not-array",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": true
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-empty",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": []
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-over-limit",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"},{"thigh":"R_Thigh","calf":"R_Calf","foot":"R_Foot"},{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"}]
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-missing-joint",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": [{"thigh":"L_Thigh","foot":"L_Foot"}]
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-bad-name",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":" "}]
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-duplicate",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"l_thigh"}]
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-overlap",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"},{"thigh":"R_Thigh","calf":"l_cAlF","foot":"R_Foot"}]
+        }
+      }]
+    },
+    {
+      "id": "invalid/feet-unknown-key",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot","toe":"L_Toe"}]
+        }
+      }]
+    },
+    {
+      "id": "invalid/one-sample",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "targetSamples": [[0,0,0]]
+        }
+      }]
+    },
+    {
+      "id": "invalid/many-samples",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "targetSamples": [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]
+        }
+      }]
+    },
+    {
+      "id": "invalid/invalid-sample-shape",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "targetSamples": [[0,0],[1,1,1]]
+        }
+      }]
+    },
+    {
+      "id": "invalid/nonfinite-sample",
+      "stages": [{
+        "clips": ["a.glb", "b.glb"],
+        "contactAlignment": {
+          "reference": {"role":0,"bone":"Head","offset":[0,0,0]},
+          "moving": {"role":1,"bone":"Head","offset":[0,0,0]},
+          "window": [0,1],
+          "targetOffset": [0,0,0],
+          "maxDistance": 1,
+          "targetSamples": [[0,0,0],[1e+100,0,0]]
+        }
+      }]
+    },
+    {
+      "id": "contact/paired",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "handContact": {
+            "handRole":0, "surfaceRole":1, "chain":["Upper","Lower","Hand"], "surfaceBone":"Arm",
+            "palm":[0.06,0,0], "palmNormal":[0,0,-1], "center":[0.09,0,0], "normal":[0,0,2],
+            "patchRadius":0.02, "fallbackDepth":0.07, "clearance":0.002, "maxDistance":0.15,
+            "digits": [{"chain":["Thumb","Thumb1","Thumb2"], "curl":[30,9,0], "probes":[[0.09,0.05,-0.05]]}]
+          },
+          "contactAlignment": {
+            "targetSamples": [[0,0,0],[2,4,6],[6,0,2]],
+            "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"},{"thigh":"R_Thigh","calf":"R_Calf","foot":"R_Foot"}],
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        },
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"}],
+            "maxDistance": 0
+          }
+        },
+        ["a.glb","b.glb"]
+      ]
+    },
+    {
+      "id": "invalid/same-role",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":0,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/past-cast",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":7,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/fractional-role",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0.25,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/empty-bone",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/duplicate-bones",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","left"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/missing-offset",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head"},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/vector-size",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,1],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/bad-number",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,1e+100,0],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/window-order",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.8,0.3],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/window-range",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [-0.1,1],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/negative-cap",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": -1
+          }
+        }
+      ]
+    },
+    {
+      "id": "invalid/unknown-key",
+      "stages": [
+        {
+          "clips": ["a.glb", "b.glb"],
+          "contactAlignment": {
+            "reference": {"role":0,"bone":"Head","offset":[0,0,0],"midpointBones":["Left","Right"]},
+            "moving": {"role":1,"bone":"Head","offset":[0,2,0]},
+            "window": [0.25,0.75],
+            "targetOffset": [0,0,-0.5],
+            "maxDistance": 1.5,
+            "maxAngle": 1
+          }
+        }
+      ]
+    }
+  ]
+}

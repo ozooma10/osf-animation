@@ -1,0 +1,73 @@
+{
+  "schema": 2,
+  "name": "OSF Animation feature acceptance fixtures",
+  "unlisted": true,
+  "camera": "none",
+  "placement": "followActor",
+  "playerInputLock": false,
+  "fade": false,
+  "sceneControls": false,
+  "roles": [
+    {
+      "name": "player"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "osf.smoke.mechanisms",
+      "action": [
+        {
+          "at": "enter",
+          "type": "osf.control.lock"
+        },
+        {
+          "at": "enter",
+          "type": "osf.equipment.hide",
+          "role": "player"
+        }
+      ],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "osf.smoke.additive",
+      "roles": [
+        {
+          "name": "player",
+          "mask": "upperBody",
+          "poseMode": "additive",
+          "poseWeight": 0.25
+        }
+      ],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "osf.smoke.match",
+      "unlisted": false,
+      "tags": [
+        "osf-smoke-only"
+      ],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ]
+        }
+      ]
+    }
+  ]
+}

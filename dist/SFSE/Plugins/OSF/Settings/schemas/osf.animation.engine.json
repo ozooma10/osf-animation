@@ -1,0 +1,234 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/dev/sdk/osf-settings.schema.json",
+  "schemaVersion": 1,
+  "title": "OSF Animation",
+  "description": "Animation playback, scene runtime, and diagnostics. Playback keys are active only while a running scene grants that control.",
+  "version": "2.0.0",
+  "nexusModId": 17457,
+  "dependencies": {
+    "osfsettings": "1.2.0"
+  },
+  "hotkeys": {
+    "advance": { "label": "Advance", "context": "Scene playback", "key": "keys.advance" },
+    "pause": { "label": "Pause / resume", "context": "Scene playback", "key": "keys.pause" },
+    "speedUp": { "label": "Speed up", "context": "Scene playback", "key": "keys.speedUp", "alternateKey": "keys.speedUpAlt" },
+    "speedDown": { "label": "Speed down", "context": "Scene playback", "key": "keys.speedDown", "alternateKey": "keys.speedDownAlt" },
+    "speedReset": { "label": "Reset speed", "context": "Scene playback", "key": "keys.speedReset" },
+    "end": { "label": "End scene", "context": "Scene playback", "key": "keys.end" },
+    "freecam": { "label": "Toggle free camera", "context": "Scene camera", "key": "keys.freecam", "gamepadDefault": "R3" },
+    "alignSelect": { "label": "Select participant", "context": "Scene alignment", "key": "keys.alignSelect" },
+    "alignStep": { "label": "Coarse / fine step", "context": "Scene alignment", "key": "keys.alignStep" },
+    "alignXPlus": { "label": "X +", "context": "Scene alignment", "key": "keys.alignXPlus" },
+    "alignXMinus": { "label": "X -", "context": "Scene alignment", "key": "keys.alignXMinus" },
+    "alignYPlus": { "label": "Y +", "context": "Scene alignment", "key": "keys.alignYPlus" },
+    "alignYMinus": { "label": "Y -", "context": "Scene alignment", "key": "keys.alignYMinus" },
+    "alignZPlus": { "label": "Z +", "context": "Scene alignment", "key": "keys.alignZPlus" },
+    "alignZMinus": { "label": "Z -", "context": "Scene alignment", "key": "keys.alignZMinus" },
+    "alignHeadingPlus": { "label": "Heading +", "context": "Scene alignment", "key": "keys.alignHeadingPlus" },
+    "alignHeadingMinus": { "label": "Heading -", "context": "Scene alignment", "key": "keys.alignHeadingMinus" },
+    "alignReset": { "label": "Reset offsets", "context": "Scene alignment", "key": "keys.alignReset" },
+    "alignSave": { "label": "Save offsets", "context": "Scene alignment", "key": "keys.alignSave" }
+  },
+  "groups": {
+    "Playback": [
+      {
+        "type": "action",
+        "id": "testAnimation",
+        "label": "Test Animation",
+        "hint": "Close Settings and return to the game to watch your character cower for five seconds. A notification shows the result."
+      },
+      {
+        "key": "playback.speedStep",
+        "type": "enum",
+        "label": "Playback speed step",
+        "hint": "How much one press of Speed up or Speed down changes scene speed. At 0.05×, one press of Speed up takes normal speed to 1.05×.",
+        "default": "0.25",
+        "options": {
+          "0.05": "0.05×",
+          "0.10": "0.10×",
+          "0.25": "0.25×"
+        }
+      }
+    ],
+    "Controls - Playback": [
+      {
+        "key": "keys.advance",
+        "type": "key",
+        "default": 32,
+        "label": "Advance",
+        "allowUnbound": true,
+        "hint": "Move a multi-stage scene to its next stage."
+      },
+      {
+        "key": "keys.pause",
+        "type": "key",
+        "default": 80,
+        "label": "Pause / resume",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.speedUp",
+        "type": "key",
+        "default": 107,
+        "label": "Speed up",
+        "allowUnbound": true,
+        "hint": "Available while the scene allows playback speed changes."
+      },
+      {
+        "key": "keys.speedUpAlt",
+        "type": "key",
+        "default": 187,
+        "label": "Speed up (alternate)",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.speedDown",
+        "type": "key",
+        "default": 109,
+        "label": "Speed down",
+        "allowUnbound": true,
+        "hint": "Available while the scene allows playback speed changes."
+      },
+      {
+        "key": "keys.speedDownAlt",
+        "type": "key",
+        "default": 189,
+        "label": "Speed down (alternate)",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.speedReset",
+        "type": "key",
+        "default": 48,
+        "label": "Reset speed",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.end",
+        "type": "key",
+        "default": 35,
+        "label": "End scene",
+        "allowUnbound": true,
+        "hint": "End the scene when its scene controls allow it."
+      },
+      {
+        "key": "keys.freecam",
+        "type": "key",
+        "default": 4,
+        "label": "Toggle free camera",
+        "allowUnbound": true,
+        "allowMouse": true
+      }
+    ],
+    "Alignment - Selection": [
+      {
+        "key": "keys.alignSelect",
+        "type": "key",
+        "default": 101,
+        "label": "Select participant",
+        "allowUnbound": true,
+        "hint": "Cycle which participant the nudge keys move. The HUD names the current one."
+      },
+      {
+        "key": "keys.alignStep",
+        "type": "key",
+        "default": 111,
+        "label": "Coarse / fine step",
+        "allowUnbound": true,
+        "hint": "Toggle between 1.0 units / 5 degrees and 0.1 units / 1 degree."
+      }
+    ],
+    "Alignment - Nudge": [
+      {
+        "key": "keys.alignXPlus",
+        "type": "key",
+        "default": 102,
+        "label": "X +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignXMinus",
+        "type": "key",
+        "default": 100,
+        "label": "X -",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignYPlus",
+        "type": "key",
+        "default": 104,
+        "label": "Y +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignYMinus",
+        "type": "key",
+        "default": 98,
+        "label": "Y -",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignZPlus",
+        "type": "key",
+        "default": 99,
+        "label": "Z +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignZMinus",
+        "type": "key",
+        "default": 97,
+        "label": "Z -",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignHeadingPlus",
+        "type": "key",
+        "default": 105,
+        "label": "Heading +",
+        "allowUnbound": true
+      },
+      {
+        "key": "keys.alignHeadingMinus",
+        "type": "key",
+        "default": 103,
+        "label": "Heading -",
+        "allowUnbound": true
+      }
+    ],
+    "Alignment - Working set": [
+      {
+        "key": "keys.alignReset",
+        "type": "key",
+        "default": 110,
+        "label": "Reset offsets",
+        "allowUnbound": true,
+        "hint": "Clear this node's offset for the selected participant."
+      },
+      {
+        "key": "keys.alignSave",
+        "type": "key",
+        "default": 106,
+        "label": "Save offsets",
+        "allowUnbound": true,
+        "hint": "Write the working offsets to the scene file. Unsaved offsets are discarded when the scene ends."
+      }
+    ],
+    "Advanced - Diagnostics": [
+      {
+        "key": "logLevel",
+        "type": "enum",
+        "default": "info",
+        "options": {
+          "trace": "Trace",
+          "debug": "Debug",
+          "info": "Info",
+          "warn": "Warnings",
+          "error": "Errors"
+        },
+        "label": "Log level",
+        "hint": "OSF Animation.log verbosity."
+      }
+    ]
+  }
+}

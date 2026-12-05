@@ -1,0 +1,245 @@
+[
+  {
+    "feature": "Native ABI readiness, validation and callbacks",
+    "native": [
+      "osf-native-scene-event-test",
+      "osf-browser-boundary-test"
+    ],
+    "runtime": [
+      "api.ready",
+      "api.invalid-handles",
+      "papyrus.binding",
+      "papyrus.callbacks",
+      "papyrus.rebind",
+      "api.invalid-starts",
+      "api.stale-handles-after-load",
+      "api.callbacks-after-load"
+    ],
+    "gap": "Live cases cross the compiled Papyrus VM and native ABI; compatibility with every downstream consumer remains separate."
+  },
+  {
+    "feature": "GLTF, GLB and gzip import",
+    "native": [
+      "osf-import-smoke-test"
+    ],
+    "runtime": [
+      "import.gltf",
+      "import.glb",
+      "import.gzip"
+    ],
+    "gap": "Generated assets exercise parsing and sampled transforms; third-party rigs and visual retargeting need asset-specific review."
+  },
+  {
+    "feature": "AF and BA2 import; solo playback",
+    "native": [
+      "osf-af-fixture-test"
+    ],
+    "runtime": [
+      "solo.play",
+      "solo.stop"
+    ],
+    "gap": "Synthetic AF/rig/BA2 fixtures cover decode, quantization, malformed/truncated assets, caches and compressed archives. The runtime uses one installed vanilla human AF; creature rigs and the wider AF corpus need separate acceptance."
+  },
+  {
+    "feature": "Shared clock, frame queue and playback speed",
+    "native": [
+      "osf-frame-clock-test",
+      "osf-playback-session-test"
+    ],
+    "runtime": [
+      "solo.speed",
+      "scene.transport",
+      "multi-actor.spawn",
+      "multi-actor.sync",
+      "multi-actor.speed",
+      "multi-actor.cleanup"
+    ],
+    "gap": "Multi-actor visual sync and pause/minimize cadence need in-game multi-actor observations."
+  },
+  {
+    "feature": "Anchoring and placement",
+    "native": [],
+    "runtime": [
+      "solo.anchor"
+    ],
+    "gap": "Live anchor displacement/restoration does not prove furniture transforms, collision, culling or visible root pinning."
+  },
+  {
+    "feature": "Pose composition, masks and additive math",
+    "native": [
+      "osf-additive-pose-test"
+    ],
+    "runtime": [
+      "pose.additive-mask"
+    ],
+    "gap": "Visible seams, transitions, live rig rebinding and actor 3D unload/reload need game acceptance."
+  },
+  {
+    "feature": "Scene registry, templates, tracks and import diagnostics",
+    "native": [
+      "osf-scene-registry-test"
+    ],
+    "runtime": [
+      "scene.start",
+      "registry.import-records"
+    ],
+    "gap": "Offline fixtures stub clip availability and avoid engine form resolution. Missing-mod/race/keyword resolution needs game acceptance."
+  },
+  {
+    "feature": "Scene launch, stages and navigation",
+    "native": [
+      "osf-scene-registry-test",
+      "osf-scene-launcher-test",
+      "osf-preparation-test"
+    ],
+    "runtime": [
+      "scene.stage",
+      "scene.navigate",
+      "scene.files-roles",
+      "scene.admission",
+      "scene.roster-bounds",
+      "foundation.query",
+      "foundation.manual-hold",
+      "foundation.alignment-revisit",
+      "foundation.alignment-reload",
+      "foundation.handoff",
+      "foundation.handoff-events",
+      "foundation.handoff-rejected",
+      "foundation.manual-resume",
+      "foundation.restore"
+    ],
+    "gap": "Live regressions cover query launch, role-swapping handoff, manual progression, paused node revisits, private alignment save/cache reload/new-scene restore and actor-owned cleanup. Visible blends, furniture-specific transforms, actual process restart and uncommon interruption paths remain separate."
+  },
+  {
+    "feature": "Timed marks, events and scene completion",
+    "native": [
+      "osf-native-scene-event-test",
+      "osf-frame-clock-test",
+      "osf-playback-session-test"
+    ],
+    "runtime": [
+      "scene.timer-events",
+      "scene.cleanup",
+      "papyrus.callbacks",
+      "scene.event-order"
+    ],
+    "gap": "Cue/end delivery crosses both native and Papyrus callbacks. Every authored action/camera/sound lane combination and interruption remains separate."
+  },
+  {
+    "feature": "Persistence and save safety",
+    "native": [
+      "osf-persistence-test"
+    ],
+    "runtime": [
+      "persistence.save",
+      "persistence.load-remap",
+      "persistence.world-reset",
+      "persistence.save-reengage",
+      "persistence.load-restoration"
+    ],
+    "gap": "Real quicksave during a locked, stripped orbit scene proves policy re-engagement, and quickload checks restored apparel/input and third-person camera recovery. Delete hooks, failed/cancelled loads and process restart remain separate."
+  },
+  {
+    "feature": "Sound pools, subtitle parsing and WEM encoding",
+    "native": [
+      "osf-sound-registry-test"
+    ],
+    "runtime": [
+      "sound.pool",
+      "sound.wwise",
+      "sound.replace-stop",
+      "subtitle.deadline"
+    ],
+    "gap": "Audible Wwise playback, mixing, spatialization, interruption and live subtitles need game acceptance."
+  },
+  {
+    "feature": "Player input and camera locks; fade; undo ledger",
+    "native": [],
+    "runtime": [
+      "mechanisms.engage",
+      "mechanisms.restore",
+      "camera.orbit",
+      "camera.restore",
+      "fade.bounded",
+      "policy.defaults",
+      "policy.opt-outs",
+      "policy.override-off",
+      "policy.override-on",
+      "policy.legacy-apparel",
+      "policy.legacy-clothed",
+      "policy.restore"
+    ],
+    "gap": "Live inventory/input masks and camera state must restore after stop; fade scheduling must expire. Visible fades, every default policy and every termination cause remain separate."
+  },
+  {
+    "feature": "Equipment, weapons and props",
+    "native": [
+      "osf-scene-registry-test",
+      "osf-actor-state-test"
+    ],
+    "runtime": [
+      "mechanisms.engage",
+      "mechanisms.restore",
+      "props.attach",
+      "props.reattach",
+      "props.destroy"
+    ],
+    "gap": "Live apparel form IDs restore and props attach/reattach/destroy in the actor hierarchy. Visible fit, weapon draw/sheath and every equipment conflict remain separate."
+  },
+  {
+    "feature": "Matchmaking, role binding and world anchors",
+    "native": [
+      "osf-scene-registry-test"
+    ],
+    "runtime": [
+      "matchmaking.tags",
+      "scene.files-roles"
+    ],
+    "gap": "Engine form filters, actor selection, priority/weight and furniture validation need representative actors and assets in game."
+  },
+  {
+    "feature": "Demand-driven clip-duration cache",
+    "native": [
+      "osf-clip-duration-test"
+    ],
+    "runtime": [],
+    "gap": "Offline production-code tests cover memory-only playback, cache compatibility and concurrent load/probe/save. Catalog refresh timing and installed content still need game acceptance."
+  },
+  {
+    "feature": "Animation browser, library, wheel and bridge",
+    "native": [
+      "osf-browser-boundary-test",
+      "osf-scene-registry-test"
+    ],
+    "runtime": [
+      "integration.ui",
+      "integration.browser-lifecycle",
+      "integration.browser-document",
+      "integration.browser-input",
+      "integration.wheel"
+    ],
+    "gap": "Live document/data and a trusted Windows click opening Imports are observed; wheel visibility and close/reopen are exercised. Pixel quality, complete editing/wheel persistence, launcher/hotkeys and controller use remain separate."
+  },
+  {
+    "feature": "Settings, hotkeys and durable health issues",
+    "native": [],
+    "runtime": [
+      "integration.settings"
+    ],
+    "gap": "Distribution validates the schema payload; Live launcher/hotkey input and visual issue presentation need game acceptance; values and report/clear APIs have a runtime probe."
+  },
+  {
+    "feature": "Developer profiling build",
+    "native": [
+      "osf-profiler-test"
+    ],
+    "runtime": [],
+    "gap": "Offline cases cover the no-op production expansion, ring, aggregate, frame, thread, allocation and dump contracts. In-game capture, Perfetto rendering and overhead need a manual profiling-override session."
+  },
+  {
+    "feature": "Production deployment and release payloads",
+    "native": [],
+    "runtime": [],
+    "gap": "Both archives and five installer choices are exercised with repeated overlays and retained-file/hash checks. Actual mod-manager install, upgrade and process restart remain separate."
+  }
+]

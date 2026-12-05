@@ -1,8 +1,7 @@
 #pragma once
 
-// Pure local-pose transform helpers shared by the runtime stamper and the engine-free
-// additive-pose tests. Matrix memory follows the existing Graph convention:
-// column-major to the math here, byte-identical to Starfield's row-vector NiMatrix3 rows.
+// Engine-free local-pose helpers (runtime stamper + additive tests). Matrices are column-major here,
+// byte-identical to Starfield's row-vector NiMatrix3 rows.
 
 #include <algorithm>
 #include <cmath>
@@ -28,8 +27,7 @@ namespace OSF::Animation::PoseMath
 		return { a_q.w * inv, a_q.x * inv, a_q.y * inv, a_q.z * inv };
 	}
 
-	// Hamilton product. With the column-matrix interpretation used by Ozz,
-	// Multiply(a, b) produces R(a) * R(b): b acts first, then a.
+	// Hamilton product; Multiply(a, b) = R(a) * R(b) (b first) in Ozz's column convention.
 	inline Quat Multiply(const Quat& a_lhs, const Quat& a_rhs)
 	{
 		return Normalize({
@@ -46,8 +44,7 @@ namespace OSF::Animation::PoseMath
 		return { q.w, -q.x, -q.y, -q.z };
 	}
 
-	// a_m = 16 floats; 3x3 at [0..2]/[4..6]/[8..10], M(r,c) = a_m[c*4 + r].
-	// This is the original override-path conversion and intentionally does not alter the basis.
+	// a_m = 16 floats; M(r,c) = a_m[c*4 + r]. Leaves the basis unnormalized (override path).
 	inline Quat MatrixToQuat(const float* a_m)
 	{
 		const float m00 = a_m[0], m10 = a_m[1], m20 = a_m[2];
@@ -83,8 +80,7 @@ namespace OSF::Animation::PoseMath
 		return q;
 	}
 
-	// Normalize the three basis columns first so authored sample scale cannot leak into
-	// additive rotation. Starfield's separate NiTransform scale remains engine-driven.
+	// Normalizes basis columns so authored scale can't leak into additive rotation.
 	inline Quat MatrixToUnitQuat(const float* a_m)
 	{
 		float unit[12]{
@@ -181,39 +177,59 @@ namespace OSF::Animation::PoseMath
 		});
 	}
 
-	// Per-bone decision for the override stamp path (StampPose), extracted so the zero-weight
-	// boundary behavior is testable without an engine link.
-	enum class OverrideStampKind : std::uint8_t
+	// Keep continuous quaternion representatives for both endpoints. Re-selecting
+	// the shortest arc on every frame jumps when their separation crosses 180 degrees.
+	// This preserves the selected arc without filtering motion or changing weights.
+	struct RotationBlendState
 	{
-		kSkip,      // leave the engine pose alone
-		kSnapshot,  // stamp the cross-fade-from snapshot verbatim (zero-weight stage handoff)
-		kTarget,    // stamp the sampled pose absolutely (total weight >= 1)
-		kBlend      // cross-fade from -> target at the total weight
+		Quat from, target;
+		bool valid = false;
 	};
 
-	// a_weight = transition blend weight (exactly 0 on the first stamp after a stage/node handoff
-	// resets the blend clock), a_poseWeight = persistent layer strength, a_maskWeight = the bone's
-	// mask weight, a_fromSnapshot = the outgoing stage stamped this joint and its snapshot is valid.
-	// A zero TOTAL weight normally leaves the engine pose in place — EXCEPT at the handoff boundary
-	// with a live snapshot, where skipping would expose the vanilla pose for the compose(s) before
-	// the next animation update advances the clock: clip A -> B must begin at A, not flash through
-	// vanilla. A deliberately zero-strength role or bone (poseWeight/maskWeight zero) still skips.
-	inline OverrideStampKind ClassifyOverrideStamp(float a_weight, float a_poseWeight,
-		float a_maskWeight, bool a_fromSnapshot)
+	struct OverrideBlendState
 	{
-		const float w = a_weight * a_poseWeight * a_maskWeight;
-		if (w <= 0.0f) {
-			return a_fromSnapshot && a_weight <= 0.0f && a_poseWeight > 0.0f && a_maskWeight > 0.0f ?
-			           OverrideStampKind::kSnapshot :
-			           OverrideStampKind::kSkip;
+		RotationBlendState incoming;
+		RotationBlendState transition;
+	};
+
+	inline Quat NlerpContinuous(Quat a_from, Quat a_to, float a_t, RotationBlendState& a_state)
+	{
+		const auto dot = [](const Quat& lhs, const Quat& rhs) {
+			return lhs.w * rhs.w + lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z;
+		};
+		const auto negate = [](const Quat& q) { return Quat{ -q.w, -q.x, -q.y, -q.z }; };
+		if (a_state.valid) {
+			if (dot(a_from, a_state.from) < 0.0f) a_from = negate(a_from);
+			if (dot(a_to, a_state.target) < 0.0f) a_to = negate(a_to);
+		} else if (dot(a_from, a_to) < 0.0f) {
+			a_to = negate(a_to);
 		}
-		return w >= 1.0f ? OverrideStampKind::kTarget : OverrideStampKind::kBlend;
+		const auto interpolate = [&]() {
+			return Quat{
+				a_from.w + (a_to.w - a_from.w) * a_t,
+				a_from.x + (a_to.x - a_from.x) * a_t,
+				a_from.y + (a_to.y - a_from.y) * a_t,
+				a_from.z + (a_to.z - a_from.z) * a_t
+			};
+		};
+		Quat result = interpolate();
+		// A full relative revolution can make the retained arc singular at half weight.
+		// Re-seed that undefined interpolation instead of normalizing a zero quaternion.
+		if (dot(result, result) <= 1e-8f) {
+			if (dot(a_from, a_to) < 0.0f) a_to = negate(a_to);
+			result = interpolate();
+		}
+		a_state.from = a_from;
+		a_state.target = a_to;
+		a_state.valid = true;
+		return Normalize(result);
 	}
 
-	// Existing override cross-fade behavior, extracted unchanged for focused regression tests.
-	inline void WriteOverrideBlended(float* a_slot, const float* a_from, const float* a_target, float a_weight)
+	inline void WriteOverrideBlended(float* a_slot, const float* a_from, const float* a_target, float a_weight,
+		RotationBlendState* a_continuity = nullptr)
 	{
-		const Quat q = Nlerp(MatrixToQuat(a_from), MatrixToQuat(a_target), a_weight);
+		const Quat from = MatrixToQuat(a_from), target = MatrixToQuat(a_target);
+		const Quat q = a_continuity ? NlerpContinuous(from, target, a_weight, *a_continuity) : Nlerp(from, target, a_weight);
 		const float tx = a_from[12] + (a_target[12] - a_from[12]) * a_weight;
 		const float ty = a_from[13] + (a_target[13] - a_from[13]) * a_weight;
 		const float tz = a_from[14] + (a_target[14] - a_from[14]) * a_weight;
@@ -225,11 +241,55 @@ namespace OSF::Animation::PoseMath
 		a_slot[15] = 1.0f;
 	}
 
-	// Compose the sampled local-to-parent delta over an immutable live local-to-parent base:
-	//   delta = inverse(reference) * sampled
-	//   final = live * slerp(identity, delta, weight)
-	// The product order matches Ozz's column-matrix convention. Starfield consumes the same bytes
-	// as row-vector NiMatrix3 rows, where this appears transposed with the equivalent reversed row order.
+	// First compose the incoming layer over the proven engine base, then crossfade from the actual
+	// outgoing display. Applying the mask to the crossfade itself double-weights feathered bones and
+	// never reaches the incoming layer before the snapshot disappears. A zero incoming strength
+	// releases an outgoing bone smoothly; without an outgoing snapshot it remains untouched.
+	// A null live base means the new binding has not been engine-evaluated: hold the snapshot until it is.
+	inline bool WriteOverrideTransition(float* a_slot, const float* a_live, const float* a_sampled,
+		const float* a_displayed, float a_transition, float a_strength, OverrideBlendState* a_continuity = nullptr)
+	{
+		const float transition = std::clamp(a_transition, 0.0f, 1.0f);
+		const float strength = std::clamp(a_strength, 0.0f, 1.0f);
+		if (a_displayed) {
+			if (transition <= 0.0f || (!a_live && strength < 1.0f)) {
+				std::memcpy(a_slot, a_displayed, 16 * sizeof(float));
+				return true;
+			}
+			float incoming[16];
+			if (strength >= 1.0f) {
+				std::memcpy(incoming, a_sampled, sizeof(incoming));
+				incoming[15] = 1.0f;
+			} else if (strength <= 0.0f) {
+				std::memcpy(incoming, a_live, sizeof(incoming));
+			} else {
+				WriteOverrideBlended(incoming, a_live, a_sampled, strength, a_continuity ? &a_continuity->incoming : nullptr);
+			}
+			if (transition >= 1.0f) {
+				std::memcpy(a_slot, incoming, sizeof(incoming));
+			} else {
+				WriteOverrideBlended(a_slot, a_displayed, incoming, transition, a_continuity ? &a_continuity->transition : nullptr);
+			}
+			return true;
+		}
+
+		const float weight = transition * strength;
+		if (weight <= 0.0f) {
+			return false;
+		}
+		if (weight >= 1.0f) {
+			std::memcpy(a_slot, a_sampled, 16 * sizeof(float));
+			a_slot[15] = 1.0f;
+			return true;
+		}
+		if (!a_live) {
+			return false;
+		}
+		WriteOverrideBlended(a_slot, a_live, a_sampled, weight, a_continuity ? &a_continuity->incoming : nullptr);
+		return true;
+	}
+
+	// final = live * slerp(identity, inverse(reference) * sampled, weight), in Ozz column order.
 	inline void WriteAdditive(float* a_slot, const float* a_live, const float* a_reference,
 		const float* a_sampled, float a_weight)
 	{
@@ -241,8 +301,7 @@ namespace OSF::Animation::PoseMath
 		const Quat sampled = MatrixToUnitQuat(a_sampled);
 		const Quat delta = Multiply(InverseUnit(reference), sampled);
 
-		// Exact fast paths are also what make weight zero and an exact rest-pose sample byte-for-byte
-		// no-ops on the live engine transform.
+		// Exact fast path: weight 0 or a rest-pose sample is a byte-for-byte no-op.
 		const float deltaVectorSq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
 		if (weight <= 0.0f ||
 			(deltaVectorSq <= 1e-12f && std::abs(delta.w) >= 0.999999f &&

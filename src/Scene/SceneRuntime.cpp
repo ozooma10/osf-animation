@@ -1,53 +1,40 @@
+#include "API/EngineServices.h"
 #include "Scene/SceneRuntime.h"
 
 #include "Animation/GraphManager.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
-#include "Overlay/OverlayService.h"
-#include "Registry/SceneRegistry.h"
+#include "Input/PlaybackSpeedStep.h"
+#include "Registry/ContentRegistry.h"
 
 #include <algorithm>
 #include <chrono>
 
-// SceneRuntime is one class implemented across several translation units, grouped by concern:
-//   - SceneRuntime.cpp           — this file: the handle table, lookups, snapshots, GraphManager registration, and the linear-stage accessors.
-//   - SceneRuntime_Graph.cpp     — starting scenes, node transitions (ApplyTransition), navigation, auto-end / cue-trigger, and timed-mark decoding.
-//   - SceneRuntime_Dispatch.cpp  — lifecycle events through the relay + action/sound/camera execution.
-//   - SceneRuntime_Ledger.cpp    — the per-handle undo ledger (record / undo / replay).
+// Handle table here; see also SceneRuntime_Graph / _Dispatch / _Ledger / _Props.
 
 namespace OSF::Scene
 {
 	namespace
 	{
 		constexpr std::size_t kMaxRetiredRosters = 256;
-		// Execute one director verb against the active grant. Runs on the game thread (the InputService posts it via the SFSE task queue), so it may safely touch scene/graph state.
-		// Bails if the scene ended between the keypress and now (a load ran Clear); that keeps us off a stale driver Actor*, since a live handle implies live participants.
+		// Bails if the scene ended since the keypress, keeping us off a stale driver Actor*.
 		void DispatchInputVerb(Input::Verb a_verb, const Input::Grant& a_grant)
 		{
 			auto& rt = SceneRuntime::GetSingleton();
-			if (rt.GetNode(a_grant.handle).empty()) {
-				REX::DEBUG("[Scene] input verb {} dropped — scene {:#010x} already ended", static_cast<int>(a_verb), a_grant.handle);
-				return;  // handle dead (scene ended / load) — do nothing
+			if (!rt.AcceptInput(a_grant, a_verb)) {
+				REX::DEBUG("[Scene] input verb {} dropped — scene {:#010x} grant expired", static_cast<int>(a_verb), a_grant.handle);
+				return;
 			}
-			auto&              gm = Animation::GraphManager::GetSingleton();
-			static float       s_prePauseSpeed = 1.0f;  // game-thread only; remembers speed across a pause toggle
-			constexpr float    kStep = 0.25f;
-			constexpr float    kMax = 5.0f;
-			constexpr float    kMin = 0.1f;
 			switch (a_verb) {
 			case Input::Verb::kAdvance: {
-				// SINGLE-ANIMATION posture (wheel emotes): the entered stage IS the whole
-				// experience — space cancels the emote instead of stepping to an authored next
-				// animation. No debounce (cancel must land immediately); same locked gate as kEnd.
+				// Single-stage: advance cancels, undebounced; same locked gate as kEnd.
 				if (rt.IsSingleStage(a_grant.handle)) {
 					if (!a_grant.locked) {
 						rt.Stop(a_grant.handle);
 					}
 					break;
 				}
-				// Debounce manual advance. A press starts a node teardown+rebuild; without a
-				// meaningful floor, mashing space can stutter-skip through several stages before
-				// the player has actually seen the newly entered one.
+				// Mashing advance would otherwise skip several stages before the player sees one.
 				using clock = std::chrono::steady_clock;
 				constexpr auto      kAdvanceCooldown = std::chrono::seconds(3);
 				static std::int32_t s_lastAdvanceHandle = 0;  // game-thread only
@@ -59,7 +46,7 @@ namespace OSF::Scene
 						std::chrono::duration_cast<std::chrono::seconds>(kAdvanceCooldown).count());
 					break;
 				}
-				// Arm the floor only on a real transition; a no-op press leaves the next genuine advance free to fire immediately.
+				// Arm only on a real transition.
 				if (rt.Advance(a_grant.handle)) {
 					s_lastAdvanceHandle = a_grant.handle;
 					s_lastAdvance = now;
@@ -67,7 +54,6 @@ namespace OSF::Scene
 				break;
 			}
 			case Input::Verb::kFreecam: {
-				//Debounce the free-cam toggle
 				using clock = std::chrono::steady_clock;
 				constexpr auto           kFreecamCooldown = std::chrono::milliseconds(500);
 				static clock::time_point s_lastFreecam{};  // game-thread only
@@ -78,32 +64,27 @@ namespace OSF::Scene
 					break;
 				}
 				s_lastFreecam = now;
-				Camera::CameraService::GetSingleton().ToggleFreeCam();  // MMB/R3 toggle; cap kFreecam already enforced in InputService
+				Camera::CameraService::GetSingleton().ToggleFreeCam();  // kFreecam cap enforced in InputService
 				break;
 			}
 			case Input::Verb::kEnd:
-				rt.Stop(a_grant.handle);  // Grant.locked was already enforced in the InputService
+				rt.Stop(a_grant.handle);  // Grant.locked enforced in InputService
 				break;
 			case Input::Verb::kSpeedUp:
-				gm.SetSpeed(a_grant.driver, std::min(gm.GetSpeed(a_grant.driver) + kStep, kMax));
+				rt.SetSpeed(a_grant.handle, Input::g_playbackSpeedStep.Increase(rt.GetSpeed(a_grant.handle)));
 				break;
 			case Input::Verb::kSpeedDown:
-				gm.SetSpeed(a_grant.driver, std::max(gm.GetSpeed(a_grant.driver) - kStep, kMin));
+				rt.SetSpeed(a_grant.handle, Input::g_playbackSpeedStep.Decrease(rt.GetSpeed(a_grant.handle)));
 				break;
 			case Input::Verb::kSpeedReset:
-				gm.SetSpeed(a_grant.driver, 1.0f);
+				rt.SetSpeed(a_grant.handle, 1.0f);
 				break;
 			case Input::Verb::kPause: {
-				const float cur = gm.GetSpeed(a_grant.driver);
-				if (cur > 0.0f) {
-					s_prePauseSpeed = cur;
-					gm.SetSpeed(a_grant.driver, 0.0f);
-				} else {
-					gm.SetSpeed(a_grant.driver, s_prePauseSpeed > 0.0f ? s_prePauseSpeed : 1.0f);
-				}
+				rt.TogglePause(a_grant.handle);
 				break;
 			}
 			default:
+				if (Input::RequiredCapability(a_verb) == Input::CapabilityBit("align")) rt.AlignmentInput(a_grant.handle, a_verb);
 				break;
 			}
 		}
@@ -113,6 +94,13 @@ namespace OSF::Scene
 	{
 		static SceneRuntime singleton;
 		return singleton;
+	}
+
+	bool SceneRuntime::AcceptInput(const Input::Grant& a_grant, Input::Verb a_verb)
+	{
+		std::lock_guard l{ _lock };
+		const auto* s = Resolve(a_grant.handle);
+		return s && (!s->transitioning || (s->preparation && a_verb == Input::Verb::kEnd)) && Input::GrantAllows(a_grant, s->grant, a_verb);
 	}
 
 	void SceneRuntime::RegisterWithGraphManager()
@@ -125,15 +113,23 @@ namespace OSF::Scene
 		sink.autoEnd = [](Animation::PlaybackId a_playbackId, const std::vector<RE::Actor*>& a_actors, Animation::PlaybackEndReason a_reason) {
 				return SceneRuntime::GetSingleton().OnGraphAutoEnd(a_playbackId, a_actors, a_reason);
 			};
-		// Drop the handle table on any load teardown (handles hold raw Actor* participants).
+		// Handles hold raw Actor* participants; drop them on load teardown.
+		sink.setSpeed = [](Animation::PlaybackId a_playbackId, float a_speed) {
+			auto& rt = GetSingleton();
+			std::int32_t handle = 0;
+			{
+				std::lock_guard l{ rt._lock };
+				if (!rt.FindSlotForPlayback(a_playbackId, &handle)) return false;
+			}
+			return rt.SetSpeed(handle, a_speed);
+		};
+		sink.prepareStage = [](Animation::PlaybackId id, std::int32_t stage, bool automatic) { return GetSingleton().OnPlaybackStage(id, stage, automatic); };
 		sink.clear = []() { SceneRuntime::GetSingleton().Clear(); };
-		// Decode the timed marks a scene's stage crosses (cue -> EVENT_CUE/trigger, action -> run).
 		sink.timedMarks = [](Animation::PlaybackId a_playbackId, const std::vector<RE::Actor*>& a_actors,
 			const std::vector<Animation::FiredMark>& a_marks) {
 			SceneRuntime::GetSingleton().OnTimedMarks(a_playbackId, a_actors, a_marks);
 		};
 		_playbackSinkId = gm.RegisterPlaybackSink(std::move(sink));
-		// How a player director verb (from the InputService input hook) drives the active scene.
 		Input::InputService::GetSingleton().SetVerbHandler(
 			[](Input::Verb a_verb, const Input::Grant& a_grant) { DispatchInputVerb(a_verb, a_grant); });
 	}
@@ -148,8 +144,6 @@ namespace OSF::Scene
 		if (slot >= _slots.size() || _slots[slot].generation != gen) {
 			return nullptr;
 		}
-		// An ended slot still matches by generation (so its roster stays readable through the
-		// async SCENE_END dispatch) but is dead to everything except the explicit read path.
 		if (_slots[slot].ended && !a_includeEnded) {
 			return nullptr;
 		}
@@ -164,7 +158,7 @@ namespace OSF::Scene
 		for (std::uint16_t slot = 0; slot < _slots.size(); slot++) {
 			Slot& s = _slots[slot];
 			if (s.generation == 0 || s.ended) {
-				continue;  // empty, or retired (its actors are already free to re-scene)
+				continue;
 			}
 			if (std::find(s.participants.begin(), s.participants.end(), a_actor) != s.participants.end()) {
 				if (a_token) {
@@ -201,7 +195,6 @@ namespace OSF::Scene
 		if (!s) {
 			return false;
 		}
-		a_out.id = s->id;
 		a_out.node = s->node;
 		a_out.participants = s->participants;
 		a_out.playbackId = s->playbackId;
@@ -210,31 +203,30 @@ namespace OSF::Scene
 		return true;
 	}
 
-	std::int32_t SceneRuntime::MintSlot(std::string_view a_id, std::string_view a_node, const std::vector<RE::Actor*>& a_participants)
+	std::int32_t SceneRuntime::MintSlot(std::string_view a_node, const std::vector<RE::Actor*>& a_participants)
 	{
 		std::lock_guard l{ _lock };
 
-		// Reject a null actor or the same actor passed twice in one call - both would break the one-actor-one-scene model the rest of the runtime relies on.
+		// Null or duplicate actors would break the one-actor-one-scene invariant.
 		for (std::size_t i = 0; i < a_participants.size(); i++) {
 			if (!a_participants[i]) {
-				REX::ERROR("[Scene] null actor in start '{}'", a_id);
+				REX::ERROR("[Scene] null actor in start '{}'", a_node);
 				return 0;
 			}
 			for (std::size_t j = i + 1; j < a_participants.size(); j++) {
 				if (a_participants[i] == a_participants[j]) {
-					REX::ERROR("[Scene] actor {:X} passed twice in start '{}'", a_participants[i]->formID, a_id);
+					REX::ERROR("[Scene] actor {:X} passed twice in start '{}'", a_participants[i]->formID, a_node);
 					return 0;
 				}
 			}
 		}
 
-		// Actor exclusivity: an actor is in at most one live scene, so a start on a busy actor fails (0), the caller must Stop it first. 
-		// Without this, two handles could alias one actor, making GetSceneForActor multi-valued and the auto-end resolver ambiguous.
+		// A busy actor fails the start; aliasing would make actor lookup and auto-end resolution ambiguous.
 		for (auto* a : a_participants) {
 			std::int32_t busy = 0;
 			if (FindSlotForActor(a, &busy)) {
 				REX::WARN("[Scene] actor {:X} already in live scene {:#010x} — refusing start '{}' (Stop it first)",
-					a->formID, busy, a_id);
+					a->formID, busy, a_node);
 				return 0;
 			}
 		}
@@ -242,8 +234,7 @@ namespace OSF::Scene
 		std::uint16_t slot = 0;
 		bool reused = false;
 		for (; slot < _slots.size(); slot++) {
-			// Do not immediately reclaim a retired slot: Papyrus event dispatch is asynchronous.
-			// ReleaseSlot expires the oldest roster once the bounded retention window fills.
+			// Retired slots aren't reclaimed here: Papyrus dispatch is async. ReleaseSlot expires them FIFO.
 			if (_slots[slot].generation == 0) {
 				reused = true;
 				break;
@@ -251,8 +242,7 @@ namespace OSF::Scene
 		}
 		if (!reused) {
 			if (_slots.size() >= 0xFFFF) {
-				// Emergency pressure valve after 65k starts in one loaded world. Prefer the oldest
-				// retired slot; live scenes are never displaced. This should be unreachable in normal play.
+				// 65k-slot pressure valve; live scenes are never displaced.
 				for (slot = 0; slot < _slots.size(); slot++) {
 					if (_slots[slot].ended) {
 						reused = true;
@@ -271,52 +261,50 @@ namespace OSF::Scene
 
 		const std::uint16_t gen = _nextGen++;
 		if (_nextGen == 0) {
-			_nextGen = 1;  // never hand out generation 0 (the empty-slot marker)
+			_nextGen = 1;  // 0 = empty-slot marker
 		}
 
 		Slot& s = _slots[slot];
-		s = Slot{};  // clear any retained state from a reclaimed ended slot (roster/ledger/equip/grant)
+		s = Slot{};
 		s.generation = gen;
-		s.id = std::string(a_id);
 		s.node = std::string(a_node);
 		s.participants = a_participants;
+		for (auto* actor : a_participants) {
+			s.baseline.push_back({ actor, { actor->data.location, actor->data.angle.z } });
+		}
 		return MakeToken(gen, slot);
 	}
 
 	void SceneRuntime::ReleaseSlot(std::int32_t a_handle)
 	{
-		bool released = false;
-		{
-			std::lock_guard l{ _lock };
-			if (Slot* s = Resolve(a_handle)) {
-				// Keep only a bounded FIFO of final rosters for asynchronous SCENE_END consumers.
-				// Every other field is spent after the undo ledger runs; live-scene lookups skip ended slots.
-				const std::uint16_t gen = s->generation;
-				std::vector<RE::Actor*> roster = std::move(s->participants);
-				std::vector<RE::NiPointer<RE::Actor>> retained;
-				retained.reserve(roster.size());
-				for (auto* actor : roster) {
-					retained.emplace_back(actor);
-				}
-				*s = Slot{};
-				s->generation = gen;
-				s->ended = true;
-				s->participants = std::move(roster);
-				s->retiredParticipantRefs = std::move(retained);
-				_retiredHandles.push_back(a_handle);
+		ActorState::Report(ActorState::Get().CloseSession(static_cast<std::uint32_t>(a_handle)), "release session");
+		std::lock_guard l{ _lock };
+		if (Slot* s = Resolve(a_handle)) {
+			// Keep only the roster, for async SCENE_END consumers; bounded FIFO.
+			const std::uint16_t gen = s->generation;
+			auto                                  result = std::move(s->preparationResult), error = std::move(s->preparationError);
+			std::vector<RE::Actor*> roster = std::move(s->participants);
+			std::vector<RE::NiPointer<RE::Actor>> retained;
+			retained.reserve(roster.size());
+			for (auto* actor : roster) {
+				retained.emplace_back(actor);
+			}
+			*s = Slot{};
+			s->generation = gen;
+			s->ended = true;
+			s->preparationResult = std::move(result);
+			s->preparationError = std::move(error);
+			s->participants = std::move(roster);
+			s->retiredParticipantRefs = std::move(retained);
+			_retiredHandles.push_back(a_handle);
 
-				released = true;
-				while (_retiredHandles.size() > kMaxRetiredRosters) {
-					const auto expiredHandle = _retiredHandles.front();
-					_retiredHandles.pop_front();
-					if (Slot* expired = Resolve(expiredHandle, true); expired && expired->ended) {
-						*expired = Slot{};
-					}
+			while (_retiredHandles.size() > kMaxRetiredRosters) {
+				const auto expiredHandle = _retiredHandles.front();
+				_retiredHandles.pop_front();
+				if (Slot* expired = Resolve(expiredHandle, true); expired && expired->ended) {
+					*expired = Slot{};
 				}
 			}
-		}
-		if (released) {
-			Overlay::OverlayService::GetSingleton().ReconcileAfterScene(a_handle);
 		}
 	}
 	std::string SceneRuntime::GetNode(std::int32_t a_scene)
@@ -326,12 +314,70 @@ namespace OSF::Scene
 		return s ? s->node : std::string{};
 	}
 
+	bool SceneRuntime::SetSpeed(std::int32_t a_scene, float a_speed)
+	{
+		std::lock_guard l{ _lock };
+		auto* s = Resolve(a_scene);
+		if (!s || s->participants.empty() || !std::isfinite(a_speed)) return false;
+		auto next = s->speed;
+		next.Set(a_speed);
+		if (s->playbackId && !Animation::GraphManager::GetSingleton().SetPlaybackSpeed(s->participants.front(), s->playbackId, next.value))
+			return false;
+		s->speed = next;
+		return true;
+	}
+
+	float SceneRuntime::GetSpeed(std::int32_t a_scene)
+	{
+		std::lock_guard l{ _lock };
+		const auto* s = Resolve(a_scene);
+		return s ? s->speed.value : -1.0f;
+	}
+
+	bool SceneRuntime::TogglePause(std::int32_t a_scene)
+	{
+		float next;
+		{
+			std::lock_guard l{ _lock };
+			const auto* s = Resolve(a_scene);
+			if (!s) return false;
+			next = s->speed.ToggleValue();
+		}
+		return SetSpeed(a_scene, next);
+	}
+
+	bool SceneRuntime::SetAutoAdvance(std::int32_t a_scene, bool a_enabled)
+	{
+		{
+			std::lock_guard l{ _lock };
+			const auto* s = Resolve(a_scene);
+			if (!s || s->transitioning) return false;
+		}
+		SlotView view;
+		if (!SnapshotSlot(a_scene, view) || view.participants.empty()) return false;
+
+		if (!Animation::GraphManager::GetSingleton().SetSceneAutoAdvance(
+			view.participants.front(), a_enabled, view.playbackId)) return false;
+		std::lock_guard l{ _lock };
+		auto* s = Resolve(a_scene);
+		if (!s || s->transitioning || s->playbackId != view.playbackId) return false;
+		s->autoAdvance = a_enabled;
+		return true;
+	}
+
+	bool SceneRuntime::GetAutoAdvance(std::int32_t a_scene)
+	{
+		std::lock_guard l{ _lock };
+		const auto* s = Resolve(a_scene);
+		return !s || s->autoAdvance;
+	}
+
 	void SceneRuntime::SetSingleStage(std::int32_t a_scene)
 	{
 		std::lock_guard l{ _lock };
 		if (Slot* s = Resolve(a_scene)) {
 			s->singleStage = true;
-			REX::DEBUG("[Scene] scene {:#010x} pinned single-stage — any edge out of node '{}' ends it", a_scene, s->node);
+			REX::DEBUG("[Scene] scene {:#010x} pinned single-stage — leaving the playback segment or node '{}' ends it", a_scene, s->node);
 		}
 	}
 
@@ -345,9 +391,18 @@ namespace OSF::Scene
 	std::vector<RE::Actor*> SceneRuntime::GetParticipants(std::int32_t a_scene)
 	{
 		std::lock_guard l{ _lock };
-		// includeEnded: the roster outlives the scene into its SCENE_END callback (see ReleaseSlot).
 		Slot* s = Resolve(a_scene, true);
 		return s ? s->participants : std::vector<RE::Actor*>{};
+	}
+
+	std::string SceneRuntime::LegacyEventNode(std::int32_t handle, std::string_view node)
+	{
+		std::lock_guard l{ _lock };
+		const auto*     slot = Resolve(handle, true);
+		if (!slot || !slot->definition || slot->definition->legacyScene.empty())
+			return std::string(node);
+		const auto def = Registry::ContentRegistry::GetSingleton().Find(node, slot->definition);
+		return def && def->legacyScene == slot->definition->legacyScene ? def->legacyNode : std::string(node);
 	}
 
 	std::int32_t SceneRuntime::GetStage(std::int32_t a_scene)
@@ -356,14 +411,15 @@ namespace OSF::Scene
 		if (!SnapshotSlot(a_scene, view)) {
 			return -1;
 		}
-		RE::Actor* first = view.participants.empty() ? nullptr : view.participants.front();
-		// A registry scene has a stage number only if it declares linearStages; an ad-hoc files
-		// scene (no registry def) reports the single GraphManager scene's live stage.
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		if (!def) {
-			return Animation::GraphManager::GetSingleton().GetSceneStage(first);
+		if (view.definition && !view.definition->legacyScene.empty() && view.definition->legacyStages) {
+			const auto& stages = *view.definition->legacyStages;
+			for (std::size_t i = 0; i < stages.size(); ++i)
+				if (Util::IEquals(stages[i], view.node))
+					return static_cast<std::int32_t>(i);
+			return -1;
 		}
-		return def->LinearStageOf(view.node);
+		RE::Actor* first = view.participants.empty() ? nullptr : view.participants.front();
+		return Animation::GraphManager::GetSingleton().GetSceneStage(first);
 	}
 
 	bool SceneRuntime::SetStage(std::int32_t a_scene, std::int32_t a_stage)
@@ -372,18 +428,16 @@ namespace OSF::Scene
 		if (!SnapshotSlot(a_scene, view)) {
 			return false;
 		}
+		if (view.definition && !view.definition->legacyScene.empty() && view.definition->legacyStages) {
+			const auto& stages = *view.definition->legacyStages;
+			if (a_stage < 0 || static_cast<std::size_t>(a_stage) >= stages.size())
+				return false;
+			ReplaceOptions options;
+			options.legacyPublication = true;
+			return AdmitTransition(a_scene, stages[a_stage], {}, options, TransitionOrigin::Caller);
+		}
 		RE::Actor* first = view.participants.empty() ? nullptr : view.participants.front();
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		if (!def) {
-			// ad-hoc files scene: jump the live GraphManager scene (it range-checks the stage).
-			return Animation::GraphManager::GetSingleton().SetSceneStage(first, a_stage, view.playbackId);
-		}
-		// registry scene: linear only via linearStages; jumping a stage = transitioning to its node.
-		if (a_stage < 0 || static_cast<std::size_t>(a_stage) >= def->linearStages.size()) {
-			return false;
-		}
-		// SetNode fires NODE_EXIT/ENTER and plays the target node (re-locks internally).
-		return SetNode(a_scene, def->linearStages[a_stage]);
+		return Animation::GraphManager::GetSingleton().SetSceneStage(first, a_stage, view.playbackId);
 	}
 
 	std::int32_t SceneRuntime::GetSceneForActor(RE::Actor* a_actor)
@@ -400,33 +454,22 @@ namespace OSF::Scene
 		for (std::uint16_t slot = 0; slot < _slots.size(); slot++) {
 			const Slot& s = _slots[slot];
 			if (s.generation == 0 || s.ended) {
-				continue;  // empty, or retired (kept only for the async SCENE_END roster read)
+				continue;
 			}
-			out.push_back(ActiveScene{ MakeToken(s.generation, slot), s.id, s.node, s.participants, s.playbackId });
+			out.push_back(ActiveScene{ MakeToken(s.generation, slot), s.node, s.participants, s.playbackId });
 		}
 		return out;
 	}
 
-	void SceneRuntime::SetSceneObserver(std::function<void()> a_fn)
-	{
-		std::lock_guard l{ _lock };
-		_sceneObserver = std::move(a_fn);
-	}
-
 	void SceneRuntime::NotifySceneObserver()
 	{
-		std::function<void()> fn;
-		{
-			std::lock_guard l{ _lock };
-			fn = _sceneObserver;
-		}
-		if (fn) {
-			fn();
-		}
+		API::EngineServices::ScenesChanged();
 	}
 
 	void SceneRuntime::Clear()
 	{
+		ResetPreparation();
+		ActorState::Get().Reset(); // no old-world inventory operations
 		std::vector<ActiveProp> props;
 		{
 			std::lock_guard l{ _lock };
@@ -438,9 +481,7 @@ namespace OSF::Scene
 			_slots.clear();
 			_retiredHandles.clear();
 		}
-		// World-replacing load teardown suppresses scene callbacks and therefore
-		// cannot rely on Fire(SCENE_END). Detach props explicitly while the old
-		// actor roots are still valid.
+		// Load teardown suppresses SCENE_END, so destroy props here while actor roots are valid.
 		for (auto& prop : props) {
 			std::string error;
 			if (!Props::PropService::GetSingleton().Destroy(
@@ -448,10 +489,7 @@ namespace OSF::Scene
 				REX::ERROR("[Scene] load prop cleanup '{}' failed: {}", prop.id, error);
 			}
 		}
-		// _nextGen is intentionally NOT reset here: keeping it monotonic across a clear means a handle
-		// minted before a save-load can never validate against a slot reused after the load (a stashed
-		// handle must read as dead — same rule as SceneEventRelay::Clear).
-		// The actual player input lock is released by GraphManager::StopAll
-		// (PlayerInputLockService / CameraService OnStopAll) before this runs.
+		// _nextGen stays monotonic so pre-load handles read as dead. GraphManager::StopAll already
+		// released the player input lock.
 	}
 }

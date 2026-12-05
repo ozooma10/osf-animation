@@ -1,29 +1,86 @@
 #include "Serialization/SaveSafety.h"
+#include "Profiling/Profile.h"
 
 #include "Animation/GraphManager.h"
 #include "Camera/CameraService.h"
 #include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/SceneEventRelay.h"
+#include "Scene/SceneRuntime.h"
 #include "Serialization/PersistenceHost.h"
 #include "Util/Hooking.h"
+#include "Util/MonotonicClock.h"
+#include "REL/THook.h"
 
-#include <array>
+#include <atomic>
+#include <optional>
 
 namespace OSF::Serialization::SaveSafety
 {
 	namespace
 	{
-		bool SaveLoadEventSourcePrologueMatches()
-		{
-			// 1.16.242/.244 magic-static GetEventSource prologue for
-			// BSTGlobalEvent::EventSource<SaveLoadEvent>. If this drifts, avoid
-			// registering a sink through a stale AddressLib binding.
-			constexpr std::array<std::uint8_t, 13> kExpectedPrologue{
-				0x48, 0x83, 0xEC, 0x28, 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00
-			};
+		using RequestedSave = bool(RE::BGSSaveLoadManager*, const char*, std::int32_t, std::uint32_t);
+		std::optional<REL::THook<RequestedSave>> g_requestedSaveHook;
 
-			return Util::Hooking::PrologueMatches(RE::ID::SaveLoadEvent::GetEventSource, kExpectedPrologue);
+		// A save runs within a few frames; one this long without its end event is treated as ended.
+		// Frame time, not wall time: a save that blocks the game thread, or focus loss, counts one step.
+		constexpr std::uint64_t kMaxSaveWindowMs = 30000;
+		std::atomic<bool>          g_saveOpen{};
+		std::atomic<std::uint64_t> g_saveBegan{};
+
+		void BeginSave()
+		{
+			OSF_PROFILE_SCOPE("Save.Begin");
+			// Active frame time stands still for the window: no preparation, cover or held-fade
+			// deadline counts the save.
+			if (!g_saveOpen.exchange(true)) g_saveBegan = Util::FrameTime::Get().Now();
+			Util::FrameTime::Get().SetSuspended(true);
+			Animation::GraphManager::GetSingleton().OnSaveBegin();
+			Scene::SceneRuntime::GetSingleton().OnSaveBegin();
+			Player::PlayerInputLockService::GetSingleton().OnSaveBegin();
+		}
+
+		void EndSave()
+		{
+			OSF_PROFILE_SCOPE("Save.End");
+			g_saveOpen = false;
+			Util::FrameTime::Get().SetSuspended(false);
+			Scene::SceneRuntime::GetSingleton().OnSaveEnd();
+			Player::PlayerInputLockService::GetSingleton().OnSaveEnd();
+			Animation::GraphManager::GetSingleton().OnSaveEnd();
+		}
+
+		bool RequestedSaveThunk(RE::BGSSaveLoadManager* manager, const char* name,
+			std::int32_t slot, std::uint32_t flags)
+		{
+			// Game.RequestSave's bit-1 path omits SaveLoadEvent Begin. This call is
+			// synchronous on the main request pump, before serialization starts.
+			// Do not move inventory mutations into the persistence writer's worker hook.
+			BeginSave();
+			struct ResumeOnReturn { ~ResumeOnReturn() { EndSave(); } } resume;
+			return (*g_requestedSaveHook)(manager, name, slot, flags);
+		}
+
+		bool InstallRequestedSaveHook()
+		{
+			// 1.16.244: 98691+0x5E2 -> 98622. Gate the argument setup and destination;
+			// the following call reloads its arguments and consumes no volatile result.
+			// Canonical evidence: OSF RE engine.save_load, Haters save-timeout run.
+			constexpr REL::ID pump{ 98691 }, save{ 98622 };
+			constexpr std::ptrdiff_t offset = 0x5E2;
+			constexpr std::array<std::uint8_t, 13> arguments{
+				0x45, 0x33, 0xC9, 0x45, 0x8D, 0x41, 0xFF,
+				0x48, 0x8B, 0xD0, 0x49, 0x8B, 0xCE
+			};
+			const auto site = pump.address() + offset;
+			if (!Util::Hooking::PrologueMatches(site - arguments.size(), arguments) ||
+				*reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
+				REL::ASM::CALL5::TARGET(site) != save.address()) {
+				REX::ERROR("[Save] requested-save hook rejected: native dispatch differs from verified 1.16.244");
+				return false;
+			}
+			g_requestedSaveHook.emplace("[Save] RequestSave", pump, offset, &RequestedSaveThunk);
+			return g_requestedSaveHook->Init() && g_requestedSaveHook->Enable();
 		}
 
 		bool IsWorldReplacingLoadOp(RE::SaveLoadEvent::OpType a_opType)
@@ -35,10 +92,7 @@ namespace OSF::Serialization::SaveSafety
 			       a_opType == OpType::kLoadNamedFile;
 		}
 
-		// Ops that reset the Papyrus VM (and so free every live script Object): the world-replacing
-		// loads PLUS quit-to-menu / quit-to-desktop. Native code caching script-Object references must
-		// drop them at kBegin (VM still alive) before they dangle. Quit-to-menu also matters because it
-		// is the gateway to a New Game, which fires no SaveLoadEvent of its own.
+		// Ops that reset the Papyrus VM. Quit-to-menu matters too: New Game fires no SaveLoadEvent of its own.
 		bool IsVMEndingOp(RE::SaveLoadEvent::OpType a_opType)
 		{
 			using OpType = RE::SaveLoadEvent::OpType;
@@ -47,8 +101,6 @@ namespace OSF::Serialization::SaveSafety
 			       a_opType == OpType::kExitSaveToDesktop;
 		}
 
-		// Ops that WRITE a save. kBegin fires ~2 frames before the save executes (autosave) or from the
-		// pause menu (manual/quicksave); the exit ops write an exit save before leaving the world.
 		bool IsSaveOp(RE::SaveLoadEvent::OpType a_opType)
 		{
 			using OpType = RE::SaveLoadEvent::OpType;
@@ -72,35 +124,22 @@ namespace OSF::Serialization::SaveSafety
 				RE::BSTEventSource<RE::SaveLoadEvent>*) override
 			{
 				if (a_event.status == RE::SaveLoadEvent::Status::kBegin) {
-					// Save window: strip the (plausibly persistent — the sibling player AI-driven flag is
-					// PROVEN persistent) kAnimationDriven bit from anchored NPC participants before the save
-					// serializes actor state, so loading a mid-scene save can't reload an NPC permanently
-					// animation-driven. Re-asserted on the terminal status below. Runs BEFORE the relay/
-					// StopAll handling so the exit-save ops write the scrubbed state too.
+					// Strip NPC kAnimationDriven before actor state serializes so a mid-scene save can't bake it in.
+					// Must run first so exit saves write the scrubbed state too.
 					if (IsSaveOp(a_event.opType)) {
-						Animation::GraphManager::GetSingleton().OnSaveBegin();
+						BeginSave();
 					}
-					// Drop the relay's cached Papyrus Object receivers while the VM is still alive. kBegin
-					// fires on the main thread strictly before the VM teardown, so this is the only safe
-					// window: afterwards those BSTSmartPointer<Object> receivers dangle and crash when the
-					// slot is next dropped (UnregisterSceneCallback) or dispatched. Covers loads AND
-					// quit-to-menu/desktop — both reset the VM.
+					// Cached Papyrus receivers dangle after VM teardown; kBegin is the last safe point to drop them.
 					if (IsVMEndingOp(a_event.opType)) {
 						Scene::SceneEventRelay::GetSingleton().Clear();
 					}
-					// StopAll stays scoped to world-replacing loads: it releases the player input lock /
-					// AI-driven flag, which must not be perturbed mid-save on a quit op.
+					// Loads only: saving must retain live scene ownership, including exit saves.
 					if (IsWorldReplacingLoadOp(a_event.opType)) {
 						PersistenceHost::BeginLoad("SaveLoadEvent begin");
 					}
 				} else {
-					// Any terminal status (kSaveCompleted, or kFailed = failure/cancel of any op) closes the
-					// save window and re-asserts the hold. A cheap no-op when no window is open — load
-					// statuses land here too.
-					Animation::GraphManager::GetSingleton().OnSaveEnd();
-					// A load op that ended without ever dispatching (F9 with no quicksave, refused load)
-					// must un-latch the revert window, or the NEXT real load skips teardown entirely.
-					// AbortLoad is a no-op once the load worker has dispatched.
+					// Any terminal status closes the save window; no-op when none is open.
+					EndSave();
 					if (IsWorldReplacingLoadOp(a_event.opType)) {
 						PersistenceHost::AbortLoad();
 					}
@@ -126,28 +165,29 @@ namespace OSF::Serialization::SaveSafety
 						"OSF.* stays unbound until the next successful load");
 				}
 				PersistenceHost::OnLoadBackstop();
-				// A normal named load already ran the persistence revert BEFORE the engine applied the
-				// save, so its StopAll could only clear the outgoing world's player AI-driven flag. Clear
-				// it again now, against the newly loaded player: older OSF builds and native free-camera
-				// saves can serialize this flag and otherwise leave one particular save permanently
-				// non-controllable. Do not run another full StopAll here — persistence clients have just
-				// restored their state and a late global teardown would discard any OSF scenes they made.
+				// The save itself may carry the AI-driven flag (free-camera saves), leaving the player stuck.
+				// No full StopAll here: it would discard scenes persistence clients just restored.
 				Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
-				// AFTER StopAll (impositions zeroed): if the load still left the camera in an OSF-imposed
-				// alt state (e.g. scene_orbit's kFreeFly with its driver stopped — stuck at a dead
-				// transform), force it back to third person.
+				// Recovers a camera left in an OSF alt state with its driver stopped.
 				Camera::CameraService::GetSingleton().OnPostLoad();
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
 	}
 
+	void Tick()
+	{
+		if (!g_saveOpen.load(std::memory_order_relaxed) || Util::FrameTime::Get().Now() - g_saveBegan < kMaxSaveWindowMs)
+			return;
+		REX::WARN("[Save] save window still open after {} s with no end event; closing it", kMaxSaveWindowMs / 1000);
+		EndSave();
+	}
+
 	void RegisterLoadEventSinks()
 	{
-		PersistenceHost::RegisterClient();
-		if (!SaveLoadEventSourcePrologueMatches()) {
-			REX::WARN("[Save] SaveLoadEvent GetEventSource prologue mismatch; relying on TESLoadGameEvent backstop");
-		} else if (auto* saveLoadSrc = RE::SaveLoadEvent::GetEventSource(); saveLoadSrc) {
+		PersistenceHost::RegisterEventSinks();
+		REX::INFO("[Feature] Requested-Save Safety Hook {}", InstallRequestedSaveHook() ? "INSTALLED" : "UNAVAILABLE");
+		if (auto* saveLoadSrc = RE::SaveLoadEvent::GetEventSource()) {
 			saveLoadSrc->RegisterSink(SaveLoadSink::GetSingleton());
 			REX::DEBUG("[Save] registered SaveLoadEvent begin sink");
 		} else {

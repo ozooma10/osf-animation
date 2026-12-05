@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -13,12 +13,12 @@ namespace OSF::Util
 
 namespace OSF::Animation
 {
+	struct AnimationClipSpec;
 	struct OzzAnimation;
 	struct OzzSkeleton;
 
 	namespace GraphManagerClipLoad
 	{
-		// Internal loading boundary; GraphManager.h remains the public playback surface.
 		struct Result
 		{
 			std::shared_ptr<const OzzSkeleton>  skeleton;
@@ -29,6 +29,11 @@ namespace OSF::Animation
 		};
 
 		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId);
-		Result LoadAfBytes(std::string_view a_clipKey, const std::vector<std::uint8_t>& a_bytes);
+
+		// Game thread. Reads the resource bytes of every clip the import caches do not hold yet
+		// and decodes them on the clip worker, so a later Load is a cache hit. Returns null when
+		// nothing needs decoding, otherwise a flag that turns true once the worker is done.
+		// Load stays authoritative: it reports failures and decodes inline anything left cold.
+		std::shared_ptr<const std::atomic<bool>> Warm(const std::vector<AnimationClipSpec>& a_clips);
 	}
 }

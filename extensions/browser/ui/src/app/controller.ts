@@ -1,0 +1,621 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "octane";
+import type { BrowserCommands } from "./commands";
+import { browserReducer } from "./reducer";
+import { normalizeCatalog, normalizeImportReport, type SceneModel } from "../model";
+import {
+  WHEEL_MAX,
+  activeLaunches,
+  castTokens,
+  comparePlayableItems,
+  hottestPickTarget,
+  labeledCast,
+  labeledFurniture,
+  libraryCustomOnly,
+  libraryFull,
+  playableItems,
+  playableSceneTitle,
+  playableVisible,
+  sceneById,
+  sceneTitle,
+  stageLabel,
+  validSelection,
+  wheelCandidates,
+  wheelKey,
+  wheelPool,
+} from "./selectors";
+import {
+  PREFERENCE_KEYS,
+  decodePreferences,
+  preferredOpenMode,
+} from "./settings";
+import {
+  PLAYER_CAST,
+  PLAYER_TOKEN,
+  createInitialState,
+  type ActiveLaunch,
+  type ActorIndicator,
+  type BrowserState,
+  type CastMember,
+  type NearbyTarget,
+  type PickTarget,
+  type WheelEntry,
+} from "./state";
+import { OsfUiBridge, hasOsfUiBridge, type AnimationBridge } from "../bridge/client";
+import { isRecord, type BridgeCommand, type NativeMessage } from "../bridge/contract";
+import type { DevCommands } from "../dev/debug";
+import {
+  NO_DEV_COMMANDS,
+  createDebugCommands,
+  createStandaloneBridge,
+  installWheelHook,
+  standaloneNearby,
+} from "../dev/standalone";
+
+// Keep `import.meta.env.DEV` guards inline: behind an alias Vite can't fold src/dev out of the bundle.
+
+function normalizeNearby(payload: unknown): NearbyTarget[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.filter(isRecord).map((item) => ({
+    token: Number(item.token) || 0,
+    name: String(item.name || "(unnamed)"),
+    formId: Number(item.formId) || 0,
+    distance: typeof item.distance === "number" ? item.distance : null,
+    isActor: !!item.isActor,
+    species: String(item.species || "").toLowerCase(),
+    sex: String(item.sex || "").toLowerCase(),
+    sceneCount: typeof item.sceneCount === "number" ? item.sceneCount : null,
+    customCount: typeof item.customCount === "number" ? item.customCount : null,
+    marker: !!item.marker,
+  })).filter((item) => item.token !== 0);
+}
+
+export function normalizeActive(payload: unknown): ActiveLaunch[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.filter(isRecord).map((scene): ActiveLaunch => ({
+    handle: Number(scene.handle) || 0,
+    nodeId: String(scene.nodeId || ""),
+    stage: Number.isInteger(scene.segment) ? scene.segment : Number.isInteger(scene.stage) ? scene.stage : 0,
+    canAdvance: typeof scene.canAdvance === "boolean" ? scene.canAdvance : undefined,
+    player: !!scene.player,
+    time: Math.max(0, Number(scene.time) || 0),
+    duration: Math.max(0, Number(scene.duration) || 0),
+    speed: Math.max(0, Number(scene.speed) || 0),
+    cast: Array.isArray(scene.cast) ? scene.cast.filter(isRecord).map((member) => ({
+      token: Number(member.token), name: String(member.name || "actor"), player: !!member.player,
+    })) : [],
+  })).filter((scene) => scene.handle !== 0);
+}
+
+function normalizeIndicators(payload: unknown): ActorIndicator[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.filter(isRecord).map((item) => ({
+    token: Number(item.token) || 0,
+    x: Number(item.x),
+    y: Number(item.y),
+    visible: !!item.visible,
+  })).filter((item) => item.token !== 0 && Number.isFinite(item.x) && Number.isFinite(item.y));
+}
+
+function normalizePickTargets(payload: unknown): PickTarget[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.filter(isRecord).map((item) => ({
+    token: Number(item.token) || 0,
+    x: Number(item.x),
+    y: Number(item.y),
+    cx: Number(item.cx),
+    cy: Number(item.cy),
+    rx: Number(item.rx),
+    ry: Number(item.ry),
+    // Older native sides omit depth: 0 degrades to pure ellipse scoring.
+    depth: Number.isFinite(Number(item.depth)) ? Number(item.depth) : 0,
+  })).filter((item) => item.token !== 0 && [item.x, item.y, item.cx, item.cy].every(Number.isFinite)
+    && item.rx > 0 && item.ry > 0);
+}
+
+function cloneWithPins(state: BrowserState, keys: readonly string[]): { catalog: SceneModel[]; library: SceneModel[] } {
+  const positions = new Map(keys.map((key, index) => [key, index + 1]));
+  const catalog = state.catalog.map((scene) => ({ ...scene, pinned: positions.get(wheelKey(scene.id, null)) ?? 0 }));
+  const library = state.library.map((scene) => ({
+    ...scene,
+    pinned: 0,
+    stages: scene.stages.map((stage) => ({ ...stage, pinned: positions.get(wheelKey(scene.id, stage.index)) ?? 0 })),
+  }));
+  return { catalog, library };
+}
+
+export function useBrowserController(): { state: BrowserState; commands: BrowserCommands; debugCommands: DevCommands; standalone: boolean } {
+  const [state, dispatch] = useReducer(browserReducer, undefined, createInitialState);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  // Dev-only: in game a fake bridge would hide a broken real one behind plausible data.
+  const standalone = useMemo(() => import.meta.env.DEV && !hasOsfUiBridge(), []);
+  const bridge = useMemo<AnimationBridge>(() => import.meta.env.DEV && standalone
+    ? createStandaloneBridge(() => stateRef.current)
+    : new OsfUiBridge(), [standalone]);
+  const handlerRef = useRef<(message: NativeMessage) => void>(() => undefined);
+  const preferencesReceived = useRef(false);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  const catalogTimer = useRef<number | undefined>(undefined);
+  const libraryTimer = useRef<number | undefined>(undefined);
+  const importsTimer = useRef<number | undefined>(undefined);
+  const wheelTimer = useRef<number | undefined>(undefined);
+  const catalogTries = useRef(0);
+  const libraryTries = useRef(0);
+  const catalogRevision = useRef(0);
+  const libraryRevision = useRef(0);
+  const importsTries = useRef(0);
+  const lastAdvance = useRef(0);
+
+  const showNotice = useCallback((kind: "info" | "ok" | "err", text: string) => {
+    dispatch({ type: "notice/show", kind, text });
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    if (kind !== "err") {
+      const serial = stateRef.current.notice.serial + 1;
+      noticeTimer.current = window.setTimeout(() => dispatch({ type: "notice/clear", serial }), 6000);
+    }
+  }, []);
+
+  const emit = useCallback((message: NativeMessage) => handlerRef.current(message), []);
+
+  const send = useCallback((command: BridgeCommand, fields: Record<string, unknown> = {}) => {
+    bridge.send(command, fields);
+  }, [bridge]);
+
+  const requestCatalog = useCallback((fresh = false) => {
+    if (fresh) { catalogTries.current = 0; dispatch({ type: "catalog/requested" }); }
+    if (catalogTimer.current) clearTimeout(catalogTimer.current);
+    send("osf.animation.catalog.get");
+    if (standalone) return;
+    if (catalogTries.current++ < 20) catalogTimer.current = window.setTimeout(() => requestCatalog(false), 1200);
+    else if (!stateRef.current.catalogReceived) showNotice("err", "No response from OSF Animation. Load a save and make sure OSF UI is present.");
+  }, [send, standalone, showNotice]);
+
+  const requestLibrary = useCallback((fresh = false) => {
+    if (fresh) { libraryTries.current = 0; dispatch({ type: "library/requested" }); }
+    if (libraryTimer.current) clearTimeout(libraryTimer.current);
+    send("osf.animation.library.get");
+    if (standalone) return;
+    if (libraryTries.current++ < 5) libraryTimer.current = window.setTimeout(() => requestLibrary(false), 1500);
+    else if (!stateRef.current.libraryReceived) showNotice("err", "No response from OSF Animation. The animation library didn't load — make sure a save is loaded.");
+  }, [send, standalone, showNotice]);
+
+  const requestImports = useCallback((fresh = false) => {
+    if (fresh) { importsTries.current = 0; dispatch({ type: "imports/requested" }); }
+    if (importsTimer.current) clearTimeout(importsTimer.current);
+    send("osf.animation.imports.get");
+    if (standalone) return;
+    if (importsTries.current++ < 4) importsTimer.current = window.setTimeout(() => requestImports(false), 1200);
+    else if (!stateRef.current.importsReceived) showNotice("err", "No import report from OSF Animation — the engine did not answer.");
+  }, [send, standalone, showNotice]);
+
+  handlerRef.current = (message) => {
+    const payload = message.payload;
+    const record = isRecord(payload) ? payload : {};
+    switch (message.type) {
+      case "runtime.ready":
+        // Emitted once the helper surface is complete; helper presence is the startup gate.
+        dispatch({ type: "runtime/ready" });
+        showNotice("ok", "Bridge online.");
+        send("osfui.gamepadMode", { mode: "buttons" });
+        send("osfui.handleBack", { handle: true });
+        // Re-request only what hasn't landed: each library.get rebuilds a ~MB payload natively.
+        if (!stateRef.current.catalogReceived) requestCatalog(true);
+        if (!stateRef.current.libraryReceived) requestLibrary(true);
+        break;
+      case "osf.animation.version": dispatch({ type: "plugin/received", plugin: record }); break;
+      case "osf.animation.world":
+        if (Number.isSafeInteger(record.generation) && record.generation > 0) {
+          dispatch({ type: "world/received", generation: record.generation });
+        }
+        // Reopen replays the current publication. Only request documents the view missed.
+        if (Number.isSafeInteger(record.catalogRevision) && record.catalogRevision > 0) {
+          if (stateRef.current.catalogReceived && catalogRevision.current !== record.catalogRevision && !catalogTimer.current) requestCatalog(true);
+          if (stateRef.current.libraryReceived && libraryRevision.current !== record.catalogRevision && !libraryTimer.current) requestLibrary(true);
+        }
+        break;
+      case "settings.data": {
+        const preferences = decodePreferences(record);
+        dispatch({ type: "settings/received", preferences });
+        // Only the initial replay seeds the opening tab; later writes keep the current session.
+        if (preferencesReceived.current) break;
+        preferencesReceived.current = true;
+        // settings.data can race the host's first visibility message, so apply the opening tab here too.
+        const current = stateRef.current;
+        if (!current.wheel) {
+          const mode = preferredOpenMode(current.lastBrowseMode, activeLaunches(current).length > 0);
+          dispatch({ type: "browser/opened", mode });
+          if (!current.libraryReceived) requestLibrary(true);
+        }
+        break;
+      }
+      case "osf.animation.catalog.data":
+        if (catalogTimer.current) clearTimeout(catalogTimer.current);
+        catalogTimer.current = undefined;
+        catalogRevision.current = Number(record.revision) || 0;
+        dispatch({ type: "catalog/received", scenes: normalizeCatalog(record.scenes ?? payload) });
+        break;
+      case "osf.animation.library.data":
+        if (libraryTimer.current) clearTimeout(libraryTimer.current);
+        libraryTimer.current = undefined;
+        libraryRevision.current = Number(record.revision) || 0;
+        dispatch({ type: "library/received", scenes: normalizeCatalog(record.scenes ?? payload, true) });
+        break;
+      case "osf.animation.imports.data": {
+        if (importsTimer.current) clearTimeout(importsTimer.current);
+        const report = normalizeImportReport(payload);
+        dispatch({ type: "imports/received", files: report.files, totals: report.totals });
+        break;
+      }
+      case "osf.animation.imports.reloadResult": {
+        const durationMs = Number(record.durationMs) || 0;
+        if (record.ok && isRecord(record.report)) {
+          const report = normalizeImportReport(record.report);
+          dispatch({ type: "imports/reloadSucceeded", files: report.files, totals: report.totals,
+            durationMs, scenes: Number(record.scenes) || report.totals.nodes, completedAt: Date.now() });
+          requestCatalog(true);
+          requestLibrary(true);
+          showNotice("ok", `Packs reloaded in ${Math.max(1, Math.round(durationMs))} ms. Review the import changes.`);
+        } else {
+          const error = String(record.error || "Pack reload failed.");
+          dispatch({ type: "imports/reloadFailed", error, durationMs, completedAt: Date.now() });
+          showNotice("err", error);
+        }
+        break;
+      }
+      case "osf.animation.imports.copyResult":
+        if (record.ok) showNotice("ok", "Full import report copied to the Windows clipboard.");
+        else showNotice("err", String(record.error || "The import report could not be copied."));
+        break;
+      case "osf.animation.wheel.data": {
+        if (!stateRef.current.wheel) break;
+        const entries: WheelEntry[] = Array.isArray(record.entries) ? record.entries.filter(isRecord).map((entry) => {
+          const scene = String(entry.scene || "");
+          const stage = Number.isInteger(entry.stage) ? entry.stage : null;
+          const title = String(entry.title || scene || "Animation");
+          return { scene, stage, title, key: wheelKey(scene, stage) };
+        }).filter((entry) => entry.scene) : [];
+        dispatch({ type: "wheel/received", customized: !!record.customized, entries });
+        break;
+      }
+      case "osf.animation.pick": {
+        // Misses and actor hits stay armed (multi-click cast building); a furniture hit disarms.
+        // An invalid reply means the target vanished or became ineligible after the marker poll.
+        if (!record.valid || !record.token) { showNotice("err", `That ${record.slot === "furniture" ? "furniture" : "actor"} is no longer available — pick again, or use SCAN.`); break; }
+        if (record.slot === "furniture") {
+          dispatch({ type: "pick/cancelled" });
+          dispatch({ type: "anchor/selected", anchor: { token: Number(record.token), name: String(record.name || "furniture"), distance: typeof record.distance === "number" ? record.distance : null } });
+          send("osf.animation.anchorMatch", { token: Number(record.token) });
+        } else {
+          const member: CastMember = Number(record.token) === PLAYER_TOKEN ? PLAYER_CAST : { token: Number(record.token), name: String(record.name || "actor"), distance: typeof record.distance === "number" ? record.distance : null, species: String(record.species || "human"), sex: String(record.sex || "").toLowerCase() };
+          const removing = stateRef.current.cast.some((candidate) => candidate.token === member.token);
+          dispatch({ type: "cast/toggled", member });
+          showNotice("ok", `${member.name} ${removing ? "removed from" : "added to"} the cast — click more, Esc to finish.`);
+        }
+        break;
+      }
+      case "osf.animation.openTarget": {
+        const token = Number(record.token);
+        if (!token || stateRef.current.seededTokens.has(token)) break;
+        dispatch({ type: "seeded/remembered", token });
+        if (record.slot === "furniture" && !stateRef.current.furniture) {
+          dispatch({ type: "anchor/selected", anchor: { token, name: String(record.name || "furniture"), distance: typeof record.distance === "number" ? record.distance : null } });
+          send("osf.animation.anchorMatch", { token });
+        } else if (record.slot !== "furniture" && !stateRef.current.cast.some((member) => member.token === token)) {
+          const member: CastMember = { token, name: String(record.name || "actor"), distance: typeof record.distance === "number" ? record.distance : null, species: String(record.species || "human"), sex: String(record.sex || "").toLowerCase() };
+          dispatch(stateRef.current.cast.length === 1 && stateRef.current.cast[0].kind === "player" ? { type: "cast/replaced", members: [member] } : { type: "cast/toggled", member });
+        }
+        break;
+      }
+      case "osf.animation.scanResults": {
+        const kind = record.kind === "furniture" ? "furniture" : "actor";
+        const targets = normalizeNearby(record.items);
+        dispatch({ type: "nearby/received", kind, targets });
+        showNotice("info", `${targets.length} nearby ${kind === "actor" ? `actor${targets.length === 1 ? "" : "s"}` : `furniture spot${targets.length === 1 ? "" : "s"}`} found.`);
+        break;
+      }
+      case "osf.animation.actorIndicators":
+        dispatch({ type: "indicators/received", items: normalizeIndicators(record.items) });
+        break;
+      case "osf.animation.pickTargets":
+        dispatch({ type: "pickTargets/received", slot: record.slot === "furniture" ? "furniture" : "actor", items: normalizePickTargets(record.items) });
+        break;
+      case "osf.animation.anchorMatch": dispatch({ type: "anchor/matched", token: Number(record.token), ids: new Set(Array.isArray(record.sceneIds) ? record.sceneIds.map(String) : []) }); break;
+      case "osf.animation.castMatch": dispatch({
+        type: "cast/matched",
+        tokens: Array.isArray(record.tokens) ? record.tokens.map(Number).filter(Number.isInteger) : [],
+        ids: new Set(Array.isArray(record.sceneIds) ? record.sceneIds.map(String) : []),
+      }); break;
+      case "osf.animation.activeLaunches": dispatch({ type: "active/received", scenes: normalizeActive(record.scenes) }); break;
+      case "osf.animation.launchResult":
+        if (record.ok && record.handle) {
+          const nodeId = String(record.nodeId || stateRef.current.selectedId || "");
+          const wheelLaunch = !!stateRef.current.wheel;
+          const afterLaunch = stateRef.current.preferences.afterLaunch;
+          dispatch({ type: "launch/succeeded", handle: Number(record.handle), nodeId, afterLaunch });
+          if (wheelLaunch || afterLaunch === "close") send("osf.animation.requestClose");
+          else showNotice("ok", `Playing "${sceneTitle(stateRef.current, nodeId)}" on handle ${record.handle}.`);
+        } else {
+          const error = String(record.error || "Launch failed.");
+          dispatch({ type: "launch/failed", error });
+          if (!stateRef.current.wheel) showNotice("err", error);
+        }
+        break;
+      case "osf.animation.notice": if (record.text) showNotice(record.kind === "err" || record.kind === "ok" ? record.kind : "info", String(record.text)); break;
+      case "osf.animation.mode": {
+        if (wheelTimer.current) clearTimeout(wheelTimer.current);
+        wheelTimer.current = undefined;
+        if (record.mode !== "wheel") { dispatch({ type: "wheel/exited" }); break; }
+        const target = isRecord(record.target) && typeof record.target.token === "number" ? { token: record.target.token, name: String(record.target.name || "Target") } : null;
+        const tagPrefix = String(record.tagPrefix || "player.emote.").toLowerCase();
+        dispatch({ type: "wheel/entered", tagPrefix, target });
+        wheelTimer.current = window.setTimeout(() => {
+          wheelTimer.current = undefined;
+          const current = stateRef.current;
+          if (!current.viewVisible || !current.wheel || current.wheel.requested) return;
+          dispatch({ type: "wheel/requested" });
+          send("osf.animation.wheel.get", { tagPrefix });
+        }, 0);
+        break;
+      }
+      case "ui.visibility":
+        if (!record.visible) {
+          if (wheelTimer.current) clearTimeout(wheelTimer.current);
+          wheelTimer.current = undefined;
+          dispatch({ type: "visibility/hidden" });
+        } else {
+          dispatch({ type: "visibility/shown" });
+          const current = stateRef.current;
+          const mode = preferredOpenMode(current.lastBrowseMode, activeLaunches(current).length > 0);
+          dispatch({ type: "browser/opened", mode });
+          if (!current.libraryReceived) requestLibrary(true);
+        }
+        if (record.visible) send("osf.animation.opened");
+        break;
+      case "ui.error": showNotice("err", `Bridge rejected a message: ${record.message || record.code || "unknown error"}`); break;
+      case "bridge.requestFailed":
+        showNotice("err", record.command === "settings.set"
+          ? "That preference could not be saved to OSF Settings."
+          : `OSF UI request failed: ${record.command || "unknown request"}.`);
+        break;
+    }
+  };
+
+  useEffect(() => {
+    const unsubscribe = bridge.subscribe((message) => emit(message));
+    if (import.meta.env.DEV && standalone) {
+      dispatch({ type: "runtime/ready" });
+      const nearby = standaloneNearby();
+      dispatch({ type: "nearby/received", kind: "actor", targets: normalizeNearby(nearby.actors) });
+      dispatch({ type: "nearby/received", kind: "furniture", targets: normalizeNearby(nearby.anchors) });
+      requestCatalog(true);
+      requestLibrary(true);
+      showNotice("info", "Standalone mode. Snapshot catalog; pick/scan/launch are stubbed. W = animation wheel · B = backdrop.");
+      installWheelHook(bridge);
+    } else {
+      requestCatalog(true);
+      requestLibrary(true);
+    }
+    return () => { unsubscribe(); bridge.dispose(); if (catalogTimer.current) clearTimeout(catalogTimer.current); if (libraryTimer.current) clearTimeout(libraryTimer.current); if (importsTimer.current) clearTimeout(importsTimer.current); if (wheelTimer.current) clearTimeout(wheelTimer.current); if (noticeTimer.current) clearTimeout(noticeTimer.current); };
+  }, []);
+
+  useEffect(() => {
+    if (!state.ready || !state.viewVisible || (!state.catalogReceived && !state.libraryReceived) || !state.cast.length) return;
+    send("osf.animation.castMatch", { tokens: castTokens(state) });
+  }, [state.ready, state.viewVisible, state.catalog, state.catalogReceived, state.library, state.libraryReceived, state.cast, send]);
+
+  useEffect(() => {
+    if (state.mode === "active") {
+      const selectedId = validSelection(state);
+      if (selectedId !== state.selectedId) dispatch({ type: "selection/changed", nodeId: selectedId });
+      return;
+    }
+    // Don't let whichever lane arrives first become a sticky default.
+    if (!state.selectedId && (!state.catalogReceived || !state.libraryReceived)) return;
+    const visible = playableItems(state)
+      .filter((item) => playableVisible(state, item))
+      .sort((a, b) => comparePlayableItems(state, a, b));
+    const currentValid = visible.some((item) => item.scene.id === state.selectedId
+      && (item.stage?.index ?? null) === state.selectedStage);
+    if (!currentValid) {
+      const first = visible[0];
+      dispatch({ type: "selection/changed", nodeId: first?.scene.id ?? null, stage: first?.stage?.index ?? null });
+    }
+  }, [state.catalog, state.catalogReceived, state.library, state.libraryReceived, state.mode, state.filters, state.allSpecies, state.browseAll, state.showHidden, state.browseKind, state.libCustomOnly, state.libFull, state.importView, state.cast, state.castMatch, state.furniture, state.anchorMatch]);
+
+  useEffect(() => {
+    document.body.classList.toggle("wheel-mode", !!state.wheel);
+    document.body.classList.toggle("live-mode", state.minimized);
+  }, [state.wheel, state.minimized]);
+
+  useEffect(() => {
+    const tokens = labeledCast(state).map(({ member }) => member.token);
+    const furniture = labeledFurniture(state);
+    if (furniture) tokens.push(furniture.token);
+    if (tokens.length === 0) {
+      if (state.actorIndicators.length) dispatch({ type: "indicators/received", items: [] });
+      return;
+    }
+    const project = () => send("osf.animation.projectActors", { tokens, width: innerWidth, height: innerHeight });
+    project();
+    const timer = window.setInterval(project, 80);
+    return () => clearInterval(timer);
+  }, [state.cast, state.furniture, state.viewVisible, state.wheel, state.minimized, state.preferences.actorLabels, send]);
+
+  useEffect(() => {
+    const slot = state.pickMode;
+    if (!slot || !state.viewVisible) return;
+    const project = () => send("osf.animation.projectPickables", { slot, width: innerWidth, height: innerHeight });
+    project();
+    const timer = window.setInterval(project, 100);
+    return () => clearInterval(timer);
+  }, [state.pickMode, state.viewVisible, send]);
+
+  useEffect(() => {
+    if (state.mode !== "active" || !state.viewVisible || !state.active?.length) return;
+    const refreshPlayback = () => send("osf.animation.playback.get");
+    refreshPlayback();
+    const timer = window.setInterval(refreshPlayback, 100);
+    return () => clearInterval(timer);
+  }, [state.mode, state.viewVisible, state.active?.length, send]);
+
+  const startPlayable = useCallback((stageIndex?: number, singleAnimation = false, nodeId?: string) => {
+    const current = stateRef.current;
+    const scene = sceneById(current, nodeId ?? current.selectedId);
+    if (!scene) return;
+    const effectiveStage = Number.isInteger(stageIndex) ? Number(stageIndex) : nodeId ? null : current.selectedStage;
+    const stageOnly = singleAnimation || (!!scene.library && effectiveStage != null);
+    const options: Record<string, unknown> = {
+      playerInputLock: Number(current.opts.playerInputLock),
+      camera: current.opts.camera,
+      speed: Number(current.opts.speed),
+    };
+    if (effectiveStage != null && effectiveStage > 0) options.stage = effectiveStage;
+    const castTokens = current.cast.map((member) => member.token);
+    const fields: Record<string, unknown> = {
+      nodeId: scene.id,
+      castTokens,
+      opts: options,
+      singleAnimation: stageOnly,
+    };
+    fields.location = {
+      mode: scene.requiresFurniture ? "furniture" : scene.worldPlacement === "followActor" ? "cast" : current.locationMode,
+      token: scene.requiresFurniture ? current.furniture?.token ?? 0 : current.locationToken ?? 0,
+    };
+    const roleNames = scene.roles.map((role) => role.name);
+    if (roleNames.length === castTokens.length && roleNames.every((name) => name && !/^role \d+$/i.test(name))) fields.roleNames = roleNames;
+    const furnitureToken = scene.requiresFurniture && current.furniture ? current.furniture.token : undefined;
+    if (furnitureToken != null) fields.furnitureToken = furnitureToken;
+    const title = playableSceneTitle(scene);
+    showNotice("info", `Launching "${effectiveStage != null ? `${title} · ${stageLabel(scene, effectiveStage)}` : title}"…`);
+    send("osf.animation.launch", fields);
+  }, [send, showNotice]);
+
+  const commands = useMemo<BrowserCommands>(() => ({
+    refresh: () => { requestCatalog(true); requestLibrary(true); },
+    setMode: (mode) => { dispatch({ type: "mode/changed", mode }); if (!stateRef.current.libraryReceived) requestLibrary(true); },
+    selectScene: (nodeId, stage = null) => dispatch({ type: "selection/changed", nodeId, stage }),
+    setSearch: (search) => dispatch({ type: "filter/search", search: search.trim().toLowerCase() }),
+    toggleSettings: (open) => dispatch({ type: "settings/open", open: open ?? !stateRef.current.settingsOpen }),
+    toggleImports: (open) => {
+      const next = open ?? !stateRef.current.importsOpen;
+      dispatch({ type: "imports/open", open: next });
+      // Always re-fetch: packs may have reloaded since the last report.
+      if (next) requestImports(true);
+    },
+    refreshImports: () => requestImports(true),
+    reloadImports: () => {
+      if (stateRef.current.importReload.status === "running") return;
+      dispatch({ type: "imports/reloadStarted" });
+      send("osf.animation.imports.reload");
+    },
+    toggleImportFile: (path, open) => dispatch({ type: "imports/expanded", path, open }),
+    setImportFilter: (filter) => dispatch({ type: "imports/filter", filter }),
+    setImportSearch: (value) => dispatch({ type: "imports/search", search: value.trim().toLowerCase() }),
+    viewImportContent: (path) => dispatch({ type: "imports/viewContent", path }),
+    copyImportReport: (path) => send("osf.animation.imports.copy", { path }),
+    setPreference: (key, value) => {
+      send("settings.set", { key: PREFERENCE_KEYS[key], value });
+    },
+    toggleBrowseAll: () => dispatch({ type: "browse/all" }),
+    toggleHidden: () => dispatch({ type: "browse/hidden" }),
+    setBrowseKind: (kind) => dispatch({ type: "browse/kind", kind }),
+    toggleSpecies: () => dispatch({ type: "filter/species" }),
+    toggleStep: (step) => dispatch({ type: "step/toggled", step }),
+    toggleMarkers: () => dispatch({ type: "markers/toggled" }),
+    scan: (kind) => { showNotice("info", `Scanning nearby ${kind === "furniture" ? "furniture" : "actors"}…`); send("osf.animation.scanNearby", { kind, nodeId: stateRef.current.selectedId || "" }); },
+    pick: (kind) => {
+      const armed = stateRef.current.pickMode === kind;
+      dispatch(armed ? { type: "pick/cancelled" } : { type: "pick/armed", kind });
+      showNotice("info", armed ? "World selection cancelled." : `Click the ${kind === "actor" ? "actor" : "furniture"} in the visible world. Drag still orbits; Esc cancels.`);
+    },
+    pickAt: (x, y, width, height) => {
+      const slot = stateRef.current.pickMode;
+      if (!slot) return;
+      // No native re-projection: the hot marker's token is the selection, so marker and click agree.
+      const hot = hottestPickTarget(stateRef.current.pickTargets, x * width, y * height, width, height);
+      if (!hot) {
+        showNotice("err", `No ${slot === "furniture" ? "furniture" : "actor"} was under that click — aim for its marker, or use SCAN.`);
+        return;
+      }
+      send("osf.animation.pickScreen", { slot, token: hot.token });
+    },
+    cancelPick: () => { if (stateRef.current.pickMode) { dispatch({ type: "pick/cancelled" }); showNotice("info", "World selection cancelled."); } },
+    toggleActor: (token) => { const actor = stateRef.current.nearbyActors.find((candidate) => candidate.token === token); if (actor) dispatch({ type: "cast/toggled", member: { token, name: actor.name, distance: actor.distance, species: actor.species || "human", sex: actor.sex } }); },
+    togglePlayer: () => dispatch({ type: "cast/toggled", member: PLAYER_CAST }),
+    removeMember: (index) => dispatch({ type: "cast/removed", index }),
+    moveMember: (index, delta) => dispatch({ type: "cast/moved", from: index, to: index + delta, after: delta > 0 }),
+    reorderMember: (from, to, after) => dispatch({ type: "cast/moved", from, to, after }),
+    toggleAnchor: (token) => { const current = stateRef.current; if (current.furniture?.token === token) dispatch({ type: "anchor/cleared" }); else { const anchor = current.nearbyFurniture.find((candidate) => candidate.token === token); if (anchor) { dispatch({ type: "anchor/selected", anchor: { token, name: anchor.name, distance: anchor.distance } }); send("osf.animation.anchorMatch", { token }); } } },
+    clearAnchor: () => dispatch({ type: "anchor/cleared" }),
+    selectLocation: (mode, token = null) => dispatch({ type: "location/selected", mode, token }),
+    toggleLibraryGroup: (key, open) => dispatch({ type: "library/group", key, open }),
+    toggleLibraryFull: () => {
+      const current = stateRef.current;
+      const value = libraryFull(current) ? "curated" : "full";
+      dispatch({ type: "imports/viewCleared" });
+      send("settings.set", { key: PREFERENCE_KEYS.libraryDetail, value });
+    },
+    toggleLibraryCustomOnly: () => {
+      const current = stateRef.current;
+      const value = libraryCustomOnly(current) ? "all" : "custom";
+      dispatch({ type: "imports/viewCleared" });
+      send("settings.set", { key: PREFERENCE_KEYS.librarySource, value });
+    },
+    toggleBriefAnimations: () => dispatch({ type: "brief/fullAnimations" }),
+    toggleOptions: () => dispatch({ type: "brief/options" }),
+    setOption: (field, value) => dispatch({ type: "brief/option", field, value }),
+    launch: startPlayable,
+    stop: (handle) => { const target = Number(handle) || stateRef.current.lastHandle; if (!target) return; send("osf.animation.stop", { handle: target }); dispatch({ type: "active/stopped", handle: target }); showNotice("info", `Stopping handle ${target}…`); },
+    stopAll: () => { for (const launch of activeLaunches(stateRef.current)) { send("osf.animation.stop", { handle: launch.handle }); dispatch({ type: "active/stopped", handle: launch.handle }); } },
+    advance: (handle) => {
+      const current = stateRef.current;
+      const launches = activeLaunches(current);
+      const target = Number(handle) || current.lastHandle || (launches.length === 1 ? launches[0].handle : 0);
+      if (!target || Date.now() - lastAdvance.current < 350) return;
+      lastAdvance.current = Date.now();
+      send("osf.animation.advance", { handle: target });
+    },
+    setPlayback: (handle, paused) => send("osf.animation.playback.set", {
+      handle,
+      paused,
+    }),
+    setMinimized: (minimized) => dispatch({ type: "minimized/changed", minimized }),
+    toggleWheelEntry: (scene, stage = null) => {
+      const current = stateRef.current;
+      const key = wheelKey(scene, stage);
+      const candidate = wheelCandidates(current).find((item) => item.key === key);
+      if (!candidate) return;
+      const entries = wheelPool(current).slice(0, WHEEL_MAX);
+      const index = entries.findIndex((item) => item.key === key);
+      if (index < 0) { if (entries.length >= WHEEL_MAX) { showNotice("err", `The animation wheel is full (${WHEEL_MAX}/${WHEEL_MAX}).`); return; } entries.push(candidate); } else entries.splice(index, 1);
+      const pinned = cloneWithPins(current, entries.map((entry) => entry.key));
+      dispatch({ type: "wheel/customized", ...pinned });
+      send("osf.animation.wheel.set", { entries: entries.map((entry) => entry.stage == null ? { scene: entry.scene } : { scene: entry.scene, stage: entry.stage }) });
+    },
+    moveWheelEntry: (scene, stage, direction) => {
+      const current = stateRef.current;
+      const entries = wheelPool(current).slice(0, WHEEL_MAX);
+      const from = entries.findIndex((entry) => entry.key === wheelKey(scene, stage));
+      const to = from + direction;
+      if (from < 0 || to < 0 || to >= entries.length) return;
+      [entries[from], entries[to]] = [entries[to], entries[from]];
+      dispatch({ type: "wheel/customized", ...cloneWithPins(current, entries.map((entry) => entry.key)) });
+      send("osf.animation.wheel.set", { entries: entries.map((entry) => entry.stage == null ? { scene: entry.scene } : { scene: entry.scene, stage: entry.stage }) });
+    },
+    resetWheel: () => { const pinned = cloneWithPins(stateRef.current, []); dispatch({ type: "wheel/reset", ...pinned }); send("osf.animation.wheel.set", { reset: true }); showNotice("info", "Animation wheel reset to installed defaults."); },
+    focusWheel: (index) => dispatch({ type: "wheel/focused", focus: index }),
+    pickWheel: (index) => { const current = stateRef.current; const wheel = current.wheel; if (!wheel || wheel.launching) return; const entry = wheel.entries[index]; if (!entry) return; dispatch({ type: "wheel/launching", key: entry.key }); send("osf.animation.launch", { nodeId: entry.scene, castTokens: [wheel.target?.token ?? PLAYER_TOKEN], opts: entry.stage == null ? {} : { stage: entry.stage } }); },
+    cancelWheel: () => send("osf.animation.requestClose"),
+    requestClose: () => send("osf.animation.requestClose"),
+    beginOrbitCapture: () => send("osfui.relativePointer", { active: true }),
+    endOrbitCapture: () => send("osfui.relativePointer", { active: false }),
+    orbit: (dx, dy, wheel) => send("osf.animation.orbit", { dx, dy, wheel }),
+  }), [requestCatalog, requestLibrary, requestImports, send, showNotice, standalone, startPlayable]);
+
+  const debugCommands = useMemo<DevCommands>(
+    () => import.meta.env.DEV ? createDebugCommands({ dispatch, send, requestCatalog, stateRef }) : NO_DEV_COMMANDS,
+    [requestCatalog, send],
+  );
+
+  return { state, commands, debugCommands, standalone };
+}
