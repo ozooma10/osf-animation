@@ -20,6 +20,29 @@ namespace OSF::Animation
 		std::string landmark;  // named source marker requests a body-qualified live point at publication
 	};
 
+	inline constexpr std::size_t kMaxHandDigits = 5, kMaxDigitProbes = 16;
+
+	// A thumb or finger that closes onto the worn surface once the hand is seated.
+	struct HandDigitSpec
+	{
+		std::array<std::string, 3> chain;   // knuckle to tip
+		std::array<float, 3>       curl{};  // flexion in radians at full closure
+		std::vector<RE::NiPoint3>  probes;  // wrist-local skin points in the authored hand pose
+	};
+
+	// All offsets and directions are in their named bone's local space.
+	struct HandContactSpec
+	{
+		std::size_t                handRole{}, surfaceRole{};
+		std::array<std::string, 3> chain;
+		std::string                surfaceBone;
+		RE::NiPoint3               palm{}, palmNormal{}, center{}, normal{};
+		std::vector<RE::NiPoint3>  handProbes;
+		std::vector<HandDigitSpec> digits;
+		float                      patchRadius{}, fallbackDepth{}, clearance{}, maxDistance{};
+		float                      start{}, end{ 1 };
+	};
+
 	struct PlantedFoot
 	{
 		std::string thigh, calf, foot;

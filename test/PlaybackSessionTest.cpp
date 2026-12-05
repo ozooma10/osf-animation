@@ -1,14 +1,16 @@
 // Exercise the production shared-clock transport without actors, hooks or a running game.
-#include "Check.h"
+#include "API/ContactLandmarkResolver.h"
+#include "Animation/ClipContact.h"
+#include "Animation/FootPlant.h"
+#include "Animation/HandDigit.h"
 #include "Animation/Scene.h"
-#include "Scene/SceneFoundation.h"
+#include "Animation/SegmentAim.h"
+#include "Animation/WornSurface.h"
+#include "Check.h"
 #include "Scene/AlignmentState.h"
 #include "Scene/ContactAlignment.h"
 #include "Scene/ContactSegment.h"
-#include "Animation/FootPlant.h"
-#include "Animation/ClipContact.h"
-#include "Animation/SegmentAim.h"
-#include "API/ContactLandmarkResolver.h"
+#include "Scene/SceneFoundation.h"
 
 extern "C" bool __cdecl OSF_RegisterContactLandmarkResolverV1(OSF::API::ContactLandmarkResolverV1);
 #include "Matchmaking/RoleBinding.h"
@@ -406,6 +408,62 @@ int main()
 		Check(!ClipContactPoint(local, parents, -1, {}, {}), "absent canonical bone refuses target");
 		parents[1] = 1;
 		Check(!ClipContactPoint(local, parents, 1, {}, {}), "invalid source ancestry refuses target");
+	});
+
+	Run("hand pads find the outermost garment triangle", [] {
+		SurfacePatch patch;
+		patch.triangles = { { 0, 1, 2 }, { 3, 5, 4 }, { 0, 0, 1 } };
+		const std::array<RE::NiPoint3, 6> points{ { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, .2f }, { 1, 0, .3f }, { 0, 1, .4f } } };
+		const auto                        depth = patch.OuterDepth(points, .25f, .25f);
+		Check(depth.has_value(), "a hand pad can rest on a folded garment");
+		if (depth)
+			Near(*depth, .275f, "outermost sloping triangle sets pad clearance in either winding");
+		Check(!patch.OuterDepth(points, .9f, .9f), "an off-sleeve pad has no contact");
+		// A digit beside the sleeve measures to its nearest edge, not to whatever lies below.
+		const auto beside = patch.Distance(points, { -.03f, .5f, .01f }, .05f);
+		if (Check(beside.has_value(), "a pad beside the sleeve still finds it"))
+			Near(*beside, std::hypot(.03f, .01f), "distance runs to the nearest edge");
+		const auto above = patch.Distance(points, { .2f, .2f, .29f }, .05f);
+		if (Check(above.has_value(), "a pad over the outer fold finds it"))
+			Check(*above > .029f && *above < .03f, "the perpendicular distance is shorter than the height above a slope");
+		const auto sunk = patch.Distance(points, { .2f, .2f, .1f }, .05f);
+		Check(sunk && *sunk < 0, "a pad beneath the outer fold is inside");
+		Check(!patch.Distance(points, { -.2f, .5f, .01f }, .05f), "a pad far from the sleeve has no contact");
+	});
+
+	Run("a digit closes towards the palm side until its pad meets the surface", [] {
+		using namespace FootPlant;
+		// A straight thumb along X under a wrist-space base. The palm faces -Z.
+		const Transform                base{ Quaternion::FromAxisAngle(Float3::z_axis(), 0.3f), { 0.02f, 0.01f, 0 }, 1 };
+		const Transform                link{ Quaternion::identity(), { 0.03f, 0, 0 }, 1 };
+		const std::array               local{ link, link, link };
+		const std::array<float, 3>     curl{ 0.5f, 0.2f, 0.1f };
+		const Float3                   palmNormal{ 0, 0, -1 };
+		const auto                     open = HandDigit::Curl(base, local, palmNormal, curl, 0);
+		const auto                     authored = Compose(Compose(Compose(base, link), link), link);
+		Near(Length(open[2].position - authored.position), 0, "an open digit keeps the authored pose");
+		const auto half = HandDigit::Curl(base, local, palmNormal, curl, 0.5f);
+		Near(Length(half[1].position - half[0].position), 0.03f, "flexion preserves bone length");
+		Check(half[2].position.z < half[1].position.z && half[1].position.z < open[1].position.z, "each joint moves to the palm side");
+		const auto first = Normalize(Conjugate(base.rotation) * half[0].rotation);
+		Near(std::acos(std::clamp(std::abs(first.w), 0.f, 1.f)) * 2, 0.25f, "the knuckle's local rotation carries half its curl");
+		// The pad rides on the tip joint. The surface lies 12 mm to the palm side.
+		const auto pad = open[2].InverseDirection(Float3{ 0.01f, 0, 0 });
+		const auto gap = [&](float closure) -> std::optional<float> {
+			const auto tip = HandDigit::Curl(base, local, palmNormal, curl, closure)[2];
+			return tip.Point(pad).z + 0.012f;
+		};
+		float closure = 0;
+		for (int frame = 0; frame < 12; ++frame) {
+			const float next = HandDigit::Advance(closure, gap);
+			Check(std::abs(next - closure) <= 0.1f + 1e-6f, "one frame moves the digit by a bounded step");
+			closure = next;
+		}
+		Near(*gap(closure), 0, "the pad settles on the surface");
+		Check(closure > 0.1f && closure < 0.9f, "contact is reached part way through the curl");
+		Near(HandDigit::Advance(0, [](float c) -> std::optional<float> { return -0.004f - 0.02f * c; }), 0, "a pad already inside the surface stays open");
+		Near(HandDigit::Advance(1, [](float c) -> std::optional<float> { return 0.05f - 0.02f * c; }), 1, "an unreachable surface leaves the digit at full closure");
+		Near(HandDigit::Advance(0.4f, [](float) -> std::optional<float> { return {}; }), 0.4f, "a pad off the surface holds its closure");
 	});
 
 	Run("temporary pivot releases the same rig input across stop, replacement, withdrawal and manual changes", [] {

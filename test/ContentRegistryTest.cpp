@@ -300,6 +300,10 @@ namespace
 		reg.LoadAll();
 		const auto plan = reg.BuildNodePlan(reg.Find("contact/paired"), 2);
 		if (Check(plan && plan->stages.size() == 3, "paired contact fixture builds an ordered plan")) {
+			const auto& hand = plan->stages[0].handContact;
+			Check(hand && hand->handRole == 0 && hand->surfaceRole == 1 && hand->chain[2] == "Hand" && hand->surfaceBone == "Arm" && hand->normal.z == 1 && !plan->stages[1].handContact, "hand surface binding and unit normal reach only the authored playback stage");
+			Check(hand && hand->digits.size() == 1 && hand->digits[0].chain[2] == "Thumb2" && std::abs(hand->digits[0].curl[0] - 0.5235988f) < 1e-6f && hand->digits[0].curl[2] == 0 && hand->digits[0].probes.size() == 1 && hand->digits[0].probes[0].y == 0.05f,
+				"a closing digit keeps its joints, its flexion in radians and its skin probes");
 			const auto& contact = plan->stages[0].contactAlignment;
 			Check(contact && contact->reference.role == 0 && contact->moving.role == 1 &&
 				contact->reference.bone == "Head" && contact->moving.offset.y == 2 &&
@@ -341,12 +345,9 @@ namespace
 				axisPlan->stages[0].contactAlignment->movingSupportBones.size() == 2,
 				"base resolves through file landmarks on the moving actor");
 		}
-		constexpr const char* invalid[]{ "source-axis-missing", "source-axis-same", "source-missing-reference", "source-with-table", "source-with-offset",
-			"source-inline", "source-mode", "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
-			"missing-offset", "vector-size", "bad-number", "window-order", "window-range", "negative-cap", "unknown-key",
-			"one-sample", "many-samples", "invalid-sample-shape", "nonfinite-sample",
-			"feet-not-array", "feet-empty", "feet-over-limit", "feet-missing-joint", "feet-bad-name",
-			"feet-duplicate", "feet-overlap", "feet-unknown-key" };
+		constexpr const char* invalid[]{ "source-axis-missing", "source-axis-same", "source-missing-reference", "source-with-table", "source-with-offset", "source-inline", "source-mode", "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
+			"missing-offset", "vector-size", "bad-number", "window-order", "window-range", "negative-cap", "unknown-key", "one-sample", "many-samples", "invalid-sample-shape", "nonfinite-sample", "feet-not-array", "feet-empty", "feet-over-limit", "feet-missing-joint",
+			"feet-bad-name", "hand-same-role", "feet-duplicate", "feet-overlap", "feet-unknown-key" };
 		for (const auto* name : invalid)
 			Check(!reg.Find(std::string("invalid/") + name), std::string("bad contact data is refused: ") + name);
 		Check(reg.LoadErrors().size() == std::size(invalid), "each malformed contact definition produces one diagnostic");

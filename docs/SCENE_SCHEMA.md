@@ -273,6 +273,31 @@ Use lowercase letters, digits, periods, underscores, or hyphens in landmark IDs 
 - `movingAxisBase` names a third landmark on the moving actor for clip-derived targets. Its live point must be at the base joint's origin, with the moving tip below it in the joint hierarchy. The base rotates toward the reference while the actor stays in place. Optional `movingSupportBones` lists one to eight distinct joints outside the rotated subtree.
 - `plantedFeet` takes one or two leg chains on the moving actor, for example `[{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"}]`. All joint names must be distinct. Use it to preserve the authored foot trajectory while the actor is translated.
 
+## Hand contact with another actor
+
+An anchored stage can declare one `handContact`. OSF fits the surface at stage entry using the other actor’s skin and equipped third-person armor addon models. During playback it skins the fitted garment patch with the actor’s current pose, aligns the palm to the outward direction, and solves the upper arm, forearm, and wrist. A stage can use this together with mouth alignment and planted feet.
+
+```json
+"handContact": {
+  "handRole": 0, "surfaceRole": 1,
+  "chain": ["R_Biceps", "R_Forearm", "R_Wrist"],
+  "palm": [0.06, 0.001, -0.0225], "palmNormal": [-0.12, -0.30, -1],
+  "handProbes": [[0.06, 0, -0.02], [0.15, 0.02, -0.01], [0.09, 0.05, -0.055]],
+  "surfaceBone": "L_Biceps", "center": [0.095, 0, 0], "normal": [0, 0.458, 0.889],
+  "patchRadius": 0.022, "fallbackDepth": 0.074, "clearance": 0.003, "maxDistance": 0.16,
+  "digits": [{"chain": ["R_Thumb", "R_Thumb1", "R_Thumb2"], "curl": [30, 9, 6], "probes": [[0.093, 0.052, -0.057]]}],
+  "window": [0, 1]
+}
+```
+
+Roles index the stage cast. The three arm joints must form a directly connected, animated chain. Measure `palm` on the skin in wrist-local coordinates and point `palmNormal` out of the palm toward the other actor. Optional `handProbes` are 1–64 wrist-local skin points in the authored hand pose. Sample the palm pads, thumb, fingertips, and wrist edge. These points seat the hand on folds and curved surfaces. The example uses three points for brevity.
+
+In the surface bone’s local coordinates, `center` is the origin of the outward measurement and `normal` points toward the palm. `patchRadius` spaces the initial surface samples. `clearance` is the skin-to-garment gap, `fallbackDepth` supplies an authored surface for unsupported assets, and `maxDistance` limits wrist correction. Distances are in game metres. The optional phase window defaults to the whole clip. The solver retains the elbow bend and respects arm reach.
+
+The seated hand is rigid, so a thumb or finger that reaches past the curve of an arm floats by an amount that depends on the garment. Optional `digits` lists up to five of them to close onto the surface. `chain` names the three joints from knuckle to tip, which must be animated and descend from the wrist. `curl` is each joint's flexion in degrees at full closure, turning towards `palmNormal`. `probes` are 1–16 wrist-local skin points on that digit in the authored hand pose. Each frame the digit closes from the authored pose until its nearest probe is `clearance` from the garment, and stays open where the authored pose already touches. This gap is a true distance, so a thumb can close around the side of an arm. Author the clip with these digits open, and leave their probes in `handProbes` so the open pose never cuts into a bulky garment. Debug logging reports the first digit's closure, from 0 to 1.
+
+Fitting reads loose or archived Starfield NIF models (streams 172, 173, and 175) and embedded or external LOD 0 skin geometry. Attached visible shapes take priority over equipped models whose render nodes cannot be identified. Outfit changes are picked up on the next stage entry. Cloth simulation and shape-key deformation are outside the skeletal fit. Debug logging reports the selected asset, measured depth, correction, and residual IK error.
+
 ## Curated animations
 
 Use `clipLibrary` to publish individual animations in the Browser's **Animations** catalog. It can stand alone or share a file with `nodes`.
