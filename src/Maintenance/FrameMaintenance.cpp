@@ -10,6 +10,7 @@
 #include "Serialization/SaveSafety.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
+#include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "REL/THook.h"
@@ -18,14 +19,33 @@
 #include "Testing/D3AudioProbe.h"
 #endif
 
+#include <array>
 #include <optional>
 
 namespace OSF::Maintenance
 {
 	namespace
 	{
-		constexpr std::ptrdiff_t kMainUpdateCallOffset = 0x2D6;
+		// Verified Main::Update (99488) -> Main::UpdateSub (99406) call sites on 1.16.244:
+		// +0x2D6 on Steam, +0x213 on PC Game Pass (no Steamworks prologue block).
+		constexpr std::array<std::ptrdiff_t, 2> kMainUpdateCallOffsets{ 0x2D6, 0x213 };
+		constexpr std::array<std::uint8_t, 7>   kMainUpdatePreCallBytes{ 0x44, 0x89, 0xBB, 0x54, 0x04, 0x00, 0x00 };
 		std::optional<REL::THook<void()>> g_frameHook;
+
+		std::optional<std::ptrdiff_t> ResolveMainUpdateCallOffset(const REL::ID a_mainLoop, const REL::ID a_target)
+		{
+			const auto base = a_mainLoop.address();
+			const auto expectedTarget = a_target.address();
+			for (const auto offset : kMainUpdateCallOffsets) {
+				const auto site = base + offset;
+				if (Util::Hooking::PrologueMatches(site - kMainUpdatePreCallBytes.size(), kMainUpdatePreCallBytes) &&
+					*reinterpret_cast<const std::uint8_t*>(site) == 0xE8 &&
+					REL::ASM::CALL5::TARGET(site) == expectedTarget) {
+					return offset;
+				}
+			}
+			return std::nullopt;
+		}
 
 		void FrameThunk() noexcept
 		{
@@ -81,12 +101,18 @@ namespace OSF::Maintenance
 			} catch (...) {}
 		});
 		const REL::ID mainLoop{ 99488 };
-		g_frameHook.emplace("[Anim] Frame::MainUpdate", mainLoop, kMainUpdateCallOffset, &FrameThunk);
-		if (!g_frameHook->Init() || !g_frameHook->Enable()) {
-			REX::ERROR("[Boot] Main-loop frame hook could not be installed at 99488+0x{:X}", kMainUpdateCallOffset);
+		const REL::ID mainUpdateTarget{ 99406 };
+		const auto callOffset = ResolveMainUpdateCallOffset(mainLoop, mainUpdateTarget);
+		if (!callOffset) {
+			REX::ERROR("[Boot] Main-loop frame hook call site could not be verified inside 99488 (expected target 99406)");
 			return false;
 		}
-		REX::TRACE("[Boot] installed frame maintenance after Main update at 99488+0x{:X} (native target 99406)", kMainUpdateCallOffset);
+		g_frameHook.emplace("[Anim] Frame::MainUpdate", mainLoop, *callOffset, &FrameThunk);
+		if (!g_frameHook->Init() || !g_frameHook->Enable()) {
+			REX::ERROR("[Boot] Main-loop frame hook could not be installed at 99488+0x{:X}", *callOffset);
+			return false;
+		}
+		REX::TRACE("[Boot] installed frame maintenance after Main update at 99488+0x{:X} (native target 99406)", *callOffset);
 		return true;
 	}
 }

@@ -63,8 +63,7 @@ namespace OSF::Audio::Wwise
             0x48,0x89,0x5C,0x24,0x10,0x57,0x48,0x83,0xEC,0x30,0x48,0x8B,0xDA,0x48,0x8B,0xF9};
         const auto reg = REL::ID(150401).address(), unreg = REL::ID(150436).address();
         const auto pos = REL::ID(150420).address();
-        if (reg != REL::Offset(0x2CD5D20).address() || unreg != REL::Offset(0x2CD7800).address() ||
-            pos != REL::Offset(0x2CD6BA0).address() ||
+        if (!reg || !unreg || !pos ||
             std::memcmp(reinterpret_cast<void*>(reg),objectBytes.data(),objectBytes.size()) ||
             std::memcmp(reinterpret_cast<void*>(unreg),objectBytes.data(),objectBytes.size()) ||
             std::memcmp(reinterpret_cast<void*>(pos),positionBytes.data(),positionBytes.size())) {
