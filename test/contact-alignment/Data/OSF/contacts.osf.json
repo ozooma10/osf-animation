@@ -2,6 +2,10 @@
   "schema": 2,
   "nodes": [
     {
+      "id": "invalid/hand-same-role",
+      "stages": [{"clips":["a.glb","b.glb"], "handContact":{"handRole":0,"surfaceRole":0}}]
+    },
+    {
       "id": "invalid/feet-not-array",
       "stages": [{
         "clips": ["a.glb", "b.glb"],
@@ -174,6 +178,12 @@
       "stages": [
         {
           "clips": ["a.glb", "b.glb"],
+          "handContact": {
+            "handRole":0, "surfaceRole":1, "chain":["Upper","Lower","Hand"], "surfaceBone":"Arm",
+            "palm":[0.06,0,0], "palmNormal":[0,0,-1], "center":[0.09,0,0], "normal":[0,0,2],
+            "patchRadius":0.02, "fallbackDepth":0.07, "clearance":0.002, "maxDistance":0.15,
+            "digits": [{"chain":["Thumb","Thumb1","Thumb2"], "curl":[30,9,0], "probes":[[0.09,0.05,-0.05]]}]
+          },
           "contactAlignment": {
             "targetSamples": [[0,0,0],[2,4,6],[6,0,2]],
             "plantedFeet": [{"thigh":"L_Thigh","calf":"L_Calf","foot":"L_Foot"},{"thigh":"R_Thigh","calf":"R_Calf","foot":"R_Foot"}],

@@ -1,8 +1,9 @@
-#include "API/EngineServices.h"
-#include "API/ContactLandmarkResolver.h"
-#include "Util/NativeMainThreadQueue.h"
 #include "GraphManager.h"
+#include "API/ContactLandmarkResolver.h"
+#include "API/EngineServices.h"
+#include "Animation/WornSurface.h"
 #include "GraphManagerClipLoad.h"
+#include "Util/NativeMainThreadQueue.h"
 
 #include "Animation/PlaybackAdmission.h"
 
@@ -202,6 +203,17 @@ namespace OSF::Animation
 
 		void ResolveStageLandmarks(PlaybackSession& session, std::uint32_t stage, const std::vector<RE::Actor*>& actors)
 		{
+			const auto& hand = session.stages[stage].handContact;
+			if (hand && hand->surfaceRole < actors.size()) {
+				auto&            track = session.contactTracking;
+				const auto       fit = MeasureWornSurface(actors[hand->surfaceRole], *hand);
+				std::scoped_lock guard(track.lock);
+				track.hand = {};
+				track.hand.stage = stage;
+				track.hand.depth = fit.depth;
+				track.hand.patch = fit.patch;
+				REX::DEBUG("[Anim] hand surface actor={:08X} bone={} model={} depth={:.4f}", actors[hand->surfaceRole]->GetFormID(), hand->surfaceBone, fit.source, fit.depth);
+			}
 			const auto& contact = session.stages[stage].contactAlignment;
 			if (!contact || !contact->UsesClipTargets()) return;
 			const auto& ref = contact->reference;
@@ -1658,6 +1670,7 @@ namespace OSF::Animation
 		std::shared_ptr<Graph> contactGraph;
 		RE::TESObjectREFR* contactOwner = nullptr;
 		Graph::ContactFrame contactFrame;
+		Graph::HandEdits handEdits{};
 		{
 			// Stamp right before the engine's compose+commit; managed graph counts are small, so scan linearly.
 			auto& gm = GetSingleton();
@@ -1749,6 +1762,13 @@ namespace OSF::Animation
 									g->PlantContactFeet(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), logicalWorld, contactFrame);
 								}
 
+								if (stamped && g->playbackSession && g->playbackSession->stages[g->appliedStage].handContact) {
+									g->ApplyHandContact(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), handEdits);
+									if (handEdits.front().locals) {
+										contactGraph = g;
+										contactOwner = refr;
+									}
+								}
 								// Logical heading too (root only affects rendering).
 								refr->data.angle.z = pinHeading;
 							}
@@ -1780,8 +1800,10 @@ namespace OSF::Animation
 			// write, including after an intervening stop/rebind, so an unanimated joint cannot drift.
 			std::scoped_lock graphLock(contactGraph->stateLock);
 			Graph::RestoreContactAim(*a_this, contactFrame);
+			if (a_this->rig && a_this->rig->local)
+				for (const auto& edit : handEdits) edit.Restore(a_this->rig->local->data, a_this->rigBoneCount);
 			const auto found = gm.graphs.find(contactOwner);
-			if (found != gm.graphs.end() && found->second == contactGraph) {
+			if (contactFrame.playback && found != gm.graphs.end() && found->second == contactGraph) {
 				contactGraph->ObserveContact(*a_this, contactFrame);
 			}
 		}

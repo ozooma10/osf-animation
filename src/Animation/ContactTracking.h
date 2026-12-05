@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Animation/ContactMarkers.h"
+#include "Animation/WornSurface.h"
 
 #include <array>
 #include <chrono>
@@ -32,6 +32,23 @@ namespace OSF::Animation
 		std::optional<std::array<ContactMarker, 3>> liveMarkers; // reference, moving, optional segment base
 		std::uint32_t resolvedStage = UINT32_MAX;
 		std::uint64_t landmarkRevision = 0;
+		struct SurfaceSample
+		{
+			RE::NiPoint3      point{}, normal{};
+			float             phase{};
+			Clock::time_point measured{};
+		};
+		struct HandSurface
+		{
+			std::uint32_t                       stage = UINT32_MAX;
+			float                               depth{};
+			std::shared_ptr<const SurfacePatch> patch;
+			std::vector<RE::NiPoint3>           posed;  // tangent, bitangent and depth in surface-bone space
+			RE::NiPoint3                        tangent{}, bitangent{};
+			float                               scale{ 1 };
+			std::optional<SurfaceSample>        sample;
+			int                                 logBin = -1;
+		} hand;
 		int reportedPhaseBin = -1;
 		std::uint32_t stage = UINT32_MAX;
 		std::array<std::uint64_t, 2> bindings{};

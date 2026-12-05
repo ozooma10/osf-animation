@@ -1405,6 +1405,107 @@ namespace OSF::Registry
 			return spec;
 		}
 
+		Animation::HandContactSpec ParseHandContact(const json& value, size_t count, const std::string& subject)
+		{
+			if (!value.is_object())
+				throw std::runtime_error(subject + " requires an object");
+			constexpr const char* keys[]{ "handRole", "surfaceRole", "chain", "surfaceBone", "palm", "palmNormal", "center", "normal", "patchRadius", "fallbackDepth", "clearance", "maxDistance", "window", "handProbes", "digits" };
+			Util::JsonView{ value, subject }.RejectUnknownKeys(keys);
+			Animation::HandContactSpec spec;
+			auto                       role = [&](const char* key) -> size_t {
+				const auto& n = value.at(key);
+				if (!n.is_number_integer() || n < 0 || n >= count)
+					throw std::runtime_error(subject + " invalid " + key);
+				return n.get<size_t>();
+			};
+			spec.handRole = role("handRole");
+			spec.surfaceRole = role("surfaceRole");
+			if (spec.handRole == spec.surfaceRole)
+				throw std::runtime_error(subject + " needs distinct participants");
+			const auto& chain = value.at("chain");
+			if (!chain.is_array() || chain.size() != 3)
+				throw std::runtime_error(subject + " needs three arm joints");
+			std::unordered_set<std::string> seen;
+			for (size_t i = 0; i < 3; ++i) {
+				spec.chain[i] = ContactBoneName(chain[i], subject);
+				if (!seen.insert(ToLower(spec.chain[i])).second)
+					throw std::runtime_error(subject + " repeated arm joint");
+			}
+			spec.surfaceBone = ContactBoneName(value.at("surfaceBone"), subject);
+			auto vector = [&](const char* key, bool unit = false) {
+				const auto  p = ReadVector3(value.at(key), key, subject);
+				const float length = std::hypot(p[0], p[1], p[2]);
+				if (!std::isfinite(length) || (unit && length < 1e-5f))
+					throw std::runtime_error(subject + " invalid " + key);
+				const float k = unit ? 1 / length : 1;
+				return RE::NiPoint3{ p[0] * k, p[1] * k, p[2] * k };
+			};
+			spec.palm = vector("palm");
+			spec.palmNormal = vector("palmNormal", true);
+			auto probes = [&](const json& points, const char* key, size_t limit, std::vector<RE::NiPoint3>& out) {
+				if (!points.is_array() || points.empty() || points.size() > limit)
+					throw std::runtime_error(subject + " expects 1 to " + std::to_string(limit) + " " + key);
+				for (const auto& point : points) {
+					const auto p = ReadVector3(point, key, subject);
+					if (!std::isfinite(std::hypot(p[0], p[1], p[2])) || std::hypot(p[0], p[1], p[2]) > 2)
+						throw std::runtime_error(subject + " invalid hand probe");
+					out.emplace_back(p[0], p[1], p[2]);
+				}
+			};
+			if (auto it = value.find("handProbes"); it != value.end())
+				probes(*it, "handProbes", 64, spec.handProbes);
+			if (auto it = value.find("digits"); it != value.end()) {
+				if (!it->is_array() || it->empty() || it->size() > Animation::kMaxHandDigits)
+					throw std::runtime_error(subject + " expects 1 to " + std::to_string(Animation::kMaxHandDigits) + " digits");
+				for (const auto& entry : *it) {
+					if (!entry.is_object())
+						throw std::runtime_error(subject + " digit requires an object");
+					constexpr const char* digitKeys[]{ "chain", "curl", "probes" };
+					Util::JsonView{ entry, subject + " digit" }.RejectUnknownKeys(digitKeys);
+					const auto& joints = entry.at("chain");
+					const auto& curl = entry.at("curl");
+					if (!joints.is_array() || joints.size() != 3 || !curl.is_array() || curl.size() != 3)
+						throw std::runtime_error(subject + " digit needs three joints and three curl angles");
+					auto& digit = spec.digits.emplace_back();
+					float total = 0;
+					for (size_t i = 0; i < 3; ++i) {
+						digit.chain[i] = ContactBoneName(joints[i], subject);
+						if (!seen.insert(ToLower(digit.chain[i])).second)
+							throw std::runtime_error(subject + " repeated digit joint");
+						// Degrees of flexion at full closure, from knuckle to tip.
+						if (!curl[i].is_number() || !(curl[i].get<float>() >= 0 && curl[i].get<float>() <= 120))
+							throw std::runtime_error(subject + " invalid digit curl");
+						total += digit.curl[i] = curl[i].get<float>() * Util::kDegToRadF;
+					}
+					if (total <= 0)
+						throw std::runtime_error(subject + " digit cannot close");
+					probes(entry.at("probes"), "digit probes", Animation::kMaxDigitProbes, digit.probes);
+				}
+			}
+			spec.center = vector("center");
+			spec.normal = vector("normal", true);
+			auto distance = [&](const char* key) {
+				const auto& v = value.at(key);
+				if (!v.is_number() || !std::isfinite(v.get<float>()) || v < 0 || v > 2)
+					throw std::runtime_error(subject + " invalid " + key);
+				return v.get<float>();
+			};
+			spec.patchRadius = distance("patchRadius");
+			spec.fallbackDepth = distance("fallbackDepth");
+			spec.clearance = distance("clearance");
+			spec.maxDistance = distance("maxDistance");
+			if (spec.patchRadius <= 0 || spec.maxDistance <= 0)
+				throw std::runtime_error(subject + " empty contact extent");
+			if (value.contains("window")) {
+				const auto& w = value.at("window");
+				if (!w.is_array() || w.size() != 2 || !w[0].is_number() || !w[1].is_number() || !(0 <= w[0] && w[0] < w[1] && w[1] <= 1))
+					throw std::runtime_error(subject + " invalid window");
+				spec.start = w[0].get<float>();
+				spec.end = w[1].get<float>();
+			}
+			return spec;
+		}
+
 		// a_ioActorCount is authoritative when a_fixed; otherwise the first stage's clip count sets it.
 		std::vector<StageDef> ParseOsfStageList(const json& a_stages, const std::string& a_subject,
 			size_t& a_ioActorCount, bool a_fixed, std::string_view a_clipRoot, const ContactLandmarks& landmarks)
@@ -1493,6 +1594,8 @@ namespace OSF::Registry
 					throw std::runtime_error(a_subject + ": stage has " + std::to_string(info.clips.size()) +
 						" clip(s) but the scene has " + std::to_string(actorCount) + " role(s)");
 				}
+				if (const auto hand = jStage.find("handContact"); hand != jStage.end())
+					info.handContact = ParseHandContact(*hand, actorCount, a_subject + " handContact");
 				if (const auto contact = jStage.find("contactAlignment"); contact != jStage.end()) {
 					info.contactAlignment = ParseContactAlignment(*contact, actorCount,
 						a_subject + " stage " + std::to_string(out.size()) + " contactAlignment", landmarks);
@@ -2346,6 +2449,8 @@ namespace OSF::Registry
 				stage.loops = sd.loops;
 				stage.hold = sd.hold;
 				stage.contactAlignment = sd.contactAlignment;
+				stage.handContact = sd.handContact;
+				stage.handContact = sd.handContact;
 				for (size_t a = 0; a < a_actorCount; a++) {
 					const auto& clip = sd.clips[a];
 					stage.files.push_back(clip.file);

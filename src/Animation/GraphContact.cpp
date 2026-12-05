@@ -1,5 +1,6 @@
 #include "Animation/Graph.h"
 #include "Animation/FootPlant.h"
+#include "Animation/HandDigit.h"
 #include "Animation/ClipContact.h"
 #include "Animation/SegmentAim.h"
 #include "Util/StringUtil.h"
@@ -112,6 +113,236 @@ namespace OSF::Animation
 			child = parent;
 		}
 		return {};
+	}
+
+	void Graph::ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot, HandEdits& edits)
+	{
+		const auto& stage = playbackSession->stages[appliedStage];
+		const auto& spec = *stage.handContact;
+		const bool  surface = static_cast<size_t>(participantIndex) == spec.surfaceRole;
+		if ((!surface && static_cast<size_t>(participantIndex) != spec.handRole) || !model.active || !model.rig || !model.rig->parents || !model.rig->local || model.rig->local->data != cachedLocalData || model.rigBoneCount != cachedRigBoneCount || !hasPose ||
+			stage.duration <= 0 || blendPhase == BlendPhase::kOut)
+			return;
+		const auto root = FootPlant::Read(rootSlot);
+		if (!root)
+			return;
+		const bool fresh = handBinding.playback != playbackSession->playbackId || handBinding.stage != appliedStage || handBinding.revision != bindingRevision;
+		if (fresh) {
+			const std::string empty;
+			handBinding = { bindingRevision, appliedStage, playbackSession->playbackId, surface ? FindBones(model, { &spec.surfaceBone, &empty, &empty }) : FindBones(model, { &spec.chain[0], &spec.chain[1], &spec.chain[2] }) };
+			if (!surface)
+				for (const auto& digit : spec.digits)
+					handBinding.digits.push_back({ FindBones(model, { &digit.chain[0], &digit.chain[1], &digit.chain[2] }) });
+		}
+		const auto [upper, lower, wrist] = handBinding.bones;
+		auto&            tracking = playbackSession->contactTracking;
+		std::scoped_lock lock(tracking.lock);
+		auto&            hand = tracking.hand;
+		if (hand.stage != appliedStage)
+			return;
+		if (surface && fresh)
+			hand.sample.reset();
+		if (upper >= model.rigBoneCount)
+			return;
+		const auto parent = ParentWorld(model, upper, *root);
+		auto*      locals = model.rig->local->data;
+		const auto first = FootPlant::Read(locals[upper]);
+		if (!parent || !first)
+			return;
+		const float phase = std::clamp(lastSessionTick.time / stage.duration, 0.f, 1.f);
+		const auto  now = Clock::now();
+		using namespace FootPlant;
+		auto vec = [](const RE::NiPoint3& p) { return Float3{ p.x, p.y, p.z }; };
+		auto point = [](Float3 p) { return RE::NiPoint3{ p.x, p.y, p.z }; };
+		if (surface) {
+			const auto bone = Compose(*parent, *first);
+			const auto contactPoint = bone.Point(vec(spec.center) + vec(spec.normal) * (hand.depth + spec.clearance));
+			const auto normal = TransformVector(bone.rotation, vec(spec.normal));
+			const auto tangent = Normalize(Cross(vec(spec.normal), std::abs(spec.normal.x) < .8f ? Float3::x_axis() : Float3::y_axis()));
+			const auto bitangent = Cross(vec(spec.normal), tangent);
+			hand.tangent = point(TransformVector(bone.rotation, tangent));
+			hand.bitangent = point(TransformVector(bone.rotation, bitangent));
+			hand.scale = bone.scale;
+			if (const auto& patch = hand.patch; patch && !spec.handProbes.empty()) {
+				if (fresh || handBinding.patch != patch.get()) {
+					handBinding.patch = patch.get();
+					handBinding.skinBones.clear();
+					for (const auto& name : patch->bones) {
+						const std::string empty;
+						handBinding.skinBones.push_back(FindBones(model, { &name, &empty, &empty })[0]);
+					}
+					handBinding.skinPose.resize(patch->bones.size());
+				}
+				for (size_t i = 0; i < patch->bones.size(); ++i) {
+					const auto idx = handBinding.skinBones[i];
+					auto&      pose = handBinding.skinPose[i];
+					pose.reset();
+					if (idx >= model.rigBoneCount)
+						continue;
+					const auto base = ParentWorld(model, idx, *root), local = Read(locals[idx]);
+					if (base && local)
+						pose = Compose(*base, *local);
+				}
+				hand.posed.resize(patch->vertices.size());
+				for (size_t i = 0; i < patch->vertices.size(); ++i) {
+					const auto& v = patch->vertices[i];
+					Float3      position = Float3::zero();
+					float       sum = 0;
+					for (const auto& w : v.weights) {
+						const auto& pose = handBinding.skinPose[w.joint];
+						if (pose) {
+							position = position + pose->Point(vec(w.local)) * w.weight;
+							sum += w.weight;
+						}
+					}
+					position = position + bone.Point(vec(v.bind)) * std::max(0.f, 1.f - sum);
+					const auto relative = bone.InverseDirection(position - contactPoint);
+					hand.posed[i] = { Dot(relative, tangent), Dot(relative, bitangent), Dot(relative, vec(spec.normal)) };
+				}
+			} else
+				hand.posed.clear();
+			hand.sample = ContactTracking::SurfaceSample{ point(contactPoint), point(normal), phase, now };
+			return;
+		}
+		if (!hand.sample || now - hand.sample->measured > std::chrono::milliseconds(150) || std::abs(hand.sample->phase - phase) * stage.duration > .12f || phase < spec.start || phase > spec.end || lower >= model.rigBoneCount || wrist >= model.rigBoneCount ||
+			model.rig->parents[lower] != upper || model.rig->parents[wrist] != lower)
+			return;
+		// A partial or additive clip can leave a joint under vanilla control.
+		const auto driven = [&](const std::array<std::string, 3>& names, const std::array<std::uint16_t, 3>& bones) {
+			for (size_t i = 0; i < names.size(); ++i) {
+				const auto joint = jointMap.find(Util::ToLower(names[i]));
+				if (joint == jointMap.end() || joint->second >= displayedDriven.size() || !displayedDriven[joint->second] || rigIndexByJoint[joint->second] != bones[i])
+					return false;
+			}
+			return true;
+		};
+		if (!driven(spec.chain, handBinding.bones))
+			return;
+		const auto second = Read(locals[lower]), tip = Read(locals[wrist]);
+		if (!second || !tip)
+			return;
+		const auto elbow = Compose(*first, *second), end = Compose(elbow, *tip);
+		const auto contactPoint = parent->InverseDirection(vec(hand.sample->point) - parent->position);
+		const auto normal = Normalize(parent->InverseDirection(vec(hand.sample->normal)));
+		float      weight = 1.f;
+		if (blendPhase == BlendPhase::kIn && blendDuration > 0)
+			weight = Smooth(blendClock.time / blendDuration);
+		if (spec.start > 0)
+			weight *= Smooth((phase - spec.start) * stage.duration / .12f);
+		if (spec.end < 1)
+			weight *= Smooth((spec.end - phase) * stage.duration / .12f);
+		const auto swing = Quaternion::FromVectors(TransformVector(end.rotation, vec(spec.palmNormal)), -normal);
+		const auto rotation = Normalize(NLerp(Quaternion::identity(), swing, weight) * end.rotation);
+		const auto palm = end.position + TransformVector(rotation, vec(spec.palm) * end.scale);
+		auto       delta = contactPoint - palm;
+		float      seating = 0;
+		// A wrist-local skin point as tangent, bitangent and height over the surface origin.
+		const auto overSurface = [&](Float3 skin) {
+			const auto relative = TransformVector(parent->rotation * rotation, (skin - vec(spec.palm)) * (end.scale * parent->scale / hand.scale));
+			return Float3{ Dot(relative, vec(hand.tangent)), Dot(relative, vec(hand.bitangent)), Dot(relative, vec(hand.sample->normal)) };
+		};
+		// How far a point still floats above the shell once the hand is seated.
+		const auto floats = [&](Float3 skin) -> std::optional<float> {
+			const auto p = overSurface(skin);
+			if (const auto depth = hand.patch->OuterDepth(hand.posed, p.x, p.y))
+				return p.z + seating / hand.scale - *depth - spec.clearance;
+			return {};
+		};
+		// The same as true distance, for a digit that closes around the side of the surface.
+		const auto apart = [&](Float3 skin) -> std::optional<float> {
+			auto p = overSurface(skin);
+			p.z += seating / hand.scale;
+			if (const auto distance = hand.patch->Distance(hand.posed, point(p), .05f))
+				return *distance - spec.clearance;
+			return {};
+		};
+		// Seat the nearest skin pad against the deformed outer shell. All probes
+		// move together along the normal; the authored surface patch cannot slide.
+		bool seated = false;
+		if (hand.patch && hand.posed.size() == hand.patch->vertices.size() && !hand.posed.empty()) {
+			float required = -std::numeric_limits<float>::infinity();
+			for (const auto& probe : spec.handProbes)
+				if (const auto gap = floats(vec(probe)))
+					required = std::max(required, -*gap);
+			if (std::isfinite(required)) {
+				seating = std::clamp(required, -spec.maxDistance, spec.maxDistance) * hand.scale;
+				delta = delta + normal * (seating / parent->scale);
+				seated = true;
+			}
+		}
+		const float distance = Length(delta);
+		const float limit = spec.maxDistance / parent->scale;
+		const auto  shift = delta * (weight * std::min(1.f, limit / std::max(distance, 1e-6f)));
+		const auto  solution = Solve(*first, *second, *tip, shift, parent->InverseDirection(Float3::z_axis()));
+		if (!solution && LengthSqr(shift) >= 1e-12f)
+			return;
+		const auto q = solution ? solution->rotations : std::array{ first->rotation, second->rotation, tip->rotation };
+		const auto wristLocal = Normalize(Conjugate(q[0] * q[1]) * rotation);
+		edits[0].Apply(locals, upper, q[0]);
+		edits[1].Apply(locals, lower, q[1]);
+		edits[2].Apply(locals, wrist, wristLocal);
+		// The rigid hand rests on its most prominent pad. Close each declared digit
+		// the rest of the way, which depends on how far this garment curves away.
+		for (size_t d = 0; seated && d < handBinding.digits.size(); ++d) {
+			auto&       digit = handBinding.digits[d];
+			const auto& joints = digit.bones;
+			const auto* parents = model.rig->parents;
+			if (std::ranges::max(joints) >= model.rigBoneCount || parents[joints[1]] != joints[0] || parents[joints[2]] != joints[1] || !driven(spec.digits[d].chain, joints))
+				continue;
+			// The knuckle can hang from the wrist through an unnamed palm joint.
+			Transform base;
+			auto      ancestor = parents[joints[0]];
+			for (unsigned depth = 0; depth < 4 && ancestor != wrist && ancestor < model.rigBoneCount; ++depth) {
+				const auto link = Read(locals[ancestor]);
+				if (!link)
+					break;
+				base = Compose(*link, base);
+				ancestor = parents[ancestor];
+			}
+			const auto knuckle = Read(locals[joints[0]]), middle = Read(locals[joints[1]]), last = Read(locals[joints[2]]);
+			if (ancestor != wrist || !knuckle || !middle || !last)
+				continue;
+			const std::array local{ *knuckle, *middle, *last };
+			const auto       flexed = [&](float closure) { return HandDigit::Curl(base, local, vec(spec.palmNormal), spec.digits[d].curl, closure); };
+			// Each skin point rides on the last joint it lies beyond.
+			struct Pad
+			{
+				size_t joint{};
+				Float3 local{};
+			};
+			std::array<Pad, kMaxDigitProbes> storage;
+			const std::span                  pads{ storage.data(), std::min(storage.size(), spec.digits[d].probes.size()) };
+			const auto                       open = flexed(0);
+			for (size_t i = 0; i < pads.size(); ++i) {
+				const auto probe = vec(spec.digits[d].probes[i]);
+				size_t     joint = 2;
+				while (joint && Dot(probe - open[joint].position, open[joint].position - open[joint - 1].position) < 0)
+					--joint;
+				pads[i] = { joint, open[joint].InverseDirection(probe - open[joint].position) };
+			}
+			digit.closure = HandDigit::Advance(digit.closure, [&](float closure) {
+				const auto           bent = flexed(closure);
+				std::optional<float> nearest;
+				for (const auto& pad : pads)
+					if (const auto gap = apart(bent[pad.joint].Point(pad.local)); gap && (!nearest || *gap < *nearest))
+						nearest = gap;
+				return nearest;
+			});
+			const auto bent = flexed(digit.closure * weight);
+			for (size_t i = 0; i < 3; ++i)
+				edits[3 + 3 * d + i].Apply(locals, joints[i], Normalize(Conjugate((i ? bent[i - 1] : base).rotation) * bent[i].rotation));
+		}
+		const int bin = static_cast<int>(phase * 8);
+		if (hand.logBin != bin && spdlog::should_log(spdlog::level::debug)) {
+			hand.logBin = bin;
+			auto a = *first, b = *second, c = *tip;
+			a.rotation = q[0];
+			b.rotation = q[1];
+			c.rotation = wristLocal;
+			const auto solved = parent->Point(Compose(Compose(a, b), c).Point(vec(spec.palm)));
+			REX::DEBUG("[Anim] hand contact role={} phase={:.3f} depth={:.4f} correction={:.4f} seating={:.4f} triangles={} palmError={:.4f} closure={:.2f}", participantIndex, phase, hand.depth, distance * parent->scale, seating, hand.patch ? hand.patch->triangles.size() : 0,
+				Length(solved - parent->Point(palm + delta)), handBinding.digits.empty() ? 0.f : handBinding.digits.front().closure);
+		}
 	}
 
 	static bool DescendsFrom(const RE::BGSModelNode& model, std::uint16_t joint, std::uint16_t ancestor)

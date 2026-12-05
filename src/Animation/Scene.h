@@ -141,6 +141,7 @@ namespace OSF::Animation
 			float blendIn = -1.0f;                         // secs; < 0 = use plan blendIn
 			std::vector<TimedMark> marks;
 			std::optional<ContactAlignmentSpec> contactAlignment;
+			std::optional<HandContactSpec>      handContact;
 		};
 		std::vector<Segment> stages;
 		std::vector<std::vector<std::string>> preserveBones;
@@ -234,6 +235,7 @@ namespace OSF::Animation
 			float blendIn = 0.4f;
 			std::vector<TimedMark> marks;
 			std::optional<ContactAlignmentSpec> contactAlignment;
+			std::optional<HandContactSpec>      handContact;
 		};
 
 		struct Tick

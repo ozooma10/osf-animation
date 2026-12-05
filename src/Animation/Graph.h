@@ -70,6 +70,25 @@ namespace OSF::Animation
 			std::array<std::uint16_t, 3> joints{UINT16_MAX, UINT16_MAX, UINT16_MAX};
 		};
 		std::array<LegBinding, 2> contactLegs;
+		struct HandBinding
+		{
+			std::uint64_t                                    revision{};
+			std::uint32_t                                    stage = UINT32_MAX;
+			PlaybackId                                       playback{};
+			std::array<std::uint16_t, 3>                     bones{};
+			std::vector<std::uint16_t>                       skinBones;
+			std::vector<std::optional<FootPlant::Transform>> skinPose;
+			const SurfacePatch*                              patch{};
+			struct Digit
+			{
+				std::array<std::uint16_t, 3> bones{};
+				float                        closure{};
+			};
+			std::vector<Digit> digits;
+		} handBinding;
+		// The arm chain, then three joints for each declared digit.
+		using HandEdits = std::array<SegmentRotationEdit, 3 + 3 * kMaxHandDigits>;
+		void ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& root, HandEdits& edits);
 		struct ContactFrame
 		{
 			PlaybackId playback{};
