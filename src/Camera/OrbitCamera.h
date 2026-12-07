@@ -14,6 +14,14 @@ namespace OSF::Camera
 		float z{ 0.0f };
 	};
 
+	struct Quat4
+	{
+		float w{ 1.0f };
+		float x{ 0.0f };
+		float y{ 0.0f };
+		float z{ 0.0f };
+	};
+
 	struct OrbitActorAnchor
 	{
 		std::uint32_t id{ 0 };
@@ -149,6 +157,26 @@ namespace OSF::Camera
 
 	// Free-camera direction convention: forward = (-sin yaw, cos yaw); +pitch tilts up (+Z).
 	[[nodiscard]] Vec3 OrbitLookDirection(float a_yaw, float a_pitch);
+
+	// Converts OrbitPose (yaw CCW from +Y, +pitch up) to Starfield actor/ThirdPersonState
+	// convention (yaw CW from +Y in [0, 2pi), +pitch down clamped to [-1.25, +1.25]).
+	void OrbitToStarfieldAngles(float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw, float& a_outSfPitch);
+
+	// Engine-free Hermite smoothstep position + shortest-arc quaternion SLERP used for
+	// seamless exit swoops (e.g. orbit -> first-person eye position).
+	struct OrbitExitGlide
+	{
+		bool  active{ false };
+		float elapsed{ 0.0f };
+		float duration{ 0.32f };
+		Vec3  startPos{};
+		Quat4 startQuat{};
+
+		void Start(const Vec3& a_startPos, const Quat4& a_startQuat, float a_durationSecs = 0.32f);
+		void Cancel();
+		// Steps the glide toward a live target pose. Returns true when the glide completes (t >= 1).
+		bool Step(float a_dt, const Vec3& a_targetPos, const Quat4& a_targetQuat, Vec3& a_outPos, Quat4& a_outQuat);
+	};
 
 	// Engine-free paired-animation orbit solver.
 	class OrbitCamera

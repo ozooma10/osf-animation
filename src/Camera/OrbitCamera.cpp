@@ -234,6 +234,99 @@ namespace OSF::Camera
 		return { -std::sin(a_yaw) * cp, std::cos(a_yaw) * cp, std::sin(a_pitch) };
 	}
 
+	void OrbitToStarfieldAngles(float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw, float& a_outSfPitch)
+	{
+		float yaw = std::isfinite(a_orbitYaw) ? std::fmod(-a_orbitYaw, kTwoPi) : 0.0f;
+		if (yaw < 0.0f) {
+			yaw += kTwoPi;
+		}
+		if (yaw >= kTwoPi) {
+			yaw = 0.0f;
+		}
+		a_outSfYaw = yaw;
+		a_outSfPitch = std::isfinite(a_orbitPitch) ? std::clamp(-a_orbitPitch, -1.25f, 1.25f) : 0.0f;
+	}
+
+	namespace
+	{
+		Quat4 NormalizeQuat(Quat4 a_q)
+		{
+			const float len = std::sqrt(a_q.w * a_q.w + a_q.x * a_q.x + a_q.y * a_q.y + a_q.z * a_q.z);
+			if (len <= 1e-6f || !std::isfinite(len)) {
+				return { 1.0f, 0.0f, 0.0f, 0.0f };
+			}
+			const float inv = 1.0f / len;
+			return { a_q.w * inv, a_q.x * inv, a_q.y * inv, a_q.z * inv };
+		}
+
+		Quat4 SlerpQuat(Quat4 a_a, Quat4 a_b, float a_t)
+		{
+			a_a = NormalizeQuat(a_a);
+			a_b = NormalizeQuat(a_b);
+			float dot = a_a.w * a_b.w + a_a.x * a_b.x + a_a.y * a_b.y + a_a.z * a_b.z;
+			if (dot < 0.0f) {
+				a_b = { -a_b.w, -a_b.x, -a_b.y, -a_b.z };
+				dot = -dot;
+			}
+			dot = std::clamp(dot, 0.0f, 1.0f);
+			if (1.0f - dot > 1e-4f) {
+				const float theta = std::acos(dot);
+				const float sinTheta = std::sin(theta);
+				const float w0 = std::sin((1.0f - a_t) * theta) / sinTheta;
+				const float w1 = std::sin(a_t * theta) / sinTheta;
+				return NormalizeQuat({
+					a_a.w * w0 + a_b.w * w1,
+					a_a.x * w0 + a_b.x * w1,
+					a_a.y * w0 + a_b.y * w1,
+					a_a.z * w0 + a_b.z * w1
+				});
+			}
+			const float invT = 1.0f - a_t;
+			return NormalizeQuat({
+				a_a.w * invT + a_b.w * a_t,
+				a_a.x * invT + a_b.x * a_t,
+				a_a.y * invT + a_b.y * a_t,
+				a_a.z * invT + a_b.z * a_t
+			});
+		}
+	}
+
+	void OrbitExitGlide::Start(const Vec3& a_startPos, const Quat4& a_startQuat, float a_durationSecs)
+	{
+		active = true;
+		elapsed = 0.0f;
+		duration = std::max(a_durationSecs, 0.01f);
+		startPos = IsFiniteVec(a_startPos) ? a_startPos : Vec3{};
+		startQuat = NormalizeQuat(a_startQuat);
+	}
+
+	void OrbitExitGlide::Cancel()
+	{
+		active = false;
+		elapsed = 0.0f;
+	}
+
+	bool OrbitExitGlide::Step(float a_dt, const Vec3& a_targetPos, const Quat4& a_targetQuat, Vec3& a_outPos, Quat4& a_outQuat)
+	{
+		if (!active) {
+			a_outPos = a_targetPos;
+			a_outQuat = NormalizeQuat(a_targetQuat);
+			return true;
+		}
+		if (std::isfinite(a_dt) && a_dt > 0.0f) {
+			elapsed += std::min(a_dt, 0.1f);
+		}
+		const float u = std::clamp(elapsed / std::max(duration, 0.01f), 0.0f, 1.0f);
+		const float s = u * u * (3.0f - 2.0f * u);  // Hermite smoothstep: zero velocity at start & end
+		a_outPos = LerpVec3(startPos, IsFiniteVec(a_targetPos) ? a_targetPos : startPos, s);
+		a_outQuat = SlerpQuat(startQuat, a_targetQuat, s);
+		if (u >= 1.0f) {
+			active = false;
+			return true;
+		}
+		return false;
+	}
+
 	OrbitCamera::OrbitCamera(OrbitConfig a_config) :
 		_cfg(a_config),
 		_radius(a_config.defaultRadius),

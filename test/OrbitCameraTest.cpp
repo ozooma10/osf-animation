@@ -3,15 +3,19 @@
 #include "Camera/OrbitCamera.h"
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 using OSF::Camera::OrbitActorAnchor;
 using OSF::Camera::OrbitCamera;
 using OSF::Camera::OrbitConfig;
 using OSF::Camera::OrbitEnterSeed;
+using OSF::Camera::OrbitExitGlide;
 using OSF::Camera::OrbitInput;
 using OSF::Camera::OrbitLookDirection;
 using OSF::Camera::OrbitPose;
+using OSF::Camera::OrbitToStarfieldAngles;
+using OSF::Camera::Quat4;
 using OSF::Camera::SmoothDamp;
 using OSF::Camera::Vec3;
 using OSF::Test::Check;
@@ -764,6 +768,95 @@ int main()
 		// Corridor ends along Y axis correspond to azimuth ~ 0 or ~ pi (|sin(az)| ~ 0).
 		Check(std::abs(std::sin(hallCam.Azimuth())) < 0.08f,
 			"smart entry falls back to clear corridor axis when both side-on views are blocked by walls");
+	}
+
+	// 16. OrbitToStarfieldAngles: CCW->CW yaw conversion into [0, 2pi) matches horizontal look vector,
+	//     flips pitch sign (+up -> +down), clamps steep pitch, and sanitizes non-finite inputs.
+	{
+		constexpr float kTwoPi = 2.0f * kPi;
+		const std::array<float, 7> testYaws{
+			0.0f, 0.5f * kPi, -0.5f * kPi, kPi, -0.75f * kPi, 2.35f, 5.0f * kPi + 0.3f
+		};
+		for (const float oy : testYaws) {
+			float sfYaw = -1.0f;
+			float sfPitch = 0.0f;
+			OrbitToStarfieldAngles(oy, 0.0f, sfYaw, sfPitch);
+			Check(sfYaw >= 0.0f && sfYaw < kTwoPi, "Starfield yaw wrapped strictly into [0, 2pi)");
+			const Vec3 orbitFwd = OrbitLookDirection(oy, 0.0f);
+			const float sfFwdX = std::sin(sfYaw);
+			const float sfFwdY = std::cos(sfYaw);
+			Check(Near(sfFwdX, orbitFwd.x, 1e-5f) && Near(sfFwdY, orbitFwd.y, 1e-5f),
+				"Starfield CW yaw reproduces exact OrbitLookDirection horizontal forward");
+		}
+
+		float sfYaw = 0.0f, sfPitch = 0.0f;
+		OrbitToStarfieldAngles(0.0f, 0.5f, sfYaw, sfPitch);
+		Check(Near(sfPitch, -0.5f, 1e-5f), "positive orbit pitch (looking up) maps to negative Starfield pitch");
+
+		OrbitToStarfieldAngles(0.0f, -0.6f, sfYaw, sfPitch);
+		Check(Near(sfPitch, 0.6f, 1e-5f), "negative orbit pitch (looking down) maps to positive Starfield pitch");
+
+		OrbitToStarfieldAngles(0.0f, 1.45f, sfYaw, sfPitch);
+		Check(Near(sfPitch, -1.25f, 1e-5f), "steep upward orbit pitch clamps cleanly to -1.25 rad");
+
+		OrbitToStarfieldAngles(0.0f, -1.45f, sfYaw, sfPitch);
+		Check(Near(sfPitch, 1.25f, 1e-5f), "steep downward orbit pitch clamps cleanly to +1.25 rad");
+
+		const float nanVal = std::numeric_limits<float>::quiet_NaN();
+		OrbitToStarfieldAngles(nanVal, nanVal, sfYaw, sfPitch);
+		Check(Near(sfYaw, 0.0f, 1e-5f) && Near(sfPitch, 0.0f, 1e-5f),
+			"non-finite orbit angles sanitize safely to zero");
+	}
+
+	// 17. OrbitExitGlide: Hermite smoothstep ease-in/out, shortest-arc SLERP across antipodal quats,
+	//     live moving target tracking, and Cancel().
+	{
+		OrbitExitGlide glide;
+		const Vec3  p0{ 10.0f, 20.0f, 3.0f };
+		const Vec3  p1{ 12.0f, 24.0f, 1.6f };
+		const Quat4 q0{ 1.0f, 0.0f, 0.0f, 0.0f };
+		// Negated representation of a small +0.4 rad Z rotation (dot < 0 -> must take shortest arc, not 337 deg!).
+		const float halfAngle = 0.2f;
+		const Quat4 q1Antipodal{ -std::cos(halfAngle), 0.0f, 0.0f, -std::sin(halfAngle) };
+
+		glide.Start(p0, q0, 0.30f);
+		Check(glide.active, "glide becomes active on Start");
+
+		Vec3 outPos{};
+		Quat4 outQuat{};
+		bool done = glide.Step(0.0f, p1, q1Antipodal, outPos, outQuat);
+		Check(!done && Near(outPos.x, p0.x, 1e-5f) && Near(outPos.y, p0.y, 1e-5f) && Near(outPos.z, p0.z, 1e-5f),
+			"t=0 returns exact start position");
+
+		// Step to u = 0.1 (0.03 s): Hermite smoothstep s = 0.01 * (3 - 0.2) = 0.028 (slow ease-in).
+		done = glide.Step(0.03f, p1, q1Antipodal, outPos, outQuat);
+		const float fracEarly = (outPos.x - p0.x) / (p1.x - p0.x);
+		Check(!done && fracEarly > 0.02f && fracEarly < 0.04f,
+			"Hermite smoothstep eases gently out of rest (u=0.1 -> s=0.028)");
+
+		// Step to u = 0.5 (total 0.15 s in sub-100ms steps): exact midpoint + shortest-arc quaternion (~0.1 rad, NOT ~pi rad!).
+		(void)glide.Step(0.06f, p1, q1Antipodal, outPos, outQuat);
+		done = glide.Step(0.06f, p1, q1Antipodal, outPos, outQuat);
+		const float qLen = std::sqrt(
+			outQuat.w * outQuat.w + outQuat.x * outQuat.x + outQuat.y * outQuat.y + outQuat.z * outQuat.z);
+		Check(!done && Near(outPos.x, 11.0f, 1e-4f) && Near(outPos.y, 22.0f, 1e-4f) && Near(qLen, 1.0f, 1e-4f),
+			"u=0.5 hits exact midpoint with unit quaternion");
+		Check(std::abs(outQuat.w) > 0.99f && Near(std::abs(outQuat.z), std::sin(0.1f), 1e-3f),
+			"shortest-arc SLERP crosses antipodal quaternions directly instead of spinning the long way");
+
+		// Move target live during second half and verify completion lands on the new live target.
+		const Vec3 p1Moved{ 13.5f, 25.0f, 1.75f };
+		(void)glide.Step(0.05f, p1Moved, q1Antipodal, outPos, outQuat);
+		(void)glide.Step(0.05f, p1Moved, q1Antipodal, outPos, outQuat);
+		done = glide.Step(0.06f, p1Moved, q1Antipodal, outPos, outQuat);
+		Check(done && !glide.active, "glide completes cleanly at t >= duration");
+		Check(Near(outPos.x, p1Moved.x, 1e-4f) && Near(outPos.y, p1Moved.y, 1e-4f) && Near(outPos.z, p1Moved.z, 1e-4f),
+			"completed glide lands accurately on a moving live target");
+
+		// Cancel immediately stops an in-flight glide.
+		glide.Start(p0, q0, 0.30f);
+		glide.Cancel();
+		Check(!glide.active, "Cancel immediately deactivates glide");
 	}
 
 	return Finish("OrbitCamera");

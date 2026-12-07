@@ -95,8 +95,11 @@ namespace OSF::Camera
 		void NativeFreeCamEnter(bool a_gamepadPassthrough);
 		void NativeFreeCamExit();
 		void RestoreAfterPlayerFreeCam(PlayerFreeCamReturn a_mode);
+		void CancelExitHandback();
+		void FinishFirstPersonExitGlide();
 
 		void DriveSceneOrbit(void* a_state = nullptr);
+		void DriveExitGlide(void* a_state);
 		bool ReadActiveOrbitRotation(void* a_state, float (&a_outQuat)[4]);
 		bool ReadActiveOrbitTranslation(void* a_state, float (&a_outPos)[3]);
 
@@ -124,6 +127,7 @@ namespace OSF::Camera
 
 		std::atomic<bool> freeFlyHooksInstalled{ false };
 		std::atomic<bool> orbitDriving{ false };
+		std::atomic<bool> exitGlideActive{ false };
 		std::mutex        driveLock;              // serializes DriveSceneOrbit across main/inspection callers
 		std::uint64_t     lastDriveNs = 0;
 		OrbitCamera       orbitCamera;
@@ -133,9 +137,36 @@ namespace OSF::Camera
 		float             lastOrbitPos[3] = {};
 		float             lastOrbitFwd[3] = {};
 		float             lastOrbitQuat[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+		float             lastOrbitYaw = 0.0f;
+		float             lastOrbitPitch = 0.0f;
 		std::vector<std::uint32_t> frameSubjects;    // pending cast seed; guarded by driveLock
 		std::vector<std::uint32_t> trackedSubjects;  // active cast for live bone-centroid tracking; guarded by driveLock
 		bool                       prevKeyA = false; // A/D press-edge tracking; guarded by driveLock
 		bool                       prevKeyD = false;
+
+		struct ExitHandbackSnapshot
+		{
+			bool  valid{ false };
+			Vec3  pos{};
+			Quat4 quat{};
+			float yaw{ 0.0f };
+			float pitch{ 0.0f };
+		};
+		ExitHandbackSnapshot exitHandback;           // captured when exiting kSceneOrbit; guarded by driveLock
+		OrbitExitGlide       exitGlide;              // smooth 1st-person exit swoop; guarded by driveLock
+		std::uint64_t        exitGlideLastNs = 0;    // guarded by driveLock
+		bool                 exitGlideFinishing = false;
+
+		struct PendingThirdPersonSync
+		{
+			bool          active{ false };
+			float         yaw{ 0.0f };
+			bool          restoreZoom{ false };
+			float         currentZoom{ 0.0f };
+			float         targetZoom{ 0.0f };
+			std::uint64_t armedNs{ 0 };
+		};
+		std::atomic<bool>      pendingSyncArmed{ false };
+		PendingThirdPersonSync pendingThirdPersonSync;  // guarded by lock
 	};
 }

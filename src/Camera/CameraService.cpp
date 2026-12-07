@@ -65,6 +65,24 @@ namespace OSF::Camera
 		constexpr std::ptrdiff_t kFreeFlyPosOffset = 0x70;
 		constexpr std::ptrdiff_t kFreeFlyRotOffset = 0x7c;
 
+		// Verified 1.16.244 TESCameraState / ThirdPersonState / PlayerCameraTransitionState offsets.
+		constexpr std::size_t    kCameraStateBeginSlot = 10;
+		constexpr std::ptrdiff_t kCameraStateRefCountOffset = 0x40;
+		constexpr std::ptrdiff_t kThirdPersonFreeRotXOffset = 0x1e4;
+		constexpr std::ptrdiff_t kThirdPersonFreeRotYOffset = 0x1e8;
+		constexpr std::ptrdiff_t kThirdPersonTargetYawOffset = 0x22c;
+		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
+		constexpr std::ptrdiff_t kTransitionDurationOffset = 0x60;
+		constexpr std::ptrdiff_t kTransitionFromOffset = 0x68;
+		constexpr std::ptrdiff_t kTransitionToOffset = 0x70;
+		constexpr std::ptrdiff_t kTransitionEasingOffset = 0x78;
+		constexpr std::ptrdiff_t kTransitionUpdateFromOffset = 0x7c;
+		constexpr std::ptrdiff_t kTransitionUpdateToOffset = 0x7d;
+
+		constexpr std::uint32_t kExitThirdPersonGlideMs = 360u;
+		constexpr float         kExitFirstPersonGlideSecs = 0.32f;
+		constexpr std::uint64_t kPendingSyncTimeoutNs = 1'500'000'000ULL;
+
 		using FreeFlyUpdate_t = void(void*, void*);
 		using FreeFlyGetRotation_t = void(void*, void*);
 		using FreeFlyGetTranslation_t = void(void*, void*);
@@ -73,10 +91,13 @@ namespace OSF::Camera
 		constexpr std::size_t kFreeFlyGetRotationSlot = 13;
 		constexpr std::size_t kFreeFlyGetTranslationSlot = 14;
 
-		// Verified 1.16.244 prologues on RE::VTABLE::FreeFlyCameraState[0] (ID 459741).
+		// Verified 1.16.244 prologues on RE::VTABLE::FreeFlyCameraState[0] (ID 459741) and ThirdPersonState::Begin.
 		constexpr std::array<std::uint8_t, 7>  kFreeFlyUpdatePrologue{ 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 };
 		constexpr std::array<std::uint8_t, 10> kFreeFlyGetRotPrologue{ 0xC5, 0xF8, 0x10, 0x41, 0x7C, 0xC5, 0xF8, 0x11, 0x02, 0xC3 };
 		constexpr std::array<std::uint8_t, 9>  kFreeFlyGetTransPrologue{ 0xC5, 0xFB, 0x10, 0x41, 0x70, 0xC5, 0xFB, 0x11, 0x02 };
+		constexpr std::array<std::uint8_t, 11> kThirdPersonBeginPrologue{
+			0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57
+		};
 
 		// Verified 1.16.244 PlayerCamera::CheckCameraCollision (RVA 0x1e8dc20, AddressLib ID 113412).
 		// Sweeps a Havok camera sphere from a_start -> a_inOutEnd using Starfield's camera collision filter
@@ -195,9 +216,9 @@ namespace OSF::Camera
 			return qYaw * qPitch;
 		}
 
-		void WriteFreeFlyTransform(void* a_state, const RE::NiPoint3& a_pos, float a_yaw, float a_pitch)
+		void WriteFreeFlyPose(void* a_state, const Vec3& a_pos, const Quat4& a_quat)
 		{
-			if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire)) {
+			if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire) || !a_state) {
 				return;
 			}
 			auto* base = reinterpret_cast<std::byte*>(a_state);
@@ -205,12 +226,17 @@ namespace OSF::Camera
 			pos[0] = a_pos.x;
 			pos[1] = a_pos.y;
 			pos[2] = a_pos.z;
-			const RE::NiQuaternion q = OrientationQuat(a_yaw, a_pitch);
 			auto* rot = reinterpret_cast<float*>(base + kFreeFlyRotOffset);
-			rot[0] = q.w;
-			rot[1] = q.x;
-			rot[2] = q.y;
-			rot[3] = q.z;
+			rot[0] = a_quat.w;
+			rot[1] = a_quat.x;
+			rot[2] = a_quat.y;
+			rot[3] = a_quat.z;
+		}
+
+		void WriteFreeFlyTransform(void* a_state, const RE::NiPoint3& a_pos, float a_yaw, float a_pitch)
+		{
+			const RE::NiQuaternion q = OrientationQuat(a_yaw, a_pitch);
+			WriteFreeFlyPose(a_state, { a_pos.x, a_pos.y, a_pos.z }, { q.w, q.x, q.y, q.z });
 		}
 
 		// FreeFlyCameraState::Update integrates move (SPEED @+0xac), roll (+0x8c/+0x90), lift (+0x94/+0x98),
@@ -229,6 +255,176 @@ namespace OSF::Camera
 			*reinterpret_cast<float*>(sb + 0xa4) = 0.0f;
 			*reinterpret_cast<float*>(sb + 0xa8) = 0.0f;
 			*reinterpret_cast<float*>(sb + 0xac) = 0.0f;
+		}
+
+		bool VptrMatches(const void* a_obj, REL::ID a_vtblId)
+		{
+			if (!a_obj) {
+				return false;
+			}
+			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(a_obj);
+			return liveVptr == a_vtblId.address();
+		}
+
+		// Intrusive BSTSmartPointer<TESCameraState> assignment matching Starfield's refcount at +0x40.
+		void AssignCameraStatePtr(void** a_slot, void* a_newState)
+		{
+			void* oldState = *a_slot;
+			if (oldState == a_newState) {
+				return;
+			}
+			if (a_newState) {
+				auto* newRef = reinterpret_cast<volatile LONG*>(
+					reinterpret_cast<std::byte*>(a_newState) + kCameraStateRefCountOffset);
+				InterlockedIncrement(newRef);
+			}
+			*a_slot = a_newState;
+			if (oldState) {
+				auto* oldRef = reinterpret_cast<volatile LONG*>(
+					reinterpret_cast<std::byte*>(oldState) + kCameraStateRefCountOffset);
+				if (InterlockedDecrement(oldRef) == 0) {
+					using ScalarDtor_t = void (*)(void*, std::uint32_t);
+					auto* vtbl = *reinterpret_cast<ScalarDtor_t**>(oldState);
+					vtbl[0](oldState, 1u);
+				}
+			}
+		}
+
+		bool SyncThirdPersonOrientation(RE::PlayerCamera& a_camera, float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw)
+		{
+			if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire)) {
+				return false;
+			}
+			void* tpRaw = a_camera.cameraStates[RE::CameraState::kThirdPerson];
+			if (!VptrMatches(tpRaw, RE::VTABLE::ThirdPersonState[0])) {
+				return false;
+			}
+			float sfYaw = 0.0f;
+			float sfPitch = 0.0f;
+			OrbitToStarfieldAngles(a_orbitYaw, a_orbitPitch, sfYaw, sfPitch);
+
+			auto* tpBytes = reinterpret_cast<std::byte*>(tpRaw);
+			*reinterpret_cast<float*>(tpBytes + kThirdPersonTargetYawOffset) = sfYaw;
+			*reinterpret_cast<float*>(tpBytes + kThirdPersonCurrentYawOffset) = sfYaw;
+			*reinterpret_cast<float*>(tpBytes + kThirdPersonFreeRotXOffset) = 0.0f;
+			*reinterpret_cast<float*>(tpBytes + kThirdPersonFreeRotYOffset) = 0.0f;
+			if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+				player->data.angle.x = sfPitch;
+			}
+			a_outSfYaw = sfYaw;
+			return true;
+		}
+
+		// Launches Starfield's native PlayerCameraTransitionState (kPCTransition) from the frozen final
+		// kFreeFly orbit pose into a live, angle-synced kThirdPerson state using Hermite smoothstep.
+		bool StartThirdPersonExitTransition(
+			RE::PlayerCamera& a_camera,
+			const Vec3&       a_fromPos,
+			const Quat4&      a_fromQuat,
+			float             a_orbitYaw,
+			float             a_orbitPitch,
+			bool              a_restoreZoom,
+			float             a_curZoom,
+			float             a_tgtZoom,
+			float&            a_outSfYaw)
+		{
+			if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire)) {
+				return false;
+			}
+			void* freeFly = a_camera.cameraStates[RE::CameraState::kFreeFly];
+			void* thirdPerson = a_camera.cameraStates[RE::CameraState::kThirdPerson];
+			void* transition = a_camera.cameraStates[RE::CameraState::kPCTransition];
+			if (!VptrMatches(freeFly, RE::VTABLE::FreeFlyCameraState[0]) ||
+				!VptrMatches(thirdPerson, RE::VTABLE::ThirdPersonState[0]) ||
+				!VptrMatches(transition, RE::VTABLE::PlayerCameraTransitionState[0])) {
+				return false;
+			}
+
+			const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(thirdPerson);
+			if (!Util::Hooking::PrologueMatches(tpVtbl[kCameraStateBeginSlot], kThirdPersonBeginPrologue)) {
+				return false;
+			}
+
+			// Freeze the final orbit pose inside FreeFlyCameraState so kPCTransition reads it as transitionFrom.
+			ZeroFreeFlyIntegration(freeFly);
+			WriteFreeFlyPose(freeFly, a_fromPos, a_fromQuat);
+
+			// Mirror Starfield's own transition setup: configure kPCTransition, initialize transitionTo via Begin(),
+			// seed zoom/orientation on ThirdPersonState, then enter kPCTransition (FreeFly::End does not touch pose).
+			auto* trBytes = reinterpret_cast<std::byte*>(transition);
+			AssignCameraStatePtr(reinterpret_cast<void**>(trBytes + kTransitionFromOffset), freeFly);
+			AssignCameraStatePtr(reinterpret_cast<void**>(trBytes + kTransitionToOffset), thirdPerson);
+			*reinterpret_cast<std::uint32_t*>(trBytes + kTransitionDurationOffset) = kExitThirdPersonGlideMs;
+			*reinterpret_cast<std::uint32_t*>(trBytes + kTransitionEasingOffset) = 1u;  // Hermite smoothstep
+			*reinterpret_cast<std::uint8_t*>(trBytes + kTransitionUpdateFromOffset) = 0u;
+			*reinterpret_cast<std::uint8_t*>(trBytes + kTransitionUpdateToOffset) = 1u;
+
+			using Begin_t = void (*)(void*);
+			reinterpret_cast<Begin_t>(tpVtbl[kCameraStateBeginSlot])(thirdPerson);
+
+			auto* tp = static_cast<RE::ThirdPersonState*>(thirdPerson);
+			tp->zoomingInto1st = false;
+			if (a_restoreZoom) {
+				tp->currentZoomOffset = a_curZoom;
+				tp->targetZoomOffset = a_tgtZoom;
+				tp->savedZoomOffset = a_curZoom;
+			} else if (!std::isfinite(tp->targetZoomOffset) || tp->targetZoomOffset < kThirdPersonZoomMin) {
+				tp->currentZoomOffset = kThirdPersonZoomMin;
+				tp->targetZoomOffset = kThirdPersonZoomMin;
+				tp->savedZoomOffset = kThirdPersonZoomMin;
+			}
+
+			if (!SyncThirdPersonOrientation(a_camera, a_orbitYaw, a_orbitPitch, a_outSfYaw)) {
+				return false;
+			}
+
+			a_camera.SetCameraState(RE::CameraState::kPCTransition);
+			return true;
+		}
+
+		// Samples live player eye position and first-person eye orientation for seamless orbit -> 1st-person swoops.
+		bool SamplePlayerEyeTarget(const RE::PlayerCharacter* a_player, Vec3& a_outPos, Quat4& a_outQuat)
+		{
+			if (!a_player || a_player->IsDeleted()) {
+				return false;
+			}
+			const RE::NiPoint3 loc = a_player->data.location;
+			if (!std::isfinite(loc.x) || !std::isfinite(loc.y) || !std::isfinite(loc.z)) {
+				return false;
+			}
+
+			Vec3 eyePos{ loc.x, loc.y, loc.z + 1.62f };
+			RE::NiPointer<RE::NiAVObject> root;
+			{
+				const auto loaded = a_player->loadedData.LockRead();
+				if (*loaded) {
+					root = (*loaded)->data3D;
+				}
+			}
+			if (root) {
+				static const auto* const headName = new RE::BSFixedString("C_Head");
+				if (auto* obj = root->GetObjectByName(*headName)) {
+					const RE::NiPoint3 p = obj->world.translate;
+					if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+						const float dx = p.x - loc.x;
+						const float dy = p.y - loc.y;
+						const float dz = p.z - loc.z;
+						if (dx * dx + dy * dy + dz * dz <= 6.25f) {
+							// Offset slightly up from C_Head base toward eye level.
+							eyePos = { p.x, p.y, p.z + 0.08f };
+						}
+					}
+				}
+			}
+
+			const float yaw = std::isfinite(a_player->data.angle.z) ? -a_player->data.angle.z : 0.0f;
+			const float pitch = std::isfinite(a_player->data.angle.x)
+				? -std::clamp(a_player->data.angle.x, -1.25f, 1.25f)
+				: 0.0f;
+			const RE::NiQuaternion q = OrientationQuat(yaw, pitch);
+			a_outPos = eyePos;
+			a_outQuat = { q.w, q.x, q.y, q.z };
+			return true;
 		}
 
 		// Game thread / camera job thread. Samples an actor's live hips and head bones so bone-locked
@@ -467,18 +663,19 @@ namespace OSF::Camera
 	void CameraService::FreeFlyUpdateThunk(void* a_this, void* a_nextState)
 	{
 		auto& svc = CameraService::GetSingleton();
-		if (!svc.orbitDriving.load(std::memory_order_acquire)) {
-			(*g_freeFlyUpdateHook)(a_this, a_nextState);
-			return;
+		if (svc.orbitDriving.load(std::memory_order_acquire)) {
+			svc.DriveSceneOrbit(a_this);
+		} else if (svc.exitGlideActive.load(std::memory_order_acquire)) {
+			svc.DriveExitGlide(a_this);
 		}
-		svc.DriveSceneOrbit(a_this);
 		(*g_freeFlyUpdateHook)(a_this, a_nextState);
 	}
 
 	void CameraService::FreeFlyGetRotationThunk(void* a_this, void* a_outQuat)
 	{
 		auto& svc = CameraService::GetSingleton();
-		if (a_outQuat && svc.orbitDriving.load(std::memory_order_acquire)) {
+		if (a_outQuat &&
+			(svc.orbitDriving.load(std::memory_order_acquire) || svc.exitGlideActive.load(std::memory_order_acquire))) {
 			float q[4]{};
 			if (svc.ReadActiveOrbitRotation(a_this, q)) {
 				auto* out = reinterpret_cast<float*>(a_outQuat);
@@ -501,7 +698,8 @@ namespace OSF::Camera
 	void CameraService::FreeFlyGetTranslationThunk(void* a_this, void* a_outPos)
 	{
 		auto& svc = CameraService::GetSingleton();
-		if (a_outPos && svc.orbitDriving.load(std::memory_order_acquire)) {
+		if (a_outPos &&
+			(svc.orbitDriving.load(std::memory_order_acquire) || svc.exitGlideActive.load(std::memory_order_acquire))) {
 			float p[3]{};
 			if (svc.ReadActiveOrbitTranslation(a_this, p)) {
 				auto* out = reinterpret_cast<float*>(a_outPos);
@@ -559,6 +757,10 @@ namespace OSF::Camera
 				break;
 			}
 		}
+		// Restarting a scene during a third-person exit transition should capture third person, never kPCTransition.
+		if (baselineStateIndex == RE::CameraState::kPCTransition) {
+			baselineStateIndex = RE::CameraState::kThirdPerson;
+		}
 		baselineHasThirdPersonZoom = false;
 		if (baselineStateIndex == RE::CameraState::kThirdPerson) {
 			const auto* thirdPerson = static_cast<RE::ThirdPersonState*>(a_camera.cameraStates[RE::CameraState::kThirdPerson]);
@@ -581,8 +783,10 @@ namespace OSF::Camera
 			float targetZoom = 0.0f;
 			{
 				std::scoped_lock l{ lock };
-				// Another imposition still holds the camera; keep the baseline for it.
-				if (holdCount > 0 || overrideCount > 0 || !baselineCaptured) {
+				// Another imposition (or an active native free-cam / exit glide handback) still owns the camera.
+				if (holdCount > 0 || overrideCount > 0 || !baselineCaptured ||
+					nativeFreeCamActive.load(std::memory_order_acquire) ||
+					exitGlideActive.load(std::memory_order_acquire)) {
 					return;
 				}
 				wantFirst = baselineWasFirstPerson;
@@ -625,6 +829,7 @@ namespace OSF::Camera
 			const bool engineAltState = priorState < RE::CameraState::kTotal &&
 			                            priorState != RE::CameraState::kFirstPerson &&
 			                            priorState != RE::CameraState::kThirdPerson &&
+			                            priorState != RE::CameraState::kPCTransition &&
 			                            priorState != RE::CameraState::kFreeFly &&
 			                            priorState != RE::CameraState::kFreeWalk &&
 			                            priorState != RE::CameraState::kAutoVanity;
@@ -658,6 +863,7 @@ namespace OSF::Camera
 					return;
 				}
 			}
+			CancelExitHandback();
 			QueueTask([this]() {
 				auto* camera = RE::PlayerCamera::GetSingleton();
 				if (!camera) return;
@@ -669,6 +875,11 @@ namespace OSF::Camera
 				}
 				if (suppressBounce.load(std::memory_order_relaxed)) {
 					return;
+				}
+				if (nativeFreeCamActive.exchange(false, std::memory_order_acq_rel)) {
+					Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
+					SetNativeFreeCam(false);
+					Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
 				}
 				if (!camera->IsInThirdPerson()) {
 					camera->ForceThirdPerson();
@@ -751,6 +962,7 @@ namespace OSF::Camera
 			}
 			suppressBounce.store(true, std::memory_order_relaxed);
 		}
+		CancelExitHandback();
 		QueueTask([this]() {
 			if (auto* camera = RE::PlayerCamera::GetSingleton()) {
 				std::scoped_lock l{ lock };
@@ -761,6 +973,7 @@ namespace OSF::Camera
 
 	void CameraService::SetLiveCameraState(CameraMode a_mode)
 	{
+		CancelExitHandback();
 		if ((a_mode == CameraMode::kFreeFly || a_mode == CameraMode::kSceneOrbit) && !RawLayoutSupport()) {
 			static std::atomic<bool> warned{ false };
 			if (!warned.exchange(true, std::memory_order_relaxed)) {
@@ -864,6 +1077,8 @@ namespace OSF::Camera
 						lastOrbitQuat[1] = q0.x;
 						lastOrbitQuat[2] = q0.y;
 						lastOrbitQuat[3] = q0.z;
+						lastOrbitYaw = p0.yaw;
+						lastOrbitPitch = p0.pitch;
 						lastOrbitPoseValid = true;
 					}
 				}
@@ -877,6 +1092,7 @@ namespace OSF::Camera
 		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
 			std::scoped_lock dl{ driveLock };
+			exitHandback = {};
 			lastOrbitPoseValid = false;
 			lastOrbitState = nullptr;
 		}
@@ -938,29 +1154,303 @@ namespace OSF::Camera
 		});
 	}
 
+	void CameraService::CancelExitHandback()
+	{
+		const bool wasGliding = exitGlideActive.exchange(false, std::memory_order_acq_rel);
+		{
+			std::scoped_lock dl{ driveLock };
+			exitHandback = {};
+			if (wasGliding) {
+				exitGlide.Cancel();
+				exitGlideLastNs = 0;
+				exitGlideFinishing = false;
+				lastOrbitPoseValid = false;
+				lastOrbitState = nullptr;
+			}
+		}
+		if (pendingSyncArmed.exchange(false, std::memory_order_acq_rel)) {
+			std::scoped_lock l{ lock };
+			pendingThirdPersonSync = {};
+		}
+	}
+
+	void CameraService::FinishFirstPersonExitGlide()
+	{
+		if (!exitGlideActive.exchange(false, std::memory_order_acq_rel)) {
+			return;
+		}
+		{
+			std::scoped_lock dl{ driveLock };
+			exitGlide.Cancel();
+			exitGlideLastNs = 0;
+			exitGlideFinishing = false;
+			lastOrbitPoseValid = false;
+			lastOrbitState = nullptr;
+		}
+		nativeFreeCamActive.store(false, std::memory_order_release);
+		Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
+		SetNativeFreeCam(false);
+		Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
+
+		{
+			std::scoped_lock l{ lock };
+			if (holdCount > 0 || overrideCount > 0) {
+				return;
+			}
+			baselineHasThirdPersonZoom = false;
+			baselineCaptured = false;
+		}
+		if (auto* camera = RE::PlayerCamera::GetSingleton();
+			camera && camera->QCameraEquals(RE::CameraState::kFreeFly)) {
+			if (PlayerIsPilot()) {
+				camera->SetCameraState(RE::CameraState::kFirstPerson);
+			} else {
+				camera->ForceFirstPerson();
+			}
+		}
+		REX::DEBUG("[Camera] completed seamless first-person exit glide");
+	}
+
+	void CameraService::DriveExitGlide(void* a_state)
+	{
+		std::unique_lock l{ driveLock, std::try_to_lock };
+		if (!l.owns_lock() || !exitGlideActive.load(std::memory_order_acquire)) {
+			return;
+		}
+		auto* camera = RE::PlayerCamera::GetSingleton();
+		if (!RawLayoutSupport() || !camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
+			if (!exitGlideFinishing) {
+				exitGlideFinishing = true;
+				QueueTask([this]() { FinishFirstPersonExitGlide(); });
+			}
+			return;
+		}
+		void* state = a_state ? a_state : camera->cameraStates[RE::CameraState::kFreeFly];
+		if (!state || state != camera->cameraStates[RE::CameraState::kFreeFly]) {
+			return;
+		}
+
+		ZeroFreeFlyIntegration(state);
+
+		const std::uint64_t nowNs = Util::MonotonicNs();
+		float dt = (exitGlideLastNs == 0 || nowNs <= exitGlideLastNs)
+			? 0.0f
+			: static_cast<float>(static_cast<double>(nowNs - exitGlideLastNs) * 1e-9);
+		exitGlideLastNs = nowNs;
+		dt = std::clamp(dt, 0.0f, 0.1f);
+
+		Vec3  targetPos = exitGlide.startPos;
+		Quat4 targetQuat = exitGlide.startQuat;
+		const bool hasTarget = SamplePlayerEyeTarget(RE::PlayerCharacter::GetSingleton(), targetPos, targetQuat);
+
+		Vec3  curPos{};
+		Quat4 curQuat{};
+		const bool done = !hasTarget || exitGlide.Step(dt, targetPos, targetQuat, curPos, curQuat);
+		if (hasTarget) {
+			WriteFreeFlyPose(state, curPos, curQuat);
+			lastOrbitState = state;
+			lastOrbitPos[0] = curPos.x;
+			lastOrbitPos[1] = curPos.y;
+			lastOrbitPos[2] = curPos.z;
+			lastOrbitQuat[0] = curQuat.w;
+			lastOrbitQuat[1] = curQuat.x;
+			lastOrbitQuat[2] = curQuat.y;
+			lastOrbitQuat[3] = curQuat.z;
+			lastOrbitPoseValid = true;
+		}
+		if (done && !exitGlideFinishing) {
+			exitGlideFinishing = true;
+			QueueTask([this]() { FinishFirstPersonExitGlide(); });
+		}
+	}
+
 	void CameraService::NativeFreeCamExit()
 	{
 		// Scene cleanup can release the hold before this task drains. Resolve the handback
-		// then, or a stale hold queues a zoom seed after the first-person baseline was restored.
+		// directly here so seamless transitions consume the exit snapshot without a 1-frame snap.
 		QueueTask([this]() {
-			if (!nativeFreeCamActive.exchange(false, std::memory_order_relaxed)) {
+			if (!nativeFreeCamActive.load(std::memory_order_acquire)) {
 				return;
 			}
 			Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
-			SetNativeFreeCam(false);
-			// tfc sets the player AI-driven; toggling off doesn't reliably clear it for a pinned participant.
-			Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
+
+			ExitHandbackSnapshot snap{};
+			{
+				std::scoped_lock dl{ driveLock };
+				snap = exitHandback;
+				exitHandback = {};
+			}
 
 			auto* camera = RE::PlayerCamera::GetSingleton();
-			if (!suppressBounce.load(std::memory_order_relaxed) && camera) {
-				if (holdArmed.load(std::memory_order_relaxed)) {
+			if (suppressBounce.load(std::memory_order_acquire) || !camera) {
+				nativeFreeCamActive.store(false, std::memory_order_release);
+				SetNativeFreeCam(false);
+				Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
+				REX::DEBUG("[Camera] native free camera exited");
+				return;
+			}
+
+			const auto armPendingThirdPersonSync = [this](float a_yaw, bool a_restoreZoom, float a_curZoom, float a_tgtZoom) {
+				{
+					std::scoped_lock l{ lock };
+					pendingThirdPersonSync.active = true;
+					pendingThirdPersonSync.yaw = a_yaw;
+					pendingThirdPersonSync.restoreZoom = a_restoreZoom;
+					pendingThirdPersonSync.currentZoom = a_curZoom;
+					pendingThirdPersonSync.targetZoom = a_tgtZoom;
+					pendingThirdPersonSync.armedNs = Util::MonotonicNs();
+				}
+				pendingSyncArmed.store(true, std::memory_order_release);
+			};
+
+			if (holdArmed.load(std::memory_order_acquire)) {
+				nativeFreeCamActive.store(false, std::memory_order_release);
+				SetNativeFreeCam(false);
+				Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
+				float syncedYaw = 0.0f;
+				if (snap.valid && camera->QCameraEquals(RE::CameraState::kFreeFly) &&
+					StartThirdPersonExitTransition(*camera, snap.pos, snap.quat, snap.yaw, snap.pitch,
+						/*a_restoreZoom*/ true, kThirdPersonZoomMax, kThirdPersonZoomMax, syncedYaw)) {
+					armPendingThirdPersonSync(syncedYaw, true, kThirdPersonZoomMax, kThirdPersonZoomMax);
+					REX::DEBUG("[Camera] seamless exit glide to third-person hold ({} ms, yaw={:.2f})",
+						kExitThirdPersonGlideMs, syncedYaw);
+				} else {
 					if (!camera->IsInThirdPerson()) {
 						camera->ForceThirdPerson();
 						REX::DEBUG("[Camera] handed back to third-person hold after native free cam exit");
 					}
 					SeedThirdPersonZoom(0.0f, /*snapCurrent*/ true);
-				} else {
-					RestoreBaseline();
+				}
+				REX::DEBUG("[Camera] native free camera exited");
+				return;
+			}
+
+			bool          hasBaseline = false;
+			bool          wantFirst = false;
+			std::uint32_t priorState = 0xFFFFFFFFu;
+			bool          restoreZoom = false;
+			float         currentZoom = 0.0f;
+			float         targetZoom = 0.0f;
+			{
+				std::scoped_lock l{ lock };
+				if (holdCount == 0 && overrideCount == 0 && baselineCaptured) {
+					hasBaseline = true;
+					wantFirst = baselineWasFirstPerson;
+					priorState = baselineStateIndex;
+					restoreZoom = baselineHasThirdPersonZoom;
+					currentZoom = baselineCurrentZoom;
+					targetZoom = baselineTargetZoom;
+				}
+			}
+
+			// First-person baseline: swoop smoothly into live C_Head eye position inside FreeFly hooks
+			// BEFORE calling ForceFirstPerson() (avoids instant body-to-arms swap mid-air).
+			if (hasBaseline && wantFirst && !PlayerIsPilot() && snap.valid && RawLayoutSupport() &&
+				freeFlyHooksInstalled.load(std::memory_order_acquire) &&
+				camera->QCameraEquals(RE::CameraState::kFreeFly)) {
+				if (void* freeFlyState = camera->cameraStates[RE::CameraState::kFreeFly]) {
+					{
+						std::scoped_lock dl{ driveLock };
+						exitGlide.Start(snap.pos, snap.quat, kExitFirstPersonGlideSecs);
+						exitGlideLastNs = 0;
+						exitGlideFinishing = false;
+						ZeroFreeFlyIntegration(freeFlyState);
+						WriteFreeFlyPose(freeFlyState, snap.pos, snap.quat);
+						lastOrbitState = freeFlyState;
+						lastOrbitPos[0] = snap.pos.x;
+						lastOrbitPos[1] = snap.pos.y;
+						lastOrbitPos[2] = snap.pos.z;
+						lastOrbitQuat[0] = snap.quat.w;
+						lastOrbitQuat[1] = snap.quat.x;
+						lastOrbitQuat[2] = snap.quat.y;
+						lastOrbitQuat[3] = snap.quat.z;
+						lastOrbitPoseValid = true;
+					}
+					// Keep nativeFreeCamActive & baselineCaptured true until FinishFirstPersonExitGlide completes.
+					exitGlideActive.store(true, std::memory_order_release);
+					REX::DEBUG("[Camera] starting seamless first-person exit glide ({:.0f} ms)",
+						kExitFirstPersonGlideSecs * 1000.0f);
+					return;
+				}
+			}
+
+			nativeFreeCamActive.store(false, std::memory_order_release);
+			SetNativeFreeCam(false);
+			// tfc sets the player AI-driven; toggling off doesn't reliably clear it for a pinned participant.
+			Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
+
+			if (!hasBaseline) {
+				REX::DEBUG("[Camera] native free camera exited");
+				return;
+			}
+			{
+				std::scoped_lock l{ lock };
+				if (holdCount > 0 || overrideCount > 0 || !baselineCaptured) {
+					REX::DEBUG("[Camera] native free camera exited");
+					return;
+				}
+				baselineHasThirdPersonZoom = false;
+				baselineCaptured = false;
+			}
+
+			if (wantFirst) {
+				if (!camera->IsInFirstPerson()) {
+					if (PlayerIsPilot()) {
+						camera->SetCameraState(RE::CameraState::kFirstPerson);
+						REX::DEBUG("[Camera] restored cockpit first person after scene camera release (pilot)");
+					} else {
+						camera->ForceFirstPerson();
+						REX::DEBUG("[Camera] restored to first person after scene camera release");
+					}
+				}
+				REX::DEBUG("[Camera] native free camera exited");
+				return;
+			}
+
+			if (priorState == RE::CameraState::kBleedout) {
+				if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+					const auto lifeState = static_cast<RE::ACTOR_LIFE_STATE>((player->actorState1 >> 17) & 0xF);
+					if (lifeState != RE::ACTOR_LIFE_STATE::kBleedOut && lifeState != RE::ACTOR_LIFE_STATE::kEssentialDown) {
+						priorState = RE::CameraState::kThirdPerson;
+						REX::DEBUG("[Camera] discarded stale bleedout camera after scene camera release (life state {})",
+							static_cast<std::uint32_t>(lifeState));
+					}
+				}
+			}
+
+			const bool engineAltState = priorState < RE::CameraState::kTotal &&
+			                            priorState != RE::CameraState::kFirstPerson &&
+			                            priorState != RE::CameraState::kThirdPerson &&
+			                            priorState != RE::CameraState::kPCTransition &&
+			                            priorState != RE::CameraState::kFreeFly &&
+			                            priorState != RE::CameraState::kFreeWalk &&
+			                            priorState != RE::CameraState::kAutoVanity;
+			if (engineAltState) {
+				if (!camera->QCameraEquals(static_cast<RE::CameraState>(priorState))) {
+					camera->SetCameraState(static_cast<RE::CameraState>(priorState));
+					REX::DEBUG("[Camera] restored prior camera state {} after scene camera release", priorState);
+				}
+			} else {
+				float syncedYaw = 0.0f;
+				if (snap.valid && camera->QCameraEquals(RE::CameraState::kFreeFly) &&
+					StartThirdPersonExitTransition(*camera, snap.pos, snap.quat, snap.yaw, snap.pitch,
+						restoreZoom, currentZoom, targetZoom, syncedYaw)) {
+					armPendingThirdPersonSync(syncedYaw, restoreZoom, currentZoom, targetZoom);
+					REX::DEBUG("[Camera] seamless exit glide to third person ({} ms, yaw={:.2f}, restoreZoom={})",
+						kExitThirdPersonGlideMs, syncedYaw, restoreZoom);
+					REX::DEBUG("[Camera] native free camera exited");
+					return;
+				}
+				if (!camera->IsInThirdPerson()) {
+					camera->ForceThirdPerson();
+					REX::DEBUG("[Camera] restored to third person after scene camera release");
+				}
+				if (restoreZoom) {
+					if (auto* thirdPerson = static_cast<RE::ThirdPersonState*>(camera->cameraStates[RE::CameraState::kThirdPerson])) {
+						thirdPerson->currentZoomOffset = currentZoom;
+						thirdPerson->targetZoomOffset = targetZoom;
+						REX::DEBUG("[Camera] restored third-person zoom {} (target {})", currentZoom, targetZoom);
+					}
 				}
 			}
 
@@ -1112,6 +1602,8 @@ namespace OSF::Camera
 		lastOrbitQuat[1] = q.x;
 		lastOrbitQuat[2] = q.y;
 		lastOrbitQuat[3] = q.z;
+		lastOrbitYaw = pose.yaw;
+		lastOrbitPitch = pose.pitch;
 		lastOrbitPoseValid = true;
 	}
 
@@ -1160,6 +1652,15 @@ namespace OSF::Camera
 		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
 			std::scoped_lock dl{ driveLock };
+			if (lastOrbitPoseValid) {
+				exitHandback.valid = true;
+				exitHandback.pos = { lastOrbitPos[0], lastOrbitPos[1], lastOrbitPos[2] };
+				exitHandback.quat = { lastOrbitQuat[0], lastOrbitQuat[1], lastOrbitQuat[2], lastOrbitQuat[3] };
+				exitHandback.yaw = lastOrbitYaw;
+				exitHandback.pitch = lastOrbitPitch;
+			} else {
+				exitHandback = {};
+			}
 			lastOrbitPoseValid = false;
 			lastOrbitState = nullptr;
 		}
@@ -1273,9 +1774,11 @@ namespace OSF::Camera
 		if (inspectionOrbitHolds.fetch_add(1, std::memory_order_relaxed) != 0) {
 			return true;
 		}
+		const bool wasExitGliding = exitGlideActive.load(std::memory_order_acquire);
 		AcquireStateOverride();
 		// A live scene camera keeps its framing; retargeting would yank it from the user.
-		if (orbitDriving.load(std::memory_order_relaxed) || nativeFreeCamActive.load(std::memory_order_relaxed)) {
+		if (!wasExitGliding &&
+			(orbitDriving.load(std::memory_order_relaxed) || nativeFreeCamActive.load(std::memory_order_relaxed))) {
 			REX::DEBUG("[Camera] inspection orbit hold taken (a scene camera is live — not retargeting)");
 			return true;
 		}
@@ -1302,6 +1805,8 @@ namespace OSF::Camera
 		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
 		}
+		exitGlideActive.store(false, std::memory_order_release);
+		pendingSyncArmed.store(false, std::memory_order_release);
 		{
 			std::scoped_lock dl{ driveLock };
 			frameSubjects.clear();  // a stale seed must not frame a post-load scene
@@ -1311,6 +1816,10 @@ namespace OSF::Camera
 			lastOrbitState = nullptr;
 			prevKeyA = false;
 			prevKeyD = false;
+			exitHandback = {};
+			exitGlide.Cancel();
+			exitGlideLastNs = 0;
+			exitGlideFinishing = false;
 			orbitCamera.Reset();
 		}
 		if (nativeFreeCamActive.exchange(false, std::memory_order_relaxed)) {
@@ -1324,6 +1833,7 @@ namespace OSF::Camera
 		overrideCount = 0;
 		baselineCaptured = false;
 		baselineHasThirdPersonZoom = false;
+		pendingThirdPersonSync = {};
 		holdArmed.store(false, std::memory_order_relaxed);
 		suppressBounce.store(false, std::memory_order_relaxed);
 	}
@@ -1362,6 +1872,74 @@ namespace OSF::Camera
 	{
 		if (orbitDriving.load(std::memory_order_relaxed) && !freeFlyHooksInstalled.load(std::memory_order_acquire)) {
 			DriveSceneOrbit();
+		}
+		if (exitGlideActive.load(std::memory_order_acquire)) {
+			auto* camera = RE::PlayerCamera::GetSingleton();
+			if (!camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
+				FinishFirstPersonExitGlide();
+			}
+		}
+		if (pendingSyncArmed.load(std::memory_order_acquire)) {
+			auto* camera = RE::PlayerCamera::GetSingleton();
+			if (!camera || !RawLayoutSupport()) {
+				pendingSyncArmed.store(false, std::memory_order_release);
+				std::scoped_lock l{ lock };
+				pendingThirdPersonSync = {};
+			} else {
+				const std::uint64_t nowNs = Util::MonotonicNs();
+				void* tpRaw = camera->cameraStates[RE::CameraState::kThirdPerson];
+				const bool validTp = tpRaw && VptrMatches(tpRaw, RE::VTABLE::ThirdPersonState[0]);
+
+				if (camera->QCameraEquals(RE::CameraState::kPCTransition)) {
+					std::scoped_lock l{ lock };
+					if (!pendingThirdPersonSync.active ||
+						(nowNs > pendingThirdPersonSync.armedNs && nowNs - pendingThirdPersonSync.armedNs > kPendingSyncTimeoutNs)) {
+						pendingThirdPersonSync = {};
+						pendingSyncArmed.store(false, std::memory_order_release);
+					} else if (validTp) {
+						// Preserve any live mouse turn or scroll wheel change the player made during the glide.
+						const auto* tpBytes = reinterpret_cast<const std::byte*>(tpRaw);
+						const float liveYaw = *reinterpret_cast<const float*>(tpBytes + kThirdPersonCurrentYawOffset);
+						if (std::isfinite(liveYaw)) {
+							pendingThirdPersonSync.yaw = liveYaw;
+						}
+						const auto* tp = static_cast<const RE::ThirdPersonState*>(tpRaw);
+						if (std::isfinite(tp->currentZoomOffset) && std::isfinite(tp->targetZoomOffset)) {
+							pendingThirdPersonSync.currentZoom = tp->currentZoomOffset;
+							pendingThirdPersonSync.targetZoom = tp->targetZoomOffset;
+							pendingThirdPersonSync.restoreZoom = true;
+						}
+					}
+				} else if (camera->QCameraEquals(RE::CameraState::kThirdPerson)) {
+					PendingThirdPersonSync sync{};
+					{
+						std::scoped_lock l{ lock };
+						sync = pendingThirdPersonSync;
+						pendingThirdPersonSync = {};
+						pendingSyncArmed.store(false, std::memory_order_release);
+					}
+					if (sync.active && validTp) {
+						// kPCTransition just handed off to kThirdPerson and ran ThirdPersonState::Begin(),
+						// which resets yaw to player->data.angle.z. Re-apply our tracked yaw before the next update.
+						auto* tpBytes = reinterpret_cast<std::byte*>(tpRaw);
+						*reinterpret_cast<float*>(tpBytes + kThirdPersonTargetYawOffset) = sync.yaw;
+						*reinterpret_cast<float*>(tpBytes + kThirdPersonCurrentYawOffset) = sync.yaw;
+						*reinterpret_cast<float*>(tpBytes + kThirdPersonFreeRotXOffset) = 0.0f;
+						*reinterpret_cast<float*>(tpBytes + kThirdPersonFreeRotYOffset) = 0.0f;
+						if (sync.restoreZoom) {
+							auto* tp = static_cast<RE::ThirdPersonState*>(tpRaw);
+							tp->currentZoomOffset = sync.currentZoom;
+							tp->targetZoomOffset = sync.targetZoom;
+							tp->savedZoomOffset = sync.currentZoom;
+						}
+						REX::TRACE("[Camera] re-synced third-person yaw ({:.3f} rad) after kPCTransition handoff", sync.yaw);
+					}
+				} else {
+					std::scoped_lock l{ lock };
+					pendingThirdPersonSync = {};
+					pendingSyncArmed.store(false, std::memory_order_release);
+				}
+			}
 		}
 		if (!holdArmed.load(std::memory_order_relaxed)) {
 			return;
