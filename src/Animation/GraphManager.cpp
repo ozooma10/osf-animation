@@ -83,9 +83,24 @@ namespace OSF::Animation
 		std::optional<ModelNodeUpdateHook> g_modelNodeUpdateHook;
 
 		constexpr size_t UpdateVFuncIdx = 4;
-		
+
+		// AnimationManager's primary vtable. Pinned by ID: CommonLibSF regenerates RE::VTABLE arrays in an
+		// arbitrary order, so [0] is not reliably the primary and slot 4 of a base-subobject vtable is unrelated.
+		constexpr REL::ID AnimationManagerVtbl{ 467920 };
+
+		// MSVC RTTI: vtable[-1] is the complete-object locator, whose second dword is the subobject offset.
+		bool IsPrimaryVtable(REL::ID a_id)
+		{
+			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
+			return locator && locator[1] == 0;
+		}
+
 		// sig (modelNode, &fadeNode->local, NiUpdateData*, outputTransform).
 		constexpr size_t ModelNodeUpdateVFuncIdx = 2;
+
+		// BGSModelNode's primary vtable, pinned by ID for the same reason as AnimationManagerVtbl.
+		constexpr REL::ID BGSModelNodeVtbl{ 400534 };
 
 		// Cap (not floor), meters: the engine's near-camera fade distance scales with this radius, so a large
 		// sphere hides partners when the orbit zooms in. Frustum safety comes from the torso-lifted center.
@@ -305,9 +320,23 @@ namespace OSF::Animation
 			return;
 		}
 
+		if (!IsPrimaryVtable(AnimationManagerVtbl)) {
+			REX::ERROR("[Anim] AddressLib ID {} is not AnimationManager's primary vtable — refusing to hook "
+					   "AnimationManager::Update (address library stale for this game version)",
+				AnimationManagerVtbl.id());
+			return;
+		}
+
+		if (!IsPrimaryVtable(BGSModelNodeVtbl)) {
+			REX::ERROR("[Anim] AddressLib ID {} is not BGSModelNode's primary vtable — refusing to hook "
+					   "BGSModelNode::Update (address library stale for this game version)",
+				BGSModelNodeVtbl.id());
+			return;
+		}
+
 		// Capture the current targets so earlier plugins remain in the hook chain.
-		g_animUpdateHook.emplace("[Anim] AnimationManager::Update", RE::VTABLE::AnimationManager[0], UpdateVFuncIdx, &Hook_AnimGraphUpdate);
-		g_modelNodeUpdateHook.emplace("[Anim] BGSModelNode::Update", RE::VTABLE::BGSModelNode[0], ModelNodeUpdateVFuncIdx, &Hook_ModelNodeUpdate);
+		g_animUpdateHook.emplace("[Anim] AnimationManager::Update", AnimationManagerVtbl, UpdateVFuncIdx, &Hook_AnimGraphUpdate);
+		g_modelNodeUpdateHook.emplace("[Anim] BGSModelNode::Update", BGSModelNodeVtbl, ModelNodeUpdateVFuncIdx, &Hook_ModelNodeUpdate);
 		g_animUpdateHook->Enable();
 		g_modelNodeUpdateHook->Enable();
 		REX::TRACE("[Anim] installed AnimationManager::Update (vfunc {}) + BGSModelNode::Update (vfunc {}) hooks",
