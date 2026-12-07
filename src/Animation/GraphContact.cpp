@@ -115,31 +115,93 @@ namespace OSF::Animation
 		return {};
 	}
 
+	void Graph::PrepareComposeContact(
+		const RE::BGSModelNode& a_model,
+		bool                    a_stamped,
+		bool                    a_hasParent,
+		ParticipantPlacement&   a_ioPlacement,
+		ComposeContactState&    a_out)
+	{
+		if (!a_stamped || !a_hasParent || !participant.playbackSession ||
+			!participant.playbackSession->stages[participant.appliedStage].contactAlignment) {
+			return;
+		}
+		a_out.frame = PrepareContact(a_model);
+		if (a_out.frame.playback) {
+			a_out.active = true;
+			a_ioPlacement.x += a_out.frame.applied.x;
+			a_ioPlacement.y += a_out.frame.applied.y;
+			a_ioPlacement.z += a_out.frame.applied.z;
+		}
+	}
+
+	void Graph::ApplyComposeContact(
+		const RE::BGSModelNode& a_model,
+		const RE::NiTransform&  a_root,
+		const RE::NiPoint3&     a_logicalWorld,
+		bool                    a_stamped,
+		ComposeContactState&    a_io)
+	{
+		if (a_io.frame.playback && a_io.frame.aimAt) {
+			AimContactSegment(a_model, a_root, a_io.frame);
+		}
+		if (a_io.frame.playback &&
+			(a_io.frame.applied.x != 0.0f || a_io.frame.applied.y != 0.0f || a_io.frame.applied.z != 0.0f)) {
+			PlantContactFeet(a_model, a_root, a_logicalWorld, a_io.frame);
+		}
+		if (a_stamped && participant.playbackSession &&
+			participant.playbackSession->stages[participant.appliedStage].handContact) {
+			ApplyHandContact(a_model, a_root, a_io.handEdits);
+			if (a_io.handEdits.front().locals) {
+				a_io.active = true;
+			}
+		}
+	}
+
+	void Graph::FinishComposeContact(
+		const RE::BGSModelNode&    a_model,
+		bool                       a_stillOwned,
+		const ComposeContactState& a_state)
+	{
+		RestoreContactAim(a_model, a_state.frame);
+		if (a_model.rig && a_model.rig->local) {
+			for (const auto& edit : a_state.handEdits) {
+				edit.Restore(a_model.rig->local->data, a_model.rigBoneCount);
+			}
+		}
+		if (a_state.frame.playback && a_stillOwned) {
+			ObserveContact(a_model, a_state.frame);
+		}
+	}
+
 	void Graph::ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot, HandEdits& edits)
 	{
-		const auto& stage = playbackSession->stages[appliedStage];
+		const auto& stage = participant.playbackSession->stages[participant.appliedStage];
 		const auto& spec = *stage.handContact;
-		const bool  surface = static_cast<size_t>(participantIndex) == spec.surfaceRole;
-		if ((!surface && static_cast<size_t>(participantIndex) != spec.handRole) || !model.active || !model.rig || !model.rig->parents || !model.rig->local || model.rig->local->data != cachedLocalData || model.rigBoneCount != cachedRigBoneCount || !hasPose ||
-			stage.duration <= 0 || blendPhase == BlendPhase::kOut)
+		const bool  surface = static_cast<size_t>(participant.participantIndex) == spec.surfaceRole;
+		if ((!surface && static_cast<size_t>(participant.participantIndex) != spec.handRole) || !model.active ||
+			!rig.Matches(model, /*a_requireParents*/ true) || !layer.hasPose ||
+			stage.duration <= 0 || layer.blendPhase == BlendPhase::kOut)
 			return;
 		const auto root = FootPlant::Read(rootSlot);
 		if (!root)
 			return;
-		const bool fresh = handBinding.playback != playbackSession->playbackId || handBinding.stage != appliedStage || handBinding.revision != bindingRevision;
+		auto& handBinding = participant.handBinding;
+		const bool fresh = handBinding.playback != participant.playbackSession->playbackId ||
+			handBinding.stage != participant.appliedStage || handBinding.revision != rig.bindingRevision;
 		if (fresh) {
 			const std::string empty;
 			const auto resolveJoints = [&](const std::array<std::string, 3>& names) {
 				std::array<std::uint16_t, 3> out{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
 				for (size_t i = 0; i < names.size(); ++i) {
-					if (const auto it = jointMap.find(Util::ToLower(names[i])); it != jointMap.end())
+					if (const auto it = layer.jointMap.find(Util::ToLower(names[i])); it != layer.jointMap.end())
 						out[i] = it->second;
 				}
 				return out;
 			};
-			handBinding.revision = bindingRevision;
-			handBinding.stage = appliedStage;
-			handBinding.playback = playbackSession->playbackId;
+			handBinding.revision = rig.bindingRevision;
+			handBinding.stage = participant.appliedStage;
+			handBinding.playback = participant.playbackSession->playbackId;
 			handBinding.bones = surface
 				? FindBones(model, { &spec.surfaceBone, &empty, &empty })
 				: FindBones(model, { &spec.chain[0], &spec.chain[1], &spec.chain[2] });
@@ -162,10 +224,10 @@ namespace OSF::Animation
 			}
 		}
 		const auto [upper, lower, wrist] = handBinding.bones;
-		auto&            tracking = playbackSession->contactTracking;
+		auto&            tracking = participant.playbackSession->contactTracking;
 		std::scoped_lock lock(tracking.lock);
 		auto&            hand = tracking.hand;
-		if (hand.stage != appliedStage)
+		if (hand.stage != participant.appliedStage)
 			return;
 		if (surface && fresh)
 			hand.sample.reset();
@@ -176,7 +238,7 @@ namespace OSF::Animation
 		const auto first = FootPlant::Read(locals[upper]);
 		if (!parent || !first)
 			return;
-		const float phase = std::clamp(lastSessionTick.time / stage.duration, 0.f, 1.f);
+		const float phase = std::clamp(layer.lastSessionTick.time / stage.duration, 0.f, 1.f);
 		const auto  now = Clock::now();
 		using namespace FootPlant;
 		auto vec = [](const RE::NiPoint3& p) { return Float3{ p.x, p.y, p.z }; };
@@ -238,7 +300,7 @@ namespace OSF::Animation
 		const auto driven = [&](const std::array<std::uint16_t, 3>& joints, const std::array<std::uint16_t, 3>& bones) {
 			for (size_t i = 0; i < joints.size(); ++i) {
 				const auto joint = joints[i];
-				if (joint >= displayedDriven.size() || !displayedDriven[joint] || rigIndexByJoint[joint] != bones[i])
+				if (joint >= layer.displayedDriven.size() || !layer.displayedDriven[joint] || rig.rigIndexByJoint[joint] != bones[i])
 					return false;
 			}
 			return true;
@@ -252,8 +314,8 @@ namespace OSF::Animation
 		const auto contactPoint = parent->InverseDirection(vec(hand.sample->point) - parent->position);
 		const auto normal = Normalize(parent->InverseDirection(vec(hand.sample->normal)));
 		float      weight = 1.f;
-		if (blendPhase == BlendPhase::kIn && blendDuration > 0)
-			weight = Smooth(blendClock.time / blendDuration);
+		if (layer.blendPhase == BlendPhase::kIn && layer.blendDuration > 0)
+			weight = Smooth(layer.blendClock.time / layer.blendDuration);
 		if (spec.start > 0)
 			weight *= Smooth((phase - spec.start) * stage.duration / .12f);
 		if (spec.end < 1)
@@ -367,7 +429,7 @@ namespace OSF::Animation
 			b.rotation = q[1];
 			c.rotation = wristLocal;
 			const auto solved = parent->Point(Compose(Compose(a, b), c).Point(vec(spec.palm)));
-			REX::DEBUG("[Anim] hand contact role={} phase={:.3f} depth={:.4f} correction={:.4f} seating={:.4f} triangles={} palmError={:.4f} closure={:.2f}", participantIndex, phase, hand.depth, distance * parent->scale, seating, hand.patch ? hand.patch->triangles.size() : 0,
+			REX::DEBUG("[Anim] hand contact role={} phase={:.3f} depth={:.4f} correction={:.4f} seating={:.4f} triangles={} palmError={:.4f} closure={:.2f}", participant.participantIndex, phase, hand.depth, distance * parent->scale, seating, hand.patch ? hand.patch->triangles.size() : 0,
 				Length(solved - parent->Point(palm + delta)), handBinding.digitCount == 0 ? 0.f : handBinding.digits[0].closure);
 		}
 	}
@@ -385,13 +447,13 @@ namespace OSF::Animation
 
 	void Graph::AimContactSegment(const RE::BGSModelNode& model, const RE::NiTransform& slot, ContactFrame& f)
 	{
-		const auto& spec = *playbackSession->stages[f.stage].contactAlignment;
+		const auto& spec = *participant.playbackSession->stages[f.stage].contactAlignment;
+		const auto& contactBones = participant.contactBones;
 		const auto base = contactBones.axisLiveIndex, tip = contactBones.indices[0];
 		const auto root = FootPlant::Read(slot);
 		f.aimStatus = "invalid-binding";
 		// Topology was checked when this binding resolved its bones (PrepareContact).
-		if (!root || !model.rig || !model.rig->parents || !model.rig->local || model.rig->local->data != cachedLocalData ||
-			model.rigBoneCount != cachedRigBoneCount || !contactBones.segmentTopology ||
+		if (!root || !rig.Matches(model, /*a_requireParents*/ true) || !contactBones.segmentTopology ||
 			base >= model.rigBoneCount || tip >= model.rigBoneCount || f.baseOffset.Length() > 0.00001f) return;
 		if (!contactBones.supportTopology) { f.aimStatus = "invalid-support"; return; }
 		auto* locals = model.rig->local->data;
@@ -419,7 +481,7 @@ namespace OSF::Animation
 		f.unaidedTip = t;
 		f.measuredSegment = true;
 		const auto measured = Scene::ContactSegmentTarget(f.referenceSource, f.authoredBase, f.authored, *f.aimAt, b, t,
-			playbackSession->anchorHeading);
+			participant.playbackSession->anchorHeading);
 		if (!measured) return;
 		const auto limb = t - b, toward = *f.aimAt - b;
 		// Rotate in the parent's orientation, retaining physical world lengths for the displacement cap.
@@ -441,18 +503,17 @@ namespace OSF::Animation
 	void Graph::PlantContactFeet(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot,
 		const RE::NiPoint3& logicalWorld, ContactFrame& frame)
 	{
-		const auto& spec = *playbackSession->stages[frame.stage].contactAlignment;
-		if (spec.plantedFeet.empty() || !model.rig || !model.rig->parents || !model.rig->local ||
-			model.rig->local->data != cachedLocalData || model.rigBoneCount != cachedRigBoneCount) return;
+		const auto& spec = *participant.playbackSession->stages[frame.stage].contactAlignment;
+		if (spec.plantedFeet.empty() || !rig.Matches(model, /*a_requireParents*/ true)) return;
 		const auto root = FootPlant::Read(rootSlot);
 		if (!root) return;
 		const auto shift = root->position - FootPlant::Float3{logicalWorld.x, logicalWorld.y, logicalWorld.z};
 		const auto forward = TransformVector(root->rotation, FootPlant::Float3::y_axis());
 		auto* locals = model.rig->local->data;
-		for (std::size_t i = 0; i < std::min(contactLegs.size(), spec.plantedFeet.size()); ++i) {
-			const auto& leg = contactLegs[i];
+		for (std::size_t i = 0; i < std::min(participant.contactLegs.size(), spec.plantedFeet.size()); ++i) {
+			const auto& leg = participant.contactLegs[i];
 			if (std::any_of(leg.joints.begin(), leg.joints.end(), [&](auto joint) {
-				return joint >= displayedDriven.size() || !displayedDriven[joint];
+				return joint >= layer.displayedDriven.size() || !layer.displayedDriven[joint];
 			}) || std::any_of(leg.rig.begin(), leg.rig.end(), [&](auto bone) { return bone >= model.rigBoneCount; })) continue;
 			const auto [hip, knee, ankle] = leg.rig;
 			if (model.rig->parents[ankle] != knee || model.rig->parents[knee] != hip) continue;
@@ -464,8 +525,8 @@ namespace OSF::Animation
 			for (std::size_t k = 0; k < leg.rig.size(); ++k) {
 				auto& local = locals[leg.rig[k]];
 				FootPlant::WriteRotation(local, solution->rotations[k]);
-				liveBaseCache.RecordWrite(leg.rig[k], reinterpret_cast<const float*>(&local));
-				std::memcpy(&displayedPose[leg.joints[k]], &local, sizeof(local));
+				rig.liveBaseCache.RecordWrite(leg.rig[k], reinterpret_cast<const float*>(&local));
+				std::memcpy(&layer.displayedPose[leg.joints[k]], &local, sizeof(local));
 			}
 			const auto authoredWorld = parent->Point(solution->authoredAnkle) - shift;
 			frame.feet[i] = {ankle, {authoredWorld.x, authoredWorld.y, authoredWorld.z}};
@@ -474,19 +535,19 @@ namespace OSF::Animation
 
 	Graph::ContactFrame Graph::PrepareContact(const RE::BGSModelNode& model)
 	{
-		const auto& stage = playbackSession->stages[appliedStage];
+		const auto& stage = participant.playbackSession->stages[participant.appliedStage];
 		const auto& spec = *stage.contactAlignment;
-		const auto role = static_cast<std::size_t>(participantIndex);
+		const auto role = static_cast<std::size_t>(participant.participantIndex);
 		if (role != spec.reference.role && role != spec.moving.role) return {};
 		const bool moving = role == spec.moving.role;
 		const auto& source = moving ? spec.moving : spec.reference;
-		auto& track = playbackSession->contactTracking;
+		auto& track = participant.playbackSession->contactTracking;
 		std::scoped_lock guard(track.lock);
 		const bool paired = spec.UsesClipTargets();
-		if (paired && (track.resolvedStage != appliedStage || !track.liveMarkers)) return {};
+		if (paired && (track.resolvedStage != participant.appliedStage || !track.liveMarkers)) return {};
 		const auto& marker = paired ? (*track.liveMarkers)[moving] : source;
-		if (track.stage != appliedStage) {
-			track.stage = appliedStage;
+		if (track.stage != participant.appliedStage) {
+			track.stage = participant.appliedStage;
 			track.samples = {};
 			track.bindings = {};
 			track.manual = {};
@@ -494,13 +555,15 @@ namespace OSF::Animation
 			track.reported = false;
 			track.reportedPhaseBin = -1;
 		}
-		if (contactBones.binding != bindingRevision || contactBones.stage != appliedStage || contactBones.landmarkRevision != track.landmarkRevision) {
-			contactBones = {bindingRevision, appliedStage, FindBones(model, {&marker.bone, &marker.midpointBones[0], &marker.midpointBones[1]})};
+		auto& contactBones = participant.contactBones;
+		auto& contactLegs = participant.contactLegs;
+		if (contactBones.binding != rig.bindingRevision || contactBones.stage != participant.appliedStage || contactBones.landmarkRevision != track.landmarkRevision) {
+			contactBones = {rig.bindingRevision, participant.appliedStage, FindBones(model, {&marker.bone, &marker.midpointBones[0], &marker.midpointBones[1]})};
 			contactBones.landmarkRevision = track.landmarkRevision;
-			if (paired) contactBones.sourceJoint = SourceJoint(*skeleton, source.bone);
+			if (paired) contactBones.sourceJoint = SourceJoint(*layer.skeleton, source.bone);
 			if (moving && spec.movingAxisBase) {
 				const auto& base = (*track.liveMarkers)[2];
-				contactBones.axisSourceJoint = SourceJoint(*skeleton, spec.movingAxisBase->bone);
+				contactBones.axisSourceJoint = SourceJoint(*layer.skeleton, spec.movingAxisBase->bone);
 				contactBones.axisLiveIndex = FindBones(model, {&base.bone, &base.midpointBones[0], &base.midpointBones[1]})[0];
 				for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j)
 					contactBones.supportIndices[j] = FindBones(model, {&spec.movingSupportBones[j], &base.midpointBones[0], &base.midpointBones[1]})[0];
@@ -521,30 +584,31 @@ namespace OSF::Animation
 					auto& leg = contactLegs[i];
 					leg.rig = FindBones(model, names);
 					for (std::size_t k = 0; k < names.size(); ++k) {
-						const auto joint = jointMap.find(Util::ToLower(*names[k]));
-						if (joint != jointMap.end() && rigIndexByJoint[joint->second] == leg.rig[k]) leg.joints[k] = joint->second;
+						const auto joint = layer.jointMap.find(Util::ToLower(*names[k]));
+						if (joint != layer.jointMap.end() && rig.rigIndexByJoint[joint->second] == leg.rig[k]) leg.joints[k] = joint->second;
 					}
 				}
 			}
 		}
 		const auto i = static_cast<std::size_t>(moving);
+		const auto& alignDelta = participant.alignDelta;
 		const bool manual = alignDelta.x != 0 || alignDelta.y != 0 || alignDelta.z != 0 || alignDelta.heading != 0;
-		if (track.bindings[i] != bindingRevision || track.manual[i] != manual) {
-			track.bindings[i] = bindingRevision;
+		if (track.bindings[i] != rig.bindingRevision || track.manual[i] != manual) {
+			track.bindings[i] = rig.bindingRevision;
 			track.manual[i] = manual;
 			track.samples = {};
 			track.solution.reset();
 			track.reported = false;
 		}
-		if (track.manual[0] || track.manual[1] || !model.active || !hasPose || stage.duration <= 0.0f ||
-			(blendPhase == BlendPhase::kIn && blendClock.time < blendDuration)) return {};
-		const float phase = std::clamp(lastSessionTick.time / stage.duration, 0.0f, 1.0f);
-		ContactFrame frame{playbackSession->playbackId, appliedStage, bindingRevision, model.frameStamp, phase, {}};
+		if (track.manual[0] || track.manual[1] || !model.active || !layer.hasPose || stage.duration <= 0.0f ||
+			(layer.blendPhase == BlendPhase::kIn && layer.blendClock.time < layer.blendDuration)) return {};
+		const float phase = std::clamp(layer.lastSessionTick.time / stage.duration, 0.0f, 1.0f);
+		ContactFrame frame{participant.playbackSession->playbackId, participant.appliedStage, rig.bindingRevision, model.frameStamp, phase, {}};
 		frame.liveOffset = marker.offset;
 		frame.landmarkRevision = track.landmarkRevision;
 		if (paired) {
-			const auto parents = skeleton->data->joint_parents();
-			const auto authored = ClipContactPoint(outputPose, {parents.data(), parents.size()},
+			const auto parents = layer.skeleton->data->joint_parents();
+			const auto authored = ClipContactPoint(layer.outputPose, {parents.data(), parents.size()},
 				contactBones.sourceJoint, source.offset, stage.placements[role]);
 			if (!authored || contactBones.indices[0] >= model.rigBoneCount) {
 				track.samples[i].reset();
@@ -553,7 +617,7 @@ namespace OSF::Animation
 			}
 			frame.authored = *authored;
 			if (moving && spec.movingAxisBase) {
-				const auto axis = ClipContactPoint(outputPose, {parents.data(), parents.size()}, contactBones.axisSourceJoint,
+				const auto axis = ClipContactPoint(layer.outputPose, {parents.data(), parents.size()}, contactBones.axisSourceJoint,
 					spec.movingAxisBase->offset, stage.placements[role]);
 				if (!axis || contactBones.axisLiveIndex >= model.rigBoneCount) {
 					track.samples[i].reset();
@@ -584,12 +648,14 @@ namespace OSF::Animation
 
 	void Graph::ObserveContact(const RE::BGSModelNode& model, const ContactFrame& frame)
 	{
-		if (!playbackSession || playbackSession->playbackId != frame.playback || appliedStage != frame.stage ||
-			StampTarget() != &model || bindingRevision != frame.binding || model.rig != cachedRig ||
-			model.rigBoneCount != cachedRigBoneCount || model.frameStamp == frame.beforeCompose || !model.active) return;
+		if (!participant.playbackSession || participant.playbackSession->playbackId != frame.playback || participant.appliedStage != frame.stage ||
+			StampTarget() != &model || rig.bindingRevision != frame.binding || model.rig != rig.cachedRig ||
+			model.rigBoneCount != rig.cachedRigBoneCount || model.frameStamp == frame.beforeCompose || !model.active) return;
+		auto* playbackSession = participant.playbackSession;
+		const auto& contactBones = participant.contactBones;
 		const auto& stage = playbackSession->stages[frame.stage];
 		const auto& spec = *stage.contactAlignment;
-		const bool moving = static_cast<std::size_t>(participantIndex) == spec.moving.role;
+		const bool moving = static_cast<std::size_t>(participant.participantIndex) == spec.moving.role;
 		const bool paired = spec.UsesClipTargets();
 		bool midpoint = false;
 		const auto pos = MarkerPosition(model, contactBones, frame.liveOffset, midpoint);

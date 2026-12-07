@@ -1,4 +1,5 @@
 #include "Serialization/PersistenceHost.h"
+#include "Serialization/SaveSafety.h"
 #include "Profiling/Profile.h"
 
 #define OSF_PERSISTENCE_HOST 1
@@ -153,7 +154,7 @@ namespace OSF::Serialization::PersistenceHost
 				internal.save = [](void*, OSFRecordWriterV1*) -> std::uint8_t { return 1; };
 				internal.load = [](void*, OSFRecordReaderV1*) -> std::uint8_t { return 1; };
 				internal.revert = [](void*) {
-					Animation::GraphManager::GetSingleton().StopAll("persistence revert (OSFA)");
+					SaveSafety::OnWorldReset("persistence revert (OSFA)");
 				};
 				if (!_broker.RegisterClient(internal)) {
 					REX::ERROR("[Save] failed to register internal client OSFA");

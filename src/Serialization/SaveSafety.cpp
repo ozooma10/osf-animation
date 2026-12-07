@@ -1,16 +1,25 @@
 #include "Serialization/SaveSafety.h"
 #include "Profiling/Profile.h"
+#include "Profiling/ProfilerHost.h"
 
+#include "API/EngineServices.h"
 #include "Animation/GraphManager.h"
+#include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
+#include "Input/InputService.h"
 #include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/SceneEventRelay.h"
 #include "Scene/SceneRuntime.h"
 #include "Serialization/PersistenceHost.h"
+#include "UI/FadeService.h"
+#include "UI/Subtitle.h"
 #include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 #include "REL/THook.h"
+#ifdef OSF_ANIMATION_SMOKE
+#include "Testing/AnimationSmoke.h"
+#endif
 
 #include <atomic>
 #include <optional>
@@ -173,6 +182,31 @@ namespace OSF::Serialization::SaveSafety
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
+	}
+
+	void OnWorldReset(const char* a_reason)
+	{
+#ifdef OSF_ANIMATION_SMOKE
+		Testing::AnimationSmoke::OnWorldReset();
+#endif
+		// Bump the world epoch first so already-queued tasks from the discarded world no-op.
+		auto& gm = Animation::GraphManager::GetSingleton();
+		gm.BeginWorldReset();
+		OSF_PROFILE_HOST_WORLD_RESET(a_reason ? a_reason : "unknown");
+		API::EngineServices::WorldReset();
+
+		// The AI-driven flag is serialized into saves, so clear it on every load even with no live lock.
+		Camera::CameraService::GetSingleton().OnStopAll();
+		Player::PlayerInputLockService::GetSingleton().OnStopAll();
+		Input::InputService::GetSingleton().OnStopAll();
+
+		// Release held fades before the load (the stay-faded latch crashes the load path).
+		UI::FadeService::GetSingleton().OnStopAll();
+		UI::Subtitle::OnStopAll();
+		Audio::SoundService::GetSingleton().StopAll();
+
+		// Clear registered Layer-B playback sinks and drop Layer-A sessions/graphs.
+		gm.StopAll(a_reason);
 	}
 
 	void Tick()

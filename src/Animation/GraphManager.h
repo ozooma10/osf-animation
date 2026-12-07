@@ -8,6 +8,7 @@
 #include "Animation/StallWatchdogSchedule.h"
 
 #include <functional>
+#include <type_traits>
 
 namespace OSF::Animation
 {
@@ -142,8 +143,11 @@ namespace OSF::Animation
 		// No-op if no longer live; the caller keeps the session alive via shared_ptr.
 		void StopPlaybackByPtr(PlaybackSession* a_session);
 
+		// Invalidates pre-load tasks and clears any open save window before Layer-C services tear down.
+		void BeginWorldReset();
+
 		// Drops all in-memory scene/graph state with no fade, actor mutation, or callbacks (save load: the
-		// loaded world is authoritative).
+		// loaded world is authoritative). Layer-C services are torn down by SaveSafety::OnWorldReset.
 		void StopAll(const char* a_reason);
 
 		// Strip kAnimationDriven (NPCs) / kPlayerAnimationDriven so a mid-scene save doesn't persist them.
@@ -154,6 +158,35 @@ namespace OSF::Animation
 		void MaintenanceTick();
 
 	private:
+		template <typename Fn>
+		decltype(auto) WithGraphLocked(RE::TESObjectREFR* a_refr, Fn&& a_fn)
+		{
+			using Ret = std::invoke_result_t<Fn, Graph&>;
+			if (a_refr) {
+				std::shared_lock l{ stateLock };
+				if (const auto iter = graphs.find(a_refr); iter != graphs.end()) {
+					std::scoped_lock gl{ iter->second->stateLock };
+					return a_fn(*iter->second);
+				}
+			}
+			if constexpr (!std::is_void_v<Ret>) {
+				return Ret{};
+			}
+		}
+
+		template <typename DefaultT, typename Fn>
+		auto WithGraphLockedOr(RE::TESObjectREFR* a_refr, DefaultT&& a_default, Fn&& a_fn)
+		{
+			if (a_refr) {
+				std::shared_lock l{ stateLock };
+				if (const auto iter = graphs.find(a_refr); iter != graphs.end()) {
+					std::scoped_lock gl{ iter->second->stateLock };
+					return a_fn(*iter->second);
+				}
+			}
+			return static_cast<std::invoke_result_t<Fn, Graph&>>(std::forward<DefaultT>(a_default));
+		}
+
 		bool PlayDecodedAnimation(RE::Actor* a_actor,
 			std::shared_ptr<const OzzSkeleton> a_skeleton,
 			std::shared_ptr<const OzzAnimation> a_anim,

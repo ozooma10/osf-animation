@@ -1,29 +1,16 @@
 #include "GraphManager.h"
 #include "API/ContactLandmarkResolver.h"
-#include "API/EngineServices.h"
+#include "Animation/AnimationHooks.h"
+#include "Animation/PlaybackAdmission.h"
 #include "Animation/WornSurface.h"
 #include "GraphManagerClipLoad.h"
-#include "Util/NativeMainThreadQueue.h"
-
-#include "Animation/PlaybackAdmission.h"
-
-#include "Audio/SoundService.h"
-#include "Camera/CameraService.h"
-#include "Input/InputService.h"
-#include "Player/PlayerInputLockService.h"
 #include "Profiling/Profile.h"
-#include "Profiling/ProfilerHost.h"
-#include "UI/FadeService.h"
-#include "UI/Subtitle.h"
 #include "Util/ClipPath.h"
 #include "Util/Math.h"
-#include "REL/THook.h"
-#ifdef OSF_ANIMATION_SMOKE
-#include "Testing/AnimationSmoke.h"
-#endif
+#include "Util/MonotonicClock.h"
+#include "Util/NativeMainThreadQueue.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <spdlog/spdlog.h>
@@ -49,24 +36,21 @@ namespace OSF::Animation
 #ifdef OSF_ANIMATION_SMOKE
 	std::optional<GraphManager::SmokePose> GraphManager::ObservePoseForSmoke(RE::Actor* a_actor)
 	{
-		std::shared_lock mapLock(stateLock);
-		const auto found = graphs.find(a_actor);
-		if (found == graphs.end()) return std::nullopt;
-		auto& graph = *found->second;
-		std::lock_guard graphLock(graph.stateLock);
-		SmokePose result{ graph.binding.size(), graph.stampProbeValid,
-			graph.stampProbeValid && std::ranges::all_of(graph.stampProbe, [](float v) { return std::isfinite(v); }),
-			graph.poseMode, graph.poseWeight, graph.boneMask ? graph.boneMask->id : "" };
-		if (graph.skeleton && graph.skeleton->data) {
-			const auto names = graph.skeleton->data->joint_names();
-			result.boneWeights.reserve(graph.binding.size());
-			for (const auto& bound : graph.binding) {
-				if (bound.jointIndex < names.size() && bound.rigIndex < graph.cachedRigBoneCount) {
-					result.boneWeights.emplace_back(names[bound.jointIndex], bound.weight);
+		return WithGraphLocked(a_actor, [](Graph& graph) -> std::optional<SmokePose> {
+			SmokePose result{ graph.rig.binding.size(), graph.rig.stampProbeValid,
+				graph.rig.stampProbeValid && std::ranges::all_of(graph.rig.stampProbe, [](float v) { return std::isfinite(v); }),
+				graph.layer.poseMode, graph.layer.poseWeight, graph.layer.boneMask ? graph.layer.boneMask->id : "" };
+			if (graph.layer.skeleton && graph.layer.skeleton->data) {
+				const auto names = graph.layer.skeleton->data->joint_names();
+				result.boneWeights.reserve(graph.rig.binding.size());
+				for (const auto& bound : graph.rig.binding) {
+					if (bound.jointIndex < names.size() && bound.rigIndex < graph.rig.cachedRigBoneCount) {
+						result.boneWeights.emplace_back(names[bound.jointIndex], bound.weight);
+					}
 				}
 			}
-		}
-		return result;
+			return result;
+		});
 	}
 #endif
 	namespace
@@ -77,82 +61,12 @@ namespace OSF::Animation
 			Util::NativeMainThreadQueue::PostBatch(std::move(a_tasks));
 		}
 
-		using AnimUpdateHook = REL::THookVFT<void(void*, RE::BSAnimationUpdateData*)>;
-		using ModelNodeUpdateHook = REL::THookVFT<uint64_t(RE::BGSModelNode*, void*, void*, void*)>;
-		std::optional<AnimUpdateHook> g_animUpdateHook;
-		std::optional<ModelNodeUpdateHook> g_modelNodeUpdateHook;
-
-		constexpr size_t UpdateVFuncIdx = 4;
-
-		// AnimationManager's primary vtable. Pinned by ID: CommonLibSF regenerates RE::VTABLE arrays in an
-		// arbitrary order, so [0] is not reliably the primary and slot 4 of a base-subobject vtable is unrelated.
-		constexpr REL::ID AnimationManagerVtbl{ 467920 };
-
-		// MSVC RTTI: vtable[-1] is the complete-object locator, whose second dword is the subobject offset.
-		bool IsPrimaryVtable(REL::ID a_id)
+		void ApplyActorTransform(RE::Actor& a_actor, const RE::NiPoint3& a_pos, float a_heading)
 		{
-			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
-			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
-			return locator && locator[1] == 0;
-		}
-
-		// sig (modelNode, &fadeNode->local, NiUpdateData*, outputTransform).
-		constexpr size_t ModelNodeUpdateVFuncIdx = 2;
-
-		// BGSModelNode's primary vtable, pinned by ID for the same reason as AnimationManagerVtbl.
-		constexpr REL::ID BGSModelNodeVtbl{ 400534 };
-
-		// Cap (not floor), meters: the engine's near-camera fade distance scales with this radius, so a large
-		// sphere hides partners when the orbit zooms in. Frustum safety comes from the torso-lifted center.
-		constexpr float kPinCullRadius = 1.0f;
-
-		// Lifts the cull-sphere center from the feet to the torso (meters, +Z); a feet-centered sphere leaves
-		// the frustum at some orbit angles and the participant pops out.
-		constexpr float kPinCullCenterUp = 1.0f;
-
-		// BSFadeNode near-camera fade (+0x1B4, float: 1.0 = drawn, 0.0 = faded); held at 1.0 for pinned actors.
-		constexpr std::ptrdiff_t kFadeNodeVisFlagOff = 0x1B4;
-
-		bool IsGameMenuPaused()
-		{
-			if (auto* main = RE::Main::GetSingleton()) {
-				return main->isGameMenuPaused;
+			a_actor.SetPosition(a_pos, true);
+			if (auto* transforms = RE::TransformService::GetSingleton()) {
+				transforms->SetHeadingZ(&a_actor, a_heading);
 			}
-			return false;
-		}
-
-		std::atomic<bool> g_consoleOpen{ false };
-
-		class ConsoleMenuSink : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
-		{
-		public:
-			static ConsoleMenuSink* GetSingleton()
-			{
-				static ConsoleMenuSink instance;
-				return &instance;
-			}
-
-			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event,
-				RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
-			{
-				if (a_event.menuName == RE::Console::MENU_NAME) {
-					g_consoleOpen.store(a_event.opening, std::memory_order_relaxed);
-				}
-				return RE::BSEventNotifyControl::kContinue;
-			}
-		};
-
-		float PlaybackDelta(const RE::BSAnimationUpdateData& a_updateData)
-		{
-			// Console pauses the world without setting isGameMenuPaused.
-			if (IsGameMenuPaused() || g_consoleOpen.load(std::memory_order_relaxed)) {
-				return 0.0f;
-			}
-
-			// After a menu pause the engine may report accumulated wall time; drop that catch-up spike.
-			constexpr float kMaxUpdateStep = 0.1f;
-			const float dt = a_updateData.timeDelta;
-			return (std::isfinite(dt) && dt >= 0.0f && dt <= kMaxUpdateStep) ? dt : 0.0f;
 		}
 
 		bool ValidatePlaybackPlanArgs(const std::vector<RE::Actor*>& a_actors, const PlaybackPlan& a_plan, int32_t a_startSegment)
@@ -316,48 +230,17 @@ namespace OSF::Animation
 
 	void GraphManager::InstallHooks()
 	{
-		if (HooksInstalled()) {
-			return;
-		}
-
-		if (!IsPrimaryVtable(AnimationManagerVtbl)) {
-			REX::ERROR("[Anim] AddressLib ID {} is not AnimationManager's primary vtable — refusing to hook "
-					   "AnimationManager::Update (address library stale for this game version)",
-				AnimationManagerVtbl.id());
-			return;
-		}
-
-		if (!IsPrimaryVtable(BGSModelNodeVtbl)) {
-			REX::ERROR("[Anim] AddressLib ID {} is not BGSModelNode's primary vtable — refusing to hook "
-					   "BGSModelNode::Update (address library stale for this game version)",
-				BGSModelNodeVtbl.id());
-			return;
-		}
-
-		// Capture the current targets so earlier plugins remain in the hook chain.
-		g_animUpdateHook.emplace("[Anim] AnimationManager::Update", AnimationManagerVtbl, UpdateVFuncIdx, &Hook_AnimGraphUpdate);
-		g_modelNodeUpdateHook.emplace("[Anim] BGSModelNode::Update", BGSModelNodeVtbl, ModelNodeUpdateVFuncIdx, &Hook_ModelNodeUpdate);
-		g_animUpdateHook->Enable();
-		g_modelNodeUpdateHook->Enable();
-		REX::TRACE("[Anim] installed AnimationManager::Update (vfunc {}) + BGSModelNode::Update (vfunc {}) hooks",
-			UpdateVFuncIdx, ModelNodeUpdateVFuncIdx);
+		Hooks::Install(&Hook_AnimGraphUpdate, &Hook_ModelNodeUpdate);
 	}
 
 	bool GraphManager::HooksInstalled() const
 	{
-		return g_animUpdateHook && g_animUpdateHook->GetEnabled() &&
-		       g_modelNodeUpdateHook && g_modelNodeUpdateHook->GetEnabled();
+		return Hooks::Installed();
 	}
 
 	void GraphManager::RegisterConsolePauseSink()
 	{
-		auto* ui = RE::UI::GetSingleton();
-		if (!ui) {
-			REX::WARN("[Anim] console-pause sink not registered: RE::UI singleton null — the console will NOT freeze playback");
-			return;
-		}
-		ui->RegisterSink<RE::MenuOpenCloseEvent>(ConsoleMenuSink::GetSingleton());
-		REX::DEBUG("[Anim] registered console MenuOpenCloseEvent sink (freezes playback while the console is open)");
+		Hooks::RegisterConsolePauseSink();
 	}
 
 	bool GraphManager::PlayAnimation(RE::Actor* a_actor, std::string_view a_file, std::string_view a_animId)
@@ -400,7 +283,7 @@ namespace OSF::Animation
 			if (slot) {
 				// Don't clobber a scene participant: its next segment tick would overwrite this clip anyway.
 				std::scoped_lock gl{ slot->stateLock };
-				if (slot->playbackSession) {
+				if (slot->participant.playbackSession) {
 					REX::WARN("[Anim] Play refused: actor {:X} is in a synchronized playback session — use StopScene first", a_actor->formID);
 					return false;
 				}
@@ -425,22 +308,14 @@ namespace OSF::Animation
 
 	bool GraphManager::StopAnimation(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
-			return false;
-		}
-
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return false;
-		}
-		std::scoped_lock gl{ iter->second->stateLock };
-		if (iter->second->playbackSession) {
-			REX::WARN("[Anim] Stop: actor {:X} is in a synchronized playback session — use StopScene", a_actor->formID);
-			return false;
-		}
-		iter->second->BeginFadeOut();
-		return true;
+		return WithGraphLocked(a_actor, [a_actor](Graph& g) {
+			if (g.participant.playbackSession) {
+				REX::WARN("[Anim] Stop: actor {:X} is in a synchronized playback session — use StopScene", a_actor->formID);
+				return false;
+			}
+			g.BeginFadeOut();
+			return true;
+		});
 	}
 
 	void GraphManager::RemoveFadedGraph(RE::TESObjectREFR* a_refr)
@@ -457,13 +332,12 @@ namespace OSF::Animation
 		bool fadedOut = false;
 		{
 			std::scoped_lock gl{ g->stateLock };
-			sceneSet = (g->playbackSession != nullptr);
-			const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-				std::chrono::steady_clock::now().time_since_epoch()).count();
+			sceneSet = (g->participant.playbackSession != nullptr);
+			const auto now = static_cast<std::int64_t>(Util::MonotonicMs());
 			fadedOut = g->IsFadedOut() || g->IsStranded(now);  // stranded = Sample stopped, so the fade can never elapse
 			faded = !sceneSet && fadedOut;  // replayed meanwhile? keep it
 			if (!faded) {
-				g->removalQueued = false;
+				g->layer.removalQueued = false;
 			}
 		}
 		if (faded) {
@@ -573,11 +447,11 @@ namespace OSF::Animation
 				PlaybackSession* currentScene = nullptr;
 				if (iter != graphs.end()) {
 					std::scoped_lock gl{ iter->second->stateLock };
-					currentScene = iter->second->playbackSession;
+					currentScene = iter->second->participant.playbackSession;
 					if (currentScene) {
 						claim = { PlaybackOccupant::kStaged, currentScene->playbackId, currentScene->playbackSinkId };
 					} else {
-						claim.occupant = iter->second->blendPhase == BlendPhase::kOut ?
+						claim.occupant = iter->second->layer.blendPhase == BlendPhase::kOut ?
 							PlaybackOccupant::kFadingOut : PlaybackOccupant::kStandalone;
 					}
 				}
@@ -625,31 +499,22 @@ namespace OSF::Animation
 				{
 					std::scoped_lock gl{ slot->stateLock };
 					static const std::vector<std::string> kNoPreservedBones;
-					const PoseMode poseMode = scene->stages[startSegment].poseModes[i];
-					const float poseWeight = scene->stages[startSegment].poseWeights[i];
 					const std::string roleName = a_plan.roleNames.empty() ? std::string{} : a_plan.roleNames[i];
-					slot->SetPosePolicy(poseMode, poseWeight, roleName);
-					slot->SetPreserveBones(a_plan.preserveBones.empty() ? kNoPreservedBones : a_plan.preserveBones[i]);
-					slot->SetBoneMask(scene->stages[startSegment].masks[i]);
-					slot->SetAnimation(startSlot.skeleton, startSlot.anim, startSlot.file);
-					slot->lastSessionTick = initialTick;
-					slot->localTime = initialTick.SampleTime(startSlot.anim->data->duration());
-					slot->blendDuration = scene->stages[startSegment].blendIn;
-					slot->playbackSession = scene.get();
-					slot->participantIndex = static_cast<int>(i);
-					slot->scenePlacement = scene->stages[startSegment].placements[i];
-					slot->alignDelta = {};
-					slot->appliedStage = startSegment;
-					slot->hasAnchor = false;
-					slot->anchorRevision++;
-					slot->syncGroup.reset();
-
+					const auto& preserveBones = a_plan.preserveBones.empty() ? kNoPreservedBones : a_plan.preserveBones[i];
+					slot->participant.playbackSession = scene.get();
+					slot->participant.participantIndex = static_cast<int>(i);
+					slot->participant.alignDelta = {};
+					slot->participant.hasAnchor = false;
+					slot->participant.anchorRevision++;
+					slot->participant.syncGroup.reset();
+					slot->ApplySegment(scene->stages[startSegment], startSegment, static_cast<int>(i), roleName, &preserveBones);
+					slot->layer.lastSessionTick = initialTick;
+					slot->layer.localTime = initialTick.SampleTime(startSlot.anim->data->duration());
 				}
 				scene->participants.push_back(slot);
 			}
 			// Pending preparation time must not count against the published session's watchdog.
-			scene->lastAdvanceMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-				std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+			scene->lastAdvanceMs.store(static_cast<std::int64_t>(Util::MonotonicMs()), std::memory_order_relaxed);
 			playbackSessions.push_back(scene);
 			graphCount.store(graphs.size(), std::memory_order_relaxed);
 		}
@@ -675,24 +540,16 @@ namespace OSF::Animation
 				if (gm._worldEpoch.load(std::memory_order_acquire) != worldEpoch) {
 					return;
 				}
-				{
-					std::shared_lock l{ gm.stateLock };
-					const auto it = gm.graphs.find(keepAlive.get());
-					if (it == gm.graphs.end()) {
-						return;
-					}
-					std::scoped_lock gl{ it->second->stateLock };
-					if (!it->second->playbackSession || it->second->playbackSession->playbackId != playbackId) {
-						return;
-					}
+				const bool stillOwned = gm.WithGraphLocked(keepAlive.get(), [playbackId](Graph& g) {
+					return g.participant.playbackSession && g.participant.playbackSession->playbackId == playbackId;
+				});
+				if (!stillOwned) {
+					return;
 				}
-				keepAlive->SetPosition(worldPos, true);
+				ApplyActorTransform(*keepAlive, worldPos, heading);
 				// Keep the bit clear during a save window; the maintenance hold sets it afterwards.
-				if (!isPlayer && !GetSingleton()._saveWindow.load(std::memory_order_relaxed)) {
+				if (!isPlayer && !gm._saveWindow.load(std::memory_order_relaxed)) {
 					keepAlive->boolFlags2.set(RE::Actor::BOOL_FLAGS2::kAnimationDriven);
-				}
-				if (auto* transforms = RE::TransformService::GetSingleton()) {
-					transforms->SetHeadingZ(keepAlive.get(), heading);
 				}
 			});
 			if (pl.x != 0.0f || pl.y != 0.0f || pl.z != 0.0f || pl.heading != 0.0f) {
@@ -726,7 +583,7 @@ namespace OSF::Animation
 		PlaybackSession* scene = nullptr;
 		{
 			std::scoped_lock gl{ iter->second->stateLock };
-			scene = iter->second->playbackSession;
+			scene = iter->second->participant.playbackSession;
 		}
 		if (!scene) {
 			REX::WARN("[Anim] SetSceneStage: actor {:X} is not in a synchronized playback session", a_actor->formID);
@@ -762,59 +619,43 @@ namespace OSF::Animation
 			session = *found;
 		}
 		ResolveStageLandmarks(*session, static_cast<std::uint32_t>(stage), actors);
-		std::shared_lock l{stateLock};
-		const auto it = graphs.find(actors.front());
-		if (it == graphs.end()) return false;
-		std::scoped_lock gl{it->second->stateLock};
-		return it->second->playbackSession == session.get() && session->SetSegment(stage, true);
+		return WithGraphLocked(actors.front(), [&session, stage](Graph& g) {
+			return g.participant.playbackSession == session.get() && session->SetSegment(stage, true);
+		});
 	}
-    bool GraphManager::HoldForPreparation(RE::Actor* actor, PlaybackId expected, bool hold)
-    {
-        if (!actor || !expected) return false;
-        std::shared_lock l{stateLock};
-        const auto it = graphs.find(actor);
-        if (it == graphs.end()) return false;
-        std::scoped_lock gl{it->second->stateLock};
-        auto* session = it->second->playbackSession;
-        if (!session || session->playbackId != expected) return false;
-		return session->HoldForPreparation(hold);
+
+	bool GraphManager::HoldForPreparation(RE::Actor* actor, PlaybackId expected, bool hold)
+	{
+		if (!expected) return false;
+		return WithGraphLocked(actor, [expected, hold](Graph& g) {
+			auto* session = g.participant.playbackSession;
+			return session && session->playbackId == expected && session->HoldForPreparation(hold);
+		});
 	}
 
 	bool GraphManager::SetSceneAutoAdvance(RE::Actor* a_actor, bool a_enabled, PlaybackId a_expectedPlayback)
 	{
-		if (!a_actor || !a_expectedPlayback) return false;
-		std::shared_lock l{ stateLock };
-		const auto it = graphs.find(a_actor);
-		if (it == graphs.end()) return false;
-		PlaybackSession* session;
-		{
-			std::scoped_lock gl{ it->second->stateLock };
-			session = it->second->playbackSession;
-		}
-		return session && session->playbackId == a_expectedPlayback && session->SetAutoAdvance(a_enabled);
+		if (!a_expectedPlayback) return false;
+		return WithGraphLocked(a_actor, [a_enabled, a_expectedPlayback](Graph& g) {
+			auto* session = g.participant.playbackSession;
+			return session && session->playbackId == a_expectedPlayback && session->SetAutoAdvance(a_enabled);
+		});
 	}
 
 	std::optional<GraphManager::SynchronizedPlaybackState> GraphManager::GetScenePlayback(
 		RE::Actor* a_actor, PlaybackId a_expectedPlayback)
 	{
-		if (!a_actor) {
-			return std::nullopt;
-		}
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return std::nullopt;
-		}
-		PlaybackSession* scene = nullptr;
-		{
-			std::scoped_lock gl{ iter->second->stateLock };
-			scene = iter->second->playbackSession;
-		}
-		if (!scene || (a_expectedPlayback && scene->playbackId != a_expectedPlayback)) {
-			return std::nullopt;
-		}
-		const auto snapshot = scene->GetPlaybackSnapshot();
-		return SynchronizedPlaybackState{ snapshot.time, snapshot.duration, snapshot.speed, static_cast<int32_t>(snapshot.stage), scene->playbackId, scene->anchorPos, scene->anchorHeading, static_cast<int32_t>(scene->stages.size()) };
+		return WithGraphLocked(a_actor, [a_expectedPlayback](Graph& g) -> std::optional<SynchronizedPlaybackState> {
+			auto* scene = g.participant.playbackSession;
+			if (!scene || (a_expectedPlayback && scene->playbackId != a_expectedPlayback)) {
+				return std::nullopt;
+			}
+			const auto snapshot = scene->GetPlaybackSnapshot();
+			return SynchronizedPlaybackState{
+				snapshot.time, snapshot.duration, snapshot.speed, static_cast<int32_t>(snapshot.stage),
+				scene->playbackId, scene->anchorPos, scene->anchorHeading, static_cast<int32_t>(scene->stages.size())
+			};
+		});
 	}
 
 	bool GraphManager::SceneBlendComplete(const std::vector<RE::Actor*>& actors, PlaybackId playback)
@@ -827,8 +668,8 @@ namespace OSF::Animation
 			std::scoped_lock graphLock{it->second->stateLock};
 			const auto& graph = *it->second;
 			// kIn becomes kNone only after the full target pose has actually been stamped.
-			if (!graph.playbackSession || graph.playbackSession->playbackId != playback ||
-				graph.blendPhase != BlendPhase::kNone) return false;
+			if (!graph.participant.playbackSession || graph.participant.playbackSession->playbackId != playback ||
+				graph.layer.blendPhase != BlendPhase::kNone) return false;
 		}
 		return true;
 	}
@@ -843,12 +684,12 @@ namespace OSF::Animation
 			OSF_PROFILE_LOCK(std::unique_lock, l, "Lock.GM.state.unique", stateLock);
 			OSF_PROFILE_SCOPE("Anim.StopScene.Hold");  // exclusive: every actor animation update waits on this
 			auto iter = graphs.find(a_actor);
-			if (iter == graphs.end() || !iter->second->playbackSession ||
-				(a_expectedPlayback && iter->second->playbackSession->playbackId != a_expectedPlayback) ||
-				(!a_expectedPlayback && iter->second->playbackSession->playbackSinkId != 0)) {
+			if (iter == graphs.end() || !iter->second->participant.playbackSession ||
+				(a_expectedPlayback && iter->second->participant.playbackSession->playbackId != a_expectedPlayback) ||
+				(!a_expectedPlayback && iter->second->participant.playbackSession->playbackSinkId != 0)) {
 				return false;
 			}
-			StopPlaybackLocked(iter->second->playbackSession, deferred);
+			StopPlaybackLocked(iter->second->participant.playbackSession, deferred);
 		}
 		FlushDeferredTasks(deferred);
 		return true;
@@ -865,28 +706,16 @@ namespace OSF::Animation
 		FlushDeferredTasks(deferred);
 	}
 
-	void GraphManager::StopAll(const char* a_reason)
+	void GraphManager::BeginWorldReset()
 	{
-#ifdef OSF_ANIMATION_SMOKE
-		Testing::AnimationSmoke::OnWorldReset();
-#endif
 		// Bump the epoch first so already-queued tasks from the discarded world no-op.
 		_worldEpoch.fetch_add(1, std::memory_order_acq_rel);
-		OSF_PROFILE_HOST_WORLD_RESET(a_reason ? a_reason : "unknown");
-		API::EngineServices::WorldReset();
 		// A load can begin mid-save-op; don't let the save window outlive its world.
 		_saveWindow.store(false, std::memory_order_relaxed);
+	}
 
-		// The AI-driven flag is serialized into saves, so clear it on every load even with no live lock.
-		Camera::CameraService::GetSingleton().OnStopAll();
-		Player::PlayerInputLockService::GetSingleton().OnStopAll();
-		Input::InputService::GetSingleton().OnStopAll();
-
-		// Release held fades before the load (the stay-faded latch crashes the load path).
-		UI::FadeService::GetSingleton().OnStopAll();
-		UI::Subtitle::OnStopAll();
-		Audio::SoundService::GetSingleton().StopAll();
-
+	void GraphManager::StopAll(const char* a_reason)
+	{
 		// Copy first so a clear callback may unregister itself without re-entering _sinkLock.
 		std::vector<PlaybackClearHandler> clearHandlers;
 		{
@@ -958,71 +787,39 @@ namespace OSF::Animation
 
 	int32_t GraphManager::GetSceneStage(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
-			return -1;
-		}
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return -1;
-		}
-		PlaybackSession* scene = nullptr;
-		{
-			std::scoped_lock gl{ iter->second->stateLock };
-			scene = iter->second->playbackSession;
-		}
-		// Session's authoritative segment, not the lagging appliedStage; shared stateLock keeps it alive.
-		return scene ? static_cast<int32_t>(scene->CurrentSegment()) : -1;
+		return WithGraphLockedOr(a_actor, int32_t{ -1 }, [](Graph& g) -> int32_t {
+			auto* scene = g.participant.playbackSession;
+			// Session's authoritative segment, not the lagging appliedStage; shared stateLock keeps it alive.
+			return scene ? static_cast<int32_t>(scene->CurrentSegment()) : -1;
+		});
 	}
 
 	bool GraphManager::IsPlaying(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
-			return false;
-		}
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return false;
-		}
-		std::scoped_lock gl{ iter->second->stateLock };
-		return !iter->second->IsFadedOut();
+		return WithGraphLocked(a_actor, [](Graph& g) { return !g.IsFadedOut(); });
 	}
 
 	std::string GraphManager::GetCurrentAnimation(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
-			return {};
-		}
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return {};
-		}
-		std::scoped_lock gl{ iter->second->stateLock };
-		if (iter->second->IsFadedOut()) {
-			return {};
-		}
-		return iter->second->currentFile;
+		return WithGraphLocked(a_actor, [](Graph& g) -> std::string {
+			return g.IsFadedOut() ? std::string{} : g.layer.currentFile;
+		});
 	}
 
 #ifdef OSF_ANIMATION_SMOKE
 	std::optional<GraphManager::AnimationPlayback> GraphManager::GetAnimationPlayback(RE::Actor* a_actor)
 	{
-		if (!a_actor) return std::nullopt;
-		std::shared_lock lock{ stateLock };
-		const auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) return std::nullopt;
-		std::scoped_lock graphLock{ iter->second->stateLock };
-		const auto& graph = *iter->second;
-		if (graph.playbackSession || !graph.syncGroup || !graph.anim || !graph.anim->data || graph.IsFadedOut()) {
-			return std::nullopt;
-		}
-		return AnimationPlayback{
-			.time = graph.localTime,
-			.duration = graph.anim->data->duration(),
-			.speed = graph.syncGroup->speed.load(std::memory_order_relaxed)
-		};
+		return WithGraphLocked(a_actor, [](Graph& graph) -> std::optional<AnimationPlayback> {
+			if (graph.participant.playbackSession || !graph.participant.syncGroup ||
+				!graph.layer.anim || !graph.layer.anim->data || graph.IsFadedOut()) {
+				return std::nullopt;
+			}
+			return AnimationPlayback{
+				.time = graph.layer.localTime,
+				.duration = graph.layer.anim->data->duration(),
+				.speed = graph.participant.syncGroup->speed.load(std::memory_order_relaxed)
+			};
+		});
 	}
 
 #endif
@@ -1039,19 +836,18 @@ namespace OSF::Animation
 		const float speed = std::clamp(a_speed, 0.0f, 100.0f);
 		PlaybackId playbackId = 0;
 		PlaybackSinkId sinkId = 0;
-		{
-			std::shared_lock l{ stateLock };
-			auto iter = graphs.find(a_actor);
-			if (iter == graphs.end()) return false;
-			std::scoped_lock gl{ iter->second->stateLock };
-			const auto* session = iter->second->playbackSession;
+		const bool handledSolo = WithGraphLocked(a_actor, [speed, &playbackId, &sinkId](Graph& g) {
+			const auto* session = g.participant.playbackSession;
 			if (!session) {
-				if (iter->second->syncGroup) iter->second->syncGroup->speed.store(speed, std::memory_order_relaxed);
+				if (g.participant.syncGroup) g.participant.syncGroup->speed.store(speed, std::memory_order_relaxed);
 				return true;
 			}
 			playbackId = session->playbackId;
 			sinkId = session->playbackSinkId;
-		}
+			return false;
+		});
+		if (handledSolo) return true;
+		if (!playbackId) return false;
 		// Never call a sink while holding manager/graph locks; it owns persistent scene state.
 		if (const auto sink = GetPlaybackSink(sinkId); sink && sink->setSpeed)
 			return sink->setSpeed(playbackId, speed);
@@ -1060,50 +856,39 @@ namespace OSF::Animation
 
 	bool GraphManager::SetPlaybackSpeed(RE::Actor* a_actor, PlaybackId a_playbackId, float a_speed)
 	{
-		if (!a_actor || !a_playbackId || !std::isfinite(a_speed)) return false;
-		std::shared_lock l{ stateLock };
-		const auto it = graphs.find(a_actor);
-		if (it == graphs.end()) return false;
-		std::scoped_lock gl{ it->second->stateLock };
-		const auto& session = it->second->playbackSession;
-		if (!session || session->playbackId != a_playbackId) return false;
-		session->speed = std::clamp(a_speed, 0.0f, 100.0f);
-		return true;
+		if (!a_playbackId || !std::isfinite(a_speed)) return false;
+		return WithGraphLocked(a_actor, [a_playbackId, a_speed](Graph& g) {
+			auto* session = g.participant.playbackSession;
+			if (!session || session->playbackId != a_playbackId) return false;
+			session->speed = std::clamp(a_speed, 0.0f, 100.0f);
+			return true;
+		});
 	}
 
 	bool GraphManager::SetAlignmentDelta(RE::Actor* a_actor, const ParticipantPlacement& a_delta, PlaybackId a_expectedPlayback)
 	{
 		if (!std::isfinite(a_delta.x) || !std::isfinite(a_delta.y) || !std::isfinite(a_delta.z) || !std::isfinite(a_delta.heading)) return false;
-		std::shared_lock l{ stateLock };
-		const auto it = graphs.find(a_actor);
-		if (it == graphs.end()) return false;
-		auto& g = *it->second;
-		std::scoped_lock gl{ g.stateLock };
-		const auto* session = g.playbackSession;
-		if (!session || session->playbackId != a_expectedPlayback || !session->anchored || g.participantIndex < 0) return false;
-		g.alignDelta = a_delta;
-		g.scenePlacement = AddPlacement(session->stages[g.appliedStage].placements[g.participantIndex], a_delta);
-		return true;
+		return WithGraphLocked(a_actor, [&a_delta, a_expectedPlayback](Graph& g) {
+			const auto* session = g.participant.playbackSession;
+			if (!session || session->playbackId != a_expectedPlayback || !session->anchored || g.participant.participantIndex < 0) return false;
+			g.participant.alignDelta = a_delta;
+			g.participant.scenePlacement = AddPlacement(
+				session->stages[g.participant.appliedStage].placements[g.participant.participantIndex], a_delta);
+			return true;
+		});
 	}
 
 	float GraphManager::GetSpeed(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
-			return 0.0f;
-		}
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return 0.0f;
-		}
-		std::scoped_lock gl{ iter->second->stateLock };
-		if (iter->second->playbackSession) {
-			return iter->second->playbackSession->speed.load(std::memory_order_relaxed);
-		}
-		if (iter->second->syncGroup) {
-			return iter->second->syncGroup->speed.load(std::memory_order_relaxed);
-		}
-		return 1.0f;  // pre-SetAnimation: authored speed
+		return WithGraphLocked(a_actor, [](Graph& g) {
+			if (g.participant.playbackSession) {
+				return g.participant.playbackSession->speed.load(std::memory_order_relaxed);
+			}
+			if (g.participant.syncGroup) {
+				return g.participant.syncGroup->speed.load(std::memory_order_relaxed);
+			}
+			return 1.0f;  // pre-SetAnimation: authored speed
+		});
 	}
 
 	bool GraphManager::SetAnchor(RE::Actor* a_actor, float a_x, float a_y, float a_z, float a_headingDeg, int32_t a_rootMode)
@@ -1142,15 +927,15 @@ namespace OSF::Animation
 				return false;
 			}
 			std::scoped_lock gl{ iter->second->stateLock };
-			if (iter->second->playbackSession) {
+			if (iter->second->participant.playbackSession) {
 				REX::WARN("[Anim] SetAnchor: actor {:X} is a synchronized-playback participant — anchoring is session-driven (use the session's placement offsets)",
 					a_actor->formID);
 				return false;
 			}
-			iter->second->anchorPos = { a_x, a_y, a_z };
-			iter->second->rootMode = mode;
-			iter->second->hasAnchor = true;
-			anchorRevision = ++iter->second->anchorRevision;
+			iter->second->participant.anchorPos = { a_x, a_y, a_z };
+			iter->second->participant.rootMode = mode;
+			iter->second->participant.hasAnchor = true;
+			anchorRevision = ++iter->second->participant.anchorRevision;
 			anchoredGraph = iter->second;
 		}
 		// Move the capsule too.
@@ -1163,22 +948,14 @@ namespace OSF::Animation
 				if (gm._worldEpoch.load(std::memory_order_acquire) != worldEpoch) {
 					return;
 				}
-				{
-					std::shared_lock l{ gm.stateLock };
-					const auto it = gm.graphs.find(keepAlive.get());
-					if (it == gm.graphs.end() || it->second != anchoredGraph) {
-						return;
-					}
-					std::scoped_lock gl{ anchoredGraph->stateLock };
-					if (anchoredGraph->playbackSession || !anchoredGraph->hasAnchor ||
-						anchoredGraph->anchorRevision != anchorRevision) {
-						return;
-					}
+				const bool stillValid = gm.WithGraphLocked(keepAlive.get(), [&anchoredGraph, anchorRevision](Graph& g) {
+					return &g == anchoredGraph.get() && !g.participant.playbackSession &&
+					       g.participant.hasAnchor && g.participant.anchorRevision == anchorRevision;
+				});
+				if (!stillValid) {
+					return;
 				}
-				keepAlive->SetPosition(anchor, true);
-				if (auto* transforms = RE::TransformService::GetSingleton()) {
-					transforms->SetHeadingZ(keepAlive.get(), heading);
-				}
+				ApplyActorTransform(*keepAlive, anchor, heading);
 			});
 		}
 		REX::TRACE("[Anim] SetAnchor: actor {:X} -> ({:.1f},{:.1f},{:.1f}) heading {:.2f} rootMode {}",
@@ -1188,18 +965,11 @@ namespace OSF::Animation
 
 	bool GraphManager::ClearAnchor(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
-			return false;
-		}
-		std::shared_lock l{ stateLock };
-		auto iter = graphs.find(a_actor);
-		if (iter == graphs.end()) {
-			return false;
-		}
-		std::scoped_lock gl{ iter->second->stateLock };
-		iter->second->hasAnchor = false;
-		iter->second->anchorRevision++;
-		return true;
+		return WithGraphLocked(a_actor, [](Graph& g) {
+			g.participant.hasAnchor = false;
+			g.participant.anchorRevision++;
+			return true;
+		});
 	}
 
 	bool GraphManager::Sync(const std::vector<RE::Actor*>& a_actors, bool a_anchor)
@@ -1229,20 +999,20 @@ namespace OSF::Animation
 						continue;
 					}
 					std::scoped_lock gl{ iter->second->stateLock };
-					if (iter->second->playbackSession) {
+					if (iter->second->participant.playbackSession) {
 						REX::DEBUG("[Anim] Sync: actor {:X} is already a synchronized-playback participant — skipping", actor->formID);
 						continue;
 					}
-					if (iter->second->currentFile.empty()) {
+					if (iter->second->layer.currentFile.empty()) {
 						REX::DEBUG("[Anim] Sync: actor {:X} has no clip to anchor — skipping", actor->formID);
 						continue;
 					}
-					if (!gotSpeed) {  // carry a pre-Sync SetSpeed over
-						groupSpeed = iter->second->syncGroup->speed;
+					if (!gotSpeed && iter->second->participant.syncGroup) {  // carry a pre-Sync SetSpeed over
+						groupSpeed = iter->second->participant.syncGroup->speed;
 						gotSpeed = true;
 					}
 					sceneActors.push_back(actor);
-					sceneFiles.push_back(iter->second->currentFile);
+					sceneFiles.push_back(iter->second->layer.currentFile);
 				}
 			}
 			if (sceneActors.size() < 2) {
@@ -1281,7 +1051,7 @@ namespace OSF::Animation
 				continue;
 			}
 			std::scoped_lock gl{ iter->second->stateLock };
-			if (iter->second->playbackSession) {
+			if (iter->second->participant.playbackSession) {
 				REX::DEBUG("[Anim] Sync: actor {:X} is a synchronized-playback participant (already clock-synced) — skipping", actor->formID);
 				continue;
 			}
@@ -1295,13 +1065,13 @@ namespace OSF::Animation
 		auto group = std::make_shared<SyncGroup>();
 		{
 			std::scoped_lock gl{ targets.front()->stateLock };
-			if (const auto& sg = targets.front()->syncGroup) {
+			if (const auto& sg = targets.front()->participant.syncGroup) {
 				group->speed.store(sg->speed.load(std::memory_order_relaxed), std::memory_order_relaxed);
 			}
 		}
 		for (auto& g : targets) {
 			std::scoped_lock gl{ g->stateLock };
-			g->syncGroup = group;
+			g->participant.syncGroup = group;
 		}
 		REX::TRACE("[Anim] Sync: {} graphs frame-locked on one shared clock", targets.size());
 		return true;
@@ -1353,10 +1123,10 @@ namespace OSF::Animation
 				// Graph stays mapped and fades; the update hook queues removal once the ramp elapses.
 				std::scoped_lock gl{ p->stateLock };
 				p->DetachAndFadeOut();
-				stoppedRevision = p->playbackRevision;
+				stoppedRevision = p->layer.playbackRevision;
 			}
 			REX::DEBUG("[Anim] session-end detach: actor {:X} — playback session cleared, fade-out begun (blendDur {:.2f}s)",
-				p->target ? p->target->formID : 0, p->blendDuration);
+				p->target ? p->target->formID : 0, p->layer.blendDuration);
 			// Revert kAnimationDriven via the direct bit reset (game thread). MovementControllerNPC::SetMotionDriven
 			// (REL 135315) is mis-bound on this build; don't call it.
 			if (anchored && p->target) {
@@ -1378,11 +1148,12 @@ namespace OSF::Animation
 						std::shared_lock l{ gm.stateLock };
 						if (const auto it = gm.graphs.find(keepAlive.get()); it != gm.graphs.end()) {
 							std::scoped_lock gl{ it->second->stateLock };
-							if (it->second->playbackSession && it->second->playbackSession->playbackId != stoppedPlayback) {
+							if (it->second->participant.playbackSession &&
+								it->second->participant.playbackSession->playbackId != stoppedPlayback) {
 								return;  // a replacement session owns the movement mode
 							}
 							if (applyTransformRestore &&
-								(it->second != stoppedGraph || it->second->playbackRevision != stoppedRevision)) {
+								(it->second != stoppedGraph || it->second->layer.playbackRevision != stoppedRevision)) {
 								// A replacement solo playback owns the actor: clear the flag but skip the stale teleport.
 								applyTransformRestore = false;
 							}
@@ -1390,10 +1161,7 @@ namespace OSF::Animation
 					}
 					keepAlive->boolFlags2.reset(RE::Actor::BOOL_FLAGS2::kAnimationDriven);
 					if (applyTransformRestore) {
-						keepAlive->SetPosition(originalTransform.first, true);
-						if (auto* transforms = RE::TransformService::GetSingleton()) {
-							transforms->SetHeadingZ(keepAlive.get(), originalTransform.second);
-						}
+						ApplyActorTransform(*keepAlive, originalTransform.first, originalTransform.second);
 						REX::TRACE("[Anim] session-end restore: actor {:X} -> ({:.1f},{:.1f},{:.1f}) heading {:.2f}",
 							keepAlive->formID, originalTransform.first.x, originalTransform.first.y,
 							originalTransform.first.z, originalTransform.second);
@@ -1408,33 +1176,33 @@ namespace OSF::Animation
 
 	void GraphManager::QueueAutoEndIfFinished(Graph& a_graph, std::vector<std::function<void()>>& a_deferred)
 	{
-        // Sampling only requests a stage. Preparers and the eventual commit run in the frame drain.
-        auto* pending = a_graph.playbackSession;
-        if (pending && pending->pendingSegment.load(std::memory_order_relaxed) >= 0 &&
-            !pending->stageQueued.exchange(true, std::memory_order_relaxed)) {
-            for (const auto& session : playbackSessions) {
-                if (session.get() != pending) continue;
-                const auto stage = pending->pendingSegment.load(std::memory_order_relaxed);
-                a_deferred.emplace_back([session, stage] {
-                    auto& gm = GetSingleton();
-                    if (gm._worldEpoch.load(std::memory_order_acquire) != session->worldEpoch ||
-                        session->pendingSegment.load(std::memory_order_relaxed) != stage) return;
-                    const auto sink = gm.GetPlaybackSink(session->playbackSinkId);
-                    if (!sink || !sink->prepareStage || !sink->prepareStage(session->playbackId, stage, true))
-                        gm.StopPlaybackByPtr(session.get());
-                });
-                break;
-            }
-        }
+		// Sampling only requests a stage. Preparers and the eventual commit run in the frame drain.
+		auto* pending = a_graph.participant.playbackSession;
+		if (pending && pending->pendingSegment.load(std::memory_order_relaxed) >= 0 &&
+			!pending->stageQueued.exchange(true, std::memory_order_relaxed)) {
+			for (const auto& session : playbackSessions) {
+				if (session.get() != pending) continue;
+				const auto stage = pending->pendingSegment.load(std::memory_order_relaxed);
+				a_deferred.emplace_back([session, stage] {
+					auto& gm = GetSingleton();
+					if (gm._worldEpoch.load(std::memory_order_acquire) != session->worldEpoch ||
+						session->pendingSegment.load(std::memory_order_relaxed) != stage) return;
+					const auto sink = gm.GetPlaybackSink(session->playbackSinkId);
+					if (!sink || !sink->prepareStage || !sink->prepareStage(session->playbackId, stage, true))
+						gm.StopPlaybackByPtr(session.get());
+				});
+				break;
+			}
+		}
 		// Deferred: StopScene needs stateLock unique (the hook holds it shared). The once-only gate is the
 		// exchange in QueuePlaybackEndDeferred; the shared_ptr keeps the session alive.
-		if (!a_graph.playbackSession || !a_graph.playbackSession->ended.load(std::memory_order_relaxed) ||
-			a_graph.playbackSession->endQueued.load(std::memory_order_relaxed)) {
+		if (!pending || !pending->ended.load(std::memory_order_relaxed) ||
+			pending->endQueued.load(std::memory_order_relaxed)) {
 			return;
 		}
 		std::shared_ptr<PlaybackSession> keepAlive;
 		for (const auto& s : playbackSessions) {
-			if (s.get() == a_graph.playbackSession) {
+			if (s.get() == pending) {
 				keepAlive = s;
 				break;
 			}
@@ -1501,7 +1269,7 @@ namespace OSF::Animation
 			return;
 		}
 		// Menus/console freeze animation reports but not this beat; don't read that as a stall.
-		if (IsGameMenuPaused() || g_consoleOpen.load(std::memory_order_relaxed)) {
+		if (Hooks::IsPlaybackPaused()) {
 			_stallWatchdog.Pause();
 			return;
 		}
@@ -1514,8 +1282,7 @@ namespace OSF::Animation
 
 		constexpr std::int64_t kSceneStallMs = 1500;  // unticked this long while running = interrupted; well above any hitch
 
-		using namespace std::chrono;
-		const std::int64_t now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+		const auto now = static_cast<std::int64_t>(Util::MonotonicMs());
 
 		// Focus loss/loading can stop this beat too; the schedule re-arms a grace window after a gap.
 		if (!_stallWatchdog.ShouldScan(now)) {
@@ -1565,11 +1332,11 @@ namespace OSF::Animation
 			OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", stateLock);
 			for (auto& [refr, g] : graphs) {
 				std::scoped_lock gl{ g->stateLock };
-				if (g->playbackSession || g->removalQueued) {
+				if (g->participant.playbackSession || g->layer.removalQueued) {
 					continue;  // session graphs belong to the stall watchdog; queued ones are already leaving
 				}
 				if (g->IsStranded(now)) {
-					g->removalQueued = true;
+					g->layer.removalQueued = true;
 					strandedGraphs.emplace_back(g->target);
 				}
 			}
@@ -1583,30 +1350,31 @@ namespace OSF::Animation
 
 	void GraphManager::QueueTimedMarksIfFired(Graph& a_graph, std::vector<std::function<void()>>& a_deferred)
 	{
-		if (!a_graph.playbackSession) {
+		auto* session = a_graph.participant.playbackSession;
+		if (!session) {
 			return;
 		}
 		// Token-gated: only the advancing graph fills the buffer; any participant drains it once. Drain before
 		// the sink lookup so the common no-mark Sample never copies the sink, and sinkless marks never pile up.
 		std::vector<FiredMark> marks;
-		a_graph.playbackSession->DrainFiredMarks(marks);
+		session->DrainFiredMarks(marks);
 		if (marks.empty()) {
 			return;
 		}
-		const PlaybackSinkId sinkId = a_graph.playbackSession->playbackSinkId;
+		const PlaybackSinkId sinkId = session->playbackSinkId;
 		const auto sink = GetPlaybackSink(sinkId);
 		if (!sink || !sink->timedMarks) {
 			return;
 		}
 		// Game thread: the handler enters the VM (and may transition). NiPointers keep the actors alive.
 		std::vector<RE::NiPointer<RE::Actor>> keep;
-		for (auto& p : a_graph.playbackSession->participants) {
+		for (auto& p : session->participants) {
 			if (p && p->target) {
 				keep.emplace_back(static_cast<RE::Actor*>(p->target.get()));
 			}
 		}
-		const PlaybackId playbackId = a_graph.playbackSession->playbackId;
-		const std::uint64_t worldEpoch = a_graph.playbackSession->worldEpoch;
+		const PlaybackId playbackId = session->playbackId;
+		const std::uint64_t worldEpoch = session->worldEpoch;
 		a_deferred.emplace_back([keep, marks, playbackId, worldEpoch, sinkId]() {
 			auto& gm = GetSingleton();
 			if (gm._worldEpoch.load(std::memory_order_acquire) != worldEpoch) {
@@ -1626,10 +1394,10 @@ namespace OSF::Animation
 	void GraphManager::QueueFadeRemovalIfDone(Graph& a_graph, std::vector<std::function<void()>>& a_deferred)
 	{
 		// Game thread (the hook holds stateLock shared); RemoveFadedGraph re-checks in case of a replay.
-		if (a_graph.playbackSession || !a_graph.IsFadedOut() || a_graph.removalQueued) {
+		if (a_graph.participant.playbackSession || !a_graph.IsFadedOut() || a_graph.layer.removalQueued) {
 			return;
 		}
-		a_graph.removalQueued = true;
+		a_graph.layer.removalQueued = true;
 		REX::DEBUG("[Anim] fade-removal QUEUED for actor {:X}", a_graph.target ? a_graph.target->formID : 0);
 		RE::NiPointer<RE::TESObjectREFR> keepAlive{ a_graph.target };
 		a_deferred.emplace_back([keepAlive]() {
@@ -1640,7 +1408,7 @@ namespace OSF::Animation
 	void GraphManager::Hook_AnimGraphUpdate(void* a_this, RE::BSAnimationUpdateData* a_updateData)
 	{
 		// Run the engine graph first; our sampling follows its evaluation.
-		(*g_animUpdateHook)(a_this, a_updateData);
+		Hooks::CallOriginalAnimUpdate(a_this, a_updateData);
 
 		if (!a_updateData) {
 			return;
@@ -1675,7 +1443,7 @@ namespace OSF::Animation
 			OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
 			{
 				OSF_PROFILE_SCOPE("Anim.GraphUpdate.Sample");
-				g->Sample(PlaybackDelta(*a_updateData), a_this);
+				g->Sample(Hooks::PlaybackDelta(*a_updateData), a_this);
 			}
 
 			// Marks before auto-end: the queue is FIFO and final at:"end" marks must precede the stop task.
@@ -1698,8 +1466,7 @@ namespace OSF::Animation
 	{
 		std::shared_ptr<Graph> contactGraph;
 		RE::TESObjectREFR* contactOwner = nullptr;
-		Graph::ContactFrame contactFrame;
-		Graph::HandEdits handEdits{};
+		Graph::ComposeContactState contactState;
 		{
 			// Stamp right before the engine's compose+commit; managed graph counts are small, so scan linearly.
 			auto& gm = GetSingleton();
@@ -1714,127 +1481,82 @@ namespace OSF::Animation
 						// only this graph's current node, so the first compose after a 3D rebuild stamps immediately.
 						const auto* publishedTarget = g->StampTarget();
 						if (publishedTarget == a_this || publishedTarget == nullptr) {
-						OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
-						bool recovered = false;
-						if (g->StampTarget() != a_this) {
-							// An unbound graph tries every skeleton composed in the world until it rebinds.
-							if (!OSF_PROFILE_CALL("Anim.Compose.RecoveryBind", g->ResolveAndBind(a_this))) {
-								continue;
+							OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
+							bool recovered = false;
+							if (g->StampTarget() != a_this) {
+								// An unbound graph tries every skeleton composed in the world until it rebinds.
+								if (!OSF_PROFILE_CALL("Anim.Compose.RecoveryBind", g->ResolveAndBind(a_this))) {
+									continue;
+								}
+								recovered = true;
 							}
-							recovered = true;
-						}
-						if (recovered) {
-							REX::TRACE("[Anim] compose recovered rig binding — actor {:08X}, modelNode {}",
-								refr ? refr->formID : 0, static_cast<const void*>(a_this));
-						}
-						bool stamped = false;
-						{
-							OSF_PROFILE_SCOPE("Anim.Compose.StampPose");
-							stamped = g->StampPose(a_this);
-						}
-						if (g->playbackSession && spdlog::should_log(spdlog::level::trace)) {
-							const auto stampMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-								std::chrono::steady_clock::now().time_since_epoch()).count();
-							g->playbackSession->lastStampMs.store(stampMs, std::memory_order_relaxed);
-						}
-						// Pin the compose root (a_parentTransform = &fadeNode->local, NiTransform). Overriding the compose
-						// input pins the rendered skeleton without fighting physics (capsules sit ~0.3 m off).
-						RE::NiPoint3 pinWorld{}, logicalWorld{};
-						bool doPin = false;
-						// Radians; only known for session participants (solo anchors keep no heading).
-						float pinHeading = 0.0f;
-						bool hasPinHeading = false;
-						if (g->playbackSession && g->playbackSession->anchored && g->participantIndex >= 0) {
-							logicalWorld = PlacementToWorld(g->playbackSession->anchorPos, g->playbackSession->anchorHeading, g->scenePlacement);
-							auto placement = g->scenePlacement;
-							if (stamped && a_parentTransform && g->playbackSession->stages[g->appliedStage].contactAlignment) {
-								contactFrame = g->PrepareContact(*a_this);
-								if (contactFrame.playback) {
+							if (recovered) {
+								REX::TRACE("[Anim] compose recovered rig binding — actor {:08X}, modelNode {}",
+									refr ? refr->formID : 0, static_cast<const void*>(a_this));
+							}
+							bool stamped = false;
+							{
+								OSF_PROFILE_SCOPE("Anim.Compose.StampPose");
+								stamped = g->StampPose(a_this);
+							}
+							if (g->participant.playbackSession && spdlog::should_log(spdlog::level::trace)) {
+								g->participant.playbackSession->lastStampMs.store(
+									static_cast<std::int64_t>(Util::MonotonicMs()), std::memory_order_relaxed);
+							}
+							// Pin the compose root (a_parentTransform = &fadeNode->local, NiTransform). Overriding the compose
+							// input pins the rendered skeleton without fighting physics (capsules sit ~0.3 m off).
+							RE::NiPoint3 pinWorld{}, logicalWorld{};
+							bool doPin = false;
+							// Radians; only known for session participants (solo anchors keep no heading).
+							float pinHeading = 0.0f;
+							bool hasPinHeading = false;
+							if (auto* session = g->participant.playbackSession;
+								session && session->anchored && g->participant.participantIndex >= 0) {
+								logicalWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, g->participant.scenePlacement);
+								auto placement = g->participant.scenePlacement;
+								g->PrepareComposeContact(*a_this, stamped, a_parentTransform != nullptr, placement, contactState);
+								if (contactState.active) {
 									contactGraph = g;
 									contactOwner = refr;
-									placement.x += contactFrame.applied.x;
-									placement.y += contactFrame.applied.y;
-									placement.z += contactFrame.applied.z;
 								}
+								pinWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, placement);
+								pinHeading = session->anchorHeading + g->participant.scenePlacement.heading;
+								hasPinHeading = true;
+								doPin = true;
+							} else if (!g->participant.playbackSession && g->participant.hasAnchor &&
+								g->participant.rootMode != RootMode::kFollow) {
+								pinWorld = logicalWorld = g->participant.anchorPos;
+								doPin = true;
 							}
-							pinWorld = PlacementToWorld(g->playbackSession->anchorPos, g->playbackSession->anchorHeading, placement);
-							pinHeading = g->playbackSession->anchorHeading +
-								g->scenePlacement.heading;
-							hasPinHeading = true;
-							doPin = true;
-						} else if (!g->playbackSession && g->hasAnchor && g->rootMode != RootMode::kFollow) {
-							pinWorld = logicalWorld = g->anchorPos;
-							doPin = true;
-						}
-						if (doPin && a_parentTransform) {
-							OSF_PROFILE_SCOPE("Anim.Compose.RootPin");
-							float* root = reinterpret_cast<float*>(a_parentTransform);
-							root[12] = pinWorld.x;  // NiTransform translation (+0x30)
-							root[13] = pinWorld.y;
-							root[14] = pinWorld.z;
-
-							refr->data.location = logicalWorld;
-
-							// Pin root rotation (overrides player camera heading / NPC look-at). NiMatrix3 rows at +0x00: root[r*4 + c].
-							if (hasPinHeading) {
-								const float c = std::cos(pinHeading);
-								const float s = std::sin(pinHeading);
-								root[0] = c;    root[1] = -s;   root[2] = 0.0f;
-								root[4] = s;    root[5] = c;    root[6] = 0.0f;
-								root[8] = 0.0f; root[9] = 0.0f; root[10] = 1.0f;
-
-								if (contactFrame.playback && contactFrame.aimAt) {
-									g->AimContactSegment(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), contactFrame);
-								}
-								if (contactFrame.playback && (contactFrame.applied.x != 0.0f ||
-									contactFrame.applied.y != 0.0f || contactFrame.applied.z != 0.0f)) {
-									g->PlantContactFeet(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), logicalWorld, contactFrame);
-								}
-
-								if (stamped && g->playbackSession && g->playbackSession->stages[g->appliedStage].handContact) {
-									g->ApplyHandContact(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform), handEdits);
-									if (handEdits.front().locals) {
+							if (doPin && a_parentTransform) {
+								OSF_PROFILE_SCOPE("Anim.Compose.RootPin");
+								Hooks::ApplyComposeRootPin(a_parentTransform, *refr, pinWorld, logicalWorld, hasPinHeading, pinHeading);
+								if (hasPinHeading) {
+									g->ApplyComposeContact(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform),
+										logicalWorld, stamped, contactState);
+									if (contactState.active && !contactGraph) {
 										contactGraph = g;
 										contactOwner = refr;
 									}
 								}
-								// Logical heading too (root only affects rendering).
-								refr->data.angle.z = pinHeading;
 							}
-
-							// Keep the cull sphere on the pin; worldBound follows the capsule (~0.3 m off) and pops on orbit.
-							// fadeNode = local - 0x40; worldBound center +0x100, radius +0x10C; written after the bound pass.
-							auto* fadeNode = reinterpret_cast<RE::NiAVObject*>(
-								reinterpret_cast<std::byte*>(a_parentTransform) - offsetof(RE::NiAVObject, local));
-
-							fadeNode->worldBound.center = { pinWorld.x, pinWorld.y, pinWorld.z + kPinCullCenterUp };
-							fadeNode->worldBound.radius = std::min(fadeNode->worldBound.radius, kPinCullRadius);
-
-							*reinterpret_cast<float*>(
-								reinterpret_cast<std::byte*>(fadeNode) + kFadeNodeVisFlagOff) = 1.0f;
-						}
-
-						break;
+							break;
 						}
 					}
 				}
 			}
 		}
 
-		const auto result = (*g_modelNodeUpdateHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+		const auto result = Hooks::CallOriginalModelNodeUpdate(a_this, a_parentTransform, a_updateData, a_outputTransform);
 		if (contactGraph) {
 			auto& gm = GetSingleton();
 			std::shared_lock mapLock(gm.stateLock);
 			// The composed world buffer retains the displayed pivot. Restore only our exact input
 			// write, including after an intervening stop/rebind, so an unanimated joint cannot drift.
 			std::scoped_lock graphLock(contactGraph->stateLock);
-			Graph::RestoreContactAim(*a_this, contactFrame);
-			if (a_this->rig && a_this->rig->local)
-				for (const auto& edit : handEdits) edit.Restore(a_this->rig->local->data, a_this->rigBoneCount);
 			const auto found = gm.graphs.find(contactOwner);
-			if (contactFrame.playback && found != gm.graphs.end() && found->second == contactGraph) {
-				contactGraph->ObserveContact(*a_this, contactFrame);
-			}
+			const bool stillOwned = found != gm.graphs.end() && found->second == contactGraph;
+			contactGraph->FinishComposeContact(*a_this, stillOwned, contactState);
 		}
 		return result;
 	}
