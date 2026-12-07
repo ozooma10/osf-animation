@@ -76,15 +76,18 @@ namespace OSF::Animation
 			std::uint32_t                                    stage = UINT32_MAX;
 			PlaybackId                                       playback{};
 			std::array<std::uint16_t, 3>                     bones{};
+			std::array<std::uint16_t, 3>                     joints{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
 			std::vector<std::uint16_t>                       skinBones;
 			std::vector<std::optional<FootPlant::Transform>> skinPose;
 			const SurfacePatch*                              patch{};
 			struct Digit
 			{
 				std::array<std::uint16_t, 3> bones{};
+				std::array<std::uint16_t, 3> joints{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
 				float                        closure{};
 			};
-			std::vector<Digit> digits;
+			std::array<Digit, kMaxHandDigits>                digits{};
+			std::uint8_t                                     digitCount{};
 		} handBinding;
 		// The arm chain, then three joints for each declared digit.
 		using HandEdits = std::array<SegmentRotationEdit, 3 + 3 * kMaxHandDigits>;

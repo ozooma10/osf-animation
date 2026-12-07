@@ -570,14 +570,16 @@ namespace OSF::Camera
 		if (useLiveCamera) {
 			const float rawDist = Distance(a_seed.liveCameraPos, targetCentroid);
 			const float startRadius = std::clamp(rawDist, _cfg.minRadius, _cfg.maxRadius);
-			// Place the starting pivot along the live camera ray so frame 0 matches liveCameraPos & liveFwd.
+			const float liveElev = std::clamp(-std::asin(std::clamp(liveFwd.z, -0.999f, 0.999f)), _cfg.elevMin, _cfg.elevMax);
+			const Vec3  lookDir = OrbitLookDirection(liveYaw, -liveElev);
+			// Place the starting pivot along the clamped look ray so frame 0 matches liveCameraPos even at steep pitches.
 			_trackedPivot = {
-				a_seed.liveCameraPos.x + liveFwd.x * startRadius,
-				a_seed.liveCameraPos.y + liveFwd.y * startRadius,
-				a_seed.liveCameraPos.z + liveFwd.z * startRadius
+				a_seed.liveCameraPos.x + lookDir.x * startRadius,
+				a_seed.liveCameraPos.y + lookDir.y * startRadius,
+				a_seed.liveCameraPos.z + lookDir.z * startRadius
 			};
 			_azimuth = liveYaw;
-			_elevation = std::clamp(-std::asin(std::clamp(liveFwd.z, -0.999f, 0.999f)), _cfg.elevMin, _cfg.elevMax);
+			_elevation = liveElev;
 			_radius = startRadius;
 		} else {
 			_azimuth = a_seed.fallbackHeading;

@@ -142,6 +142,17 @@ namespace OSF::Scene
 		// EdgeCount/EdgeId/EdgeLabel, which re-read the slot per call and can straddle a transition.
 		std::vector<AdvanceEdgeInfo> AdvanceEdges(std::int32_t a_scene);
 
+		struct ControlStateSnapshot
+		{
+			std::string                  node;
+			std::int32_t                 stage = -1;
+			bool                         automatic = true;
+			float                        speed = 1.0f;
+			std::vector<AdvanceEdgeInfo> edges;
+		};
+		// Snapshot-consistent control state read under a single _lock acquisition.
+		bool ReadControlState(std::int32_t a_scene, ControlStateSnapshot& a_out);
+
 		// Advance edges of the current node. Sentinels: 0 / "" when invalid.
 		std::int32_t EdgeCount(std::int32_t a_scene);
 		std::string  EdgeId(std::int32_t a_scene, std::int32_t a_index);

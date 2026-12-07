@@ -230,9 +230,10 @@ namespace OSF::Input
 			const bool suppressRawMouse = (routing & API::SuppressRawMouse) != 0;
 			const bool cursorOwns = capture && !menuOwns && !suppressRawMouse && CursorMenuOpen();
 			const bool steer = !suppressRawMouse && !cursorOwns;
+			const bool allowOrbitGamepad = capture && !menuOwns && steer;
 			if (capture) {
 				g_keyboardPanAllowed.store(!menuOwns && steer, std::memory_order_relaxed);
-				if (menuOwns || cursorOwns || !steer) {
+				if (!allowOrbitGamepad) {
 					ResetGamepadState();
 					g_mouseRightHeld.store(false, std::memory_order_relaxed);
 				}
@@ -244,10 +245,10 @@ namespace OSF::Input
 					if (capture && et == RE::InputEvent::EventType::kDeviceConnect) {
 						ResetGamepadState();
 					}
-					if (capture && !cursorOwns && et == RE::InputEvent::EventType::kThumbstick &&
+					if (allowOrbitGamepad && et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureThumbstick(event);
-						if (steer && !nativeFreeCamGamepad) {
+						if (!nativeFreeCamGamepad) {
 							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 							continue;
 						}
@@ -262,7 +263,7 @@ namespace OSF::Input
 					if (legacyButtons && et == RE::InputEvent::EventType::kButton) {
 						MaybeDispatch(static_cast<const RE::ButtonEvent*>(event));
 					}
-					if (capture && !cursorOwns && et == RE::InputEvent::EventType::kButton &&
+					if (allowOrbitGamepad && et == RE::InputEvent::EventType::kButton &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureGamepadButton(static_cast<const RE::ButtonEvent*>(event));
 					}
@@ -391,11 +392,13 @@ namespace OSF::Input
 
 	void InputService::Engage(const Grant& a_grant)
 	{
+		Grant snapshot;
 		{
 			std::scoped_lock l{ g_grantLock };
 			g_grant = a_grant;
-			API::SetSceneHotkeys(g_grant);
+			snapshot = g_grant;
 		}
+		API::SetSceneHotkeys(snapshot);
 		g_active.store(true, std::memory_order_relaxed);
 		REX::DEBUG("[Input] director channel engaged for scene {:#010x} (capabilities {:#x}, locked {})", a_grant.handle, a_grant.capabilities, a_grant.locked);
 	}
@@ -403,15 +406,17 @@ namespace OSF::Input
 	void InputService::Release(std::int32_t a_handle)
 	{
 		bool cleared = false;
+		Grant snapshot;
 		{
 			std::scoped_lock l{ g_grantLock };
 			if (g_grant.handle == a_handle) {
 				g_grant = Grant{};
-				API::SetSceneHotkeys(g_grant);
+				snapshot = g_grant;
 				cleared = true;
 			}
 		}
 		if (cleared) {
+			API::SetSceneHotkeys(snapshot);
 			g_active.store(false, std::memory_order_relaxed);
 			REX::DEBUG("[Input] director channel released for scene {:#010x}", a_handle);
 		}
@@ -419,11 +424,13 @@ namespace OSF::Input
 
 	void InputService::OnStopAll()
 	{
+		Grant snapshot;
 		{
 			std::scoped_lock l{ g_grantLock };
 			g_grant = Grant{};
-			API::SetSceneHotkeys(g_grant);
+			snapshot = g_grant;
 		}
+		API::SetSceneHotkeys(snapshot);
 		g_active.store(false, std::memory_order_relaxed);
 		g_nativeFreeCamGamepad.store(false, std::memory_order_relaxed);
 		SetInputRouting(0);
@@ -439,6 +446,8 @@ namespace OSF::Input
 			g_mouseWheel.store(0.0f, std::memory_order_relaxed);
 			g_mouseRightHeld.store(false, std::memory_order_relaxed);
 			g_mouseRightDoubleClick.store(false, std::memory_order_relaxed);
+			g_lastRmbPressNs = 0;
+			g_rmbPressTravel = 0.0f;
 			g_keyboardPanAllowed.store(true, std::memory_order_relaxed);
 			ResetGamepadState();
 		}

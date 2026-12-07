@@ -1033,6 +1033,7 @@ namespace OSF::Camera
 	void CameraService::SetLiveCameraState(CameraMode a_mode)
 	{
 		CancelExitHandback();
+		const auto myModeEpoch = modeEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
 		if ((a_mode == CameraMode::kFreeFly || a_mode == CameraMode::kSceneOrbit) && !RawLayoutSupport()) {
 			static std::atomic<bool> warned{ false };
 			if (!warned.exchange(true, std::memory_order_relaxed)) {
@@ -1047,8 +1048,9 @@ namespace OSF::Camera
 		if (a_mode == CameraMode::kSceneOrbit) {
 			// Bootstrap through native TFC to keep its close-actor rendering policy; FIFO tasks set the flags before the FreeFly handoff.
 			NativeFreeCamEnter(/*a_gamepadPassthrough*/ false);
-			QueueTask([this]() {
-				if (!suppressBounce.load(std::memory_order_relaxed)) {
+			QueueTask([this, myModeEpoch]() {
+				if (!suppressBounce.load(std::memory_order_relaxed) ||
+				    modeEpoch.load(std::memory_order_acquire) != myModeEpoch) {
 					return;
 				}
 				auto* camera = RE::PlayerCamera::GetSingleton();
@@ -1157,9 +1159,17 @@ namespace OSF::Camera
 			lastOrbitState = nullptr;
 		}
 		NativeFreeCamExit();
-		QueueTask([this]() {
-			if (!suppressBounce.load(std::memory_order_relaxed)) {
+		QueueTask([this, myModeEpoch]() {
+			if (!suppressBounce.load(std::memory_order_relaxed) ||
+			    modeEpoch.load(std::memory_order_acquire) != myModeEpoch) {
 				return;
+			}
+			if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
+				Input::InputService::GetSingleton().SetMouseCapture(false);
+				std::scoped_lock dl{ driveLock };
+				exitHandback = {};
+				lastOrbitPoseValid = false;
+				lastOrbitState = nullptr;
 			}
 			auto* camera = RE::PlayerCamera::GetSingleton();
 			if (!camera) {
@@ -1398,7 +1408,12 @@ namespace OSF::Camera
 				pendingSyncArmed.store(true, std::memory_order_release);
 			};
 
-			if (holdArmed.load(std::memory_order_acquire)) {
+			bool hasHold = false;
+			{
+				std::scoped_lock l{ lock };
+				hasHold = holdCount > 0;
+			}
+			if (hasHold) {
 				nativeFreeCamActive.store(false, std::memory_order_release);
 				SetNativeFreeCam(false);
 				Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
@@ -1635,7 +1650,7 @@ namespace OSF::Camera
 			return;
 		}
 		std::unique_lock l{ driveLock, std::try_to_lock };
-		if (!l.owns_lock()) {
+		if (!l.owns_lock() || !orbitDriving.load(std::memory_order_acquire)) {
 			return;
 		}
 		auto* camera = RE::PlayerCamera::GetSingleton();
@@ -1765,6 +1780,7 @@ namespace OSF::Camera
 	{
 		bool released = false;
 		bool inspectionHandback = false;
+		bool hasHold = false;
 		{
 			std::scoped_lock l{ lock };
 			if (overrideCount == 0) {
@@ -1773,11 +1789,12 @@ namespace OSF::Camera
 			if (--overrideCount != 0) {
 				// Only the inspection hold remains after a scene released a non-orbit camera: hand back to the inspection orbit.
 				inspectionHandback = overrideCount == 1 &&
-				                     inspectionOrbitHolds.load(std::memory_order_relaxed) &&
+				                     inspectionOrbitHolds != 0 &&
 				                     !orbitDriving.load(std::memory_order_relaxed) &&
 				                     !nativeFreeCamActive.load(std::memory_order_relaxed);
 			} else {
 				released = true;
+				hasHold = holdCount > 0;
 				suppressBounce.store(false, std::memory_order_relaxed);
 			}
 		}
@@ -1789,6 +1806,7 @@ namespace OSF::Camera
 		if (!released) {
 			return;
 		}
+		modeEpoch.fetch_add(1, std::memory_order_acq_rel);
 		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
 			std::scoped_lock dl{ driveLock };
@@ -1808,10 +1826,15 @@ namespace OSF::Camera
 			NativeFreeCamExit();
 			return;
 		}
-		if (holdArmed.load(std::memory_order_relaxed)) {
+		if (hasHold) {
 			QueueTask([this]() {
-				// Both restores are queued; re-check the live hold so a stale snapshot doesn't preempt RestoreBaseline's POV re-entry.
-				if (suppressBounce.load(std::memory_order_relaxed) || !holdArmed.load(std::memory_order_relaxed)) {
+				// Re-check live holdCount under lock so a stale snapshot never preempts RestoreBaseline's POV re-entry.
+				bool stillHeld = false;
+				{
+					std::scoped_lock l{ lock };
+					stillHeld = overrideCount == 0 && holdCount > 0;
+				}
+				if (!stillHeld) {
 					return;
 				}
 				auto* camera = RE::PlayerCamera::GetSingleton();
@@ -1936,8 +1959,11 @@ namespace OSF::Camera
 			return false;
 		}
 
-		if (inspectionOrbitHolds.fetch_add(1, std::memory_order_relaxed) != 0) {
-			return true;
+		{
+			std::scoped_lock l{ lock };
+			if (++inspectionOrbitHolds != 1) {
+				return true;
+			}
 		}
 		const bool wasExitGliding = exitGlideActive.load(std::memory_order_acquire);
 		AcquireStateOverride();
@@ -1955,9 +1981,15 @@ namespace OSF::Camera
 
 	void CameraService::ReleaseInspectionOrbit()
 	{
-		// Drop the final hold first so ReleaseStateOverride's handback cannot self-trigger.
-		if (inspectionOrbitHolds.load(std::memory_order_relaxed) != 0 &&
-			inspectionOrbitHolds.fetch_sub(1, std::memory_order_relaxed) == 1) {
+		// Drop the final hold first under lock so ReleaseStateOverride cannot self-trigger or underflow.
+		bool releaseOverride = false;
+		{
+			std::scoped_lock l{ lock };
+			if (inspectionOrbitHolds != 0 && --inspectionOrbitHolds == 0) {
+				releaseOverride = true;
+			}
+		}
+		if (releaseOverride) {
 			ReleaseStateOverride();
 			REX::DEBUG("[Camera] inspection orbit released (external consumer)");
 		}
@@ -1966,6 +1998,7 @@ namespace OSF::Camera
 	void CameraService::OnStopAll()
 	{
 		taskEpoch.fetch_add(1, std::memory_order_acq_rel);
+		modeEpoch.fetch_add(1, std::memory_order_acq_rel);
 		Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
 		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
@@ -1992,8 +2025,8 @@ namespace OSF::Camera
 		}
 		playerFreeCamHeld.store(false, std::memory_order_relaxed);
 		playerFreeCamReturn.store(PlayerFreeCamReturn::kNone, std::memory_order_relaxed);
-		inspectionOrbitHolds.store(0, std::memory_order_relaxed);
 		std::scoped_lock l{ lock };
+		inspectionOrbitHolds = 0;
 		holdCount = 0;
 		overrideCount = 0;
 		baselineCaptured = false;
@@ -2025,8 +2058,16 @@ namespace OSF::Camera
 				// first person for one game update to reset the native camera, then pull back.
 				camera->ForceFirstPerson();
 				QueueTask([this]() {
-					RE::PlayerCamera::GetSingleton()->ForceThirdPerson();
-					SeedThirdPersonZoom(0.0f, /*snapCurrent*/ true);
+					auto* cam = RE::PlayerCamera::GetSingleton();
+					if (!cam) {
+						return;
+					}
+					cam->ForceThirdPerson();
+					if (auto* thirdPerson = static_cast<RE::ThirdPersonState*>(cam->cameraStates[RE::CameraState::kThirdPerson])) {
+						thirdPerson->targetZoomOffset = kThirdPersonZoomMax;
+						thirdPerson->currentZoomOffset = kThirdPersonZoomMax;
+						thirdPerson->savedZoomOffset = kThirdPersonZoomMax;
+					}
 					REX::INFO("[Camera] recovered a leaked scene-camera state after load (reset third person)");
 				});
 			}

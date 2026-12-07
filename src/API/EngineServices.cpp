@@ -354,16 +354,14 @@ namespace OSF::API::EngineServices
 			[](std::int32_t handle, ControlsCallback callback, void* ctx) {
 				if (!callback) return false;
 				try {
-					auto& rt = Scene::SceneRuntime::GetSingleton();
-					const auto node = rt.GetNode(handle);
-					if (node.empty()) return false;
-					const auto edges = rt.AdvanceEdges(handle);
+					Scene::SceneRuntime::ControlStateSnapshot state;
+					if (!Scene::SceneRuntime::GetSingleton().ReadControlState(handle, state)) return false;
 					std::vector<ControlEdge> view;
-					view.reserve(edges.size());
-					for (const auto& edge : edges)
+					view.reserve(state.edges.size());
+					for (const auto& edge : state.edges)
 						view.push_back({edge.id.c_str(), edge.label.c_str(), edge.to.c_str(), edge.isDefault});
-					const SceneControls controls{node.c_str(), rt.GetStage(handle), rt.GetAutoAdvance(handle),
-						rt.GetSpeed(handle), view.data(), static_cast<std::uint32_t>(view.size())};
+					const SceneControls controls{state.node.c_str(), state.stage, state.automatic,
+						state.speed, view.data(), static_cast<std::uint32_t>(view.size())};
 					callback(&controls, ctx);
 					return true;
 				} catch (...) { return false; }

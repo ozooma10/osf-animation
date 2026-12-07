@@ -725,23 +725,40 @@ namespace OSF::Papyrus
 		{
 			OSF_PROFILE_SCOPE("Papyrus.StopAllForActors");
 			std::vector<int32_t> handles;
+			std::vector<RE::Actor*> sceneActors;
 			int32_t stopped = 0;
 			for (auto* actor : a_actors) {
 				if (!actor) {
 					continue;
 				}
 				const int32_t h = Scene::SceneRuntime::GetSingleton().GetSceneForActor(actor);
-				if (h && std::find(handles.begin(), handles.end(), h) == handles.end()) {
-					handles.push_back(h);
+				if (h) {
+					if (std::find(handles.begin(), handles.end(), h) == handles.end()) {
+						handles.push_back(h);
+					}
+					sceneActors.push_back(actor);
 				}
 			}
+			std::vector<int32_t> stoppedHandles;
 			for (const int32_t h : handles) {
 				if (Scene::SceneRuntime::GetSingleton().Stop(h)) {
+					stoppedHandles.push_back(h);
 					stopped++;
 				}
 			}
 			for (auto* actor : a_actors) {
-				if (actor && Animation::GraphManager::GetSingleton().IsPlaying(actor)) {
+				if (!actor) {
+					continue;
+				}
+				// SceneRuntime::Stop tears down playback asynchronously; skip actors already owned by a stopped scene
+				// so we do not synchronously kill their graph ahead of kNodeExit/kSceneEnd or double-count them.
+				if (std::find(sceneActors.begin(), sceneActors.end(), actor) != sceneActors.end()) {
+					const int32_t h = Scene::SceneRuntime::GetSingleton().GetSceneForActor(actor);
+					if (h && std::find(stoppedHandles.begin(), stoppedHandles.end(), h) != stoppedHandles.end()) {
+						continue;
+					}
+				}
+				if (Animation::GraphManager::GetSingleton().IsPlaying(actor)) {
 					if (Animation::GraphManager::GetSingleton().StopScene(actor) || Animation::GraphManager::GetSingleton().StopAnimation(actor)) {
 						stopped++;
 					}

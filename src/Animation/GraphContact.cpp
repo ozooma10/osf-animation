@@ -129,10 +129,37 @@ namespace OSF::Animation
 		const bool fresh = handBinding.playback != playbackSession->playbackId || handBinding.stage != appliedStage || handBinding.revision != bindingRevision;
 		if (fresh) {
 			const std::string empty;
-			handBinding = { bindingRevision, appliedStage, playbackSession->playbackId, surface ? FindBones(model, { &spec.surfaceBone, &empty, &empty }) : FindBones(model, { &spec.chain[0], &spec.chain[1], &spec.chain[2] }) };
-			if (!surface)
-				for (const auto& digit : spec.digits)
-					handBinding.digits.push_back({ FindBones(model, { &digit.chain[0], &digit.chain[1], &digit.chain[2] }) });
+			const auto resolveJoints = [&](const std::array<std::string, 3>& names) {
+				std::array<std::uint16_t, 3> out{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
+				for (size_t i = 0; i < names.size(); ++i) {
+					if (const auto it = jointMap.find(Util::ToLower(names[i])); it != jointMap.end())
+						out[i] = it->second;
+				}
+				return out;
+			};
+			handBinding.revision = bindingRevision;
+			handBinding.stage = appliedStage;
+			handBinding.playback = playbackSession->playbackId;
+			handBinding.bones = surface
+				? FindBones(model, { &spec.surfaceBone, &empty, &empty })
+				: FindBones(model, { &spec.chain[0], &spec.chain[1], &spec.chain[2] });
+			handBinding.joints = surface
+				? std::array<std::uint16_t, 3>{ UINT16_MAX, UINT16_MAX, UINT16_MAX }
+				: resolveJoints(spec.chain);
+			handBinding.patch = nullptr;
+			handBinding.digitCount = 0;
+			if (!surface) {
+				const size_t n = std::min(spec.digits.size(), handBinding.digits.size());
+				handBinding.digitCount = static_cast<std::uint8_t>(n);
+				for (size_t d = 0; d < n; ++d) {
+					const auto& digit = spec.digits[d];
+					handBinding.digits[d] = {
+						FindBones(model, { &digit.chain[0], &digit.chain[1], &digit.chain[2] }),
+						resolveJoints(digit.chain),
+						0.0f
+					};
+				}
+			}
 		}
 		const auto [upper, lower, wrist] = handBinding.bones;
 		auto&            tracking = playbackSession->contactTracking;
@@ -208,15 +235,15 @@ namespace OSF::Animation
 			model.rig->parents[lower] != upper || model.rig->parents[wrist] != lower)
 			return;
 		// A partial or additive clip can leave a joint under vanilla control.
-		const auto driven = [&](const std::array<std::string, 3>& names, const std::array<std::uint16_t, 3>& bones) {
-			for (size_t i = 0; i < names.size(); ++i) {
-				const auto joint = jointMap.find(Util::ToLower(names[i]));
-				if (joint == jointMap.end() || joint->second >= displayedDriven.size() || !displayedDriven[joint->second] || rigIndexByJoint[joint->second] != bones[i])
+		const auto driven = [&](const std::array<std::uint16_t, 3>& joints, const std::array<std::uint16_t, 3>& bones) {
+			for (size_t i = 0; i < joints.size(); ++i) {
+				const auto joint = joints[i];
+				if (joint >= displayedDriven.size() || !displayedDriven[joint] || rigIndexByJoint[joint] != bones[i])
 					return false;
 			}
 			return true;
 		};
-		if (!driven(spec.chain, handBinding.bones))
+		if (!driven(handBinding.joints, handBinding.bones))
 			return;
 		const auto second = Read(locals[lower]), tip = Read(locals[wrist]);
 		if (!second || !tip)
@@ -283,11 +310,11 @@ namespace OSF::Animation
 		edits[2].Apply(locals, wrist, wristLocal);
 		// The rigid hand rests on its most prominent pad. Close each declared digit
 		// the rest of the way, which depends on how far this garment curves away.
-		for (size_t d = 0; seated && d < handBinding.digits.size(); ++d) {
+		for (size_t d = 0; seated && d < handBinding.digitCount; ++d) {
 			auto&       digit = handBinding.digits[d];
 			const auto& joints = digit.bones;
 			const auto* parents = model.rig->parents;
-			if (std::ranges::max(joints) >= model.rigBoneCount || parents[joints[1]] != joints[0] || parents[joints[2]] != joints[1] || !driven(spec.digits[d].chain, joints))
+			if (std::ranges::max(joints) >= model.rigBoneCount || parents[joints[1]] != joints[0] || parents[joints[2]] != joints[1] || !driven(digit.joints, joints))
 				continue;
 			// The knuckle can hang from the wrist through an unnamed palm joint.
 			Transform base;
@@ -341,7 +368,7 @@ namespace OSF::Animation
 			c.rotation = wristLocal;
 			const auto solved = parent->Point(Compose(Compose(a, b), c).Point(vec(spec.palm)));
 			REX::DEBUG("[Anim] hand contact role={} phase={:.3f} depth={:.4f} correction={:.4f} seating={:.4f} triangles={} palmError={:.4f} closure={:.2f}", participantIndex, phase, hand.depth, distance * parent->scale, seating, hand.patch ? hand.patch->triangles.size() : 0,
-				Length(solved - parent->Point(palm + delta)), handBinding.digits.empty() ? 0.f : handBinding.digits.front().closure);
+				Length(solved - parent->Point(palm + delta)), handBinding.digitCount == 0 ? 0.f : handBinding.digits[0].closure);
 		}
 	}
 

@@ -198,7 +198,9 @@ namespace OSF::Scene
 	{
 		OSF_PROFILE_SCOPE("Prep.Start");
 		if (!PreparationValid(p)) {
-			FinishPreparation(p, p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut : Outcome::Cancelled, false);
+			const auto outcome = p->reset ? Outcome::WorldReset : p->timedOut ? Outcome::TimedOut :
+				p->interrupted ? Outcome::Failed : Outcome::Cancelled;
+			FinishPreparation(p, outcome, false);
 			return false;
 		}
 		// Hold the source before anything below waits. The slot is transitioning, so a source that

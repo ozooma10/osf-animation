@@ -422,6 +422,45 @@ namespace OSF::Scene
 		return Animation::GraphManager::GetSingleton().GetSceneStage(first);
 	}
 
+	bool SceneRuntime::ReadControlState(std::int32_t a_scene, ControlStateSnapshot& a_out)
+	{
+		RE::Actor* first = nullptr;
+		Registry::NodeRef def;
+		{
+			std::lock_guard l{ _lock };
+			const Slot* s = Resolve(a_scene);
+			if (!s || s->node.empty()) {
+				return false;
+			}
+			a_out.node = s->node;
+			a_out.automatic = s->autoAdvance;
+			a_out.speed = s->speed.value;
+			a_out.edges.clear();
+			def = s->definition;
+			if (const auto* node = def.get()) {
+				for (const auto& e : node->edges) {
+					if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
+						a_out.edges.push_back({ e.id, e.labelKey.empty() ? e.label : e.labelKey, e.to, e.isDefault });
+					}
+				}
+			}
+			first = s->participants.empty() ? nullptr : s->participants.front();
+		}
+		if (def && !def->legacyScene.empty() && def->legacyStages) {
+			a_out.stage = -1;
+			const auto& stages = *def->legacyStages;
+			for (std::size_t i = 0; i < stages.size(); ++i) {
+				if (Util::IEquals(stages[i], a_out.node)) {
+					a_out.stage = static_cast<std::int32_t>(i);
+					break;
+				}
+			}
+		} else {
+			a_out.stage = Animation::GraphManager::GetSingleton().GetSceneStage(first);
+		}
+		return true;
+	}
+
 	bool SceneRuntime::SetStage(std::int32_t a_scene, std::int32_t a_stage)
 	{
 		SlotView view;

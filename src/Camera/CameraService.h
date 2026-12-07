@@ -112,6 +112,7 @@ namespace OSF::Camera
 
 		std::mutex lock;
 		std::atomic<std::uint64_t> taskEpoch{ 1 };
+		std::atomic<std::uint64_t> modeEpoch{ 0 };
 		std::atomic<bool> holdArmed{ false };
 		std::atomic<bool> suppressBounce{ false };
 		bool baselineCaptured = false;
@@ -126,7 +127,7 @@ namespace OSF::Camera
 		std::atomic<bool> nativeFreeCamActive{ false };
 		std::atomic<bool> playerFreeCamHeld{ false };
 		std::atomic<PlayerFreeCamReturn> playerFreeCamReturn{ PlayerFreeCamReturn::kNone };
-		std::atomic<std::uint32_t> inspectionOrbitHolds{ 0 };
+		std::uint32_t inspectionOrbitHolds = 0;  // guarded by lock
 
 		std::atomic<bool> freeFlyHooksInstalled{ false };
 		std::atomic<bool> orbitDriving{ false };
