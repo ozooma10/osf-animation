@@ -159,6 +159,10 @@ namespace OSF::Camera
 	// Free-camera direction convention: forward = (-sin yaw, cos yaw); +pitch tilts up (+Z).
 	[[nodiscard]] Vec3 OrbitLookDirection(float a_yaw, float a_pitch);
 
+	// Inverse of OrbitLookDirection: extracts yaw (CCW from +Y) and pitch (+ = up) from a world forward vector.
+	// Returns false if a_fwd is non-finite or near-zero. Leaves a_ioYaw unchanged when a_fwd is nearly vertical.
+	[[nodiscard]] bool OrbitDirectionToAngles(const Vec3& a_fwd, float& a_ioYaw, float& a_outPitch);
+
 	// Converts OrbitPose (yaw CCW from +Y, +pitch up) to Starfield actor/ThirdPersonState
 	// convention (yaw CW from +Y in [0, 2pi), +pitch down clamped to [-1.25, +1.25]).
 	void OrbitToStarfieldAngles(float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw, float& a_outSfPitch);
@@ -235,6 +239,7 @@ namespace OSF::Camera
 		[[nodiscard]] bool  IsReframing() const { return _angleReframing || _zoomReframing || _pivotReframing; }
 
 	private:
+		void SeedPoseFromLiveRay(const Vec3& a_livePos, float a_liveYaw, float a_livePitch, const Vec3& a_refPivot, const Vec3& a_panOffset);
 		[[nodiscard]] OrbitPose ComputePose(float a_dt, OrbitCollisionProbe a_probe, void* a_probeData);
 
 		OrbitConfig _cfg;

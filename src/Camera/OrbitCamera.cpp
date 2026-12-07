@@ -234,6 +234,25 @@ namespace OSF::Camera
 		return { -std::sin(a_yaw) * cp, std::cos(a_yaw) * cp, std::sin(a_pitch) };
 	}
 
+	bool OrbitDirectionToAngles(const Vec3& a_fwd, float& a_ioYaw, float& a_outPitch)
+	{
+		if (!IsFiniteVec(a_fwd)) {
+			return false;
+		}
+		const float len = Length(a_fwd);
+		if (len <= 1e-4f || !std::isfinite(len)) {
+			return false;
+		}
+		const float nx = a_fwd.x / len;
+		const float ny = a_fwd.y / len;
+		const float nz = a_fwd.z / len;
+		if (std::hypot(nx, ny) > 1e-3f) {
+			a_ioYaw = std::atan2(-nx, ny);
+		}
+		a_outPitch = std::asin(std::clamp(nz, -0.999f, 0.999f));
+		return true;
+	}
+
 	void OrbitToStarfieldAngles(float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw, float& a_outSfPitch)
 	{
 		float yaw = std::isfinite(a_orbitYaw) ? std::fmod(-a_orbitYaw, kTwoPi) : 0.0f;
@@ -378,33 +397,53 @@ namespace OSF::Camera
 		if (std::isfinite(a_settings.defaultDistance)) {
 			_cfg.defaultRadius = std::clamp(a_settings.defaultDistance, _cfg.minRadius, _cfg.maxRadius);
 		}
-		switch (a_settings.smoothing) {
-		case OrbitSmoothingPreset::kSnappy:
-			_cfg.angleSmoothTime = 0.025f;
-			_cfg.inputFilterSlowTime = 0.015f;
-			_cfg.zoomSmoothTime = 0.050f;
-			_cfg.panSmoothTime = 0.032f;
-			_cfg.focusSmoothTime = 0.075f;
-			_cfg.reframeSmoothTime = 0.20f;
-			break;
-		case OrbitSmoothingPreset::kSilky:
-			_cfg.angleSmoothTime = 0.085f;
-			_cfg.inputFilterSlowTime = 0.048f;
-			_cfg.zoomSmoothTime = 0.130f;
-			_cfg.panSmoothTime = 0.090f;
-			_cfg.focusSmoothTime = 0.180f;
-			_cfg.reframeSmoothTime = 0.36f;
-			break;
-		case OrbitSmoothingPreset::kCinematic:
-		default:
-			_cfg.angleSmoothTime = 0.050f;
-			_cfg.inputFilterSlowTime = 0.032f;
-			_cfg.zoomSmoothTime = 0.085f;
-			_cfg.panSmoothTime = 0.055f;
-			_cfg.focusSmoothTime = 0.120f;
-			_cfg.reframeSmoothTime = 0.28f;
-			break;
-		}
+		struct SmoothingPresetParams
+		{
+			float angleSmoothTime;
+			float inputFilterSlowTime;
+			float zoomSmoothTime;
+			float panSmoothTime;
+			float focusSmoothTime;
+			float reframeSmoothTime;
+		};
+		// Indexed by OrbitSmoothingPreset: kSnappy (0), kCinematic (1), kSilky (2).
+		static constexpr std::array<SmoothingPresetParams, 3> kSmoothingPresets{ {
+			{ 0.025f, 0.015f, 0.050f, 0.032f, 0.075f, 0.20f },  // kSnappy
+			{ 0.050f, 0.032f, 0.085f, 0.055f, 0.120f, 0.28f },  // kCinematic
+			{ 0.085f, 0.048f, 0.130f, 0.090f, 0.180f, 0.36f },  // kSilky
+		} };
+		const auto idx = static_cast<std::size_t>(a_settings.smoothing);
+		const auto& p = kSmoothingPresets[idx < kSmoothingPresets.size() ? idx : 1u];
+		_cfg.angleSmoothTime = p.angleSmoothTime;
+		_cfg.inputFilterSlowTime = p.inputFilterSlowTime;
+		_cfg.zoomSmoothTime = p.zoomSmoothTime;
+		_cfg.panSmoothTime = p.panSmoothTime;
+		_cfg.focusSmoothTime = p.focusSmoothTime;
+		_cfg.reframeSmoothTime = p.reframeSmoothTime;
+	}
+
+	void OrbitCamera::SeedPoseFromLiveRay(
+		const Vec3& a_livePos,
+		float       a_liveYaw,
+		float       a_livePitch,
+		const Vec3& a_refPivot,
+		const Vec3& a_panOffset)
+	{
+		const float startRadius = std::clamp(Distance(a_livePos, a_refPivot), _cfg.minRadius, _cfg.maxRadius);
+		const float liveElev = std::clamp(-a_livePitch, _cfg.elevMin, _cfg.elevMax);
+		// Place _trackedPivot along the clamped look ray so frame 0 matches a_livePos even at steep pitches.
+		const Vec3 lookDir = OrbitLookDirection(a_liveYaw, -liveElev);
+		_trackedPivot = {
+			a_livePos.x + lookDir.x * startRadius - a_panOffset.x,
+			a_livePos.y + lookDir.y * startRadius - a_panOffset.y,
+			a_livePos.z + lookDir.z * startRadius - a_panOffset.z
+		};
+		_azimuth = a_liveYaw;
+		_elevation = liveElev;
+		_radius = startRadius;
+		_collisionRadius = startRadius;
+		_velCollisionRadius = 0.0f;
+		_wallClamped = false;
 	}
 
 	void OrbitCamera::Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe, void* a_probeData)
@@ -417,23 +456,12 @@ namespace OSF::Camera
 
 		// Determine if we have a usable live camera pose for seamless entry.
 		bool  useLiveCamera = false;
-		Vec3  liveFwd{};
 		float liveYaw = a_seed.fallbackHeading;
+		float livePitch = -_cfg.defaultElevation;
 		if (!a_seed.alreadyActive && a_seed.hasLiveCamera &&
-			IsFiniteVec(a_seed.liveCameraPos) && IsFiniteVec(a_seed.liveCameraFwd)) {
-			const float flen = std::sqrt(
-				a_seed.liveCameraFwd.x * a_seed.liveCameraFwd.x +
-				a_seed.liveCameraFwd.y * a_seed.liveCameraFwd.y +
-				a_seed.liveCameraFwd.z * a_seed.liveCameraFwd.z);
-			const float camDist = Distance(a_seed.liveCameraPos, targetCentroid);
-			if (flen > 1e-4f && camDist <= 25.0f) {
-				liveFwd = { a_seed.liveCameraFwd.x / flen, a_seed.liveCameraFwd.y / flen, a_seed.liveCameraFwd.z / flen };
-				const float hlen = std::hypot(liveFwd.x, liveFwd.y);
-				if (hlen > 1e-3f) {
-					liveYaw = std::atan2(-liveFwd.x, liveFwd.y);
-				}
-				useLiveCamera = true;
-			}
+			IsFiniteVec(a_seed.liveCameraPos) && Distance(a_seed.liveCameraPos, targetCentroid) <= 25.0f &&
+			OrbitDirectionToAngles(a_seed.liveCameraFwd, liveYaw, livePitch)) {
+			useLiveCamera = true;
 		}
 
 		const float desiredRadius = std::clamp(
@@ -568,23 +596,14 @@ namespace OSF::Camera
 		_floorZ = newFloorZ;
 
 		if (useLiveCamera) {
-			const float rawDist = Distance(a_seed.liveCameraPos, targetCentroid);
-			const float startRadius = std::clamp(rawDist, _cfg.minRadius, _cfg.maxRadius);
-			const float liveElev = std::clamp(-std::asin(std::clamp(liveFwd.z, -0.999f, 0.999f)), _cfg.elevMin, _cfg.elevMax);
-			const Vec3  lookDir = OrbitLookDirection(liveYaw, -liveElev);
-			// Place the starting pivot along the clamped look ray so frame 0 matches liveCameraPos even at steep pitches.
-			_trackedPivot = {
-				a_seed.liveCameraPos.x + lookDir.x * startRadius,
-				a_seed.liveCameraPos.y + lookDir.y * startRadius,
-				a_seed.liveCameraPos.z + lookDir.z * startRadius
-			};
-			_azimuth = liveYaw;
-			_elevation = liveElev;
-			_radius = startRadius;
+			SeedPoseFromLiveRay(a_seed.liveCameraPos, liveYaw, livePitch, targetCentroid, {});
 		} else {
 			_azimuth = a_seed.fallbackHeading;
 			_elevation = desiredElevation;
 			_radius = _cfg.defaultRadius;
+			_collisionRadius = _radius;
+			_velCollisionRadius = 0.0f;
+			_wallClamped = false;
 			_trackedPivot = {
 				a_seed.fallbackOrigin.x,
 				a_seed.fallbackOrigin.y,
@@ -594,9 +613,6 @@ namespace OSF::Camera
 
 		_trackedLeash = targetCentroid;
 		_trackedPivotTarget = targetCentroid;
-		_collisionRadius = _radius;
-		_velCollisionRadius = 0.0f;
-		_wallClamped = false;
 		_targetAzimuth = _azimuth + std::remainder(desiredAzimuth - _azimuth, kTwoPi);
 		_targetElevation = desiredElevation;
 		_filteredAzimuth = _targetAzimuth;
@@ -610,37 +626,18 @@ namespace OSF::Camera
 
 	void OrbitCamera::ResumeFromLivePose(const Vec3& a_livePos, const Vec3& a_liveFwd)
 	{
-		if (!IsFiniteVec(a_livePos) || !IsFiniteVec(a_liveFwd)) {
+		float liveYaw = _azimuth;
+		float livePitch = -_elevation;
+		if (!IsFiniteVec(a_livePos) || !OrbitDirectionToAngles(a_liveFwd, liveYaw, livePitch)) {
 			return;
 		}
-		const float fwdLen = Length(a_liveFwd);
-		if (fwdLen <= 1e-4f) {
-			return;
-		}
-		const Vec3 liveFwd{ a_liveFwd.x / fwdLen, a_liveFwd.y / fwdLen, a_liveFwd.z / fwdLen };
-		const float liveYaw = std::atan2(-liveFwd.x, liveFwd.y);
-		const float liveElev = std::clamp(-std::asin(std::clamp(liveFwd.z, -0.999f, 0.999f)), _cfg.elevMin, _cfg.elevMax);
 
 		const Vec3 retainedPivot{
 			_trackedPivotTarget.x + _panOffsetTarget.x,
 			_trackedPivotTarget.y + _panOffsetTarget.y,
 			_trackedPivotTarget.z + _panOffsetTarget.z
 		};
-		const float startRadius = std::clamp(Distance(a_livePos, retainedPivot), _cfg.minRadius, _cfg.maxRadius);
-
-		// Place _trackedPivot so (_trackedPivot + _panOffset) - OrbitLookDirection(liveYaw, -liveElev) * startRadius == a_livePos.
-		const Vec3 lookDir = OrbitLookDirection(liveYaw, -liveElev);
-		_trackedPivot = {
-			a_livePos.x + lookDir.x * startRadius - _panOffset.x,
-			a_livePos.y + lookDir.y * startRadius - _panOffset.y,
-			a_livePos.z + lookDir.z * startRadius - _panOffset.z
-		};
-		_azimuth = liveYaw;
-		_elevation = liveElev;
-		_radius = startRadius;
-		_collisionRadius = startRadius;
-		_velCollisionRadius = 0.0f;
-		_wallClamped = false;
+		SeedPoseFromLiveRay(a_livePos, liveYaw, livePitch, retainedPivot, _panOffset);
 
 		// Preserve retained orbit framing targets; wrap target azimuth onto the shortest arc from liveYaw.
 		_targetAzimuth = _azimuth + std::remainder(_targetAzimuth - _azimuth, kTwoPi);

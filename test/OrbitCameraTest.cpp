@@ -1,6 +1,7 @@
 #include "Check.h"
 
 #include "Camera/OrbitCamera.h"
+#include "Input/InputRouting.h"
 
 #include <cmath>
 #include <limits>
@@ -9,6 +10,7 @@
 using OSF::Camera::OrbitActorAnchor;
 using OSF::Camera::OrbitCamera;
 using OSF::Camera::OrbitConfig;
+using OSF::Camera::OrbitDirectionToAngles;
 using OSF::Camera::OrbitEnterSeed;
 using OSF::Camera::OrbitExitGlide;
 using OSF::Camera::OrbitInput;
@@ -1031,6 +1033,91 @@ int main()
 		cam1x.ApplyUserSettings(nanSettings);
 		Check(std::isfinite(cam1x.Config().userSensitivity) && std::isfinite(cam1x.Config().defaultRadius),
 			"ApplyUserSettings ignores NaN fields safely");
+	}
+
+	// 20. OrbitDirectionToAngles: round-trips OrbitLookDirection, normalizes non-unit inputs,
+	//     preserves fallback yaw at vertical poles, and rejects zero/NaN vectors.
+	{
+		const std::array<std::pair<float, float>, 5> cases{ {
+			{ 0.0f, 0.0f },
+			{ 0.75f, 0.42f },
+			{ -1.9f, -0.65f },
+			{ 2.8f, 0.95f },
+			{ -0.25f, -1.10f },
+		} };
+		for (const auto& [expectedYaw, expectedPitch] : cases) {
+			const Vec3 dir = OrbitLookDirection(expectedYaw, expectedPitch);
+			const Vec3 scaled{ dir.x * 3.5f, dir.y * 3.5f, dir.z * 3.5f };
+			float yaw = 99.0f;
+			float pitch = 99.0f;
+			Check(OrbitDirectionToAngles(scaled, yaw, pitch), "OrbitDirectionToAngles accepts scaled valid direction");
+			Check(Near(yaw, expectedYaw, 1e-4f) && Near(pitch, expectedPitch, 1e-4f),
+				"OrbitDirectionToAngles round-trips OrbitLookDirection yaw and pitch");
+		}
+
+		float verticalYaw = 1.23f;
+		float verticalPitch = 0.0f;
+		Check(OrbitDirectionToAngles({ 0.0f, 0.0f, -1.0f }, verticalYaw, verticalPitch),
+			"OrbitDirectionToAngles handles straight-down look vector");
+		Check(Near(verticalYaw, 1.23f, 1e-5f) && verticalPitch < -1.4f,
+			"vertical pole preserves caller fallback yaw and extracts steep downward pitch");
+
+		float badYaw = 0.5f;
+		float badPitch = 0.5f;
+		Check(!OrbitDirectionToAngles({ 0.0f, 0.0f, 0.0f }, badYaw, badPitch),
+			"zero direction is rejected");
+		Check(!OrbitDirectionToAngles({ std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f }, badYaw, badPitch),
+			"NaN direction is rejected");
+	}
+
+	// 21. ComputeInputRouting: verifies the pure routing decision matrix across idle, orbit,
+	//     pause/console menus, cursor menus, and Browser UI suppression (with and without native FreeCam).
+	{
+		using namespace OSF::Input;
+		const std::uint32_t kBrowserFlags =
+			kRouteSuppressRawMouse | kRouteConsumeThumbsticks |
+			kRouteConsumeGamepadAfterDispatch | kRouteAllowNativeFreeCamera;
+
+		// Idle frame: nothing engaged.
+		const auto idle = ComputeInputRouting({});
+		Check(!idle.engaged && !idle.captureOrbitMouse && !idle.captureOrbitGamepad &&
+			!idle.resetOrbitInputs && idle.keyboardPanAllowed,
+			"idle frame stays unengaged");
+
+		// Active scene orbit gameplay: captures mouse + gamepad, stops thumbsticks from moving actor, allows keyboard pan.
+		const auto orbit = ComputeInputRouting({ .legacyButtons = true, .captureMouse = true });
+		Check(orbit.engaged && orbit.dispatchLegacyButtons && orbit.captureOrbitMouse &&
+			orbit.captureOrbitGamepad && orbit.stopOrbitThumbsticks &&
+			orbit.keyboardPanAllowed && !orbit.resetOrbitInputs,
+			"scene orbit captures mouse, gamepad, and keyboard pan while stopping actor thumbsticks");
+
+		// Pause/console menu open: drops all dispatch/capture and resets orbit inputs.
+		const auto paused = ComputeInputRouting({
+			.legacyButtons = true, .captureMouse = true, .routingFlags = kBrowserFlags, .menuOwnsInput = true });
+		Check(paused.engaged && !paused.dispatchLegacyButtons && !paused.captureOrbitMouse &&
+			!paused.captureOrbitGamepad && !paused.keyboardPanAllowed && paused.resetOrbitInputs &&
+			!paused.consumeThumbsticksPreDispatch && !paused.consumeGamepadPostDispatch,
+			"pause/console menu blocks all OSF capture/consumption and resets orbit state");
+
+		// Cursor menu open (no external suppression): suspends orbit steering and resets orbit inputs.
+		const auto cursor = ComputeInputRouting({ .captureMouse = true, .cursorMenuOpen = true });
+		Check(!cursor.captureOrbitMouse && !cursor.captureOrbitGamepad &&
+			!cursor.keyboardPanAllowed && cursor.resetOrbitInputs,
+			"cursor menu suspends orbit steering and resets orbit inputs consistently");
+
+		// Browser UI open while orbit capture is active: suppresses raw mouse AND gamepad capture (no 1-frame pulses),
+		// resets orbit inputs, and consumes thumbsticks + post-dispatch gamepad.
+		const auto browser = ComputeInputRouting({ .captureMouse = true, .routingFlags = kBrowserFlags });
+		Check(!browser.captureOrbitMouse && !browser.captureOrbitGamepad &&
+			!browser.keyboardPanAllowed && browser.resetOrbitInputs &&
+			browser.consumeThumbsticksPreDispatch && browser.consumeGamepadPostDispatch,
+			"Browser UI suppression gates gamepad capture consistently with resetOrbitInputs");
+
+		// Browser UI open + native FreeCam active: AllowNativeFreeCamera lets engine receive thumbsticks.
+		const auto browserFreeCam = ComputeInputRouting({
+			.captureMouse = false, .routingFlags = kBrowserFlags, .nativeFreeCamGamepad = true });
+		Check(!browserFreeCam.consumeThumbsticksPreDispatch && browserFreeCam.consumeGamepadPostDispatch,
+			"AllowNativeFreeCamera lets thumbsticks reach native FreeCam while Browser UI is open");
 	}
 
 	return Finish("OrbitCamera");

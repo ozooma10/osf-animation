@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Camera/OrbitCamera.h"
+#include "Camera/StarfieldCameraBridge.h"
 
 #include <atomic>
 #include <cstdint>
@@ -80,9 +81,6 @@ namespace OSF::Camera
 		void OnPostLoad();
 
 	private:
-		// Generation-gated; OnStopAll advances the epoch so tasks queued for the discarded world are no-ops.
-		void QueueTask(std::function<void()> a_task);
-
 		enum class PlayerFreeCamReturn : std::uint8_t
 		{
 			kNone,
@@ -90,78 +88,31 @@ namespace OSF::Camera
 			kVanityOrbit
 		};
 
-		// Game thread, lock held.
-		void CaptureBaseline(RE::PlayerCamera& a_camera);
-		void RestoreBaseline();
+		enum class DriverMode : std::uint8_t
+		{
+			kNone,
+			kSceneOrbit,
+			kFirstPersonExitGlide
+		};
 
-		// ToggleFreeCameraMode enters kFreeWalk and sets renderer/input flags; scene-orbit then switches to driven kFreeFly.
-		void NativeFreeCamEnter(bool a_gamepadPassthrough);
-		void NativeFreeCamExit();
-		void RestoreAfterPlayerFreeCam(PlayerFreeCamReturn a_mode);
-		void CancelExitHandback();
-		void FinishFirstPersonExitGlide();
-
-		void DriveSceneOrbit(void* a_state = nullptr);
-		void DriveExitGlide(void* a_state);
-		bool ReadActiveOrbitRotation(void* a_state, float (&a_outQuat)[4]);
-		bool ReadActiveOrbitTranslation(void* a_state, float (&a_outPos)[3]);
-
-		static void FreeFlyUpdateThunk(void* a_this, void* a_nextState);
-		static void FreeFlyGetRotationThunk(void* a_this, void* a_outQuat);
-		static void FreeFlyGetTranslationThunk(void* a_this, void* a_outPos);
-
-		std::mutex lock;
-		std::atomic<std::uint64_t> taskEpoch{ 1 };
-		std::atomic<std::uint64_t> modeEpoch{ 0 };
-		std::atomic<bool> holdArmed{ false };
-		std::atomic<bool> suppressBounce{ false };
-		bool baselineCaptured = false;
-		bool baselineWasFirstPerson = false;
-		bool baselineHasThirdPersonZoom = false;
-		float baselineCurrentZoom = 0.0f;
-		float baselineTargetZoom = 0.0f;
-		std::uint32_t baselineStateIndex = 0xFFFFFFFFu;  // >= kTotal = unknown
-		int  holdCount = 0;
-		int  overrideCount = 0;
-
-		std::atomic<bool> nativeFreeCamActive{ false };
-		std::atomic<bool> playerFreeCamHeld{ false };
-		std::atomic<PlayerFreeCamReturn> playerFreeCamReturn{ PlayerFreeCamReturn::kNone };
-		std::uint32_t inspectionOrbitHolds = 0;  // guarded by lock
-
-		std::atomic<bool> freeFlyHooksInstalled{ false };
-		std::atomic<bool> orbitDriving{ false };
-		std::atomic<bool> exitGlideActive{ false };
-		std::mutex        driveLock;              // serializes DriveSceneOrbit across main/inspection callers
-		std::uint64_t     lastDriveNs = 0;
-		OrbitUserSettings userSettings;           // guarded by driveLock
-		std::atomic<bool> seamlessExitEnabled{ true };
-		OrbitCamera       orbitCamera;
-		// Guarded by driveLock; validity resets on each enter so a new session can't serve the previous pose.
-		bool              lastOrbitPoseValid = false;
-		void*             lastOrbitState = nullptr;
-		float             lastOrbitPos[3] = {};
-		float             lastOrbitFwd[3] = {};
-		float             lastOrbitQuat[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
-		float             lastOrbitYaw = 0.0f;
-		float             lastOrbitPitch = 0.0f;
-		std::vector<std::uint32_t> frameSubjects;    // pending cast seed; guarded by driveLock
-		std::vector<std::uint32_t> trackedSubjects;  // active cast for live bone-centroid tracking; guarded by driveLock
-		bool                       prevKeyA = false; // A/D press-edge tracking; guarded by driveLock
-		bool                       prevKeyD = false;
-
-		struct ExitHandbackSnapshot
+		struct OrbitPoseSnapshot
 		{
 			bool  valid{ false };
+			void* state{ nullptr };
 			Vec3  pos{};
-			Quat4 quat{};
+			Vec3  fwd{};
+			Quat4 quat{ 1.0f, 0.0f, 0.0f, 0.0f };
 			float yaw{ 0.0f };
 			float pitch{ 0.0f };
 		};
-		ExitHandbackSnapshot exitHandback;           // captured when exiting kSceneOrbit; guarded by driveLock
-		OrbitExitGlide       exitGlide;              // smooth 1st-person exit swoop; guarded by driveLock
-		std::uint64_t        exitGlideLastNs = 0;    // guarded by driveLock
-		bool                 exitGlideFinishing = false;
+
+		struct OwnershipState
+		{
+			Bridge::CameraBaseline baseline{};
+			int                    holdCount{ 0 };
+			int                    overrideCount{ 0 };
+			std::uint32_t          inspectionOrbitHolds{ 0 };
+		};
 
 		struct PendingThirdPersonSync
 		{
@@ -172,7 +123,72 @@ namespace OSF::Camera
 			float         targetZoom{ 0.0f };
 			std::uint64_t armedNs{ 0 };
 		};
-		std::atomic<bool>      pendingSyncArmed{ false };
-		PendingThirdPersonSync pendingThirdPersonSync;  // guarded by lock
+
+		// Generation-gated; OnStopAll advances the epoch so tasks queued for the discarded world are no-ops.
+		void QueueTask(std::function<void()> a_task);
+
+		// Game thread, lock held.
+		void CaptureBaselineLocked(RE::PlayerCamera& a_camera);
+		void RestoreBaseline();
+
+		// Hardware & driver teardown helpers.
+		void ExitNativeFreeCamHardware();
+		void StopOrbitDriver(bool a_captureExitHandback);
+		void ReconcilePlayerFreeCamOnSceneRetarget();
+		void ArmPendingThirdPersonSync(float a_yaw, bool a_restoreZoom, float a_curZoom, float a_tgtZoom);
+
+		// driveLock held.
+		void PublishFreeFlyPoseLocked(
+			void*        a_state,
+			const Vec3&  a_pos,
+			const Vec3&  a_fwd,
+			const Quat4& a_quat,
+			float        a_yaw,
+			float        a_pitch);
+		void PublishFreeFlyPoseLocked(void* a_state, const OrbitPose& a_pose);
+
+		// ToggleFreeCameraMode enters kFreeWalk and sets renderer/input flags; scene-orbit then switches to driven kFreeFly.
+		void NativeFreeCamEnter(bool a_gamepadPassthrough);
+		void NativeFreeCamExit();
+		void RestoreAfterPlayerFreeCam(PlayerFreeCamReturn a_mode);
+		void CancelExitHandback();
+		void FinishFirstPersonExitGlide();
+
+		void DriveSceneOrbit(void* a_state = nullptr);
+		void DriveExitGlide(void* a_state);
+		bool ReadActivePoseRotation(void* a_state, Quat4& a_outQuat);
+		bool ReadActivePoseTranslation(void* a_state, Vec3& a_outPos);
+
+		static void OnFreeFlyUpdate(void* a_state);
+		static bool OnFreeFlyGetRotation(void* a_state, Quat4& a_outQuat);
+		static bool OnFreeFlyGetTranslation(void* a_state, Vec3& a_outPos);
+
+		std::mutex                  lock;
+		OwnershipState              ownership;                       // guarded by lock
+		PendingThirdPersonSync      pendingThirdPersonSync;          // guarded by lock
+		std::atomic<std::uint64_t>  taskEpoch{ 1 };
+		std::atomic<std::uint64_t>  modeEpoch{ 0 };
+		std::atomic<bool>           holdArmed{ false };              // mirror of ownership.holdCount > 0 (once armed)
+		std::atomic<bool>           suppressBounce{ false };         // mirror of ownership.overrideCount > 0
+		std::atomic<bool>           nativeFreeCamActive{ false };
+		std::atomic<bool>           playerFreeCamHeld{ false };
+		std::atomic<PlayerFreeCamReturn> playerFreeCamReturn{ PlayerFreeCamReturn::kNone };
+		std::atomic<DriverMode>     driverMode{ DriverMode::kNone };
+		std::atomic<bool>           seamlessExitEnabled{ true };
+		std::atomic<bool>           pendingSyncArmed{ false };
+
+		std::mutex                  driveLock;                       // serializes DriveSceneOrbit / DriveExitGlide
+		std::uint64_t               lastDriveNs{ 0 };                // guarded by driveLock
+		OrbitUserSettings           userSettings;                    // guarded by driveLock
+		OrbitCamera                 orbitCamera;                     // guarded by driveLock
+		OrbitPoseSnapshot           lastOrbitPose;                   // guarded by driveLock
+		OrbitPoseSnapshot           exitHandback;                    // guarded by driveLock
+		std::vector<std::uint32_t>  frameSubjects;                   // guarded by driveLock
+		std::vector<std::uint32_t>  trackedSubjects;                 // guarded by driveLock
+		bool                        prevKeyA{ false };               // guarded by driveLock
+		bool                        prevKeyD{ false };               // guarded by driveLock
+		OrbitExitGlide              exitGlide;                       // guarded by driveLock
+		std::uint64_t               exitGlideLastNs{ 0 };            // guarded by driveLock
+		bool                        exitGlideFinishing{ false };     // guarded by driveLock
 	};
 }
