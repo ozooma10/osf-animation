@@ -644,6 +644,14 @@ namespace OSF::Camera
 		return g_rawCameraLayoutsAvailable.load(std::memory_order_acquire);
 	}
 
+	void CameraService::ApplySettings(const OrbitUserSettings& a_settings)
+	{
+		seamlessExitEnabled.store(a_settings.seamlessExit, std::memory_order_release);
+		std::scoped_lock dl{ driveLock };
+		userSettings = a_settings;
+		orbitCamera.ApplyUserSettings(a_settings);
+	}
+
 	bool CameraService::InstallHooks()
 	{
 		if (freeFlyHooksInstalled.load(std::memory_order_acquire)) {
@@ -1102,7 +1110,8 @@ namespace OSF::Camera
 						seed.castFloorZ = loc.z;
 					}
 
-					orbitCamera.Enter(seed, &ProbeWorldCollision, camera);
+					const OrbitCollisionProbe probe = userSettings.wallCollision ? &ProbeWorldCollision : nullptr;
+					orbitCamera.Enter(seed, probe, camera);
 					if (!wasDriving) {
 						lastDriveNs = 0;
 						prevKeyA = false;
@@ -1354,9 +1363,10 @@ namespace OSF::Camera
 				return;
 			}
 
+			const bool allowSeamlessExit = seamlessExitEnabled.load(std::memory_order_acquire);
 			const bool inFreeFly = camera->QCameraEquals(RE::CameraState::kFreeFly);
 			const bool inFreeWalk = camera->QCameraEquals(RE::CameraState::kFreeWalk);
-			const bool inFreeCam = inFreeFly || inFreeWalk;
+			const bool inFreeCam = allowSeamlessExit && (inFreeFly || inFreeWalk);
 			if (inFreeWalk) {
 				// Exiting while in native MMB free-fly (or authored freefly): capture the live cameraRoot
 				// pose instead of any stale pre-MMB orbit snapshot so the exit glide starts right here.
@@ -1672,7 +1682,18 @@ namespace OSF::Camera
 		orbitIn.mouseWheel = wheel;
 		orbitIn.mouseSensScale = MouseSensitivityScale();
 		orbitIn.mousePanHeld = allowKeys && input.MouseRightHeld();
-		orbitIn.invertY = InvertLookY();
+		switch (userSettings.invertY) {
+		case OrbitInvertYMode::kNormal:
+			orbitIn.invertY = false;
+			break;
+		case OrbitInvertYMode::kInverted:
+			orbitIn.invertY = true;
+			break;
+		case OrbitInvertYMode::kGameDefault:
+		default:
+			orbitIn.invertY = InvertLookY();
+			break;
+		}
 
 		orbitIn.padRightX = pad.rightX;
 		orbitIn.padRightY = pad.rightY;
@@ -1681,7 +1702,7 @@ namespace OSF::Camera
 		orbitIn.padHeight = pad.rightTrigger - pad.leftTrigger;
 		orbitIn.padZoom = (pad.rightShoulder ? 1.0f : 0.0f) - (pad.leftShoulder ? 1.0f : 0.0f);
 
-		// W/S smoothly glide bone-locked height (hips <-> face); A/D tap-step actor focus screen-left/right.
+		// W/S smoothly glide bone-locked height (hips <-> face); A/D and D-pad Left/Right step actor focus.
 		if (keyDown('W')) orbitIn.focusHeightDelta += 1.0f;
 		if (keyDown('S')) orbitIn.focusHeightDelta -= 1.0f;
 		const bool aDown = keyDown('A');
@@ -1690,6 +1711,7 @@ namespace OSF::Camera
 		if (dDown && !prevKeyD) orbitIn.actorFocusStep += 1;
 		prevKeyA = aDown;
 		prevKeyD = dDown;
+		orbitIn.actorFocusStep += input.DrainGamepadActorStep();
 
 		const bool rmbDoubleClick = allowKeys && input.DrainMouseRightDoubleClick();
 		orbitIn.recenterFraming = keyDown('R') || rmbDoubleClick || pad.leftThumb;
@@ -1704,7 +1726,8 @@ namespace OSF::Camera
 			orbitIn.actorCount = live.actorCount;
 		}
 
-		const OrbitPose pose = orbitCamera.Step(dt, orbitIn, &ProbeWorldCollision, camera);
+		const OrbitCollisionProbe probe = userSettings.wallCollision ? &ProbeWorldCollision : nullptr;
+		const OrbitPose pose = orbitCamera.Step(dt, orbitIn, probe, camera);
 		const RE::NiQuaternion q = OrientationQuat(pose.yaw, pose.pitch);
 		WriteFreeFlyTransform(state, { pose.position.x, pose.position.y, pose.position.z }, pose.yaw, pose.pitch);
 

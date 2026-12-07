@@ -1,5 +1,6 @@
 #include "API/EngineSettings.h"
 #include "API/OSFSettings.h"
+#include "Camera/CameraService.h"
 #include "Input/PlaybackSpeedStep.h"
 #include "Input/SceneKeymap.h"
 #include "Input/InputService.h"
@@ -20,6 +21,7 @@ namespace OSF::API
 		OSFSettings::API::Client g_settings;
 		OSFSettings::API::Subscription g_subscription{};
 		std::mutex g_refreshMutex;
+		Camera::OrbitUserSettings g_cameraSettings{};
 		using SetContextEnabled = Status (*)(const char*, const char*, bool) noexcept;
 		std::atomic<SetContextEnabled> g_contextEnabled{nullptr};
 		std::vector<Input::KeyDefinition> g_contextKeys;
@@ -63,6 +65,68 @@ namespace OSF::API
 			if (everyKey || a_key == "logLevel") {
 				std::string level;
 				if (g_settings.GetEnum(kModId, "logLevel", level) == Status::Ok) SetLogLevel(level);
+			}
+			bool cameraChanged = false;
+			if (everyKey || a_key == "camera.orbitSensitivity") {
+				double value = g_cameraSettings.sensitivity;
+				if (g_settings.GetFloat(kModId, "camera.orbitSensitivity", &value) == Status::Ok) {
+					g_cameraSettings.sensitivity = static_cast<float>(value);
+					cameraChanged = true;
+				}
+			}
+			if (everyKey || a_key == "camera.orbitSmoothing") {
+				std::string option;
+				if (g_settings.GetEnum(kModId, "camera.orbitSmoothing", option) == Status::Ok) {
+					if (option == "snappy") {
+						g_cameraSettings.smoothing = Camera::OrbitSmoothingPreset::kSnappy;
+					} else if (option == "silky") {
+						g_cameraSettings.smoothing = Camera::OrbitSmoothingPreset::kSilky;
+					} else if (option == "cinematic") {
+						g_cameraSettings.smoothing = Camera::OrbitSmoothingPreset::kCinematic;
+					} else {
+						REX::ERROR("[Config] Invalid camera.orbitSmoothing '{}' — keeping current", option);
+					}
+					cameraChanged = true;
+				}
+			}
+			if (everyKey || a_key == "camera.defaultDistance") {
+				double value = g_cameraSettings.defaultDistance;
+				if (g_settings.GetFloat(kModId, "camera.defaultDistance", &value) == Status::Ok) {
+					g_cameraSettings.defaultDistance = static_cast<float>(value);
+					cameraChanged = true;
+				}
+			}
+			if (everyKey || a_key == "camera.wallCollision") {
+				bool value = g_cameraSettings.wallCollision;
+				if (g_settings.GetBool(kModId, "camera.wallCollision", &value) == Status::Ok) {
+					g_cameraSettings.wallCollision = value;
+					cameraChanged = true;
+				}
+			}
+			if (everyKey || a_key == "camera.seamlessExit") {
+				bool value = g_cameraSettings.seamlessExit;
+				if (g_settings.GetBool(kModId, "camera.seamlessExit", &value) == Status::Ok) {
+					g_cameraSettings.seamlessExit = value;
+					cameraChanged = true;
+				}
+			}
+			if (everyKey || a_key == "camera.invertY") {
+				std::string option;
+				if (g_settings.GetEnum(kModId, "camera.invertY", option) == Status::Ok) {
+					if (option == "normal") {
+						g_cameraSettings.invertY = Camera::OrbitInvertYMode::kNormal;
+					} else if (option == "inverted") {
+						g_cameraSettings.invertY = Camera::OrbitInvertYMode::kInverted;
+					} else if (option == "game") {
+						g_cameraSettings.invertY = Camera::OrbitInvertYMode::kGameDefault;
+					} else {
+						REX::ERROR("[Config] Invalid camera.invertY '{}' — keeping current", option);
+					}
+					cameraChanged = true;
+				}
+			}
+			if (cameraChanged) {
+				Camera::CameraService::GetSingleton().ApplySettings(g_cameraSettings);
 			}
 			for (std::size_t i = 0; i < Input::kSceneKeys.size(); ++i) {
 				const auto& key = Input::kSceneKeys[i];

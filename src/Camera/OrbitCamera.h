@@ -40,6 +40,7 @@ namespace OSF::Camera
 		float axisMinSq{ 0.04f };           // < 20 cm = co-located
 
 		float baseYawSens{ 0.0022f };       // rad per raw mouse unit (~Starfield 3rd-person orbit feel)
+		float userSensitivity{ 1.0f };      // user multiplier from OSF Settings (scales mouse & right-stick)
 		float pitchSensRatio{ 0.78f };      // calmer vertical drag than horizontal
 		float wheelZoomFactor{ 0.86f };     // multiplicative radius scale per scroll notch (+ = zoom in)
 		float padZoomRate{ 1.15f };         // exp(-rate * dt) for shoulder zoom
@@ -178,6 +179,30 @@ namespace OSF::Camera
 		bool Step(float a_dt, const Vec3& a_targetPos, const Quat4& a_targetQuat, Vec3& a_outPos, Quat4& a_outQuat);
 	};
 
+	enum class OrbitSmoothingPreset : std::uint8_t
+	{
+		kSnappy,
+		kCinematic,
+		kSilky
+	};
+
+	enum class OrbitInvertYMode : std::uint8_t
+	{
+		kGameDefault,
+		kNormal,
+		kInverted
+	};
+
+	struct OrbitUserSettings
+	{
+		float                sensitivity{ 1.0f };
+		OrbitSmoothingPreset smoothing{ OrbitSmoothingPreset::kCinematic };
+		float                defaultDistance{ 2.8f };
+		bool                 wallCollision{ true };
+		bool                 seamlessExit{ true };
+		OrbitInvertYMode     invertY{ OrbitInvertYMode::kGameDefault };
+	};
+
 	// Engine-free paired-animation orbit solver.
 	class OrbitCamera
 	{
@@ -185,6 +210,7 @@ namespace OSF::Camera
 		explicit OrbitCamera(OrbitConfig a_config = {});
 
 		void Reset();
+		void ApplyUserSettings(const OrbitUserSettings& a_settings);
 		void Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe = nullptr, void* a_probeData = nullptr);
 		// Seeds current pose from a live world camera (e.g. returning from MMB free-fly) so frame 0
 		// matches with zero jump, then glides smoothly back to the retained orbit framing.

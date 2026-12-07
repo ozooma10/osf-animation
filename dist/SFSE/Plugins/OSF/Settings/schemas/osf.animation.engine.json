@@ -50,6 +50,66 @@
         }
       }
     ],
+    "Camera": [
+      {
+        "key": "camera.orbitSensitivity",
+        "type": "float",
+        "default": 1.0,
+        "min": 0.25,
+        "max": 3.0,
+        "step": 0.05,
+        "label": "Orbit sensitivity",
+        "hint": "Scales mouse and right-stick speed in scene orbit camera (1.0 matches Starfield's look sensitivity)."
+      },
+      {
+        "key": "camera.orbitSmoothing",
+        "type": "enum",
+        "default": "cinematic",
+        "options": {
+          "snappy": "Snappy",
+          "cinematic": "Cinematic",
+          "silky": "Silky"
+        },
+        "label": "Camera smoothing",
+        "hint": "Controls spring damping for orbit rotation, zoom, and framing. Snappy responds fastest; Silky glides smoothest."
+      },
+      {
+        "key": "camera.defaultDistance",
+        "type": "float",
+        "default": 2.8,
+        "min": 1.0,
+        "max": 6.0,
+        "step": 0.2,
+        "label": "Default orbit distance",
+        "hint": "Opening distance in meters for the scene orbit camera (automatically expands to frame wider casts)."
+      },
+      {
+        "key": "camera.wallCollision",
+        "type": "bool",
+        "default": true,
+        "label": "Wall and ceiling collision",
+        "hint": "Pull the scene orbit camera smoothly in front of walls and ceilings, and pick an open starting side."
+      },
+      {
+        "key": "camera.seamlessExit",
+        "type": "bool",
+        "default": true,
+        "label": "Seamless scene exit",
+        "hint": "Glide smoothly back into third-person (preserving your look angle) or first-person when a scene ends."
+      },
+      {
+        "key": "camera.invertY",
+        "type": "enum",
+        "default": "game",
+        "options": {
+          "game": "Follow game setting",
+          "normal": "Normal",
+          "inverted": "Inverted"
+        },
+        "label": "Invert vertical look",
+        "hint": "Vertical orbit look direction. Follow game setting uses Starfield's Controls menu."
+      }
+    ],
     "Controls - Playback": [
       {
         "key": "keys.advance",

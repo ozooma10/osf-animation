@@ -31,6 +31,9 @@ namespace OSF::Camera
 		void SetRawLayoutSupport(bool a_enabled);
 		[[nodiscard]] bool RawLayoutSupport() const;
 
+		// Applies live user camera preferences from OSF Settings (thread-safe; takes effect immediately).
+		void ApplySettings(const OrbitUserSettings& a_settings);
+
 		// Installs verified vfunc hooks on FreeFlyCameraState (Update/GetRotation/GetTranslation)
 		// so kSceneOrbit drives the camera in lockstep with Starfield's camera pass. Idempotent.
 		bool InstallHooks();
@@ -130,6 +133,8 @@ namespace OSF::Camera
 		std::atomic<bool> exitGlideActive{ false };
 		std::mutex        driveLock;              // serializes DriveSceneOrbit across main/inspection callers
 		std::uint64_t     lastDriveNs = 0;
+		OrbitUserSettings userSettings;           // guarded by driveLock
+		std::atomic<bool> seamlessExitEnabled{ true };
 		OrbitCamera       orbitCamera;
 		// Guarded by driveLock; validity resets on each enter so a new session can't serve the previous pose.
 		bool              lastOrbitPoseValid = false;

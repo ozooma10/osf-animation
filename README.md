@@ -15,6 +15,8 @@ Key Features:
 
 ## Documentation
 
+- **Players:** [docs/SCENE_CAMERA.md](docs/SCENE_CAMERA.md) - scene orbit camera controls (mouse, keyboard, and controller), seamless free-fly handoff, and OSF Settings camera options.
+
 - **Quest/consumer-mod authors:** [docs/API.md](docs/API.md) - Papyrus integration guide and the API stability policy;
   per-native reference in [dist/Scripts/Source/OSF.psc](dist/Scripts/Source/OSF.psc).
 

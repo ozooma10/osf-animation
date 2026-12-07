@@ -370,6 +370,43 @@ namespace OSF::Camera
 		_focusTransitioning = false;
 	}
 
+	void OrbitCamera::ApplyUserSettings(const OrbitUserSettings& a_settings)
+	{
+		if (std::isfinite(a_settings.sensitivity)) {
+			_cfg.userSensitivity = std::clamp(a_settings.sensitivity, 0.25f, 3.0f);
+		}
+		if (std::isfinite(a_settings.defaultDistance)) {
+			_cfg.defaultRadius = std::clamp(a_settings.defaultDistance, _cfg.minRadius, _cfg.maxRadius);
+		}
+		switch (a_settings.smoothing) {
+		case OrbitSmoothingPreset::kSnappy:
+			_cfg.angleSmoothTime = 0.025f;
+			_cfg.inputFilterSlowTime = 0.015f;
+			_cfg.zoomSmoothTime = 0.050f;
+			_cfg.panSmoothTime = 0.032f;
+			_cfg.focusSmoothTime = 0.075f;
+			_cfg.reframeSmoothTime = 0.20f;
+			break;
+		case OrbitSmoothingPreset::kSilky:
+			_cfg.angleSmoothTime = 0.085f;
+			_cfg.inputFilterSlowTime = 0.048f;
+			_cfg.zoomSmoothTime = 0.130f;
+			_cfg.panSmoothTime = 0.090f;
+			_cfg.focusSmoothTime = 0.180f;
+			_cfg.reframeSmoothTime = 0.36f;
+			break;
+		case OrbitSmoothingPreset::kCinematic:
+		default:
+			_cfg.angleSmoothTime = 0.050f;
+			_cfg.inputFilterSlowTime = 0.032f;
+			_cfg.zoomSmoothTime = 0.085f;
+			_cfg.panSmoothTime = 0.055f;
+			_cfg.focusSmoothTime = 0.120f;
+			_cfg.reframeSmoothTime = 0.28f;
+			break;
+		}
+	}
+
 	void OrbitCamera::Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
 		const float newFloorZ = a_seed.castFloorZ + _cfg.floorMargin;
@@ -739,11 +776,12 @@ namespace OSF::Camera
 				_velElevation *= 0.25f;
 				_angleReframing = false;
 			}
-			const float yawSens = _cfg.baseYawSens * sensScale;
+			const float userSens = std::clamp(_cfg.userSensitivity, 0.25f, 3.0f);
+			const float yawSens = _cfg.baseYawSens * sensScale * userSens;
 			const float pitchSens = yawSens * _cfg.pitchSensRatio;
 
-			const float dAz = -(orbitMouseDx * yawSens + stickYaw * _cfg.padStickYawSpeed * dt);
-			float       dElev = orbitMouseDy * pitchSens - stickPitch * _cfg.padStickPitchSpeed * dt;
+			const float dAz = -(orbitMouseDx * yawSens + stickYaw * _cfg.padStickYawSpeed * userSens * dt);
+			float       dElev = orbitMouseDy * pitchSens - stickPitch * _cfg.padStickPitchSpeed * userSens * dt;
 			if (a_input.invertY) {
 				dElev = -dElev;
 			}
@@ -807,7 +845,8 @@ namespace OSF::Camera
 			float panRightMeters = 0.0f;
 			float panUpMeters = 0.0f;
 			if (a_input.mousePanHeld && (a_input.mouseDx != 0.0f || a_input.mouseDy != 0.0f)) {
-				const float panScale = _radius * _cfg.baseYawSens * sensScale * _cfg.rmbPanGain;
+				const float userSens = std::clamp(_cfg.userSensitivity, 0.25f, 3.0f);
+				const float panScale = _radius * _cfg.baseYawSens * sensScale * userSens * _cfg.rmbPanGain;
 				panRightMeters += a_input.mouseDx * panScale;
 				panUpMeters += (-a_input.mouseDy) * panScale;  // screen-up: mouse up shifts framing up
 			}

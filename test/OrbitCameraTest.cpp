@@ -12,9 +12,12 @@ using OSF::Camera::OrbitConfig;
 using OSF::Camera::OrbitEnterSeed;
 using OSF::Camera::OrbitExitGlide;
 using OSF::Camera::OrbitInput;
+using OSF::Camera::OrbitInvertYMode;
 using OSF::Camera::OrbitLookDirection;
 using OSF::Camera::OrbitPose;
+using OSF::Camera::OrbitSmoothingPreset;
 using OSF::Camera::OrbitToStarfieldAngles;
+using OSF::Camera::OrbitUserSettings;
 using OSF::Camera::Quat4;
 using OSF::Camera::SmoothDamp;
 using OSF::Camera::Vec3;
@@ -945,6 +948,89 @@ int main()
 		const OrbitPose afterBad = cam.Step(0.0f, {});
 		Check(Dist(afterBad.position, beforeBad) < 1e-4f,
 			"ResumeFromLivePose ignores degenerate/non-finite live camera inputs");
+	}
+
+	// 19. ApplyUserSettings: sensitivity scales mouse & stick steering, smoothing presets tune spring
+	//     damping, defaultDistance controls opening radius, and extreme/NaN values clamp safely.
+	{
+		OrbitCamera cam;
+		OrbitUserSettings settings;
+		settings.smoothing = OrbitSmoothingPreset::kSnappy;
+		settings.sensitivity = 2.0f;
+		settings.defaultDistance = 4.2f;
+		cam.ApplyUserSettings(settings);
+		const float snappyTau = cam.Config().angleSmoothTime;
+
+		settings.smoothing = OrbitSmoothingPreset::kCinematic;
+		cam.ApplyUserSettings(settings);
+		const float cinematicTau = cam.Config().angleSmoothTime;
+
+		settings.smoothing = OrbitSmoothingPreset::kSilky;
+		cam.ApplyUserSettings(settings);
+		const float silkyTau = cam.Config().angleSmoothTime;
+
+		Check(snappyTau < cinematicTau && cinematicTau < silkyTau,
+			"smoothing presets order spring time constants strictly: Snappy < Cinematic < Silky");
+
+		// Opening distance reflects defaultDistance for a compact solo cast.
+		OrbitEnterSeed solo;
+		solo.castCentroid = { 0.0f, 0.0f, 1.0f };
+		solo.castFloorZ = 0.0f;
+		solo.castSpread = 0.0f;
+		cam.Enter(solo);
+		Check(Near(cam.TargetRadius(), 4.2f, 1e-3f),
+			"ApplyUserSettings defaultDistance controls opening orbit radius");
+
+		// Sensitivity scales mouse and right-stick deltas proportionally (2.0x vs 1.0x).
+		OrbitCamera cam1x, cam2x;
+		OrbitUserSettings s1x, s2x;
+		s1x.sensitivity = 1.0f;
+		s2x.sensitivity = 2.0f;
+		cam1x.ApplyUserSettings(s1x);
+		cam2x.ApplyUserSettings(s2x);
+		cam1x.Enter(solo);
+		cam2x.Enter(solo);
+		for (int i = 0; i < 120; ++i) {
+			(void)cam1x.Step(1.0f / 60.0f, {});
+			(void)cam2x.Step(1.0f / 60.0f, {});
+		}
+		const float azBefore1 = cam1x.TargetAzimuth();
+		const float azBefore2 = cam2x.TargetAzimuth();
+		OrbitInput drag;
+		drag.mouseDx = 40.0f;
+		(void)cam1x.Step(1.0f / 60.0f, drag);
+		(void)cam2x.Step(1.0f / 60.0f, drag);
+		const float dAz1 = std::abs(cam1x.TargetAzimuth() - azBefore1);
+		const float dAz2 = std::abs(cam2x.TargetAzimuth() - azBefore2);
+		Check(dAz1 > 0.01f && Near(dAz2, dAz1 * 2.0f, 1e-4f),
+			"userSensitivity scales mouse orbit deltas linearly");
+
+		const float stickBefore1 = cam1x.TargetAzimuth();
+		const float stickBefore2 = cam2x.TargetAzimuth();
+		OrbitInput stick;
+		stick.padRightX = 0.8f;
+		(void)cam1x.Step(1.0f / 60.0f, stick);
+		(void)cam2x.Step(1.0f / 60.0f, stick);
+		const float sAz1 = std::abs(cam1x.TargetAzimuth() - stickBefore1);
+		const float sAz2 = std::abs(cam2x.TargetAzimuth() - stickBefore2);
+		Check(sAz1 > 0.005f && Near(sAz2, sAz1 * 2.0f, 1e-4f),
+			"userSensitivity scales right-stick orbit deltas linearly");
+
+		// Out-of-range and NaN values clamp safely without corrupting config.
+		OrbitUserSettings extreme;
+		extreme.sensitivity = 99.0f;
+		extreme.defaultDistance = 0.05f;
+		cam1x.ApplyUserSettings(extreme);
+		Check(Near(cam1x.Config().userSensitivity, 3.0f, 1e-4f) &&
+			Near(cam1x.Config().defaultRadius, cam1x.Config().minRadius, 1e-4f),
+			"ApplyUserSettings clamps extreme sensitivity and distance values");
+
+		OrbitUserSettings nanSettings;
+		nanSettings.sensitivity = std::numeric_limits<float>::quiet_NaN();
+		nanSettings.defaultDistance = std::numeric_limits<float>::quiet_NaN();
+		cam1x.ApplyUserSettings(nanSettings);
+		Check(std::isfinite(cam1x.Config().userSensitivity) && std::isfinite(cam1x.Config().defaultRadius),
+			"ApplyUserSettings ignores NaN fields safely");
 	}
 
 	return Finish("OrbitCamera");

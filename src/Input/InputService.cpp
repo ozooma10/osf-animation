@@ -53,6 +53,7 @@ namespace OSF::Input
 		std::atomic_bool   g_padLeftShoulder{ false };
 		std::atomic_bool   g_padRightShoulder{ false };
 		std::atomic_bool   g_padLeftThumb{ false };
+		std::atomic<int>   g_padActorStep{ 0 };
 		std::atomic_bool   g_keyboardPanAllowed{ true };
 		// MouseMoveEvent: int32 x,y deltas follow the IDEvent base (0x38).
 		constexpr std::ptrdiff_t kMouseMoveDeltaOffset = 0x38;
@@ -60,6 +61,8 @@ namespace OSF::Input
 		constexpr std::ptrdiff_t kThumbstickIdOffset = 0x30;
 		constexpr std::ptrdiff_t kThumbstickXOffset = 0x38;
 		constexpr std::ptrdiff_t kThumbstickYOffset = 0x3C;
+		constexpr std::int32_t   kDpadLeftId = 0x0004;
+		constexpr std::int32_t   kDpadRightId = 0x0008;
 		constexpr std::int32_t   kLeftThumbstickId = 0x0B;
 		constexpr std::int32_t   kRightThumbstickId = 0x0C;
 		constexpr std::int32_t   kLeftTriggerId = 0x09;
@@ -88,6 +91,7 @@ namespace OSF::Input
 			g_padLeftShoulder.store(false, std::memory_order_relaxed);
 			g_padRightShoulder.store(false, std::memory_order_relaxed);
 			g_padLeftThumb.store(false, std::memory_order_relaxed);
+			g_padActorStep.store(0, std::memory_order_relaxed);
 		}
 
 		void CaptureThumbstick(const RE::InputEvent* a_event)
@@ -123,6 +127,16 @@ namespace OSF::Input
 				break;
 			case kLeftThumbId:
 				g_padLeftThumb.store(value != 0.0f, std::memory_order_relaxed);
+				break;
+			case kDpadLeftId:
+				if (value > 0.0f && a_event->heldDownSecs == 0.0f) {
+					g_padActorStep.fetch_sub(1, std::memory_order_relaxed);
+				}
+				break;
+			case kDpadRightId:
+				if (value > 0.0f && a_event->heldDownSecs == 0.0f) {
+					g_padActorStep.fetch_add(1, std::memory_order_relaxed);
+				}
 				break;
 			default:
 				break;
@@ -471,6 +485,11 @@ namespace OSF::Input
 	bool InputService::DrainMouseRightDoubleClick()
 	{
 		return g_mouseRightDoubleClick.exchange(false, std::memory_order_relaxed);
+	}
+
+	int InputService::DrainGamepadActorStep()
+	{
+		return g_padActorStep.exchange(0, std::memory_order_relaxed);
 	}
 
 	GamepadState InputService::ReadGamepadState() const

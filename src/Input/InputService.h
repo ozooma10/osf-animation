@@ -45,6 +45,7 @@ namespace OSF::Input
 		void DrainWheelDelta(float& a_wheel);
 		[[nodiscard]] bool MouseRightHeld() const;
 		[[nodiscard]] bool DrainMouseRightDoubleClick();
+		[[nodiscard]] int  DrainGamepadActorStep();
 		[[nodiscard]] GamepadState ReadGamepadState() const;
 		// True when raw gameplay orbit steering owns input (no pause/console/cursor menu or external mouse suppression).
 		[[nodiscard]] bool KeyboardPanAllowed() const;
