@@ -15,12 +15,151 @@ namespace OSF::Camera
 			return std::isfinite(a_v.x) && std::isfinite(a_v.y) && std::isfinite(a_v.z);
 		}
 
+		float Length(const Vec3& a_v)
+		{
+			return std::sqrt(a_v.x * a_v.x + a_v.y * a_v.y + a_v.z * a_v.z);
+		}
+
 		float Distance(const Vec3& a_a, const Vec3& a_b)
 		{
 			const float dx = a_a.x - a_b.x;
 			const float dy = a_a.y - a_b.y;
 			const float dz = a_a.z - a_b.z;
 			return std::sqrt(dx * dx + dy * dy + dz * dz);
+		}
+
+		Vec3 LerpVec3(const Vec3& a_a, const Vec3& a_b, float a_t)
+		{
+			return {
+				a_a.x + (a_b.x - a_a.x) * a_t,
+				a_a.y + (a_b.y - a_a.y) * a_t,
+				a_a.z + (a_b.z - a_a.z) * a_t
+			};
+		}
+
+		bool ResolveFocusAnchor(
+			const std::array<OrbitActorAnchor, kMaxOrbitActors>& a_actors,
+			std::uint8_t                                         a_actorCount,
+			std::uint32_t&                                       a_focusActorId,
+			float                                                a_focusBodyT,
+			Vec3&                                                a_outPoint)
+		{
+			const std::size_t count = std::min<std::size_t>(a_actorCount, kMaxOrbitActors);
+			if (count == 0) {
+				return false;
+			}
+			const float t = std::clamp(a_focusBodyT, 0.0f, 1.0f);
+			if (a_focusActorId != 0) {
+				for (std::size_t i = 0; i < count; ++i) {
+					const auto& a = a_actors[i];
+					if (a.id == a_focusActorId && IsFiniteVec(a.hips) && IsFiniteVec(a.head)) {
+						a_outPoint = LerpVec3(a.hips, a.head, t);
+						return true;
+					}
+				}
+				// Locked actor is no longer present in the cast; fall back smoothly to cast center.
+				a_focusActorId = 0;
+			}
+
+			float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+			std::size_t valid = 0;
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& a = a_actors[i];
+				if (IsFiniteVec(a.hips) && IsFiniteVec(a.head)) {
+					const Vec3 p = LerpVec3(a.hips, a.head, t);
+					sx += p.x;
+					sy += p.y;
+					sz += p.z;
+					++valid;
+				}
+			}
+			if (valid == 0) {
+				return false;
+			}
+			const float inv = 1.0f / static_cast<float>(valid);
+			a_outPoint = { sx * inv, sy * inv, sz * inv };
+			return true;
+		}
+
+		// Steps focus across [screen-left actors ... Center(0) ... screen-right actors].
+		bool StepActorFocusTarget(
+			const std::array<OrbitActorAnchor, kMaxOrbitActors>& a_actors,
+			std::uint8_t                                         a_actorCount,
+			float                                                a_azimuth,
+			float                                                a_focusBodyT,
+			float                                                a_minSpan,
+			int                                                  a_step,
+			std::uint32_t&                                       a_focusActorId)
+		{
+			const std::size_t count = std::min<std::size_t>(a_actorCount, kMaxOrbitActors);
+			if (a_step == 0 || count < 2) {
+				return false;
+			}
+			const float t = std::clamp(a_focusBodyT, 0.0f, 1.0f);
+			struct Entry
+			{
+				std::uint32_t id;
+				Vec3          pt;
+				float         proj;
+			};
+			std::array<Entry, kMaxOrbitActors> entries{};
+			std::size_t valid = 0;
+			float cx = 0.0f, cy = 0.0f;
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& a = a_actors[i];
+				if (a.id != 0 && IsFiniteVec(a.hips) && IsFiniteVec(a.head)) {
+					const Vec3 p = LerpVec3(a.hips, a.head, t);
+					entries[valid++] = { a.id, p, 0.0f };
+					cx += p.x;
+					cy += p.y;
+				}
+			}
+			if (valid < 2) {
+				return false;
+			}
+			cx /= static_cast<float>(valid);
+			cy /= static_cast<float>(valid);
+
+			const float rx = std::cos(a_azimuth);
+			const float ry = std::sin(a_azimuth);
+			float minProj = 1e30f;
+			float maxProj = -1e30f;
+			for (std::size_t i = 0; i < valid; ++i) {
+				entries[i].proj = (entries[i].pt.x - cx) * rx + (entries[i].pt.y - cy) * ry;
+				minProj = std::min(minProj, entries[i].proj);
+				maxProj = std::max(maxProj, entries[i].proj);
+			}
+			if (maxProj - minProj >= a_minSpan) {
+				std::stable_sort(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(valid),
+					[](const Entry& a_lhs, const Entry& a_rhs) { return a_lhs.proj < a_rhs.proj; });
+			}
+
+			// Insert cast center (0) between left and right halves: for 2 actors, [Left, Center, Right].
+			std::array<std::uint32_t, kMaxOrbitActors + 1> stops{};
+			const std::size_t mid = valid / 2;
+			std::size_t stopCount = 0;
+			for (std::size_t i = 0; i < mid; ++i) {
+				stops[stopCount++] = entries[i].id;
+			}
+			stops[stopCount++] = 0;
+			for (std::size_t i = mid; i < valid; ++i) {
+				stops[stopCount++] = entries[i].id;
+			}
+
+			int curIdx = static_cast<int>(mid);
+			for (std::size_t i = 0; i < stopCount; ++i) {
+				if (stops[i] == a_focusActorId) {
+					curIdx = static_cast<int>(i);
+					break;
+				}
+			}
+			const int dir = a_step > 0 ? 1 : -1;
+			const int nextIdx = std::clamp(curIdx + dir, 0, static_cast<int>(stopCount) - 1);
+			if (nextIdx == curIdx) {
+				return false;
+			}
+			a_focusActorId = stops[static_cast<std::size_t>(nextIdx)];
+			return true;
 		}
 
 		float AngularGap(float a_a, float a_b)
@@ -98,7 +237,8 @@ namespace OSF::Camera
 	OrbitCamera::OrbitCamera(OrbitConfig a_config) :
 		_cfg(a_config),
 		_radius(a_config.defaultRadius),
-		_targetRadius(a_config.defaultRadius)
+		_targetRadius(a_config.defaultRadius),
+		_focusBodyT(std::clamp(a_config.defaultFocusBodyT, 0.0f, 1.0f))
 	{}
 
 	void OrbitCamera::Reset()
@@ -124,10 +264,13 @@ namespace OSF::Camera
 		_velPanOffset = {};
 		_floorZ = 0.0f;
 		_padBoostTime = 0.0f;
+		_focusBodyT = std::clamp(_cfg.defaultFocusBodyT, 0.0f, 1.0f);
+		_focusActorId = 0;
 		_userSteered = false;
 		_angleReframing = false;
 		_zoomReframing = false;
 		_pivotReframing = false;
+		_focusTransitioning = false;
 	}
 
 	void OrbitCamera::Enter(const OrbitEnterSeed& a_seed)
@@ -181,10 +324,13 @@ namespace OSF::Camera
 			_floorZ = newFloorZ;
 
 			if (_userSteered && jumpDist <= _cfg.recastTeleportDist) {
-				// Preserve the player's chosen orbit angle, zoom, and pan across pose/node transitions.
-				// Let the deadzoned bone-centroid tracker smoothly glide the pivot to the new pose height.
-				_trackedLeash = targetCentroid;
-				_trackedPivotTarget = targetCentroid;
+				// Preserve the player's chosen orbit angle, zoom, focus actor, body height, and framing offset.
+				Vec3 nextFocus = targetCentroid;
+				if (ResolveFocusAnchor(a_seed.actors, a_seed.actorCount, _focusActorId, _focusBodyT, nextFocus)) {
+					nextFocus.z = std::max(nextFocus.z, newFloorZ + 0.10f);
+				}
+				_trackedLeash = nextFocus;
+				_trackedPivotTarget = nextFocus;
 				return;
 			}
 
@@ -200,6 +346,9 @@ namespace OSF::Camera
 			_trackedPivotTarget = targetCentroid;
 			if (jumpDist > _cfg.recastTeleportDist) {
 				_panOffsetTarget = {};
+				_focusActorId = 0;
+				_focusBodyT = std::clamp(_cfg.defaultFocusBodyT, 0.0f, 1.0f);
+				_focusTransitioning = false;
 				_userSteered = false;
 			}
 			_angleReframing = true;
@@ -208,7 +357,7 @@ namespace OSF::Camera
 			return;
 		}
 
-		// Fresh enter: zero transient velocities and pan offsets.
+		// Fresh enter: zero transient velocities, focus selection, and framing offsets.
 		_velAzimuth = 0.0f;
 		_velElevation = 0.0f;
 		_velRadius = 0.0f;
@@ -217,6 +366,9 @@ namespace OSF::Camera
 		_panOffsetTarget = {};
 		_velPanOffset = {};
 		_padBoostTime = 0.0f;
+		_focusBodyT = std::clamp(_cfg.defaultFocusBodyT, 0.0f, 1.0f);
+		_focusActorId = 0;
+		_focusTransitioning = false;
 		_userSteered = false;
 		_floorZ = newFloorZ;
 
@@ -260,7 +412,8 @@ namespace OSF::Camera
 	{
 		const float dt = std::isfinite(a_dt) ? std::clamp(a_dt, 0.0f, 0.1f) : 0.0f;
 
-		// 1. Update live floor and deadzoned cast-centroid target.
+		// 1. Update live floor, bone-locked focus controls (W/S height, A/D actor focus, recenter),
+		//    and live bone-centroid tracking.
 		if (a_input.hasLiveFloorZ && std::isfinite(a_input.liveFloorZ)) {
 			const float targetFloorZ = a_input.liveFloorZ + _cfg.floorMargin;
 			if (dt > 0.0f) {
@@ -271,20 +424,63 @@ namespace OSF::Camera
 			}
 		}
 
-		if (a_input.hasLiveCentroid && IsFiniteVec(a_input.liveCentroid)) {
-			Vec3 raw = a_input.liveCentroid;
-			raw.z = std::max(raw.z, _floorZ + 0.10f);
-			const float dx = raw.x - _trackedLeash.x;
-			const float dy = raw.y - _trackedLeash.y;
-			const float dz = raw.z - _trackedLeash.z;
-			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-			if (dist > _cfg.trackDeadzone) {
-				const float pull = (dist - _cfg.trackDeadzone) / dist;
-				_trackedLeash.x += dx * pull;
-				_trackedLeash.y += dy * pull;
-				_trackedLeash.z += dz * pull;
+		bool focusChangedThisStep = false;
+		const float heightInput = std::clamp(a_input.focusHeightDelta + a_input.padHeight, -1.0f, 1.0f);
+		if (a_input.recenterFraming) {
+			const float defaultT = std::clamp(_cfg.defaultFocusBodyT, 0.0f, 1.0f);
+			if (_focusActorId != 0 || std::abs(_focusBodyT - defaultT) > 1e-4f) {
+				focusChangedThisStep = true;
 			}
-			_trackedPivotTarget = _trackedLeash;
+			_focusActorId = 0;
+			_focusBodyT = defaultT;
+			_panOffsetTarget = {};
+		} else {
+			if (a_input.actorFocusStep != 0 &&
+				StepActorFocusTarget(a_input.actors, a_input.actorCount, _azimuth, _focusBodyT,
+					_cfg.focusActorMinSpan, a_input.actorFocusStep, _focusActorId)) {
+				_panOffsetTarget = {};  // clear stale screen-space offset so the new actor centers cleanly
+				_userSteered = true;
+				focusChangedThisStep = true;
+			}
+			if (heightInput != 0.0f && dt > 0.0f) {
+				const float nextT = std::clamp(_focusBodyT + heightInput * _cfg.focusHeightSpeed * dt, 0.0f, 1.0f);
+				if (std::abs(nextT - _focusBodyT) > 1e-5f) {
+					_focusBodyT = nextT;
+					_userSteered = true;
+					focusChangedThisStep = true;
+				}
+			}
+		}
+		if (focusChangedThisStep) {
+			_focusTransitioning = true;
+			_pivotReframing = false;
+		}
+
+		Vec3 rawFocus{};
+		bool hasRawFocus = ResolveFocusAnchor(a_input.actors, a_input.actorCount, _focusActorId, _focusBodyT, rawFocus);
+		if (!hasRawFocus && a_input.hasLiveCentroid && IsFiniteVec(a_input.liveCentroid)) {
+			rawFocus = a_input.liveCentroid;
+			hasRawFocus = true;
+		}
+		if (hasRawFocus) {
+			rawFocus.z = std::max(rawFocus.z, _floorZ + 0.10f);
+			if (_focusTransitioning) {
+				// Active user focus shifts bypass the 4 cm breathing deadzone for immediate response.
+				_trackedLeash = rawFocus;
+				_trackedPivotTarget = rawFocus;
+			} else {
+				const float dx = rawFocus.x - _trackedLeash.x;
+				const float dy = rawFocus.y - _trackedLeash.y;
+				const float dz = rawFocus.z - _trackedLeash.z;
+				const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+				if (dist > _cfg.trackDeadzone) {
+					const float pull = (dist - _cfg.trackDeadzone) / dist;
+					_trackedLeash.x += dx * pull;
+					_trackedLeash.y += dy * pull;
+					_trackedLeash.z += dz * pull;
+				}
+				_trackedPivotTarget = _trackedLeash;
+			}
 		}
 
 		// 2. Shape right-stick input (radial deadzone + power curve + sustained full-deflection boost).
@@ -309,9 +505,14 @@ namespace OSF::Camera
 			}
 		}
 
-		// 3. Apply mouse + right-stick orbit steering.
-		const bool hasAngleInput =
-			a_input.mouseDx != 0.0f || a_input.mouseDy != 0.0f || stickYaw != 0.0f || stickPitch != 0.0f;
+		// 3. Apply mouse (when not holding RMB pan) + right-stick orbit steering.
+		const float sensScale = std::isfinite(a_input.mouseSensScale)
+			? std::clamp(a_input.mouseSensScale, 0.2f, 4.0f)
+			: 1.0f;
+		const float orbitMouseDx = a_input.mousePanHeld ? 0.0f : a_input.mouseDx;
+		const float orbitMouseDy = a_input.mousePanHeld ? 0.0f : a_input.mouseDy;
+		const bool  hasAngleInput =
+			orbitMouseDx != 0.0f || orbitMouseDy != 0.0f || stickYaw != 0.0f || stickPitch != 0.0f;
 		float stepAngDelta = 0.0f;
 		if (hasAngleInput) {
 			_userSteered = true;
@@ -325,14 +526,11 @@ namespace OSF::Camera
 				_velElevation *= 0.25f;
 				_angleReframing = false;
 			}
-			const float sensScale = std::isfinite(a_input.mouseSensScale)
-				? std::clamp(a_input.mouseSensScale, 0.2f, 4.0f)
-				: 1.0f;
 			const float yawSens = _cfg.baseYawSens * sensScale;
 			const float pitchSens = yawSens * _cfg.pitchSensRatio;
 
-			const float dAz = -(a_input.mouseDx * yawSens + stickYaw * _cfg.padStickYawSpeed * dt);
-			float       dElev = a_input.mouseDy * pitchSens - stickPitch * _cfg.padStickPitchSpeed * dt;
+			const float dAz = -(orbitMouseDx * yawSens + stickYaw * _cfg.padStickYawSpeed * dt);
+			float       dElev = orbitMouseDy * pitchSens - stickPitch * _cfg.padStickPitchSpeed * dt;
 			if (a_input.invertY) {
 				dElev = -dElev;
 			}
@@ -382,45 +580,80 @@ namespace OSF::Camera
 			_targetRadius = std::clamp(_targetRadius, _cfg.minRadius, _cfg.maxRadius);
 		}
 
-		// 5. Apply additive manual pan offset (WASD + left stick + vertical triggers + recenter).
-		float panF = a_input.keyPanForward;
-		float panR = a_input.keyPanRight;
-		{
-			const float r = std::hypot(a_input.padLeftX, a_input.padLeftY);
-			if (r > _cfg.panDeadzone) {
-				const float mag = std::clamp((r - _cfg.panDeadzone) / (1.0f - _cfg.panDeadzone), 0.0f, 1.0f);
-				panR += (a_input.padLeftX / r) * mag;
-				panF += (a_input.padLeftY / r) * mag;
+		// 5. Apply screen-space framing drag (Hold-RMB mouse drag + gamepad left stick),
+		//    softly leashed around the active focus anchor so the orbit never drifts into empty space.
+		if (!a_input.recenterFraming) {
+			float panRightMeters = 0.0f;
+			float panUpMeters = 0.0f;
+			if (a_input.mousePanHeld && (a_input.mouseDx != 0.0f || a_input.mouseDy != 0.0f)) {
+				const float panScale = _radius * _cfg.baseYawSens * sensScale * _cfg.rmbPanGain;
+				panRightMeters += a_input.mouseDx * panScale;
+				panUpMeters += (-a_input.mouseDy) * panScale;  // screen-up: mouse up shifts framing up
 			}
-		}
-		const float panLen = std::hypot(panF, panR);
-		if (panLen > 1.0f) {
-			panF /= panLen;
-			panR /= panLen;
-		}
-		const float lift = std::clamp(a_input.padLift, -1.0f, 1.0f);
+			{
+				const float r = std::hypot(a_input.padLeftX, a_input.padLeftY);
+				if (r > _cfg.panDeadzone && dt > 0.0f) {
+					const float mag = std::clamp((r - _cfg.panDeadzone) / (1.0f - _cfg.panDeadzone), 0.0f, 1.0f);
+					const float radiusScale = std::clamp(_radius / std::max(_cfg.defaultRadius, 0.5f), 0.45f, 1.8f);
+					const float step = _cfg.padPanSpeed * radiusScale * dt;
+					panRightMeters += (a_input.padLeftX / r) * mag * step;
+					panUpMeters += (a_input.padLeftY / r) * mag * step;
+				}
+			}
+			if (panRightMeters != 0.0f || panUpMeters != 0.0f) {
+				_userSteered = true;
+				const float ca = std::cos(_azimuth);
+				const float sa = std::sin(_azimuth);
+				const float ce = std::cos(_elevation);
+				const float se = std::sin(_elevation);
+				const Vec3  camRight{ ca, sa, 0.0f };
+				const Vec3  camUp{ -sa * se, ca * se, ce };
+				Vec3        delta{
+					camRight.x * panRightMeters + camUp.x * panUpMeters,
+					camRight.y * panRightMeters + camUp.y * panUpMeters,
+					camRight.z * panRightMeters + camUp.z * panUpMeters
+				};
 
-		if (a_input.recenterPan) {
-			_panOffsetTarget = {};
-		} else if (panF != 0.0f || panR != 0.0f || lift != 0.0f) {
-			_userSteered = true;
-			const float radiusScale = std::clamp(_radius / std::max(_cfg.defaultRadius, 0.5f), 0.45f, 1.8f);
-			const float horizStep = _cfg.panSpeed * radiusScale * dt;
-			const float ch = std::cos(_azimuth);
-			const float sh = std::sin(_azimuth);
-			_panOffsetTarget.x += (-sh * panF + ch * panR) * horizStep;
-			_panOffsetTarget.y += (ch * panF + sh * panR) * horizStep;
-			_panOffsetTarget.z += lift * _cfg.liftSpeed * dt;
-			const float minPanZ = (_floorZ + 0.05f) - _trackedPivotTarget.z;
-			if (_panOffsetTarget.z < minPanZ) {
-				_panOffsetTarget.z = minPanZ;
+				const float maxR = std::max(_cfg.maxPanRadius, 0.05f);
+				const float curLen = Length(_panOffsetTarget);
+				if (_cfg.panCushionBand > 1e-4f && curLen > maxR - _cfg.panCushionBand && curLen > 1e-4f) {
+					const float invLen = 1.0f / curLen;
+					const Vec3  radDir{ _panOffsetTarget.x * invLen, _panOffsetTarget.y * invLen, _panOffsetTarget.z * invLen };
+					const float outward = delta.x * radDir.x + delta.y * radDir.y + delta.z * radDir.z;
+					if (outward > 0.0f) {
+						const float t = std::clamp((maxR - curLen) / _cfg.panCushionBand, 0.0f, 1.0f);
+						const float scale = 0.15f + 0.85f * t;
+						const float drop = outward * (1.0f - scale);
+						delta.x -= radDir.x * drop;
+						delta.y -= radDir.y * drop;
+						delta.z -= radDir.z * drop;
+					}
+				}
+
+				_panOffsetTarget.x += delta.x;
+				_panOffsetTarget.y += delta.y;
+				_panOffsetTarget.z += delta.z;
+
+				const float nextLen = Length(_panOffsetTarget);
+				if (nextLen > maxR && nextLen > 1e-4f) {
+					const float clampScale = maxR / nextLen;
+					_panOffsetTarget.x *= clampScale;
+					_panOffsetTarget.y *= clampScale;
+					_panOffsetTarget.z *= clampScale;
+				}
+				const float minPanZ = (_floorZ + 0.05f) - _trackedPivotTarget.z;
+				if (_panOffsetTarget.z < minPanZ) {
+					_panOffsetTarget.z = minPanZ;
+				}
 			}
 		}
 
 		// 6. Step critically damped springs.
 		const float angleTau = _angleReframing ? _cfg.reframeSmoothTime : _cfg.angleSmoothTime;
 		const float zoomTau = _zoomReframing ? _cfg.reframeSmoothTime : _cfg.zoomSmoothTime;
-		const float pivotTau = _pivotReframing ? _cfg.reframeSmoothTime : _cfg.trackSmoothTime;
+		const float pivotTau = _pivotReframing
+			? _cfg.reframeSmoothTime
+			: (_focusTransitioning ? _cfg.focusSmoothTime : _cfg.trackSmoothTime);
 
 		SmoothDamp(_azimuth, _velAzimuth, _filteredAzimuth, angleTau, dt);
 		SmoothDamp(_elevation, _velElevation, _filteredElevation, angleTau, dt);
@@ -442,6 +675,10 @@ namespace OSF::Camera
 		}
 		if (_pivotReframing && Distance(_trackedPivot, _trackedPivotTarget) < 0.03f) {
 			_pivotReframing = false;
+		}
+		if (_focusTransitioning && heightInput == 0.0f && !a_input.recenterFraming &&
+			Distance(_trackedPivot, _trackedPivotTarget) < 0.015f) {
+			_focusTransitioning = false;
 		}
 
 		return ComputePose();

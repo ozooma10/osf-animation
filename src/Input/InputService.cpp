@@ -1,3 +1,4 @@
+#include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "Profiling/Profile.h"
 #include "Input/InputService.h"
@@ -15,6 +16,7 @@
 #include "RE/U/UI.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace OSF::Input
 {
@@ -35,6 +37,10 @@ namespace OSF::Input
 		std::atomic<float> g_mouseDx{ 0.0f };
 		std::atomic<float> g_mouseDy{ 0.0f };
 		std::atomic<float> g_mouseWheel{ 0.0f };  // notches (+ = up / zoom in)
+		std::atomic_bool   g_mouseRightHeld{ false };
+		std::atomic_bool   g_mouseRightDoubleClick{ false };
+		std::uint64_t      g_lastRmbPressNs{ 0 };
+		float              g_rmbPressTravel{ 0.0f };
 		// Consumer-selected routing; the engine has no presentation or pointer-gesture policy.
 		std::atomic<std::uint32_t> g_inputRouting{0};
 		std::atomic_bool   g_nativeFreeCamGamepad{ false };
@@ -62,9 +68,12 @@ namespace OSF::Input
 		constexpr std::int32_t   kLeftShoulderId = 0x0100;
 		constexpr std::int32_t   kRightShoulderId = 0x0200;
 		// Wheel = kMouse ButtonEvents: 0x800 up / 0x900 down, value = signed WHEEL_DELTA (±120), then a 0-value release.
-		constexpr std::int32_t kMouseWheelUpId = 0x800;
-		constexpr std::int32_t kMouseWheelDownId = 0x900;
-		constexpr float        kWheelNotch = 120.0f;
+		constexpr std::int32_t  kMouseRightButtonId = 1;
+		constexpr std::int32_t  kMouseWheelUpId = 0x800;
+		constexpr std::int32_t  kMouseWheelDownId = 0x900;
+		constexpr float         kWheelNotch = 120.0f;
+		constexpr std::uint64_t kDoubleClickWindowNs = 300'000'000ULL;
+		constexpr float         kDoubleClickMaxTravel = 12.0f;
 		// Mouse button idCode = button index (0 = left, 1 = right, 2 = middle, 3/4 = X1/X2).
 		constexpr std::array<std::uint32_t, 5> kMouseVirtualKeys{1, 2, 4, 5, 6};
 
@@ -209,8 +218,9 @@ namespace OSF::Input
 			const bool steer = !suppressRawMouse && !cursorOwns;
 			if (capture) {
 				g_keyboardPanAllowed.store(!menuOwns && steer, std::memory_order_relaxed);
-				if (menuOwns || cursorOwns) {
+				if (menuOwns || cursorOwns || !steer) {
 					ResetGamepadState();
+					g_mouseRightHeld.store(false, std::memory_order_relaxed);
 				}
 			}
 			if (engaged && !menuOwns) {
@@ -220,17 +230,10 @@ namespace OSF::Input
 					if (capture && et == RE::InputEvent::EventType::kDeviceConnect) {
 						ResetGamepadState();
 					}
-					if (event->status == RE::InputEvent::Status::kStop) {
-						continue;
-					}
 					if (capture && !cursorOwns && et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureThumbstick(event);
-						// Consume gamepad sticks while scene orbit owns the camera so FreeFly doesn't fight it.
 						if (steer && !nativeFreeCamGamepad) {
-							auto* bytes = const_cast<std::byte*>(reinterpret_cast<const std::byte*>(event));
-							*reinterpret_cast<float*>(bytes + kThumbstickXOffset) = 0.0f;
-							*reinterpret_cast<float*>(bytes + kThumbstickYOffset) = 0.0f;
 							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 							continue;
 						}
@@ -253,22 +256,38 @@ namespace OSF::Input
 						continue;
 					}
 					if (et == RE::InputEvent::EventType::kMouseMove) {
-						auto* d = reinterpret_cast<std::int32_t*>(
-							const_cast<std::byte*>(reinterpret_cast<const std::byte*>(event)) + kMouseMoveDeltaOffset);
-						g_mouseDx.fetch_add(static_cast<float>(d[0]), std::memory_order_relaxed);
-						g_mouseDy.fetch_add(static_cast<float>(d[1]), std::memory_order_relaxed);
-						// Zero the raw delta payload too: downstream camera/look handlers ignore Status::kStop on kMouseMove.
-						d[0] = 0;
-						d[1] = 0;
-						const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+						const auto* d = reinterpret_cast<const std::int32_t*>(
+							reinterpret_cast<const std::byte*>(event) + kMouseMoveDeltaOffset);
+						const float dx = static_cast<float>(d[0]);
+						const float dy = static_cast<float>(d[1]);
+						g_mouseDx.fetch_add(dx, std::memory_order_relaxed);
+						g_mouseDy.fetch_add(dy, std::memory_order_relaxed);
+						if (g_mouseRightHeld.load(std::memory_order_relaxed)) {
+							g_rmbPressTravel += std::hypot(dx, dy);
+						}
 					} else if (et == RE::InputEvent::EventType::kButton) {
-						auto* btn = const_cast<RE::ButtonEvent*>(static_cast<const RE::ButtonEvent*>(event));
+						const auto* btn = static_cast<const RE::ButtonEvent*>(event);
 						if (btn->deviceType != RE::InputEvent::DeviceType::kMouse) {
 							continue;
 						}
-						if (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId) {
+						if (btn->idCode == kMouseRightButtonId) {
+							const bool down = btn->value > 0.0f;
+							if (down && btn->heldDownSecs == 0.0f) {
+								const std::uint64_t nowNs = Util::MonotonicNs();
+								if (g_lastRmbPressNs != 0 && nowNs >= g_lastRmbPressNs &&
+									(nowNs - g_lastRmbPressNs) <= kDoubleClickWindowNs &&
+									g_rmbPressTravel <= kDoubleClickMaxTravel) {
+									g_mouseRightDoubleClick.store(true, std::memory_order_relaxed);
+									g_lastRmbPressNs = 0;
+								} else {
+									g_lastRmbPressNs = nowNs;
+								}
+								g_rmbPressTravel = 0.0f;
+							}
+							g_mouseRightHeld.store(down, std::memory_order_relaxed);
+							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+						} else if (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId) {
 							g_mouseWheel.fetch_add(btn->value / kWheelNotch, std::memory_order_relaxed);
-							btn->value = 0.0f;
 							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 						}
 					}
@@ -404,6 +423,8 @@ namespace OSF::Input
 			g_mouseDx.store(0.0f, std::memory_order_relaxed);
 			g_mouseDy.store(0.0f, std::memory_order_relaxed);
 			g_mouseWheel.store(0.0f, std::memory_order_relaxed);
+			g_mouseRightHeld.store(false, std::memory_order_relaxed);
+			g_mouseRightDoubleClick.store(false, std::memory_order_relaxed);
 			g_keyboardPanAllowed.store(true, std::memory_order_relaxed);
 			ResetGamepadState();
 		}
@@ -440,6 +461,16 @@ namespace OSF::Input
 	void InputService::DrainWheelDelta(float& a_wheel)
 	{
 		a_wheel = g_mouseWheel.exchange(0.0f, std::memory_order_relaxed);
+	}
+
+	bool InputService::MouseRightHeld() const
+	{
+		return g_mouseRightHeld.load(std::memory_order_relaxed);
+	}
+
+	bool InputService::DrainMouseRightDoubleClick()
+	{
+		return g_mouseRightDoubleClick.exchange(false, std::memory_order_relaxed);
 	}
 
 	GamepadState InputService::ReadGamepadState() const

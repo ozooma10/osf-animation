@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 
+using OSF::Camera::OrbitActorAnchor;
 using OSF::Camera::OrbitCamera;
 using OSF::Camera::OrbitConfig;
 using OSF::Camera::OrbitEnterSeed;
@@ -310,22 +311,51 @@ int main()
 			"distant cast retarget engages reframe swoop");
 	}
 
-	// 9. Additive pan offset + recenter.
+	// 9. Hold-RMB screen-space framing: shifts in camera (right, up) plane without orbiting,
+	//    scales with radius, softly clamps to maxPanRadius, and recenters cleanly.
 	{
 		OrbitCamera cam;
 		cam.Enter(MakeStandingPairSeed());
 		for (int i = 0; i < 150; ++i) (void)cam.Step(1.0f / 60.0f, {});
 
-		OrbitInput pan;
-		pan.keyPanRight = 1.0f;
-		for (int i = 0; i < 30; ++i) (void)cam.Step(1.0f / 60.0f, pan);
-		Check(Dist(cam.PanOffset(), {}) > 1.0f, "WASD pan moves additive pan offset");
+		const float azBefore = cam.Azimuth();
+		const float elBefore = cam.Elevation();
+		const Vec3  fwd = OrbitLookDirection(azBefore, -elBefore);
 
+		// Drag mouse right (+dx) and up (-dy) while holding RMB.
+		OrbitInput rmbDrag;
+		rmbDrag.mousePanHeld = true;
+		rmbDrag.mouseDx = 80.0f;
+		rmbDrag.mouseDy = -60.0f;
+		(void)cam.Step(1.0f / 60.0f, rmbDrag);
+		for (int i = 0; i < 60; ++i) (void)cam.Step(1.0f / 60.0f, {});
+
+		Check(Near(cam.Azimuth(), azBefore, 1e-4f) && Near(cam.Elevation(), elBefore, 1e-4f),
+			"Hold-RMB drag does not orbit azimuth or elevation");
+		const Vec3 pan = cam.PanOffset();
+		Check(Dist(pan, {}) > 0.15f && pan.z > 0.05f,
+			"Hold-RMB drag shifts framing in screen-right and screen-up directions");
+		const float alongFwd = pan.x * fwd.x + pan.y * fwd.y + pan.z * fwd.z;
+		Check(std::abs(alongFwd) < 0.02f,
+			"Hold-RMB screen-space pan has zero forward/back drift along the camera ray");
+
+		// Excessive dragging clamps smoothly inside maxPanRadius leash.
+		for (int i = 0; i < 120; ++i) {
+			OrbitInput hardDrag;
+			hardDrag.mousePanHeld = true;
+			hardDrag.mouseDx = 200.0f;
+			hardDrag.mouseDy = -100.0f;
+			(void)cam.Step(1.0f / 60.0f, hardDrag);
+		}
+		Check(Dist(cam.PanOffset(), {}) <= cam.Config().maxPanRadius + 0.02f,
+			"Hold-RMB framing offset stays clamped within maxPanRadius leash");
+
+		// Recenter clears framing offset smoothly back to zero.
 		OrbitInput recenter;
-		recenter.recenterPan = true;
+		recenter.recenterFraming = true;
 		(void)cam.Step(1.0f / 60.0f, recenter);
 		for (int i = 0; i < 60; ++i) (void)cam.Step(1.0f / 60.0f, {});
-		Check(Dist(cam.PanOffset(), {}) < 0.02f, "recenter smoothly returns pan offset to zero");
+		Check(Dist(cam.PanOffset(), {}) < 0.02f, "recenter smoothly returns framing offset to zero");
 	}
 
 	// 10. Smooth floor grazing: never penetrates floorZ, compresses radius cleanly, never collapses onto pivot.
@@ -395,6 +425,181 @@ int main()
 		}
 		Check(Near(sweepCam.Azimuth(), finalTarget, 1e-3f),
 			"camera settles cleanly to 100% of accumulated mouse motion");
+	}
+
+	// 12. Bone-locked W/S height shift: glides hips <-> face (standing and lying) and resets on recenter.
+	{
+		OrbitCamera cam;
+		OrbitActorAnchor actorA{ 0x14u, { 10.0f, 20.0f, 0.90f }, { 10.0f, 20.0f, 1.65f }, 0.0f };
+		OrbitEnterSeed seed = MakeStandingPairSeed();
+		seed.actors[0] = actorA;
+		seed.actorCount = 1;
+		seed.castCentroid = { 10.0f, 20.0f, 0.90f * 0.65f + 1.65f * 0.35f };
+		cam.Enter(seed);
+		for (int i = 0; i < 180; ++i) (void)cam.Step(1.0f / 60.0f, {});
+
+		// Hold W to glide up to face (t = 1.0).
+		for (int i = 0; i < 90; ++i) {
+			OrbitInput up;
+			up.focusHeightDelta = 1.0f;
+			up.actors[0] = actorA;
+			up.actorCount = 1;
+			(void)cam.Step(1.0f / 60.0f, up);
+		}
+		Check(Near(cam.FocusBodyT(), 1.0f, 1e-3f), "holding W reaches head focus (t = 1.0)");
+		Check(Dist(cam.TrackedPivot(), actorA.head) < 0.02f, "W glides tracked pivot directly to head bone");
+
+		// Hold S to glide down to hips (t = 0.0).
+		for (int i = 0; i < 120; ++i) {
+			OrbitInput down;
+			down.focusHeightDelta = -1.0f;
+			down.actors[0] = actorA;
+			down.actorCount = 1;
+			(void)cam.Step(1.0f / 60.0f, down);
+		}
+		Check(Near(cam.FocusBodyT(), 0.0f, 1e-3f), "holding S reaches hips focus (t = 0.0)");
+		Check(Dist(cam.TrackedPivot(), actorA.hips) < 0.02f, "S glides tracked pivot directly to hips bone");
+
+		// Lying pose: head is offset horizontally from hips; W still glides along spine to head.
+		OrbitActorAnchor lyingA{ 0x14u, { 10.0f, 20.0f, 0.45f }, { 10.0f, 20.75f, 0.48f }, 0.0f };
+		for (int i = 0; i < 120; ++i) {
+			OrbitInput upLying;
+			upLying.focusHeightDelta = 1.0f;
+			upLying.actors[0] = lyingA;
+			upLying.actorCount = 1;
+			(void)cam.Step(1.0f / 60.0f, upLying);
+		}
+		Check(Dist(cam.TrackedPivot(), lyingA.head) < 0.02f,
+			"W glides cleanly along horizontal spine to head bone in lying poses");
+
+		// Recenter restores default torso height (0.35).
+		OrbitInput reset;
+		reset.recenterFraming = true;
+		reset.actors[0] = actorA;
+		reset.actorCount = 1;
+		(void)cam.Step(1.0f / 60.0f, reset);
+		Check(Near(cam.FocusBodyT(), cam.Config().defaultFocusBodyT, 1e-4f),
+			"recenter restores default torso height");
+	}
+
+	// 13. Screen-relative A/D actor focus: Left <-> Center <-> Right, respects 180-deg orbit,
+	//     clears stale RMB offset on actor switch, and preserves lock across same-spot transitions.
+	{
+		OrbitCamera cam;
+		// Two actors separated along Y: A at y=19.4, B at y=20.6.
+		// Side-on view settles at azimuth ~ +pi/2 (looking -X; camRight = (0, +1, 0) -> A is screen-left, B is screen-right).
+		OrbitActorAnchor actorA{ 0x101u, { 10.0f, 19.4f, 0.90f }, { 10.0f, 19.4f, 1.60f }, 0.0f };
+		OrbitActorAnchor actorB{ 0x202u, { 10.0f, 20.6f, 0.90f }, { 10.0f, 20.6f, 1.60f }, 0.0f };
+		OrbitEnterSeed seed = MakeStandingPairSeed();
+		seed.fallbackHeading = 0.5f * kPi;
+		seed.actors[0] = actorA;
+		seed.actors[1] = actorB;
+		seed.actorCount = 2;
+		cam.Enter(seed);
+		for (int i = 0; i < 180; ++i) (void)cam.Step(1.0f / 60.0f, {});
+		Check(cam.FocusActorId() == 0, "fresh orbit starts focused on cast center");
+
+		// Add a screen-space RMB pan offset first to verify A/D clears it cleanly.
+		{
+			OrbitInput drag;
+			drag.mousePanHeld = true;
+			drag.mouseDx = 120.0f;
+			drag.actors[0] = actorA;
+			drag.actors[1] = actorB;
+			drag.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, drag);
+			for (int i = 0; i < 40; ++i) (void)cam.Step(1.0f / 60.0f, {});
+			Check(Dist(cam.PanOffset(), {}) > 0.1f, "RMB pan offset established before actor focus switch");
+		}
+
+		// Tap A (-1): focuses screen-left actor (actorA at y=19.4) and clears RMB offset.
+		{
+			OrbitInput tapA;
+			tapA.actorFocusStep = -1;
+			tapA.actors[0] = actorA;
+			tapA.actors[1] = actorB;
+			tapA.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, tapA);
+			for (int i = 0; i < 90; ++i) {
+				OrbitInput hold;
+				hold.actors[0] = actorA;
+				hold.actors[1] = actorB;
+				hold.actorCount = 2;
+				(void)cam.Step(1.0f / 60.0f, hold);
+			}
+			Check(cam.FocusActorId() == actorA.id, "tapping A focuses screen-left actor");
+			Check(Near(cam.TrackedPivot().y, 19.4f, 0.02f), "pivot glides onto screen-left actor");
+			Check(Dist(cam.PanOffset(), {}) < 0.02f, "switching actor clears stale RMB framing offset");
+		}
+
+		// Tap D (+1): returns to Center; tap D again: focuses screen-right actor (actorB at y=20.6).
+		{
+			OrbitInput tapD;
+			tapD.actorFocusStep = 1;
+			tapD.actors[0] = actorA;
+			tapD.actors[1] = actorB;
+			tapD.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, tapD);
+			Check(cam.FocusActorId() == 0, "tapping D from left actor returns to cast center");
+			(void)cam.Step(1.0f / 60.0f, tapD);
+			Check(cam.FocusActorId() == actorB.id, "tapping D from center focuses screen-right actor");
+		}
+
+		// Same-spot pose transition preserves focused actor lock.
+		{
+			OrbitEnterSeed nextNode = seed;
+			nextNode.alreadyActive = true;
+			cam.Enter(nextNode);
+			Check(cam.FocusActorId() == actorB.id, "same-spot pose transition preserves locked actor focus");
+		}
+
+		// Orbit 180 degrees around so actorB (y=20.6) is now on the SCREEN-LEFT (camRight = (0, -1, 0)).
+		// Actor lock stays on actorB while orbiting; tapping D (screen-right) now steps back to Center!
+		{
+			const float countsForPi = kPi / cam.Config().baseYawSens;
+			OrbitInput flip;
+			flip.mouseDx = countsForPi;
+			flip.actors[0] = actorA;
+			flip.actors[1] = actorB;
+			flip.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, flip);
+			for (int i = 0; i < 120; ++i) {
+				OrbitInput settle;
+				settle.actors[0] = actorA;
+				settle.actors[1] = actorB;
+				settle.actorCount = 2;
+				(void)cam.Step(1.0f / 60.0f, settle);
+			}
+			Check(cam.FocusActorId() == actorB.id, "orbiting 180 deg preserves actor lock");
+
+			OrbitInput tapRight;
+			tapRight.actorFocusStep = 1;
+			tapRight.actors[0] = actorA;
+			tapRight.actors[1] = actorB;
+			tapRight.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, tapRight);
+			Check(cam.FocusActorId() == 0,
+				"after 180 deg orbit, tapping D steps right from actorB back to cast center");
+		}
+
+		// Recenter returns focus to cast center even if locked on an actor.
+		{
+			OrbitInput tapA;
+			tapA.actorFocusStep = -1;
+			tapA.actors[0] = actorA;
+			tapA.actors[1] = actorB;
+			tapA.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, tapA);
+			Check(cam.FocusActorId() != 0, "actor focus engaged");
+
+			OrbitInput recenter;
+			recenter.recenterFraming = true;
+			recenter.actors[0] = actorA;
+			recenter.actors[1] = actorB;
+			recenter.actorCount = 2;
+			(void)cam.Step(1.0f / 60.0f, recenter);
+			Check(cam.FocusActorId() == 0, "recenter resets actor focus back to cast center");
+		}
 	}
 
 	return Finish("OrbitCamera");

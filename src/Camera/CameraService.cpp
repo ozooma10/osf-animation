@@ -167,9 +167,9 @@ namespace OSF::Camera
 			*reinterpret_cast<float*>(sb + 0xac) = 0.0f;
 		}
 
-		// Game thread only. Samples an actor's upper-torso/chest focal point from live bones so paired
-		// animations smoothly track standing, kneeling, seated, and lying poses.
-		bool ActorFocalPoint(const RE::Actor* a_actor, Vec3& a_outPoint, float& a_outFeetZ)
+		// Game thread / camera job thread. Samples an actor's live hips and head bones so bone-locked
+		// focus shifting (W/S hips<->face, A/D actor focus) tracks standing, kneeling, seated, and lying poses.
+		bool SampleActorAnchor(const RE::Actor* a_actor, OrbitActorAnchor& a_out)
 		{
 			if (!a_actor || a_actor->IsDeleted()) {
 				return false;
@@ -178,7 +178,8 @@ namespace OSF::Camera
 			if (!std::isfinite(loc.x) || !std::isfinite(loc.y) || !std::isfinite(loc.z)) {
 				return false;
 			}
-			a_outFeetZ = loc.z;
+			a_out.id = a_actor->formID;
+			a_out.feetZ = loc.z;
 
 			RE::NiPointer<RE::NiAVObject> root;
 			{
@@ -216,23 +217,23 @@ namespace OSF::Camera
 				const bool hasHips = readBone(*hipsName, hips);
 				const bool hasHead = readBone(*headName, head);
 				if (hasHips && hasHead) {
-					a_outPoint = {
-						hips.x * 0.65f + head.x * 0.35f,
-						hips.y * 0.65f + head.y * 0.35f,
-						hips.z * 0.65f + head.z * 0.35f
-					};
+					a_out.hips = { hips.x, hips.y, hips.z };
+					a_out.head = { head.x, head.y, head.z };
 					return true;
 				}
 				if (hasHips) {
-					a_outPoint = { hips.x, hips.y, hips.z + 0.18f };
+					a_out.hips = { hips.x, hips.y, hips.z };
+					a_out.head = { hips.x, hips.y, hips.z + 0.55f };
 					return true;
 				}
 				if (hasHead) {
-					a_outPoint = { head.x, head.y, head.z - 0.35f };
+					a_out.hips = { head.x, head.y, head.z - 0.55f };
+					a_out.head = { head.x, head.y, head.z };
 					return true;
 				}
 			}
-			a_outPoint = { loc.x, loc.y, loc.z + kOrbitCenterUp };
+			a_out.hips = { loc.x, loc.y, loc.z + 0.85f };
+			a_out.head = { loc.x, loc.y, loc.z + 1.50f };
 			return true;
 		}
 
@@ -245,6 +246,8 @@ namespace OSF::Camera
 			bool  hasLongAxis{ false };
 			float longAxisX{ 0.0f };
 			float longAxisY{ 0.0f };
+			std::array<OrbitActorAnchor, kMaxOrbitActors> actors{};
+			std::uint8_t actorCount{ 0 };
 		};
 
 		CastSample SampleCastGeometry(const std::vector<std::uint32_t>& a_ids, bool a_withSpreadAndAxis)
@@ -253,29 +256,35 @@ namespace OSF::Camera
 			if (a_ids.empty()) {
 				return out;
 			}
-			std::vector<Vec3> pts;
-			pts.reserve(a_ids.size());
+			std::array<Vec3, kMaxOrbitActors> pts{};
 			float minFeetZ = std::numeric_limits<float>::max();
 			for (const std::uint32_t id : a_ids) {
+				if (out.actorCount >= kMaxOrbitActors) {
+					break;
+				}
 				if (const auto* subject = RE::TESForm::LookupByID<RE::Actor>(id)) {
-					Vec3  pt{};
-					float feetZ = 0.0f;
-					if (ActorFocalPoint(subject, pt, feetZ)) {
-						pts.push_back(pt);
-						minFeetZ = std::min(minFeetZ, feetZ);
+					OrbitActorAnchor anchor{};
+					if (SampleActorAnchor(subject, anchor)) {
+						pts[out.actorCount] = {
+							anchor.hips.x * 0.65f + anchor.head.x * 0.35f,
+							anchor.hips.y * 0.65f + anchor.head.y * 0.35f,
+							anchor.hips.z * 0.65f + anchor.head.z * 0.35f
+						};
+						out.actors[out.actorCount++] = anchor;
+						minFeetZ = std::min(minFeetZ, anchor.feetZ);
 					}
 				}
 			}
-			if (pts.empty()) {
+			if (out.actorCount == 0) {
 				return out;
 			}
 			float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-			for (const auto& p : pts) {
-				cx += p.x;
-				cy += p.y;
-				cz += p.z;
+			for (std::uint8_t i = 0; i < out.actorCount; ++i) {
+				cx += pts[i].x;
+				cy += pts[i].y;
+				cz += pts[i].z;
 			}
-			const float n = static_cast<float>(pts.size());
+			const float n = static_cast<float>(out.actorCount);
 			cx /= n;
 			cy /= n;
 			cz /= n;
@@ -286,9 +295,9 @@ namespace OSF::Camera
 			if (a_withSpreadAndAxis) {
 				float spread = 0.0f;
 				float axX = 0.0f, axY = 0.0f, axLenSq = 0.0f;
-				for (std::size_t i = 0; i < pts.size(); ++i) {
+				for (std::uint8_t i = 0; i < out.actorCount; ++i) {
 					spread = std::max(spread, std::hypot(pts[i].x - cx, pts[i].y - cy));
-					for (std::size_t j = i + 1; j < pts.size(); ++j) {
+					for (std::uint8_t j = i + 1; j < out.actorCount; ++j) {
 						const float dx = pts[j].x - pts[i].x;
 						const float dy = pts[j].y - pts[i].y;
 						const float d2 = dx * dx + dy * dy;
@@ -741,6 +750,8 @@ namespace OSF::Camera
 						seed.hasLongAxis = sample.hasLongAxis;
 						seed.longAxisX = sample.longAxisX;
 						seed.longAxisY = sample.longAxisY;
+						seed.actors = sample.actors;
+						seed.actorCount = sample.actorCount;
 					} else {
 						seed.castCentroid = {
 							loc.x - std::sin(h) * kOrbitCenterFwd,
@@ -753,6 +764,8 @@ namespace OSF::Camera
 					orbitCamera.Enter(seed);
 					if (!wasDriving) {
 						lastDriveNs = 0;
+						prevKeyA = false;
+						prevKeyD = false;
 					}
 					lastOrbitPoseValid = false;
 					lastOrbitState = nullptr;
@@ -974,28 +987,37 @@ namespace OSF::Camera
 		orbitIn.mouseDy = mdy;
 		orbitIn.mouseWheel = wheel;
 		orbitIn.mouseSensScale = MouseSensitivityScale();
+		orbitIn.mousePanHeld = allowKeys && input.MouseRightHeld();
 		orbitIn.invertY = InvertLookY();
 
 		orbitIn.padRightX = pad.rightX;
 		orbitIn.padRightY = pad.rightY;
 		orbitIn.padLeftX = pad.leftX;
 		orbitIn.padLeftY = pad.leftY;
-		orbitIn.padLift = pad.rightTrigger - pad.leftTrigger;
+		orbitIn.padHeight = pad.rightTrigger - pad.leftTrigger;
 		orbitIn.padZoom = (pad.rightShoulder ? 1.0f : 0.0f) - (pad.leftShoulder ? 1.0f : 0.0f);
 
-		if (keyDown('W')) orbitIn.keyPanForward += 1.0f;
-		if (keyDown('S')) orbitIn.keyPanForward -= 1.0f;
-		if (keyDown('D')) orbitIn.keyPanRight += 1.0f;
-		if (keyDown('A')) orbitIn.keyPanRight -= 1.0f;
-		orbitIn.recenterPan = keyDown('R') || pad.leftThumb;
+		// W/S smoothly glide bone-locked height (hips <-> face); A/D tap-step actor focus screen-left/right.
+		if (keyDown('W')) orbitIn.focusHeightDelta += 1.0f;
+		if (keyDown('S')) orbitIn.focusHeightDelta -= 1.0f;
+		const bool aDown = keyDown('A');
+		const bool dDown = keyDown('D');
+		if (aDown && !prevKeyA) orbitIn.actorFocusStep -= 1;
+		if (dDown && !prevKeyD) orbitIn.actorFocusStep += 1;
+		prevKeyA = aDown;
+		prevKeyD = dDown;
 
-		// Live deadzoned bone-centroid tracking follows posture changes (standing -> kneeling -> lying)
-		// without jittering on cyclic breathing/idle motion.
+		const bool rmbDoubleClick = allowKeys && input.DrainMouseRightDoubleClick();
+		orbitIn.recenterFraming = keyDown('R') || rmbDoubleClick || pad.leftThumb;
+
+		// Live per-actor hips/head bones track posture changes and bone-locked focus shifts cleanly.
 		if (const CastSample live = SampleCastGeometry(trackedSubjects, /*a_withSpreadAndAxis*/ false); live.valid) {
 			orbitIn.hasLiveCentroid = true;
 			orbitIn.liveCentroid = live.centroid;
 			orbitIn.hasLiveFloorZ = true;
 			orbitIn.liveFloorZ = live.minFeetZ;
+			orbitIn.actors = live.actors;
+			orbitIn.actorCount = live.actorCount;
 		}
 
 		const OrbitPose pose = orbitCamera.Step(dt, orbitIn);
@@ -1210,6 +1232,8 @@ namespace OSF::Camera
 			lastDriveNs = 0;
 			lastOrbitPoseValid = false;
 			lastOrbitState = nullptr;
+			prevKeyA = false;
+			prevKeyD = false;
 			orbitCamera.Reset();
 		}
 		if (nativeFreeCamActive.exchange(false, std::memory_order_relaxed)) {

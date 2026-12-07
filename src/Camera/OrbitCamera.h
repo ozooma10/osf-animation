@@ -1,12 +1,25 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
+
 namespace OSF::Camera
 {
+	inline constexpr std::size_t kMaxOrbitActors = 8;
+
 	struct Vec3
 	{
 		float x{ 0.0f };
 		float y{ 0.0f };
 		float z{ 0.0f };
+	};
+
+	struct OrbitActorAnchor
+	{
+		std::uint32_t id{ 0 };
+		Vec3          hips{};
+		Vec3          head{};
+		float         feetZ{ 0.0f };
 	};
 
 	struct OrbitConfig
@@ -30,9 +43,15 @@ namespace OSF::Camera
 		float padBoostRampSecs{ 0.40f };    // seconds to reach full boost
 		float padBoostMaxScale{ 1.35f };    // max boost multiplier at full deflection
 
-		float panSpeed{ 4.5f };             // m/s horizontal pan at default radius
-		float liftSpeed{ 2.8f };            // m/s vertical trigger lift
+		float padPanSpeed{ 1.8f };          // m/s screen-space pan for gamepad left stick at default radius
 		float panDeadzone{ 0.14f };         // radial deadzone on left stick
+		float rmbPanGain{ 0.65f };          // screen-space RMB drag scale relative to radius * yawSens
+		float maxPanRadius{ 1.15f };        // soft leash radius around active focus anchor (meters)
+		float panCushionBand{ 0.25f };      // soft resistance zone approaching maxPanRadius
+
+		float defaultFocusBodyT{ 0.35f };   // default hips->head blend (torso/chest)
+		float focusHeightSpeed{ 1.15f };    // body-height blend units/sec for W/S and triggers
+		float focusActorMinSpan{ 0.05f };   // horizontal projection threshold for screen-relative A/D sorting
 
 		float elevMin{ -1.35f };            // ~-77 deg (looking up)
 		float elevMax{ 1.42f };             // ~+81 deg (looking down)
@@ -47,8 +66,9 @@ namespace OSF::Camera
 		float inputSpeedDecay{ 0.08f };     // envelope smoothing for angular input speed
 		float reframeSmoothTime{ 0.28f };   // cinematic opening swoop / distant cast reframe
 		float zoomSmoothTime{ 0.085f };     // smooth zoom dolly
-		float panSmoothTime{ 0.065f };      // responsive manual pan
-		float trackSmoothTime{ 0.35f };     // heavy damping for live bone-centroid tracking
+		float panSmoothTime{ 0.055f };      // crisp screen-space framing drag
+		float focusSmoothTime{ 0.12f };     // responsive glide for W/S height and A/D actor focus shifts
+		float trackSmoothTime{ 0.35f };     // heavy damping for passive live bone-centroid tracking
 		float trackDeadzone{ 0.04f };       // 4 cm spherical leash rejecting idle/breathing wobble
 
 		float floorMargin{ 0.18f };         // meters above actor feet / floor plane
@@ -71,6 +91,8 @@ namespace OSF::Camera
 		Vec3  liveCameraPos{};
 		Vec3  liveCameraFwd{};
 		bool  alreadyActive{ false };       // true when retargeting an active orbit
+		std::array<OrbitActorAnchor, kMaxOrbitActors> actors{};
+		std::uint8_t actorCount{ 0 };
 	};
 
 	struct OrbitInput
@@ -79,23 +101,26 @@ namespace OSF::Camera
 		float mouseDy{ 0.0f };
 		float mouseWheel{ 0.0f };           // notches (+ = zoom in)
 		float mouseSensScale{ 1.0f };       // normalized Starfield INI sensitivity ratio
+		bool  mousePanHeld{ false };        // hold RMB: drag framing in screen space instead of orbiting
 		bool  invertY{ false };
 
 		float padRightX{ 0.0f };
 		float padRightY{ 0.0f };
-		float padLeftX{ 0.0f };
-		float padLeftY{ 0.0f };
-		float padLift{ 0.0f };              // RT - LT in [-1, 1]
+		float padLeftX{ 0.0f };             // screen-space horizontal framing
+		float padLeftY{ 0.0f };             // screen-space vertical framing
+		float padHeight{ 0.0f };            // RT - LT in [-1, 1] -> bone-locked height shift
 		float padZoom{ 0.0f };              // RB - LB in [-1, 1]
 
-		float keyPanForward{ 0.0f };        // W - S in [-1, 1]
-		float keyPanRight{ 0.0f };          // D - A in [-1, 1]
-		bool  recenterPan{ false };         // smoothly return pan offset to (0,0,0)
+		float focusHeightDelta{ 0.0f };     // W - S in [-1, 1] -> smooth hips<->face glide
+		int   actorFocusStep{ 0 };          // press edge: -1 = A (screen-left actor), +1 = D (screen-right actor)
+		bool  recenterFraming{ false };     // R / double-click RMB / L3 -> reset pan, actor focus, and height
 
-		bool  hasLiveCentroid{ false };
+		bool  hasLiveCentroid{ false };     // fallback when actors[] is empty
 		Vec3  liveCentroid{};
 		bool  hasLiveFloorZ{ false };
 		float liveFloorZ{ 0.0f };           // feet Z of lowest participant
+		std::array<OrbitActorAnchor, kMaxOrbitActors> actors{};
+		std::uint8_t actorCount{ 0 };
 	};
 
 	struct OrbitPose
@@ -135,6 +160,8 @@ namespace OSF::Camera
 		[[nodiscard]] Vec3  TrackedPivot() const { return _trackedPivot; }
 		[[nodiscard]] Vec3  PanOffset() const { return _panOffset; }
 		[[nodiscard]] float FloorZ() const { return _floorZ; }
+		[[nodiscard]] float FocusBodyT() const { return _focusBodyT; }
+		[[nodiscard]] std::uint32_t FocusActorId() const { return _focusActorId; }
 		[[nodiscard]] bool  UserSteered() const { return _userSteered; }
 		[[nodiscard]] bool  IsReframing() const { return _angleReframing || _zoomReframing || _pivotReframing; }
 
@@ -165,12 +192,15 @@ namespace OSF::Camera
 		Vec3  _panOffsetTarget{};
 		Vec3  _velPanOffset{};
 
-		float _floorZ{ 0.0f };
-		float _padBoostTime{ 0.0f };
+		float         _floorZ{ 0.0f };
+		float         _padBoostTime{ 0.0f };
+		float         _focusBodyT{ 0.35f };         // [0 = hips, 1 = head]
+		std::uint32_t _focusActorId{ 0 };           // 0 = cast center, else locked actor formID
 
 		bool  _userSteered{ false };
 		bool  _angleReframing{ false };
 		bool  _zoomReframing{ false };
 		bool  _pivotReframing{ false };
+		bool  _focusTransitioning{ false };
 	};
 }

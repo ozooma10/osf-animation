@@ -135,5 +135,7 @@ namespace OSF::Camera
 		float             lastOrbitQuat[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
 		std::vector<std::uint32_t> frameSubjects;    // pending cast seed; guarded by driveLock
 		std::vector<std::uint32_t> trackedSubjects;  // active cast for live bone-centroid tracking; guarded by driveLock
+		bool                       prevKeyA = false; // A/D press-edge tracking; guarded by driveLock
+		bool                       prevKeyD = false;
 	};
 }
