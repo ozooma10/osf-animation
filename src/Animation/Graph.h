@@ -163,6 +163,12 @@ namespace OSF::Animation
 			uint32_t                     appliedStage{ 0 };
 			// Stage placement copied under stateLock so the compose hook never reads the scene's (data race).
 			ParticipantPlacement         scenePlacement{};
+			ParticipantPlacement         blendFromPlacement{};
+			bool                         hasLiveScenePlacement{ false };
+			bool                         hasBlendFromPlacement{ false };
+			RE::NiPoint3                 preparedBlendWorld{};
+			float                        preparedBlendHeading{ 0.0f };
+			bool                         hasPreparedBlendWorld{ false };
 			ParticipantPlacement         alignDelta{};
 			ContactBones                 contactBones;
 			std::array<LegBinding, 2>    contactLegs;
@@ -222,6 +228,8 @@ namespace OSF::Animation
 
 		// Call before replacement teardown clears the binding.
 		void PrepareBlendSource();
+		// Blends scenePlacement across BlendPhase::kIn so offset-changing transitions never snap.
+		[[nodiscard]] ParticipantPlacement EffectiveScenePlacement() const;
 		// a_file is the clip spec: diagnostics, and the key a registered clip pose callback binds by.
 		void SetAnimation(std::shared_ptr<const OzzSkeleton> a_skeleton, std::shared_ptr<const OzzAnimation> a_anim, std::string a_file = "");
 		void SetPosePolicy(PoseMode a_mode, float a_weight, std::string a_roleName = "");

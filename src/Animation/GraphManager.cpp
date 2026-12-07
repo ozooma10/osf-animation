@@ -1512,15 +1512,16 @@ namespace OSF::Animation
 							bool hasPinHeading = false;
 							if (auto* session = g->participant.playbackSession;
 								session && session->anchored && g->participant.participantIndex >= 0) {
-								logicalWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, g->participant.scenePlacement);
-								auto placement = g->participant.scenePlacement;
+								const auto basePlacement = g->EffectiveScenePlacement();
+								logicalWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, basePlacement);
+								auto placement = basePlacement;
 								g->PrepareComposeContact(*a_this, stamped, a_parentTransform != nullptr, placement, contactState);
 								if (contactState.active) {
 									contactGraph = g;
 									contactOwner = refr;
 								}
 								pinWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, placement);
-								pinHeading = session->anchorHeading + g->participant.scenePlacement.heading;
+								pinHeading = session->anchorHeading + basePlacement.heading;
 								hasPinHeading = true;
 								doPin = true;
 							} else if (!g->participant.playbackSession && g->participant.hasAnchor &&

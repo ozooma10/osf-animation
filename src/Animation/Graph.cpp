@@ -15,13 +15,36 @@ namespace OSF::Animation
 {
 	using OSF::Util::ToLower;
 
+	ParticipantPlacement Graph::EffectiveScenePlacement() const
+	{
+		if (participant.hasBlendFromPlacement && layer.blendPhase == BlendPhase::kIn && layer.blendFromValid) {
+			const float w = layer.blendDuration > 0.0f
+				? std::clamp(layer.blendClock.time / layer.blendDuration, 0.0f, 1.0f)
+				: 1.0f;
+			if (w < 1.0f) {
+				return LerpPlacement(participant.blendFromPlacement, participant.scenePlacement, w);
+			}
+		}
+		return participant.scenePlacement;
+	}
+
 	void Graph::PrepareBlendSource()
 	{
 		if (!layer.hasPose) {
 			layer.preparedBlendSource.Clear();
+			participant.hasPreparedBlendWorld = false;
 			return;
 		}
 		layer.preparedBlendSource.Capture(layer.displayedPose, layer.displayedDriven);
+		if (participant.playbackSession && participant.playbackSession->anchored && participant.hasLiveScenePlacement) {
+			const auto active = EffectiveScenePlacement();
+			participant.preparedBlendWorld = PlacementToWorld(
+				participant.playbackSession->anchorPos, participant.playbackSession->anchorHeading, active);
+			participant.preparedBlendHeading = participant.playbackSession->anchorHeading + active.heading;
+			participant.hasPreparedBlendWorld = true;
+		} else {
+			participant.hasPreparedBlendWorld = false;
+		}
 	}
 
 	void Graph::SetAnimation(std::shared_ptr<const OzzSkeleton> a_skeleton, std::shared_ptr<const OzzAnimation> a_anim, std::string a_file)
@@ -112,6 +135,8 @@ namespace OSF::Animation
 	{
 		const auto  idx = static_cast<std::size_t>(a_participantIndex);
 		const auto& slot = a_stage.participants[idx];
+		const bool  hadLivePlacement = participant.hasLiveScenePlacement;
+		const auto  prevPlacement = EffectiveScenePlacement();
 		SetPosePolicy(a_stage.poseModes[idx], a_stage.poseWeights[idx], a_roleName);
 		if (a_preserveBones) {
 			SetPreserveBones(*a_preserveBones);
@@ -120,6 +145,23 @@ namespace OSF::Animation
 		SetAnimation(slot.skeleton, slot.anim, slot.file);
 		layer.blendDuration = a_stage.blendIn;
 		participant.scenePlacement = AddPlacement(a_stage.placements[idx], participant.alignDelta);
+		participant.hasLiveScenePlacement = true;
+		if (layer.blendFromValid) {
+			if (participant.hasPreparedBlendWorld && participant.playbackSession && participant.playbackSession->anchored) {
+				participant.blendFromPlacement = WorldToPlacement(
+					participant.playbackSession->anchorPos, participant.playbackSession->anchorHeading,
+					participant.preparedBlendWorld, participant.preparedBlendHeading);
+				participant.hasBlendFromPlacement = true;
+			} else if (hadLivePlacement) {
+				participant.blendFromPlacement = prevPlacement;
+				participant.hasBlendFromPlacement = true;
+			} else {
+				participant.hasBlendFromPlacement = false;
+			}
+		} else {
+			participant.hasBlendFromPlacement = false;
+		}
+		participant.hasPreparedBlendWorld = false;
 		participant.appliedStage = a_stageIndex;
 	}
 
@@ -350,6 +392,8 @@ namespace OSF::Animation
 	{
 		participant.playbackSession = nullptr;
 		participant.participantIndex = -1;
+		participant.hasLiveScenePlacement = false;
+		participant.hasBlendFromPlacement = false;
 		participant.syncGroup = std::make_shared<SyncGroup>();  // solo group of 1
 		participant.syncGroup->clock.time = layer.localTime;
 

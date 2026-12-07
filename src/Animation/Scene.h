@@ -67,6 +67,41 @@ namespace OSF::Animation
 		};
 	}
 
+	inline ParticipantPlacement WorldToPlacement(const RE::NiPoint3& a_anchorPos, float a_anchorHeading,
+		const RE::NiPoint3& a_worldPos, float a_worldHeading)
+	{
+		const float dx = a_worldPos.x - a_anchorPos.x;
+		const float dy = a_worldPos.y - a_anchorPos.y;
+		const float dz = a_worldPos.z - a_anchorPos.z;
+		const float cosH = std::cos(a_anchorHeading);
+		const float sinH = std::sin(a_anchorHeading);
+		return {
+			dx * cosH - dy * sinH,
+			dx * sinH + dy * cosH,
+			dz,
+			a_worldHeading - a_anchorHeading
+		};
+	}
+
+	inline ParticipantPlacement LerpPlacement(const ParticipantPlacement& a_from,
+		const ParticipantPlacement& a_to, float a_t)
+	{
+		const float t = std::clamp(a_t, 0.0f, 1.0f);
+		constexpr float kPi = 3.14159265358979323846f;
+		constexpr float kTwoPi = 6.28318530717958647692f;
+		float dh = std::fmod((a_to.heading - a_from.heading) + kPi, kTwoPi);
+		if (dh < 0.0f) {
+			dh += kTwoPi;
+		}
+		dh -= kPi;
+		return {
+			a_from.x + (a_to.x - a_from.x) * t,
+			a_from.y + (a_to.y - a_from.y) * t,
+			a_from.z + (a_to.z - a_from.z) * t,
+			a_from.heading + dh * t
+		};
+	}
+
 	// kInterrupted comes from the stall watchdog (engine stopped ticking); the handler force-ends
 	// without taking an edge.
 	enum class PlaybackEndReason : std::uint8_t
