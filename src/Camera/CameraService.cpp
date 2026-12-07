@@ -78,9 +78,73 @@ namespace OSF::Camera
 		constexpr std::array<std::uint8_t, 10> kFreeFlyGetRotPrologue{ 0xC5, 0xF8, 0x10, 0x41, 0x7C, 0xC5, 0xF8, 0x11, 0x02, 0xC3 };
 		constexpr std::array<std::uint8_t, 9>  kFreeFlyGetTransPrologue{ 0xC5, 0xFB, 0x10, 0x41, 0x70, 0xC5, 0xFB, 0x11, 0x02 };
 
+		// Verified 1.16.244 PlayerCamera::CheckCameraCollision (RVA 0x1e8dc20, AddressLib ID 113412).
+		// Sweeps a Havok camera sphere from a_start -> a_inOutEnd using Starfield's camera collision filter
+		// (ignoring characters/actors while colliding with walls, ceilings, floors, ship hulls, and solid furniture).
+		using CheckCameraCollision_t = bool (*)(
+			RE::PlayerCamera*   a_camera,
+			const RE::NiPoint3* a_start,
+			RE::NiPoint3*       a_inOutEnd,
+			float               a_sphereRadius,
+			void**              a_outHitRef,
+			const RE::NiPoint3* a_midPoint,
+			float               a_minDist);
+		constexpr REL::ID                       kCheckCameraCollisionId{ 113412 };
+		constexpr std::array<std::uint8_t, 11>  kCheckCameraCollisionPrologue{
+			0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x70, 0x18
+		};
+		std::atomic<CheckCameraCollision_t>     g_checkCameraCollision{ nullptr };
+
 		std::optional<REL::THookVFT<FreeFlyUpdate_t>>         g_freeFlyUpdateHook;
 		std::optional<REL::THookVFT<FreeFlyGetRotation_t>>    g_freeFlyGetRotHook;
 		std::optional<REL::THookVFT<FreeFlyGetTranslation_t>> g_freeFlyGetTransHook;
+
+		float ProbeWorldCollision(const Vec3& a_pivot, const Vec3& a_desiredPos, float a_sphereRadius, void* a_userData)
+		{
+			const float dx = a_desiredPos.x - a_pivot.x;
+			const float dy = a_desiredPos.y - a_pivot.y;
+			const float dz = a_desiredPos.z - a_pivot.z;
+			const float desiredDist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (desiredDist <= 1e-3f) {
+				return desiredDist;
+			}
+
+			auto* fn = g_checkCameraCollision.load(std::memory_order_acquire);
+			auto* camera = static_cast<RE::PlayerCamera*>(a_userData);
+			if (!fn || !camera) {
+				return desiredDist;
+			}
+
+			const RE::NiPoint3 start{ a_pivot.x, a_pivot.y, a_pivot.z };
+			RE::NiPoint3       end{ a_desiredPos.x, a_desiredPos.y, a_desiredPos.z };
+			void*              hitRef = nullptr;
+			if (!fn(camera, &start, &end, a_sphereRadius, &hitRef, nullptr, 0.0f)) {
+				return desiredDist;
+			}
+
+			float hitDist = std::sqrt(
+				(end.x - start.x) * (end.x - start.x) +
+				(end.y - start.y) * (end.y - start.y) +
+				(end.z - start.z) * (end.z - start.z));
+
+			// Start-embedded guard (e.g. pivot grazing a bed mattress or chair back):
+			// if the cast hits immediately at the origin (< 6 cm), retry starting 12 cm along the ray.
+			if (hitDist < 0.06f && desiredDist > 0.35f) {
+				const float        inv = 0.12f / desiredDist;
+				const RE::NiPoint3 retryStart{ start.x + dx * inv, start.y + dy * inv, start.z + dz * inv };
+				RE::NiPoint3       retryEnd{ a_desiredPos.x, a_desiredPos.y, a_desiredPos.z };
+				void*              retryHitRef = nullptr;
+				if (!fn(camera, &retryStart, &retryEnd, a_sphereRadius, &retryHitRef, nullptr, 0.0f)) {
+					return desiredDist;
+				}
+				hitDist = 0.12f + std::sqrt(
+					(retryEnd.x - retryStart.x) * (retryEnd.x - retryStart.x) +
+					(retryEnd.y - retryStart.y) * (retryEnd.y - retryStart.y) +
+					(retryEnd.z - retryStart.z) * (retryEnd.z - retryStart.z));
+			}
+
+			return std::clamp(hitDist, 0.0f, desiredDist);
+		}
 
 		// Normalized zoom [0..2], not meters; <= 0 trips ForceFirstPerson.
 		constexpr float kThirdPersonZoomMin = 0.1f;
@@ -384,6 +448,19 @@ namespace OSF::Camera
 
 		freeFlyHooksInstalled.store(true, std::memory_order_release);
 		REX::DEBUG("[Camera] installed FreeFlyCameraState vfunc hooks (Update/GetRotation/GetTranslation, vtable ID {})", kFreeFlyVtbl.id());
+
+		if (!g_checkCameraCollision.load(std::memory_order_acquire)) {
+			if (Util::Hooking::PrologueMatches(kCheckCameraCollisionId, kCheckCameraCollisionPrologue)) {
+				g_checkCameraCollision.store(
+					reinterpret_cast<CheckCameraCollision_t>(kCheckCameraCollisionId.address()),
+					std::memory_order_release);
+				REX::DEBUG("[Camera] verified PlayerCamera::CheckCameraCollision (ID {}) for orbit wall/ceiling collision",
+					kCheckCameraCollisionId.id());
+			} else {
+				REX::WARN("[Camera] PlayerCamera::CheckCameraCollision (ID {}) prologue mismatch; orbit wall collision disabled",
+					kCheckCameraCollisionId.id());
+			}
+		}
 		return true;
 	}
 
@@ -761,7 +838,7 @@ namespace OSF::Camera
 						seed.castFloorZ = loc.z;
 					}
 
-					orbitCamera.Enter(seed);
+					orbitCamera.Enter(seed, &ProbeWorldCollision, camera);
 					if (!wasDriving) {
 						lastDriveNs = 0;
 						prevKeyA = false;
@@ -1020,7 +1097,7 @@ namespace OSF::Camera
 			orbitIn.actorCount = live.actorCount;
 		}
 
-		const OrbitPose pose = orbitCamera.Step(dt, orbitIn);
+		const OrbitPose pose = orbitCamera.Step(dt, orbitIn, &ProbeWorldCollision, camera);
 		const RE::NiQuaternion q = OrientationQuat(pose.yaw, pose.pitch);
 		WriteFreeFlyTransform(state, { pose.position.x, pose.position.y, pose.position.z }, pose.yaw, pose.pitch);
 

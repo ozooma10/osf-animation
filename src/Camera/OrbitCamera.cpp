@@ -237,6 +237,7 @@ namespace OSF::Camera
 	OrbitCamera::OrbitCamera(OrbitConfig a_config) :
 		_cfg(a_config),
 		_radius(a_config.defaultRadius),
+		_collisionRadius(a_config.defaultRadius),
 		_targetRadius(a_config.defaultRadius),
 		_focusBodyT(std::clamp(a_config.defaultFocusBodyT, 0.0f, 1.0f))
 	{}
@@ -246,6 +247,9 @@ namespace OSF::Camera
 		_azimuth = 0.0f;
 		_elevation = _cfg.defaultElevation;
 		_radius = _cfg.defaultRadius;
+		_collisionRadius = _radius;
+		_velCollisionRadius = 0.0f;
+		_wallClamped = false;
 		_targetAzimuth = _azimuth;
 		_targetElevation = _elevation;
 		_filteredAzimuth = _azimuth;
@@ -273,7 +277,7 @@ namespace OSF::Camera
 		_focusTransitioning = false;
 	}
 
-	void OrbitCamera::Enter(const OrbitEnterSeed& a_seed)
+	void OrbitCamera::Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
 		const float newFloorZ = a_seed.castFloorZ + _cfg.floorMargin;
 		Vec3        targetCentroid = IsFiniteVec(a_seed.castCentroid) ? a_seed.castCentroid : Vec3{
@@ -302,22 +306,83 @@ namespace OSF::Camera
 			}
 		}
 
-		// Compute side-on cast framing target (nearest the player's current view direction).
+		const float desiredRadius = std::clamp(
+			std::max(_cfg.defaultRadius, a_seed.castSpread * _cfg.frameFitFactor),
+			_cfg.minRadius, _cfg.maxRadius);
+		const float desiredElevation = std::clamp(_cfg.defaultElevation, _cfg.elevMin, _cfg.elevMax);
+
+		// Compute side-on cast framing target, preferring the unobstructed side when walls are nearby.
 		const float refYaw = a_seed.alreadyActive ? _azimuth : (useLiveCamera ? liveYaw : a_seed.fallbackHeading);
 		float       desiredAzimuth = refYaw;
+
+		const auto probeAngleClearance = [&](float a_az) -> float {
+			if (!a_probe) {
+				return desiredRadius;
+			}
+			const Vec3 fwd = OrbitLookDirection(a_az, -desiredElevation);
+			Vec3       camPos{
+                targetCentroid.x - fwd.x * desiredRadius,
+                targetCentroid.y - fwd.y * desiredRadius,
+                std::max(targetCentroid.z - fwd.z * desiredRadius, newFloorZ)
+            };
+			const float d = a_probe(targetCentroid, camPos, _cfg.collisionSphereRadius, a_probeData);
+			return std::isfinite(d) ? std::clamp(d, 0.0f, desiredRadius) : desiredRadius;
+		};
+
 		if (a_seed.hasLongAxis) {
 			const float lenSq = a_seed.longAxisX * a_seed.longAxisX + a_seed.longAxisY * a_seed.longAxisY;
 			if (lenSq > _cfg.axisMinSq) {
 				const float axisYaw = std::atan2(-a_seed.longAxisX, a_seed.longAxisY);
 				const float side1 = axisYaw + 0.5f * kPi;
 				const float side2 = axisYaw - 0.5f * kPi;
-				desiredAzimuth = (AngularGap(side1, refYaw) <= AngularGap(side2, refYaw)) ? side1 : side2;
+				const bool  side1Closer = AngularGap(side1, refYaw) <= AngularGap(side2, refYaw);
+				const float nearSide = side1Closer ? side1 : side2;
+				const float farSide = side1Closer ? side2 : side1;
+
+				desiredAzimuth = nearSide;
+				if (a_probe) {
+					const float clearNear = probeAngleClearance(nearSide);
+					if (clearNear < desiredRadius - 0.10f) {
+						const float clearFar = probeAngleClearance(farSide);
+						float       bestClear = clearNear;
+						if (clearFar > clearNear + _cfg.smartSideMinMargin) {
+							desiredAzimuth = farSide;
+							bestClear = clearFar;
+						}
+						// If both side-on views are tightly cramped (e.g. narrow hallway), also check axis ends.
+						if (bestClear < desiredRadius * 0.65f) {
+							const float end1 = axisYaw;
+							const float end2 = axisYaw + kPi;
+							const float nearEnd = AngularGap(end1, refYaw) <= AngularGap(end2, refYaw) ? end1 : end2;
+							const float farEnd = (nearEnd == end1) ? end2 : end1;
+							const float clearEnd1 = probeAngleClearance(nearEnd);
+							const float clearEnd2 = probeAngleClearance(farEnd);
+							if (clearEnd1 > bestClear + _cfg.smartSideMinMargin) {
+								desiredAzimuth = nearEnd;
+								bestClear = clearEnd1;
+							}
+							if (clearEnd2 > bestClear + _cfg.smartSideMinMargin) {
+								desiredAzimuth = farEnd;
+							}
+						}
+					}
+				}
+			}
+		} else if (a_probe) {
+			// Solo / co-located cast: if the default angle behind the player hits a wall, try clearer quadrants.
+			const float clearRef = probeAngleClearance(refYaw);
+			if (clearRef < desiredRadius - 0.10f) {
+				float bestClear = clearRef;
+				const std::array<float, 3> alts{ refYaw + 0.5f * kPi, refYaw - 0.5f * kPi, refYaw + kPi };
+				for (const float alt : alts) {
+					const float c = probeAngleClearance(alt);
+					if (c > bestClear + _cfg.smartSideMinMargin) {
+						bestClear = c;
+						desiredAzimuth = alt;
+					}
+				}
 			}
 		}
-		const float desiredRadius = std::clamp(
-			std::max(_cfg.defaultRadius, a_seed.castSpread * _cfg.frameFitFactor),
-			_cfg.minRadius, _cfg.maxRadius);
-		const float desiredElevation = std::clamp(_cfg.defaultElevation, _cfg.elevMin, _cfg.elevMax);
 
 		if (a_seed.alreadyActive) {
 			const float jumpDist = Distance(targetCentroid, _trackedPivotTarget);
@@ -397,6 +462,9 @@ namespace OSF::Camera
 
 		_trackedLeash = targetCentroid;
 		_trackedPivotTarget = targetCentroid;
+		_collisionRadius = _radius;
+		_velCollisionRadius = 0.0f;
+		_wallClamped = false;
 		_targetAzimuth = _azimuth + std::remainder(desiredAzimuth - _azimuth, kTwoPi);
 		_targetElevation = desiredElevation;
 		_filteredAzimuth = _targetAzimuth;
@@ -408,7 +476,7 @@ namespace OSF::Camera
 		_pivotReframing = true;
 	}
 
-	OrbitPose OrbitCamera::Step(float a_dt, const OrbitInput& a_input)
+	OrbitPose OrbitCamera::Step(float a_dt, const OrbitInput& a_input, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
 		const float dt = std::isfinite(a_dt) ? std::clamp(a_dt, 0.0f, 0.1f) : 0.0f;
 
@@ -571,6 +639,14 @@ namespace OSF::Camera
 				_velRadius *= 0.25f;
 				_zoomReframing = false;
 			}
+			// If wall collision pulled the camera closer than _targetRadius, zooming IN should respond
+			// on the very first scroll notch instead of eating dead notches above the wall distance.
+			const bool zoomingIn = a_input.mouseWheel > 0.0f || a_input.padZoom > 0.0f;
+			if (zoomingIn && _wallClamped && _collisionRadius < _targetRadius - 0.10f) {
+				_targetRadius = std::max(_collisionRadius, _cfg.minRadius);
+				_radius = std::min(_radius, _targetRadius);
+				_velRadius = 0.0f;
+			}
 			if (a_input.mouseWheel != 0.0f) {
 				_targetRadius *= std::pow(_cfg.wheelZoomFactor, a_input.mouseWheel);
 			}
@@ -681,27 +757,105 @@ namespace OSF::Camera
 			_focusTransitioning = false;
 		}
 
-		return ComputePose();
+		return ComputePose(dt, a_probe, a_probeData);
 	}
 
-	OrbitPose OrbitCamera::ComputePose() const
+	OrbitPose OrbitCamera::ComputePose(float a_dt, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
-		const Vec3 pivot{
+		Vec3 pivot{
 			_trackedPivot.x + _panOffset.x,
 			_trackedPivot.y + _panOffset.y,
 			_trackedPivot.z + _panOffset.z
 		};
+
+		// Keep Hold-RMB framing offset from sliding the pivot itself through walls or ceilings.
+		if (a_probe && a_dt > 0.0f) {
+			const float panLen = Length(_panOffset);
+			if (panLen > 0.05f) {
+				const float clearPan = a_probe(_trackedPivot, pivot, _cfg.collisionSphereRadius * 0.75f, a_probeData);
+				if (std::isfinite(clearPan) && clearPan < panLen) {
+					const float scale = std::clamp(clearPan / panLen, 0.0f, 1.0f);
+					pivot = {
+						_trackedPivot.x + _panOffset.x * scale,
+						_trackedPivot.y + _panOffset.y * scale,
+						_trackedPivot.z + _panOffset.z * scale
+					};
+					// Softly pull panTarget back to the wall boundary so releasing RMB doesn't push against it.
+					const float targetLen = Length(_panOffsetTarget);
+					if (targetLen > clearPan && targetLen > 1e-4f) {
+						const float tScale = std::clamp(clearPan / targetLen, 0.0f, 1.0f);
+						_panOffsetTarget.x *= tScale;
+						_panOffsetTarget.y *= tScale;
+						_panOffsetTarget.z *= tScale;
+					}
+				}
+			}
+		}
+
 		const Vec3 fwd = OrbitLookDirection(_azimuth, -_elevation);
 
 		// Smooth floor grazing: when tilting below horizontal near the ground, softly compress
 		// radius along the look ray so the camera glides above the floor without a pitch kink.
-		float effectiveRadius = _radius;
+		float unobstructedRadius = _radius;
 		if (_elevation < -1e-4f) {
 			const float sinDown = -std::sin(_elevation);
 			const float clearance = std::max(0.0f, pivot.z - _floorZ);
 			const float floorRayLimit = clearance / sinDown;
 			const float softRadius = SmoothMin(_radius, floorRayLimit, _cfg.floorSoftMargin);
-			effectiveRadius = std::clamp(softRadius, std::min(_cfg.minFloorRadius, _radius), _radius);
+			unobstructedRadius = std::clamp(softRadius, std::min(_cfg.minFloorRadius, _radius), _radius);
+		}
+
+		// Asymmetric wall & ceiling collision: fast pull-in on contact, gentle pop-back once clear.
+		float effectiveRadius = unobstructedRadius;
+		if (a_probe && a_dt > 0.0f) {
+			const Vec3 desiredPos{
+				pivot.x - fwd.x * unobstructedRadius,
+				pivot.y - fwd.y * unobstructedRadius,
+				std::max(pivot.z - fwd.z * unobstructedRadius, _floorZ)
+			};
+			const float rawClear = a_probe(pivot, desiredPos, _cfg.collisionSphereRadius, a_probeData);
+			const float minColR = std::min(_cfg.minCollisionRadius, unobstructedRadius);
+			const float targetColR = std::isfinite(rawClear)
+				? std::clamp(rawClear, minColR, unobstructedRadius)
+				: unobstructedRadius;
+
+			_wallClamped = targetColR < unobstructedRadius - 0.02f;
+
+			// Never allow _collisionRadius to lag above unobstructedRadius when the user zooms in.
+			if (_collisionRadius > unobstructedRadius) {
+				_collisionRadius = unobstructedRadius;
+				if (_velCollisionRadius > 0.0f) {
+					_velCollisionRadius = 0.0f;
+				}
+			}
+
+			if (targetColR < _collisionRadius) {
+				// Pulling IN: zero outward velocity immediately and pull in snappily.
+				if (_velCollisionRadius > 0.0f) {
+					_velCollisionRadius = 0.0f;
+				}
+				SmoothDamp(_collisionRadius, _velCollisionRadius, targetColR, _cfg.collisionPullInTime, a_dt);
+				// Hard near-clip backstop: even on a rapid whip-pan behind a wall, stay outside the wall surface.
+				const float maxSafeR = std::min(unobstructedRadius, targetColR + _cfg.collisionSphereRadius * 0.40f);
+				if (_collisionRadius > maxSafeR) {
+					_collisionRadius = maxSafeR;
+				}
+			} else if (targetColR > _collisionRadius) {
+				// Popping BACK OUT: zero inward velocity and glide out gently.
+				if (_velCollisionRadius < 0.0f) {
+					_velCollisionRadius = 0.0f;
+				}
+				SmoothDamp(_collisionRadius, _velCollisionRadius, targetColR, _cfg.collisionPopBackTime, a_dt);
+				if (!_wallClamped && std::abs(unobstructedRadius - _collisionRadius) < 0.004f) {
+					_collisionRadius = unobstructedRadius;
+					_velCollisionRadius = 0.0f;
+				}
+			}
+			effectiveRadius = std::clamp(_collisionRadius, minColR, unobstructedRadius);
+		} else {
+			_collisionRadius = unobstructedRadius;
+			_velCollisionRadius = 0.0f;
+			_wallClamped = false;
 		}
 
 		Vec3 pos{

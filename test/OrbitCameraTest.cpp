@@ -602,5 +602,169 @@ int main()
 		}
 	}
 
+	// 14. Wall & ceiling collision: fast pull-in on wall contact, gentle pop-back once clear,
+	//     smart zoom-in while wall-clamped, minCollisionRadius floor, and RMB pan wall clamp.
+	{
+		// Synthetic room: solid wall at x = 11.2 (blocks +X side of pivot x=10 at ~1.0 m clearance)
+		// and low ceiling at z = 2.5 (clear at default 16 deg elevation, blocks high overhead views).
+		struct RoomBox
+		{
+			float maxX{ 11.2f };
+			float maxZ{ 2.5f };
+			bool  wallEnabled{ true };
+		};
+		auto probeRoom = [](const Vec3& a_pivot, const Vec3& a_desired, float a_sphereR, void* a_ctx) -> float {
+			const auto* room = static_cast<const RoomBox*>(a_ctx);
+			const float dx = a_desired.x - a_pivot.x;
+			const float dy = a_desired.y - a_pivot.y;
+			const float dz = a_desired.z - a_pivot.z;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (dist <= 1e-4f) return dist;
+			float minT = 1.0f;
+			if (room->wallEnabled && dx > 1e-4f) {
+				const float limitX = room->maxX - a_sphereR;
+				const float t = (limitX - a_pivot.x) / dx;
+				if (t < minT) minT = std::max(0.0f, t);
+			}
+			if (dz > 1e-4f) {
+				const float limitZ = room->maxZ - a_sphereR;
+				const float t = (limitZ - a_pivot.z) / dz;
+				if (t < minT) minT = std::max(0.0f, t);
+			}
+			return dist * minT;
+		};
+
+		RoomBox room;
+		OrbitCamera cam;
+		OrbitEnterSeed seed = MakeStandingPairSeed();
+		// Put camera on +X side looking -X (azimuth = +pi/2) with no probe on enter so we test runtime pull-in.
+		seed.fallbackHeading = 0.5f * kPi;
+		cam.Enter(seed);
+		for (int i = 0; i < 180; ++i) (void)cam.Step(1.0f / 60.0f, {});
+		const float desiredUserRadius = cam.Radius();
+		Check(desiredUserRadius > 2.5f, "unobstructed orbit sits at full desired radius");
+
+		// Now engage room probe: wall at x=11.2 blocks the camera on +X side (~1.02 m from x=10).
+		OrbitPose hitPose{};
+		for (int i = 0; i < 6; ++i) {  // 100 ms
+			hitPose = cam.Step(1.0f / 60.0f, {}, probeRoom, &room);
+		}
+		Check(cam.IsWallClamped(), "camera detects wall obstruction");
+		Check(hitPose.position.x <= room.maxX - cam.Config().collisionSphereRadius + 0.08f,
+			"fast pull-in keeps camera safely in front of wall within 100 ms");
+		Check(Near(cam.Radius(), desiredUserRadius, 1e-3f),
+			"wall pull-in preserves user's underlying desired zoom radius");
+
+		// Smart zoom-in while wall-clamped: a single scroll notch IN immediately lowers targetRadius below wall distance.
+		const float clampedR = cam.CollisionRadius();
+		OrbitInput zoomIn;
+		zoomIn.mouseWheel = 1.0f;
+		(void)cam.Step(1.0f / 60.0f, zoomIn, probeRoom, &room);
+		Check(cam.TargetRadius() < clampedR,
+			"scrolling zoom-in while wall-clamped responds on the first notch");
+
+		// Reset to wide radius, hit wall again, then remove wall and verify gentle pop-back (slower than pull-in).
+		OrbitCamera popCam;
+		popCam.Enter(seed);
+		for (int i = 0; i < 180; ++i) (void)popCam.Step(1.0f / 60.0f, {});
+		for (int i = 0; i < 10; ++i) (void)popCam.Step(1.0f / 60.0f, {}, probeRoom, &room);
+		const float pulledR = popCam.CollisionRadius();
+		Check(pulledR < 1.25f, "camera pulled in cleanly against wall");
+
+		room.wallEnabled = false;
+		// After 6 frames (100 ms) of clear space, gentle pop-back should still be gliding smoothly (not snapped).
+		for (int i = 0; i < 6; ++i) (void)popCam.Step(1.0f / 60.0f, {}, probeRoom, &room);
+		const float midPopR = popCam.CollisionRadius();
+		Check(midPopR > pulledR + 0.05f && midPopR < desiredUserRadius - 0.35f,
+			"pop-back glides out gently rather than snapping back in 100 ms");
+		for (int i = 0; i < 180; ++i) (void)popCam.Step(1.0f / 60.0f, {}, probeRoom, &room);
+		Check(Near(popCam.CollisionRadius(), desiredUserRadius, 0.01f) && !popCam.IsWallClamped(),
+			"pop-back settles smoothly back to exact user zoom radius with zero overshoot");
+
+		// Low ceiling collision when orbiting high above the cast.
+		OrbitInput lookHigh;
+		lookHigh.mouseDy = 450.0f;  // tilt high above looking down
+		(void)popCam.Step(1.0f / 60.0f, lookHigh, probeRoom, &room);
+		OrbitPose ceilPose{};
+		for (int i = 0; i < 90; ++i) ceilPose = popCam.Step(1.0f / 60.0f, {}, probeRoom, &room);
+		Check(ceilPose.position.z <= room.maxZ - popCam.Config().collisionSphereRadius + 0.05f,
+			"ceiling collision pulls camera down below low ceiling");
+
+		// Tight wall hit never crushes below minCollisionRadius.
+		auto veryCloseWall = [](const Vec3&, const Vec3&, float, void*) -> float { return 0.10f; };
+		OrbitPose tightPose{};
+		for (int i = 0; i < 30; ++i) tightPose = popCam.Step(1.0f / 60.0f, {}, veryCloseWall, nullptr);
+		Check(tightPose.effectiveRadius >= popCam.Config().minCollisionRadius - 0.01f,
+			"tight wall hit respects minCollisionRadius floor and never crushes into actors");
+
+		// Hold-RMB framing offset clamps pivot against nearby wall instead of pushing pivot behind wall.
+		room.wallEnabled = true;
+		room.maxX = 10.45f;
+		OrbitCamera panCam;
+		OrbitEnterSeed frontSeed = MakeStandingPairSeed();
+		frontSeed.fallbackHeading = 0.0f;  // looking +Y, so camRight = +X (directly toward wall at 10.45)
+		panCam.Enter(frontSeed);
+		for (int i = 0; i < 120; ++i) (void)panCam.Step(1.0f / 60.0f, {});
+		// Orbit to azimuth = 0 (looking +Y, camRight = +X).
+		OrbitInput alignY;
+		alignY.mouseDx = (panCam.Azimuth()) / panCam.Config().baseYawSens;
+		(void)panCam.Step(1.0f / 60.0f, alignY);
+		for (int i = 0; i < 90; ++i) (void)panCam.Step(1.0f / 60.0f, {});
+		OrbitPose panPose{};
+		for (int i = 0; i < 40; ++i) {
+			OrbitInput dragRight;
+			dragRight.mousePanHeld = true;
+			dragRight.mouseDx = 80.0f;
+			panPose = panCam.Step(1.0f / 60.0f, dragRight, probeRoom, &room);
+		}
+		Check(panPose.pivot.x <= room.maxX + 0.02f,
+			"Hold-RMB screen-space framing stops pivot at walls instead of sliding through them");
+	}
+
+	// 15. Smart entry side selection: automatically chooses open side when near side hits a wall,
+	//     and checks corridor axis ends when both sides are cramped.
+	{
+		// Wall on +X side (blocks side1 at az = +pi/2 where camPos.x > pivot.x); -X side (az = -pi/2) is wide open.
+		auto wallOnPosX = [](const Vec3& a_pivot, const Vec3& a_desired, float a_r, void*) -> float {
+			const float dx = a_desired.x - a_pivot.x;
+			const float dy = a_desired.y - a_pivot.y;
+			const float dz = a_desired.z - a_pivot.z;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (dx > 0.1f) {
+				const float t = std::max(0.0f, (a_pivot.x + 0.75f - a_r - a_pivot.x) / dx);
+				return std::min(dist, dist * t);
+			}
+			return dist;
+		};
+
+		OrbitCamera cam;
+		OrbitEnterSeed seed = MakeStandingPairSeed();
+		// Player approaches slightly biased toward +pi/2 (blocked +X side).
+		seed.fallbackHeading = 0.4f * kPi;
+		cam.Enter(seed, wallOnPosX, nullptr);
+		for (int i = 0; i < 180; ++i) (void)cam.Step(1.0f / 60.0f, {}, wallOnPosX, nullptr);
+		Check(Near(cam.Azimuth(), -0.5f * kPi, 0.05f),
+			"smart entry side switches from blocked +X side to open -X side");
+
+		// Narrow hallway: walls on BOTH +X and -X sides (0.75 m each), while +/-Y corridor ends are open!
+		auto narrowHall = [](const Vec3& a_pivot, const Vec3& a_desired, float a_r, void*) -> float {
+			const float dx = a_desired.x - a_pivot.x;
+			const float dy = a_desired.y - a_pivot.y;
+			const float dz = a_desired.z - a_pivot.z;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (std::abs(dx) > 0.1f) {
+				const float t = std::max(0.0f, (0.75f - a_r) / std::abs(dx));
+				return std::min(dist, dist * t);
+			}
+			return dist;
+		};
+		OrbitCamera hallCam;
+		hallCam.Enter(seed, narrowHall, nullptr);
+		for (int i = 0; i < 180; ++i) (void)hallCam.Step(1.0f / 60.0f, {}, narrowHall, nullptr);
+		// Corridor ends along Y axis correspond to azimuth ~ 0 or ~ pi (|sin(az)| ~ 0).
+		Check(std::abs(std::sin(hallCam.Azimuth())) < 0.08f,
+			"smart entry falls back to clear corridor axis when both side-on views are blocked by walls");
+	}
+
 	return Finish("OrbitCamera");
 }

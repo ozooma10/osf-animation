@@ -75,7 +75,17 @@ namespace OSF::Camera
 		float floorSoftMargin{ 0.28f };     // smooth radius-compression shoulder near floor
 		float minFloorRadius{ 0.35f };      // never collapse camera onto pivot when floor-clamped
 		float recastTeleportDist{ 1.5f };   // centroid jump > 1.5 m triggers full reframe
+
+		float collisionSphereRadius{ 0.18f }; // swept-sphere clearance off walls/ceilings (meters)
+		float minCollisionRadius{ 0.42f };    // never crush camera into actors on tight hits
+		float collisionPullInTime{ 0.028f };  // fast pull-in on wall/ceiling contact (seconds)
+		float collisionPopBackTime{ 0.240f }; // gentle glide back out once obstruction clears (seconds)
+		float smartSideMinMargin{ 0.35f };    // switch entry side when opposite side has >= 35 cm more room
 	};
+
+	// Optional world-geometry swept-sphere query: returns unobstructed distance along (a_pivot -> a_desiredPos),
+	// or distance(a_pivot, a_desiredPos) when clear. Kept as a plain function pointer so OrbitCamera stays engine-free.
+	using OrbitCollisionProbe = float (*)(const Vec3& a_pivot, const Vec3& a_desiredPos, float a_sphereRadius, void* a_userData);
 
 	struct OrbitEnterSeed
 	{
@@ -147,13 +157,15 @@ namespace OSF::Camera
 		explicit OrbitCamera(OrbitConfig a_config = {});
 
 		void Reset();
-		void Enter(const OrbitEnterSeed& a_seed);
-		[[nodiscard]] OrbitPose Step(float a_dt, const OrbitInput& a_input);
+		void Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe = nullptr, void* a_probeData = nullptr);
+		[[nodiscard]] OrbitPose Step(float a_dt, const OrbitInput& a_input, OrbitCollisionProbe a_probe = nullptr, void* a_probeData = nullptr);
 
 		[[nodiscard]] const OrbitConfig& Config() const { return _cfg; }
 		[[nodiscard]] float Azimuth() const { return _azimuth; }
 		[[nodiscard]] float Elevation() const { return _elevation; }
 		[[nodiscard]] float Radius() const { return _radius; }
+		[[nodiscard]] float CollisionRadius() const { return _collisionRadius; }
+		[[nodiscard]] bool  IsWallClamped() const { return _wallClamped; }
 		[[nodiscard]] float TargetAzimuth() const { return _targetAzimuth; }
 		[[nodiscard]] float TargetElevation() const { return _targetElevation; }
 		[[nodiscard]] float TargetRadius() const { return _targetRadius; }
@@ -166,13 +178,16 @@ namespace OSF::Camera
 		[[nodiscard]] bool  IsReframing() const { return _angleReframing || _zoomReframing || _pivotReframing; }
 
 	private:
-		[[nodiscard]] OrbitPose ComputePose() const;
+		[[nodiscard]] OrbitPose ComputePose(float a_dt, OrbitCollisionProbe a_probe, void* a_probeData);
 
 		OrbitConfig _cfg;
 
 		float _azimuth{ 0.0f };
 		float _elevation{ 0.0f };
 		float _radius{ 2.8f };
+		float _collisionRadius{ 2.8f };
+		float _velCollisionRadius{ 0.0f };
+		bool  _wallClamped{ false };
 		float _targetAzimuth{ 0.0f };
 		float _targetElevation{ 0.0f };
 		float _filteredAzimuth{ 0.0f };
