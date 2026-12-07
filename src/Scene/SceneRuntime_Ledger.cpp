@@ -22,10 +22,9 @@ namespace OSF::Scene
 			if (!s) {
 				return;
 			}
-			if (std::find(s->ledger.begin(), s->ledger.end(), a_mech) != s->ledger.end()) {
+			if (!s->AddLedger(a_mech)) {
 				return;
 			}
-			s->ledger.push_back(a_mech);
 			if (a_mech == Mechanism::kPlayerInputLock) {
 				engagePlayerInputLock = true;
 			} else if (a_mech == Mechanism::kCamera) {
@@ -81,9 +80,6 @@ namespace OSF::Scene
 			break;
 		case Mechanism::kEquipment:
 			ActorState::Report(ActorState::Get().ReleaseGroup(scope, ActorState::Apparel), "release apparel");
-			break;
-		case Mechanism::kHeldEquipment:
-			ActorState::Report(ActorState::Get().ReleaseGroup(scope, ActorState::Held), "release held items");
 			break;
 		case Mechanism::kEquipItem:
 			ActorState::Report(ActorState::Get().ReleaseGroup(scope, ActorState::Authored), "release authored items");
@@ -150,7 +146,7 @@ namespace OSF::Scene
 			REX::DEBUG("[Scene] scene {:#010x} HideEquipment: actor {:X} is not a participant", a_handle, a_actor->formID);
 			return false;
 		}
-		return ApplyHiddenEquipment(a_handle, a_actor, a_slotMask, false) != 0;
+		return ApplyHiddenEquipment(a_handle, a_actor, a_slotMask) != 0;
 	}
 
 	bool SceneRuntime::RestoreHiddenEquipment(std::int32_t a_handle)
@@ -176,11 +172,11 @@ namespace OSF::Scene
 	}
 
 	std::size_t SceneRuntime::ApplyHiddenEquipment(std::int32_t a_handle, RE::Actor* actor,
-		std::uint32_t slots, bool held, std::span<RE::TESBoundObject* const> keep)
+		std::uint32_t slots, std::span<RE::TESBoundObject* const> keep)
 	{
 		const auto scope = EquipmentScope(a_handle);
-		const auto count = ActorState::Hide(scope, actor, slots, held, keep);
-		if (count) RecordMechanism(a_handle, held ? Mechanism::kHeldEquipment : Mechanism::kEquipment);
+		const auto count = ActorState::Hide(scope, actor, slots, false, keep);
+		if (count) RecordMechanism(a_handle, Mechanism::kEquipment);
 		return count;
 	}
 
@@ -204,9 +200,7 @@ namespace OSF::Scene
 			return;
 		}
 		s->sheathedWeapon.push_back(a_actor);
-		if (std::find(s->ledger.begin(), s->ledger.end(), Mechanism::kWeapon) == s->ledger.end()) {
-			s->ledger.push_back(Mechanism::kWeapon);
-		}
+		s->AddLedger(Mechanism::kWeapon);
 	}
 
 	bool SceneRuntime::RecordCameraState(std::int32_t a_handle, Camera::CameraMode a_mode)
@@ -231,10 +225,7 @@ namespace OSF::Scene
 					}
 				}
 			}
-			if (std::find(s->ledger.begin(), s->ledger.end(), Mechanism::kCameraState) == s->ledger.end()) {
-				s->ledger.push_back(Mechanism::kCameraState);
-				firstForScene = true;
-			}
+			firstForScene = s->AddLedger(Mechanism::kCameraState);
 		}
 		if (a_mode == Camera::CameraMode::kSceneOrbit) {
 			cam.SetOrbitFrameSubjects(std::move(cast));
@@ -257,9 +248,7 @@ namespace OSF::Scene
 			}
 			s->grant = a_grant;
 			s->grant.revision = ++s->grantRevision;
-			if (std::find(s->ledger.begin(), s->ledger.end(), Mechanism::kInputChannel) == s->ledger.end()) {
-				s->ledger.push_back(Mechanism::kInputChannel);
-			}
+			s->AddLedger(Mechanism::kInputChannel);
 			grant = s->grant;
 		}
 		Input::InputService::GetSingleton().Engage(grant);

@@ -71,65 +71,56 @@ namespace OSF::Papyrus
 				return out;
 			}
 
-			// Scan the small engine map case-insensitively instead of building a lowercase copy per call.
-			const auto count = proxy->type->variables.size();
-			const auto member = [&](const char* a_name) -> const RE::BSScript::Variable* {
-				for (const auto& kv : proxy->type->varNameIndexMap) {
-					if (Util::IEquals(kv.key.c_str(), a_name)) {
-						return kv.value < count ? &proxy->variables[kv.value] : nullptr;
-					}
+			// Single pass over the struct's member table instead of one linear scan per option field.
+			const auto   count = proxy->type->variables.size();
+			std::int32_t legacyLockPlayer = -1;
+			std::int32_t legacyPlayerControl = -1;
+			std::int32_t legacyInPlace = -1;
+
+			for (const auto& kv : proxy->type->varNameIndexMap) {
+				if (kv.value >= count) {
+					continue;
 				}
-				return nullptr;
-			};
+				const std::string_view key = kv.key.c_str();
+				const auto&            v = proxy->variables[kv.value];
 
-			if (const auto* v = member("Anchor"); v && v->is<RE::BSScript::Object>() && RE::BSScript::get<RE::BSScript::Object>(*v)) {
-				out.anchor = RE::BSScript::UnpackVariable<RE::TESObjectREFR>(*v);
+				if (Util::IEquals(key, "Anchor")) {
+					if (v.is<RE::BSScript::Object>() && RE::BSScript::get<RE::BSScript::Object>(v)) {
+						out.anchor = RE::BSScript::UnpackVariable<RE::TESObjectREFR>(v);
+					}
+				} else if (Util::IEquals(key, "HeadingDeg")) {
+					if (v.is<float>()) out.headingDeg = RE::BSScript::get<float>(v);
+				} else if (Util::IEquals(key, "Stage")) {
+					if (v.is<std::int32_t>()) out.stage = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "Speed")) {
+					if (v.is<float>()) out.speed = RE::BSScript::get<float>(v);
+				} else if (Util::IEquals(key, "BlendIn")) {
+					if (v.is<float>()) out.blendIn = RE::BSScript::get<float>(v);
+				} else if (Util::IEquals(key, "PlayerInputLockMode")) {
+					if (v.is<std::int32_t>()) out.playerInputLockMode = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "SceneControlsMode")) {
+					if (v.is<std::int32_t>()) out.sceneControlsMode = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "FadeMode")) {
+					if (v.is<std::int32_t>()) out.fadeMode = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "FollowActorMode")) {
+					if (v.is<std::int32_t>()) out.followActorMode = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "Camera")) {
+					if (v.is<RE::BSFixedString>()) out.camera = RE::BSScript::get<RE::BSFixedString>(v).c_str();
+				} else if (Util::IEquals(key, "LoopScale")) {
+					if (v.is<float>()) out.loopScale = RE::BSScript::get<float>(v);
+				} else if (Util::IEquals(key, "StripMode")) {
+					if (v.is<std::int32_t>()) out.legacyStripMode = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "LockPlayerMode")) {
+					if (v.is<std::int32_t>()) legacyLockPlayer = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "PlayerControlMode")) {
+					if (v.is<std::int32_t>()) legacyPlayerControl = RE::BSScript::get<std::int32_t>(v);
+				} else if (Util::IEquals(key, "InPlaceMode")) {
+					if (v.is<std::int32_t>()) legacyInPlace = RE::BSScript::get<std::int32_t>(v);
+				}
 			}
-			if (const auto* v = member("HeadingDeg"); v && v->is<float>()) {
-				out.headingDeg = RE::BSScript::get<float>(*v);
-			}
-			if (const auto* v = member("Stage"); v && v->is<std::int32_t>()) {
-				out.stage = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (const auto* v = member("Speed"); v && v->is<float>()) {
-				out.speed = RE::BSScript::get<float>(*v);
-			}
-			if (const auto* v = member("BlendIn"); v && v->is<float>()) {
-				out.blendIn = RE::BSScript::get<float>(*v);
-			}
-
-			if (const auto* v = member("PlayerInputLockMode"); v && v->is<std::int32_t>()) {
-				out.playerInputLockMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (const auto* v = member("SceneControlsMode"); v && v->is<std::int32_t>()) {
-				out.sceneControlsMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (const auto* v = member("FadeMode"); v && v->is<std::int32_t>()) {
-				out.fadeMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (const auto* v = member("FollowActorMode"); v && v->is<std::int32_t>()) {
-				out.followActorMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (const auto* v = member("Camera"); v && v->is<RE::BSFixedString>()) {
-				out.camera = RE::BSScript::get<RE::BSFixedString>(*v).c_str();
-			}
-			if (const auto* v = member("LoopScale"); v && v->is<float>()) {
-				out.loopScale = RE::BSScript::get<float>(*v);
-			}
-			if (const auto* v = member("StripMode"); v && v->is<std::int32_t>())
-				out.legacyStripMode = RE::BSScript::get<std::int32_t>(*v);
-			if (out.playerInputLockMode != 0 && out.playerInputLockMode != 1) {
-				if (const auto* v = member("LockPlayerMode"); v && v->is<std::int32_t>())
-					out.playerInputLockMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (out.sceneControlsMode != 0 && out.sceneControlsMode != 1) {
-				if (const auto* v = member("PlayerControlMode"); v && v->is<std::int32_t>())
-					out.sceneControlsMode = RE::BSScript::get<std::int32_t>(*v);
-			}
-			if (out.followActorMode != 0 && out.followActorMode != 1) {
-				if (const auto* v = member("InPlaceMode"); v && v->is<std::int32_t>())
-					out.followActorMode = RE::BSScript::get<std::int32_t>(*v);
-			}
+			if (out.playerInputLockMode != 0 && out.playerInputLockMode != 1) out.playerInputLockMode = legacyLockPlayer;
+			if (out.sceneControlsMode != 0 && out.sceneControlsMode != 1) out.sceneControlsMode = legacyPlayerControl;
+			if (out.followActorMode != 0 && out.followActorMode != 1) out.followActorMode = legacyInPlace;
 			return out;
 		}
 
@@ -602,16 +593,15 @@ namespace OSF::Papyrus
 				return 0;
 			}
 			const auto opts = ReadSceneOptions(a_opts);
-			Animation::PlaybackPlan plan;
-			auto stage = MakeStageFromFiles(a_files, 0, a_files.size());
-			if (a_placed) {
-				stage.placements = MakePlacements(a_actors.size(), 0, a_x, a_y, a_z, a_headingDeg);
+			std::vector<std::string> files;
+			files.reserve(a_files.size());
+			for (const auto& f : a_files) {
+				files.emplace_back(f.c_str());
 			}
-			stage.loops = 0;
-			plan.stages.push_back(std::move(stage));
-			plan.speed = opts.speed;
-			plan.blendIn = opts.blendIn;
-			return Scene::SceneRuntime::GetSingleton().StartFromPlan(a_actors, std::move(plan), 0, Scene::MakeAnchor(opts), Scene::MakeOverrides(opts));
+			auto placements = a_placed ? MakePlacements(a_actors.size(), 0, a_x, a_y, a_z, a_headingDeg)
+			                           : std::vector<Animation::ParticipantPlacement>{};
+			return Scene::LaunchFiles(a_actors, files, opts.speed, opts.blendIn,
+				Scene::MakeAnchor(opts), Scene::MakeOverrides(opts), std::move(placements));
 		}
 
 		int32_t StartStagesImpl(const char* a_tag, const std::vector<RE::Actor*>& a_actors,

@@ -317,7 +317,7 @@ namespace OSF::Scene
 			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false });
 			return true;
 		};
-		const auto hide = [&](RE::Actor* actor, bool held, std::vector<ActorState::Store::Change>& changes) {
+		const auto hide = [&](RE::Actor* actor, std::vector<ActorState::Store::Change>& changes) {
 			const auto inventory = backend.Read(actor->GetFormID());
 			if (!inventory)
 				return false;
@@ -325,9 +325,9 @@ namespace OSF::Scene
 			for (const auto& item : *inventory) {
 				if (item.skin || !item.count || (!item.worn && std::find(hidden.begin(), hidden.end(), item.object) == hidden.end()))
 					continue;
-				if (held ? item.armor : !(item.armor || item.weapon))
+				if (!(item.armor || item.weapon))
 					continue;
-				changes.push_back({ scope, { actor->GetFormID(), item.object, ActorState::Operation::HideOptional, held ? ActorState::Held : ActorState::Apparel, false }, false, false, true });
+				changes.push_back({ scope, { actor->GetFormID(), item.object, ActorState::Operation::HideOptional, ActorState::Apparel, false }, false, false, true });
 			}
 			return true;
 		};
@@ -352,7 +352,7 @@ namespace OSF::Scene
 					if (!addEquip(actor, Util::ResolveBoundObject(action.item)))
 						return false;
 				} else if (action.kind == K::kEquipmentHide) {
-					if (!actor || !hide(actor, false, p->changes))
+					if (!actor || !hide(actor, p->changes))
 						return false;
 				} else {
 					const auto group = action.kind == K::kEquipmentRestore ? ActorState::Apparel : ActorState::Authored;
@@ -399,7 +399,7 @@ namespace OSF::Scene
 		// in the scene's apparel scope across local stage jumps and release them on teardown.
 		if (p->context.kind == Kind::Start && p->target && p->target->ShouldStripLegacyApparel(p->overrides.legacyStripMode)) {
 			for (auto* actor : p->cast)
-				if (!hide(actor, false, apparel)) return false;
+				if (!hide(actor, apparel)) return false;
 		}
 		const auto beforeEntry = p->changes.size();
 		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
@@ -527,9 +527,8 @@ namespace OSF::Scene
 			if (success) {
 				s->preparedProviders = std::move(p->providers);
 				s->transitioning = p->covered;
-				for (auto mechanism : { Mechanism::kEquipment, Mechanism::kHeldEquipment, Mechanism::kEquipItem })
-					if (std::find(s->ledger.begin(), s->ledger.end(), mechanism) == s->ledger.end())
-						s->ledger.push_back(mechanism);
+				for (auto mechanism : { Mechanism::kEquipment, Mechanism::kEquipItem })
+					s->AddLedger(mechanism);
 			}
 		}
 		if (success) {

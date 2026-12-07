@@ -190,22 +190,14 @@ namespace OSF::API
 			if (!a_files || !ValidStartOptions(a_opts) || !CollectActors(a_actors, a_count, actors)) {
 				return 0;
 			}
-			Animation::PlaybackPlan          plan;
-			Animation::PlaybackPlan::Segment stage;
-			stage.files.reserve(a_count);
-			stage.animIds.reserve(a_count);
-			for (std::uint32_t i = 0; i < a_count; i++) {
-				auto [file, animId] = Util::SplitRuntimeClipSpec(a_files[i] ? a_files[i] : "");
-				stage.files.push_back(std::move(file));
-				stage.animIds.push_back(std::move(animId));
+			std::vector<std::string> files;
+			files.reserve(a_count);
+			for (std::uint32_t i = 0; i < a_count; ++i) {
+				files.emplace_back(a_files[i] ? a_files[i] : "");
 			}
-			stage.loops = 0;  // one synthetic holding stage
-			plan.stages.push_back(std::move(stage));
-			plan.speed = a_opts.speed;
-			plan.blendIn = a_opts.blendIn;
 			// startStage doesn't apply to a one-stage hold.
-			return Scene::SceneRuntime::GetSingleton().StartFromPlan(
-				actors, std::move(plan), 0, MakeAnchor(a_opts), MakeOverrides(a_opts));
+			return Scene::LaunchFiles(actors, files, a_opts.speed, a_opts.blendIn,
+				MakeAnchor(a_opts), MakeOverrides(a_opts));
 		}
 
 		bool StopScene(std::int32_t a_handle) override

@@ -90,11 +90,7 @@ namespace OSF::Scene
 				if (duplicate == slot->props.end()) {
 					slot->props.push_back(
 						ActiveProp{ a_action.prop, std::move(created) });
-					if (std::find(
-							slot->ledger.begin(), slot->ledger.end(),
-							Mechanism::kProps) == slot->ledger.end()) {
-						slot->ledger.push_back(Mechanism::kProps);
-					}
+					slot->AddLedger(Mechanism::kProps);
 					recorded = true;
 				}
 			}

@@ -79,22 +79,20 @@ namespace OSF::Registry
 namespace OSF::Scene
 {
 	SceneRuntime& SceneRuntime::GetSingleton() { static SceneRuntime instance; return instance; }
-	std::int32_t SceneRuntime::StartFromDef(std::string_view a_id, const std::vector<RE::Actor*>& a_actors,
-		const StartOverrides& a_over, std::int32_t a_stage)
+	std::int32_t SceneRuntime::Start(const Registry::NodeRef& a_def, std::int32_t a_stage,
+		const std::vector<RE::Actor*>& a_actors, const AnchorOverride& a_anchor,
+		const StartOverrides& a_over, const std::vector<std::string>* a_roles)
 	{
-		return Started("positional", a_id, a_actors, {}, a_over, a_stage);
+		if (a_roles) {
+			calls.roles = *a_roles;
+			return Started("roles", a_def ? a_def->id : "", a_actors, a_anchor, a_over, a_stage);
+		}
+		return Started(a_anchor.set ? "anchored" : "positional", a_def ? a_def->id : "", a_actors, a_anchor, a_over, a_stage);
 	}
-	std::int32_t SceneRuntime::StartFromDefAt(std::string_view a_id, const std::vector<RE::Actor*>& a_actors,
-		RE::NiPoint3 a_pos, float a_heading, const StartOverrides& a_over, std::int32_t a_stage)
+	std::int32_t SceneRuntime::StartFromPlan(const std::vector<RE::Actor*>& a_actors, Animation::PlaybackPlan,
+		std::int32_t a_stage, const AnchorOverride& a_anchor, const StartOverrides& a_over)
 	{
-		return Started("anchored", a_id, a_actors, { true, a_pos, a_heading }, a_over, a_stage);
-	}
-	std::int32_t SceneRuntime::StartFromDefRoles(std::string_view a_id, const std::vector<RE::Actor*>& a_actors,
-		const std::vector<std::string>& a_roles, const AnchorOverride& a_anchor,
-		const StartOverrides& a_over, std::int32_t a_stage)
-	{
-		calls.roles = a_roles;
-		return Started("roles", a_id, a_actors, a_anchor, a_over, a_stage);
+		return Started("plan", "$adhoc", a_actors, a_anchor, a_over, a_stage);
 	}
 	SceneRuntime::AnchorOverride MakeAnchorAt(RE::TESObjectREFR* ref, std::optional<float> heading)
 	{

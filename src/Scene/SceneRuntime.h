@@ -100,21 +100,15 @@ namespace OSF::Scene
 			const Matchmaking::RoleConstraints& a_roles = {}, RE::TESObjectREFR* a_anchor = nullptr,
 			Matchmaking::AnchorMode a_mode = Matchmaking::AnchorMode::kAllow);
 
-		// Starts the globally addressed node at a timeline stage. 0 = invalid node, cast or stage.
-		std::int32_t StartFromDef(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_participants, const StartOverrides& a_over = {}, std::int32_t a_startStage = 0);
-
-		// a_anchorHeading in radians.
-		std::int32_t StartFromDefAt(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_participants,
-			RE::NiPoint3 a_anchorPos, float a_anchorHeading, const StartOverrides& a_over = {}, std::int32_t a_startStage = 0);
+		// Starts a resolved node definition at a timeline stage. 0 = invalid node, cast, role binding, or stage.
+		// Non-null a_roles reorders a_participants into role-declaration order via Matchmaking::BindSceneRoles.
+		std::int32_t Start(const Registry::NodeRef& a_definition, std::int32_t a_startStage,
+			const std::vector<RE::Actor*>& a_participants, const AnchorOverride& a_anchor = {},
+			const StartOverrides& a_over = {}, const std::vector<std::string>* a_roles = nullptr);
 
 		// a_plan must already be actor-aligned.
 		std::int32_t StartFromPlan(const std::vector<RE::Actor*>& a_participants, Animation::PlaybackPlan a_plan,
 			std::int32_t a_startStage, const AnchorOverride& a_anchor = {}, const StartOverrides& a_over = {});
-
-		// a_roles[i] is a_actors[i]'s role; actors are reordered into role-declaration order.
-		std::int32_t StartFromDefRoles(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_actors,
-			const std::vector<std::string>& a_roles, const AnchorOverride& a_anchor = {}, const StartOverrides& a_over = {},
-			std::int32_t a_startStage = 0);
 
 		// Actual timeline segment in either a registered node or an ad-hoc plan.
 		bool SetStage(std::int32_t a_scene, std::int32_t a_stage);
@@ -197,18 +191,12 @@ namespace OSF::Scene
 		void Clear();
 
 	private:
-		// 0 = table full or an actor is already in a scene.
-		std::int32_t Start(const Registry::NodeRef& a_definition, std::int32_t a_startStage, const std::vector<RE::Actor*>& a_participants,
-			const AnchorOverride& a_anchor = {}, const StartOverrides& a_over = {});
-
-
 		// Undo ledger entries; replayed in reverse, once, on any termination.
 		enum class Mechanism : std::uint8_t
 		{
 			kPlayerInputLock, // at most one scene holds the player
 			kFade,
 			kEquipment,
-			kHeldEquipment, // held items cleared at start; re-equipped only on scene cleanup
 			kEquipItem,     // undo = unequip + remove-if-added
 			kCamera,        // third-person camera lock
 			kCameraState,   // free-fly / orbit state override
@@ -239,6 +227,16 @@ namespace OSF::Scene
 		{
 			std::string     id;
 			Props::Instance instance;
+		};
+
+		// Copy of slot fields for reads outside _lock.
+		struct SlotView
+		{
+			std::string             node;
+			std::vector<RE::Actor*> participants;
+			Animation::PlaybackId   playbackId = 0;
+			Registry::NodeRef      definition;
+			bool                    cameraOverridden = false;
 		};
 
 		struct PreparedTransition;
@@ -284,16 +282,21 @@ namespace OSF::Scene
 			std::vector<ActiveProp> props;
 			Input::Grant            grant;
 			std::uint64_t           grantRevision = 0;
-		};
 
-		// Copy of slot fields for reads outside _lock.
-		struct SlotView
-		{
-			std::string             node;
-			std::vector<RE::Actor*> participants;
-			Animation::PlaybackId   playbackId = 0;
-			Registry::NodeRef      definition;
-			bool                    cameraOverridden = false;
+			// Returns true if inserted (absent before). Caller holds _lock.
+			bool AddLedger(Mechanism a_mech)
+			{
+				if (std::find(ledger.begin(), ledger.end(), a_mech) != ledger.end()) {
+					return false;
+				}
+				ledger.push_back(a_mech);
+				return true;
+			}
+
+			[[nodiscard]] SlotView MakeView() const
+			{
+				return { node, participants, playbackId, definition, cameraOverridden };
+			}
 		};
 
 		bool AdmitTransition(std::int32_t, std::string_view, const std::vector<std::string>&,
@@ -341,7 +344,9 @@ namespace OSF::Scene
 		void                                                              ReleaseCover(const std::shared_ptr<PreparedTransition>&);
 		void                                                              ResetPreparation();
 		static bool                                                       PreparedEquipmentAction(Registry::ActionKind);
-		static bool                                                       LifecycleValid(std::int32_t, std::string_view, bool enter);
+		static bool                                                       HasPlayer(const std::vector<RE::Actor*>& a_participants);
+		static bool                                                       LifecycleValidLocked(const Slot* a_slot, std::string_view a_node, bool a_enter);
+		bool                                                              LifecycleValid(std::int32_t a_handle, std::string_view a_node, bool a_enter);
 		// Attempt and cover deadlines run on active frame time, which stands still for a save window.
 		static std::uint64_t                                              PreparationNow() { return Util::FrameTime::Get().ActiveNow(); }
 		Preparation::Coordinator                                          _preparers{ [] { return PreparationNow(); } };
@@ -373,35 +378,36 @@ namespace OSF::Scene
 		// Takes _lock. False if the handle is stale.
 		bool SnapshotSlot(std::int32_t a_handle, SlotView& a_out);
 
+		// Shared slot initialization + preparation enqueue for registered and ad-hoc starts.
+		std::int32_t QueueStartSlot(std::string_view a_node, std::int32_t a_startStage,
+			const std::vector<RE::Actor*>& a_participants, const Registry::NodeRef& a_definition,
+			std::optional<Animation::PlaybackPlan> a_plan, const AnchorOverride& a_anchor,
+			const StartOverrides& a_over, float a_defaultSpeed, bool a_playerInputLock, bool a_fade,
+			std::optional<Animation::WorldPlacementMode> a_worldPlacement);
+
 		// The functions below that dispatch or enter the VM must be called outside _lock.
-		static void Fire(std::int32_t a_handle, std::int32_t a_event, std::string_view a_node, std::string_view a_trackPosition,
+		void Fire(std::int32_t a_handle, std::int32_t a_event, std::string_view a_node, std::string_view a_trackPosition,
 			std::string_view a_edge = {});
 
 		// A non-empty a_role sets the event's role and its bound actor.
-		static void DispatchCue(std::int32_t a_handle, std::string_view a_node, std::string_view a_cue,
+		void DispatchCue(std::int32_t a_handle, std::string_view a_node, std::string_view a_cue,
 			std::string_view a_role, std::string_view a_trackPosition, float a_time, std::uint64_t a_detectedNs = 0, bool a_nativeOnly = false);
 
-		// Enter/exit entries only; timed ones go through OnTimedMarks.
-		static void DispatchLifecycleCues(std::int32_t a_handle, std::string_view a_node, bool a_enter);
-
-		static void DispatchLifecycleSounds(std::int32_t a_handle, std::string_view a_node, bool a_enter);
+		// Enter/exit tracks in lane order (action -> camera -> sound -> cue) from one snapshot.
+		void DispatchLifecycleTracks(std::int32_t a_handle, std::string_view a_node, bool a_enter);
 
 		// The role selects voice channel, gender substitution, subtitle speaker, and emitter.
-		static void PlaySound(std::int32_t a_handle, std::string_view a_spec, std::string_view a_role,
+		void PlaySound(std::int32_t a_handle, std::string_view a_spec, std::string_view a_role,
 			Registry::SoundEmitter a_emitter);
 
-		static void DispatchLifecycleCamera(std::int32_t a_handle, std::string_view a_node, bool a_enter);
-
 		// a_distance (> 0) seeds the zoom pull-back for thirdperson_hold only.
-		static void RunCamera(std::int32_t a_handle, Registry::CameraState a_state, bool a_hasPlayer, float a_distance = 0.0f);
-
-		static void DispatchLifecycleActions(std::int32_t a_handle, std::string_view a_node, bool a_enter);
+		void RunCamera(std::int32_t a_handle, Registry::CameraState a_state, bool a_hasPlayer, float a_distance = 0.0f);
 
 		// Built-in osf.* actions run directly; others emit EVENT_ACTION. May take _lock.
-		static void RunAction(std::int32_t a_handle, std::string_view a_node, const Registry::ActionEntry& a_action,
+		void RunAction(std::int32_t a_handle, std::string_view a_node, const Registry::ActionEntry& a_action,
 			std::string_view a_trackPosition, bool a_hasPlayer);
 
-		static void DispatchAction(std::int32_t a_handle, std::string_view a_node, std::string_view a_type,
+		void DispatchAction(std::int32_t a_handle, std::string_view a_node, std::string_view a_type,
 			std::string_view a_role, std::string_view a_trackPosition);
 
 		// All idempotent. ReplayLedger runs from the single SCENE_END point, covering every end path.
@@ -419,7 +425,7 @@ namespace OSF::Scene
 
 		ActorState::Handle EquipmentScope(std::int32_t a_handle);
 		bool ApplyEquippedItem(std::int32_t a_handle, RE::Actor* actor, RE::TESBoundObject* object);
-		std::size_t ApplyHiddenEquipment(std::int32_t a_handle, RE::Actor* actor, std::uint32_t slots, bool held,
+		std::size_t ApplyHiddenEquipment(std::int32_t a_handle, RE::Actor* actor, std::uint32_t slots,
 			std::span<RE::TESBoundObject* const> keep = {});
 
 		void RecordSheathedWeapon(std::int32_t a_handle, RE::Actor* a_actor);

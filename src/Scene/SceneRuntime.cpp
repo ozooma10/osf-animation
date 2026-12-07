@@ -188,6 +188,13 @@ namespace OSF::Scene
 		return nullptr;
 	}
 
+	bool SceneRuntime::HasPlayer(const std::vector<RE::Actor*>& a_participants)
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		return player &&
+			std::find(a_participants.begin(), a_participants.end(), static_cast<RE::Actor*>(player)) != a_participants.end();
+	}
+
 	bool SceneRuntime::SnapshotSlot(std::int32_t a_handle, SlotView& a_out)
 	{
 		std::lock_guard l{ _lock };
@@ -195,11 +202,7 @@ namespace OSF::Scene
 		if (!s) {
 			return false;
 		}
-		a_out.node = s->node;
-		a_out.participants = s->participants;
-		a_out.playbackId = s->playbackId;
-		a_out.definition = s->definition;
-		a_out.cameraOverridden = s->cameraOverridden;
+		a_out = s->MakeView();
 		return true;
 	}
 

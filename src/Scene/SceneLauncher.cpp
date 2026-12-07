@@ -6,6 +6,7 @@
 #include "Scene/AnchorResolve.h"
 #include "Scene/SceneRuntime.h"
 #include "UI/HudMessage.h"
+#include "Util/ClipPath.h"
 #include "Util/Math.h"
 
 #include <format>
@@ -143,15 +144,34 @@ namespace OSF::Scene
 		overrides.anchorRef = a_opts.anchorRef;
 		overrides.anchorBase = MakeAnchorAt(a_opts.anchorRef, a_opts.headingRad);
 		if (a_opts.speed) overrides.speed = a_opts.speed;
-		std::int32_t handle;
-		if (a_roles) {
-			handle = rt.StartFromDefRoles(a_sceneId, a_actors, *a_roles, anchor, overrides, *stage);
-		} else if (anchor.set) {
-			handle = rt.StartFromDefAt(a_sceneId, a_actors, anchor.pos, anchor.heading, overrides, *stage);
-		} else {
-			handle = rt.StartFromDef(a_sceneId, a_actors, overrides, *stage);
+		return rt.Start(def, *stage, a_actors, anchor, overrides, a_roles);
+	}
+
+	std::int32_t LaunchFiles(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string>& a_files,
+		float a_speed, float a_blendIn, const SceneRuntime::AnchorOverride& a_anchor,
+		const SceneRuntime::StartOverrides& a_overrides,
+		std::vector<Animation::ParticipantPlacement> a_placements)
+	{
+		if (a_actors.empty() || a_actors.size() != a_files.size()) {
+			return 0;
 		}
-		return handle;
+		Animation::PlaybackPlan          plan;
+		Animation::PlaybackPlan::Segment stage;
+		stage.files.reserve(a_files.size());
+		stage.animIds.reserve(a_files.size());
+		for (const auto& spec : a_files) {
+			auto [file, animId] = Util::SplitRuntimeClipSpec(spec);
+			stage.files.push_back(std::move(file));
+			stage.animIds.push_back(std::move(animId));
+		}
+		if (!a_placements.empty()) {
+			stage.placements = std::move(a_placements);
+		}
+		stage.loops = 0;  // one synthetic holding stage
+		plan.stages.push_back(std::move(stage));
+		plan.speed = a_speed;
+		plan.blendIn = a_blendIn;
+		return SceneRuntime::GetSingleton().StartFromPlan(a_actors, std::move(plan), 0, a_anchor, a_overrides);
 	}
 
 	std::int32_t LaunchMatched(const std::vector<RE::Actor*>& a_actors, const Matchmaking::TagQuery& a_query,

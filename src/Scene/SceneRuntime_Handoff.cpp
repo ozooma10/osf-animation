@@ -25,6 +25,8 @@ namespace OSF::Scene
 		p->context.toStage = options.stage;
 		p->automatic = IsAutomaticTransition(origin);
 		p->covered = options.covered;
+
+		std::optional<Animation::WorldPlacementMode> slotPlacementOverride;
 		{
 			std::lock_guard l{ _lock };
 			auto* s = Resolve(handle);
@@ -35,7 +37,7 @@ namespace OSF::Scene
 			} else if (s->transitioning) {
 				return false;
 			}
-			p->old = { s->node, s->participants, s->playbackId, s->definition, s->cameraOverridden };
+			p->old = s->MakeView();
 			p->cast = s->participants;
 			p->context.fromNode = s->node;
 			p->anchor = s->anchor;
@@ -43,50 +45,55 @@ namespace OSF::Scene
 			p->anchorRef = s->anchorRef;
 			p->overrides.playerInputLock = s->playerInputLockOverride;
 			p->overrides.sceneControls = s->sceneControlsOverride;
-			auto& registry = Registry::ContentRegistry::GetSingleton();
-			// Authored edges stay within the source's immutable publication across reloads.
-			// Exact requests resolve the currently published destination through the same admission.
-			const auto next = registry.Find(id, (expected || options.legacyPublication) ? s->definition : Registry::NodeRef{});
-			const auto refuse = [&](std::string reason) { p->failureReason = std::move(reason); };
-			if (!next) {
-				refuse("unknown destination node");
-			} else {
-				p->context.toNode = next->id;
-				std::vector<RE::Actor*> cast;
-				std::string error;
-				const auto placement = s->worldPlacement.value_or(s->definition ? s->definition->worldPlacement : Animation::WorldPlacementMode::kAnchorAndPin);
-				if (!Matchmaking::BindSceneRoles(*next, s->participants, roles, cast, error)) {
-					refuse(error);
-				} else if (placement != s->worldPlacement.value_or(next->worldPlacement)) {
-					refuse("follow-actor and anchored nodes cannot be mixed");
-				} else if (options.stage < 0 || static_cast<std::size_t>(options.stage) >= next->stages.size()) {
-					refuse("stage out of range");
-				} else if (options.headingRad && !std::isfinite(*options.headingRad)) {
-					refuse("non-finite anchor heading");
-				} else {
-					if (options.anchor) {
-						if (options.anchor != p->anchorRef.get()) p->anchorBase = MakeAnchorAt(options.anchor, std::nullopt);
-						p->anchorRef.reset(options.anchor);
-					}
-					if (options.headingRad && p->anchorBase.set) p->anchorBase.heading = *options.headingRad;
-					if (next->RequiresAnchor()) {
-						if (!p->anchorRef || !p->anchorBase.set || !Matchmaking::AnchorAccepts(*next, p->anchorRef.get()))
-							refuse("missing or incompatible anchor reference");
-						else
-							p->anchor = ComposeSceneAnchor(p->anchorBase, next->anchorOffset);
-					} else if (p->anchorBase.set) {
-						p->anchor = p->anchorBase;
-					}
-					if (p->failureReason.empty()) p->cast = std::move(cast);
-				}
-				if (p->failureReason.empty()) {
-					p->target = registry.ResolveLoopGlobals(next);
-					p->defaults = true;
-					p->playerInputLock = p->overrides.playerInputLock.value_or(next->playerInputLock);
-				}
-			}
+			slotPlacementOverride = s->worldPlacement;
 			s->transitioning = true;
 		}
+
+		// Resolve destination definition, roles, anchor acceptance, and loop globals outside _lock.
+		auto& registry = Registry::ContentRegistry::GetSingleton();
+		// Authored edges stay within the source's immutable publication across reloads.
+		// Exact requests resolve the currently published destination through the same admission.
+		const auto next = registry.Find(id, (expected || options.legacyPublication) ? p->old.definition : Registry::NodeRef{});
+		const auto refuse = [&](std::string reason) { p->failureReason = std::move(reason); };
+		if (!next) {
+			refuse("unknown destination node");
+		} else {
+			p->context.toNode = next->id;
+			std::vector<RE::Actor*> cast;
+			std::string error;
+			const auto placement = slotPlacementOverride.value_or(
+				p->old.definition ? p->old.definition->worldPlacement : Animation::WorldPlacementMode::kAnchorAndPin);
+			if (!Matchmaking::BindSceneRoles(*next, p->old.participants, roles, cast, error)) {
+				refuse(error);
+			} else if (placement != slotPlacementOverride.value_or(next->worldPlacement)) {
+				refuse("follow-actor and anchored nodes cannot be mixed");
+			} else if (options.stage < 0 || static_cast<std::size_t>(options.stage) >= next->stages.size()) {
+				refuse("stage out of range");
+			} else if (options.headingRad && !std::isfinite(*options.headingRad)) {
+				refuse("non-finite anchor heading");
+			} else {
+				if (options.anchor) {
+					if (options.anchor != p->anchorRef.get()) p->anchorBase = MakeAnchorAt(options.anchor, std::nullopt);
+					p->anchorRef.reset(options.anchor);
+				}
+				if (options.headingRad && p->anchorBase.set) p->anchorBase.heading = *options.headingRad;
+				if (next->RequiresAnchor()) {
+					if (!p->anchorRef || !p->anchorBase.set || !Matchmaking::AnchorAccepts(*next, p->anchorRef.get()))
+						refuse("missing or incompatible anchor reference");
+					else
+						p->anchor = ComposeSceneAnchor(p->anchorBase, next->anchorOffset);
+				} else if (p->anchorBase.set) {
+					p->anchor = p->anchorBase;
+				}
+				if (p->failureReason.empty()) p->cast = std::move(cast);
+			}
+			if (p->failureReason.empty()) {
+				p->target = registry.ResolveLoopGlobals(next);
+				p->defaults = true;
+				p->playerInputLock = p->overrides.playerInputLock.value_or(next->playerInputLock);
+			}
+		}
+
 		if (!p->old.participants.empty()) {
 			if (const auto current = Animation::GraphManager::GetSingleton().GetScenePlayback(p->old.participants.front(), p->old.playbackId))
 				p->context.fromStage = current->stage;

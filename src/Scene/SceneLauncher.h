@@ -62,6 +62,13 @@ namespace OSF::Scene
 	std::int32_t LaunchDef(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_actors,
 		const DefLaunchOptions& a_opts, const char* a_logTag, const std::vector<std::string>* a_roles = nullptr);
 
+	// Shared ad-hoc single-stage file launch for Papyrus and native API.
+	// a_placements may be empty or actor-aligned.
+	std::int32_t LaunchFiles(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string>& a_files,
+		float a_speed, float a_blendIn, const SceneRuntime::AnchorOverride& a_anchor,
+		const SceneRuntime::StartOverrides& a_overrides,
+		std::vector<Animation::ParticipantPlacement> a_placements = {});
+
 	// Matchmake, enforce the pick's anchor requirement, and start it. Returns the handle, 0 = failed.
 	// a_logTag is the full log prefix; nothing is prepended.
 	std::int32_t LaunchMatched(const std::vector<RE::Actor*>& a_actors,

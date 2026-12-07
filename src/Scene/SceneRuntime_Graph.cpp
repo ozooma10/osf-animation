@@ -124,10 +124,7 @@ namespace OSF::Scene
 
 		const auto def = definition;
 		const auto* node = def.get();
-
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(participants.begin(), participants.end(), static_cast<RE::Actor*>(player)) != participants.end();
+		const bool hasPlayer = HasPlayer(participants);
 
 		// Cues are deferred until the tick's other entries have run. `def` pins the definition, so node entries stay valid.
 		std::vector<const Registry::CueEntry*> cues;
@@ -280,10 +277,7 @@ namespace OSF::Scene
 	void SceneRuntime::EngageDefaultPlayerInputLock(std::int32_t a_handle, bool a_playerInputLock,
 		const std::vector<RE::Actor*>& a_participants)
 	{
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(a_participants.begin(), a_participants.end(), static_cast<RE::Actor*>(player)) != a_participants.end();
-		if (!hasPlayer) {
+		if (!HasPlayer(a_participants)) {
 			return;
 		}
 		if (!a_playerInputLock) {
@@ -298,10 +292,7 @@ namespace OSF::Scene
 	void SceneRuntime::EngageDefaultCamera(std::int32_t a_handle,
 		bool a_playerInputLock, std::string_view a_cameraOverride, const std::vector<RE::Actor*>& a_participants)
 	{
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(a_participants.begin(), a_participants.end(), static_cast<RE::Actor*>(player)) != a_participants.end();
-		if (!hasPlayer) {
+		if (!HasPlayer(a_participants)) {
 			return;
 		}
 		// Same gate as the input lock: opting out keeps the free camera too.
@@ -317,10 +308,10 @@ namespace OSF::Scene
 				REX::DEBUG("[Scene] scene {:#010x} camera override '{}' is unknown — no-op", a_handle, a_cameraOverride);
 				return;
 			}
-			RunCamera(a_handle, *state, hasPlayer, 0.0f);
+			RunCamera(a_handle, *state, true, 0.0f);
 			return;
 		}
-		// An authored entry-node enter camera wins; DispatchLifecycleCamera engages it.
+		// An authored entry-node enter camera wins; DispatchLifecycleTracks engages it.
 		SlotView view;
 		if (SnapshotSlot(a_handle, view); const auto def = view.definition) {
 			if (const auto* node = def.get()) {
@@ -332,15 +323,12 @@ namespace OSF::Scene
 			}
 		}
 		REX::DEBUG("[Scene] scene {:#010x} default camera engaged — no authored camera, framing cast with native-assisted orbit", a_handle);
-		RunCamera(a_handle, Registry::CameraState::kSceneOrbit, hasPlayer, 0.0f);
+		RunCamera(a_handle, Registry::CameraState::kSceneOrbit, true, 0.0f);
 	}
 
 	void SceneRuntime::FadeSceneStart(std::int32_t a_handle, bool a_fade, const std::vector<RE::Actor*>& a_participants)
 	{
-		auto*      player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(a_participants.begin(), a_participants.end(), static_cast<RE::Actor*>(player)) != a_participants.end();
-		if (!hasPlayer) {
+		if (!HasPlayer(a_participants)) {
 			return;
 		}
 		if (!a_fade) {
@@ -401,16 +389,13 @@ namespace OSF::Scene
 			REX::DEBUG("[Scene] scene {:#010x} scene controls disabled by config", a_handle);
 			return;
 		}
-		auto*      player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(a_participants.begin(), a_participants.end(), static_cast<RE::Actor*>(player)) != a_participants.end();
-		if (!hasPlayer) {
+		if (!HasPlayer(a_participants)) {
 			return;
 		}
 		Input::Grant grant;
 		grant.handle = a_handle;
 		grant.capabilities = controls.capabilities;
-		grant.driver = player;
+		grant.driver = RE::PlayerCharacter::GetSingleton();
 		grant.locked = controls.locked;
 		RecordInputChannel(a_handle, grant);
 		REX::DEBUG("[Scene] scene {:#010x} scene controls engaged (capabilities {:#x}, locked {})", a_handle, grant.capabilities, grant.locked);
@@ -451,35 +436,20 @@ namespace OSF::Scene
 		}
 	}
 
-	std::int32_t SceneRuntime::Start(const Registry::NodeRef& a_definition, std::int32_t a_startStage,
-		const std::vector<RE::Actor*>& a_participants, const AnchorOverride& a_anchor, const StartOverrides& a_over)
+	std::int32_t SceneRuntime::QueueStartSlot(
+		std::string_view                             a_node,
+		std::int32_t                                 a_startStage,
+		const std::vector<RE::Actor*>&               a_participants,
+		const Registry::NodeRef&                     a_definition,
+		std::optional<Animation::PlaybackPlan>       a_plan,
+		const AnchorOverride&                        a_anchor,
+		const StartOverrides&                        a_over,
+		float                                        a_defaultSpeed,
+		bool                                         a_playerInputLock,
+		bool                                         a_fade,
+		std::optional<Animation::WorldPlacementMode> a_worldPlacement)
 	{
-		OSF_PROFILE_SCOPE("Scene.Start");
-		auto& registry = Registry::ContentRegistry::GetSingleton();
-		auto  selected = a_definition;
-		if (selected && selected->legacyStages && !selected->legacyStages->empty() && a_startStage > 0) {
-			if (a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= selected->legacyStages->size())
-				return 0;
-			selected = registry.Find((*selected->legacyStages)[a_startStage], selected);
-			a_startStage = 0;
-		}
-		const auto definition = registry.ResolveLoopGlobals(selected);
-		if (!definition || a_participants.empty() || a_participants.size() != definition->roles.size() ||
-			a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= definition->stages.size()) return 0;
-		const auto& a_id = definition->id;
-		// Every def start funnels here: participants[i] must satisfy roles[i]'s filters.
-		if (definition) {
-			const std::size_t n = std::min(a_participants.size(), definition->roles.size());
-			for (std::size_t i = 0; i < n; i++) {
-				if (!Matchmaking::RoleAccepts(definition->roles[i], a_participants[i])) {
-					REX::WARN("[Scene] start '{}' refused — actor {:X} fails role '{}' filters",
-						a_id, a_participants[i] ? a_participants[i]->formID : 0, definition->roles[i].name);
-					return 0;
-				}
-			}
-		}
-
-		const std::int32_t handle = MintSlot(a_id, a_participants);
+		const std::int32_t handle = MintSlot(a_node, a_participants);
 		if (!handle) {
 			return 0;
 		}
@@ -487,15 +457,18 @@ namespace OSF::Scene
 		{
 			std::lock_guard l{ _lock };
 			if (Slot* s = Resolve(handle)) {
-				s->definition = definition;
+				s->definition = a_definition;
 				s->anchorRef.reset(a_over.anchorRef);
 				s->anchorBase = a_over.anchorBase;
 				if (a_anchor.set) {
 					s->anchor = a_anchor;
 				}
 				s->loopScale = a_over.loopScale;
-				s->speed.Set(a_over.speed.value_or(1.0f));
-				s->worldPlacement = a_over.worldPlacement;
+				s->speed.Set(a_over.speed.value_or(a_defaultSpeed));
+				if (a_plan) {
+					s->speed.Apply(*a_plan);
+				}
+				s->worldPlacement = a_worldPlacement;
 				s->cameraOverridden = a_over.camera.has_value();
 				s->playerInputLockOverride = a_over.playerInputLock;
 				s->sceneControlsOverride = a_over.sceneControls;
@@ -504,15 +477,16 @@ namespace OSF::Scene
 		auto p = std::make_shared<PreparedTransition>();
 		p->context.scene = handle;
 		p->context.kind = Preparation::Kind::Start;
-		p->context.toNode = a_id;
+		p->context.toNode = std::string(a_node);
 		p->context.toStage = a_startStage;
-		p->old = { a_id, a_participants, 0, definition, a_over.camera.has_value() };
+		p->old = { std::string(a_node), a_participants, 0, a_definition, a_over.camera.has_value() };
 		p->cast = a_participants;
-		p->target = definition;
+		p->target = a_definition;
+		p->plan = std::move(a_plan);
 		p->overrides = a_over;
 		p->defaults = true;
-		p->playerInputLock = a_over.playerInputLock.value_or(definition ? definition->playerInputLock : true);
-		p->fade = a_over.fade.value_or(definition ? definition->fade : false);
+		p->playerInputLock = a_playerInputLock;
+		p->fade = a_fade;
 		if (!QueuePreparation(p)) {
 			ReleaseSlot(handle);
 			return 0;
@@ -520,9 +494,65 @@ namespace OSF::Scene
 		return handle;  // reserved; SCENE_BEGIN is emitted only after preparation/playback commit
 	}
 
+	std::int32_t SceneRuntime::Start(const Registry::NodeRef& a_definition, std::int32_t a_startStage,
+		const std::vector<RE::Actor*>& a_participants, const AnchorOverride& a_anchor, const StartOverrides& a_over,
+		const std::vector<std::string>* a_roles)
+	{
+		OSF_PROFILE_SCOPE("Scene.Start");
+		if (!a_definition) {
+			return 0;
+		}
+		std::vector<RE::Actor*>        boundCast;
+		const std::vector<RE::Actor*>* cast = &a_participants;
+		if (a_roles) {
+			if (a_participants.size() != a_roles->size()) {
+				REX::ERROR("[Scene] StartSceneRoles '{}': {} actor(s) vs {} role name(s)",
+					a_definition->id, a_participants.size(), a_roles->size());
+				return 0;
+			}
+			std::string bindingError;
+			if (!Matchmaking::BindSceneRoles(*a_definition, a_participants, *a_roles, boundCast, bindingError)) {
+				REX::ERROR("[Scene] StartSceneRoles '{}': {}", a_definition->id, bindingError);
+				return 0;
+			}
+			cast = &boundCast;
+		}
+
+		auto& registry = Registry::ContentRegistry::GetSingleton();
+		auto  selected = a_definition;
+		if (selected->legacyStages && !selected->legacyStages->empty() && a_startStage > 0) {
+			if (a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= selected->legacyStages->size()) {
+				return 0;
+			}
+			selected = registry.Find((*selected->legacyStages)[a_startStage], selected);
+			a_startStage = 0;
+		}
+		const auto definition = registry.ResolveLoopGlobals(selected);
+		if (!definition || cast->empty() || cast->size() != definition->roles.size() ||
+			a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= definition->stages.size()) {
+			return 0;
+		}
+		const auto& id = definition->id;
+		// Every def start funnels here: participants[i] must satisfy roles[i]'s filters.
+		for (std::size_t i = 0; i < cast->size(); ++i) {
+			if (!Matchmaking::RoleAccepts(definition->roles[i], (*cast)[i])) {
+				REX::WARN("[Scene] start '{}' refused — actor {:X} fails role '{}' filters",
+					id, (*cast)[i] ? (*cast)[i]->formID : 0, definition->roles[i].name);
+				return 0;
+			}
+		}
+
+		return QueueStartSlot(
+			id, a_startStage, *cast, definition, std::nullopt, a_anchor, a_over,
+			/*a_defaultSpeed*/ 1.0f,
+			a_over.playerInputLock.value_or(definition->playerInputLock),
+			a_over.fade.value_or(definition->fade),
+			a_over.worldPlacement);
+	}
+
 	bool SceneRuntime::Stop(std::int32_t a_scene)
 	{
-		SlotView view;
+		std::string oldNode;
 		{
 			std::lock_guard l{ _lock };
 			Slot*           s = Resolve(a_scene);
@@ -543,13 +573,12 @@ namespace OSF::Scene
 			}
 			if (s->transitioning)
 				return false;
-			view.node = s->node;
-			view.participants = s->participants;
+			oldNode = s->node;
 			s->terminationCause = TerminationCause::kCancelled;
 			s->transitioning = true;
 		}
 
-		ApplyTransition(a_scene, view.node, /*a_newNode*/ "", /*a_end*/ true, TransitionOrigin::Caller);
+		ApplyTransition(a_scene, oldNode, /*a_newNode*/ "", /*a_end*/ true, TransitionOrigin::Caller);
 		return true;
 	}
 
@@ -565,29 +594,6 @@ namespace OSF::Scene
 		return Stop(handle);
 	}
 
-	std::int32_t SceneRuntime::StartFromDef(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_participants,
-		const StartOverrides& a_over, std::int32_t a_startStage)
-	{
-		const auto def = Registry::ContentRegistry::GetSingleton().Find(a_sceneId);
-		if (!def) {
-			REX::ERROR("[Scene] StartFromDef: no scene def '{}'", a_sceneId);
-			return 0;
-		}
-		return Start(def, a_startStage, a_participants, AnchorOverride{}, a_over);
-	}
-
-	std::int32_t SceneRuntime::StartFromDefAt(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_participants,
-		RE::NiPoint3 a_anchorPos, float a_anchorHeading, const StartOverrides& a_over, std::int32_t a_startStage)
-	{
-		const auto def = Registry::ContentRegistry::GetSingleton().Find(a_sceneId);
-		if (!def) {
-			REX::ERROR("[Scene] StartFromDefAt: no scene def '{}'", a_sceneId);
-			return 0;
-		}
-		return Start(def, a_startStage, a_participants,
-			AnchorOverride{ true, a_anchorPos, a_anchorHeading }, a_over);
-	}
-
 	std::int32_t SceneRuntime::StartFromPlan(const std::vector<RE::Actor*>& a_participants, Animation::PlaybackPlan a_plan,
 		std::int32_t a_startStage, const AnchorOverride& a_anchor, const StartOverrides& a_over)
 	{
@@ -597,76 +603,16 @@ namespace OSF::Scene
 		if (a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= a_plan.stages.size()) {
 			return 0;
 		}
-		if (a_anchor.set) {
-			a_plan.anchorResolved = true;
-			a_plan.restoreTransformsOnEnd = true;
-			a_plan.anchorPos = a_anchor.pos;
-			a_plan.anchorHeading = a_anchor.heading;
-		}
-		if (a_over.worldPlacement.has_value()) {
-			a_plan.SetWorldPlacementMode(*a_over.worldPlacement);
-		}
-		const std::int32_t handle = MintSlot("$adhoc", a_participants);
-		if (!handle) {
-			return 0;
-		}
-		{
-			std::lock_guard l{ _lock };
-			auto* s = Resolve(handle);
-			s->anchor = a_anchor;
-			s->anchorRef.reset(a_over.anchorRef);
-			s->anchorBase = a_over.anchorBase;
-			s->speed.Set(a_over.speed.value_or(a_plan.speed));
-			s->speed.Apply(a_plan);
-			s->loopScale = a_over.loopScale;
-			s->cameraOverridden = a_over.camera.has_value();
-			s->playerInputLockOverride = a_over.playerInputLock;
-			s->sceneControlsOverride = a_over.sceneControls;
-			s->worldPlacement = a_over.worldPlacement.value_or(a_plan.anchored ?
-				Animation::WorldPlacementMode::kAnchorAndPin : Animation::WorldPlacementMode::kFollowActor);
-			ApplyScenePlacement(a_plan, a_anchor, {}, s->baseline, a_participants);
-		}
-		auto p = std::make_shared<PreparedTransition>();
-		p->context.scene = handle;
-		p->context.kind = Preparation::Kind::Start;
-		p->context.toNode = "$adhoc";
-		p->context.toStage = a_startStage;
-		p->old = { "$adhoc", a_participants, 0, {}, a_over.camera.has_value() };
-		p->cast = a_participants;
-		p->plan = std::move(a_plan);
-		p->overrides = a_over;
-		p->defaults = true;
-		p->playerInputLock = a_over.playerInputLock.value_or(true);
-		p->fade = a_over.fade.value_or(false);
-		if (!QueuePreparation(p)) {
-			ReleaseSlot(handle);
-			return 0;
-		}
-		return handle;
-	}
-
-	std::int32_t SceneRuntime::StartFromDefRoles(std::string_view a_sceneId, const std::vector<RE::Actor*>& a_actors,
-		const std::vector<std::string>& a_roles, const AnchorOverride& a_anchor, const StartOverrides& a_over,
-		std::int32_t a_startStage)
-	{
-		const auto def = Registry::ContentRegistry::GetSingleton().Find(a_sceneId);
-		if (!def) {
-			REX::ERROR("[Scene] StartSceneRoles: no scene def '{}'", a_sceneId);
-			return 0;
-		}
-		if (a_actors.size() != a_roles.size()) {
-			REX::ERROR("[Scene] StartSceneRoles '{}': {} actor(s) vs {} role name(s)",
-				a_sceneId, a_actors.size(), a_roles.size());
-			return 0;
-		}
-		std::vector<RE::Actor*> ordered;
-		std::string bindingError;
-		if (!Matchmaking::BindSceneRoles(*def, a_actors, a_roles, ordered, bindingError)) {
-			REX::ERROR("[Scene] StartSceneRoles '{}': {}", a_sceneId, bindingError);
-			return 0;
-		}
-
-		return Start(def, a_startStage, ordered, a_anchor, a_over);
+		const auto placement = a_over.worldPlacement.value_or(a_plan.anchored
+			? Animation::WorldPlacementMode::kAnchorAndPin
+			: Animation::WorldPlacementMode::kFollowActor);
+		const float defaultSpeed = a_plan.speed;
+		return QueueStartSlot(
+			"$adhoc", a_startStage, a_participants, {}, std::move(a_plan), a_anchor, a_over,
+			defaultSpeed,
+			a_over.playerInputLock.value_or(true),
+			a_over.fade.value_or(false),
+			placement);
 	}
 
 	bool SceneRuntime::TakeEdge(std::int32_t a_scene,
@@ -674,7 +620,6 @@ namespace OSF::Scene
 	{
 		std::string oldNode;
 		std::string newNode;
-		std::vector<RE::Actor*> participants;
 		bool end = false;
 		bool covered = false;
 		{
@@ -698,7 +643,6 @@ namespace OSF::Scene
 			}
 			covered = edge->covered;
 			oldNode = s->node;
-			participants = s->participants;
 			if (edge->to == "$end") {
 				end = true;
 			} else if (s->singleStage) {
@@ -734,7 +678,7 @@ namespace OSF::Scene
 			std::lock_guard l{ _lock };
 			const auto* s = Resolve(a_scene);
 			if (!s || s->transitioning || !s->playbackId || s->participants.empty()) return false;
-			view = { s->node, s->participants, s->playbackId, s->definition, s->cameraOverridden };
+			view = s->MakeView();
 			singleStage = s->singleStage;
 		}
 		auto& gm = Animation::GraphManager::GetSingleton();
@@ -783,7 +727,6 @@ namespace OSF::Scene
 		std::int32_t handle = 0;
 		std::string oldNode;
 		std::string newNode;
-		std::vector<RE::Actor*> participants;
 		bool end = false;
 		bool covered = false;
 		bool tookEdge = false;
@@ -810,7 +753,6 @@ namespace OSF::Scene
 			}
 
 			oldNode = s->node;
-			participants = s->participants;
 
 			// Files scenes have no edges and end here; returning false instead would leak the handle.
 			const auto def = s->definition;
@@ -873,18 +815,62 @@ namespace OSF::Scene
 
 	std::int32_t SceneRuntime::EdgeCount(std::int32_t a_scene)
 	{
-		return static_cast<std::int32_t>(AdvanceEdges(a_scene).size());
+		std::lock_guard l{ _lock };
+		const Slot* s = Resolve(a_scene);
+		const auto* node = s ? s->definition.get() : nullptr;
+		if (!node) {
+			return 0;
+		}
+		std::int32_t count = 0;
+		for (const auto& e : node->edges) {
+			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
+				++count;
+			}
+		}
+		return count;
 	}
 
 	std::string SceneRuntime::EdgeId(std::int32_t a_scene, std::int32_t a_index)
 	{
-		const auto edges = AdvanceEdges(a_scene);
-		return (a_index >= 0 && static_cast<std::size_t>(a_index) < edges.size()) ? edges[a_index].id : std::string{};
+		if (a_index < 0) {
+			return {};
+		}
+		std::lock_guard l{ _lock };
+		const Slot* s = Resolve(a_scene);
+		const auto* node = s ? s->definition.get() : nullptr;
+		if (!node) {
+			return {};
+		}
+		std::int32_t idx = 0;
+		for (const auto& e : node->edges) {
+			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
+				if (idx++ == a_index) {
+					return e.id;
+				}
+			}
+		}
+		return {};
 	}
 
 	std::string SceneRuntime::EdgeLabel(std::int32_t a_scene, std::int32_t a_index)
 	{
-		const auto edges = AdvanceEdges(a_scene);
-		return (a_index >= 0 && static_cast<std::size_t>(a_index) < edges.size()) ? edges[a_index].label : std::string{};
+		if (a_index < 0) {
+			return {};
+		}
+		std::lock_guard l{ _lock };
+		const Slot* s = Resolve(a_scene);
+		const auto* node = s ? s->definition.get() : nullptr;
+		if (!node) {
+			return {};
+		}
+		std::int32_t idx = 0;
+		for (const auto& e : node->edges) {
+			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
+				if (idx++ == a_index) {
+					return e.labelKey.empty() ? e.label : e.labelKey;
+				}
+			}
+		}
+		return {};
 	}
 }
