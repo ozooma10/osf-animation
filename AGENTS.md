@@ -4,8 +4,8 @@ SFSE plugin - the **engine** of **OSF**, a scene framework for Starfield (NAFSF 
 **content-neutral**: it provides policy *mechanisms* (control/camera lock, fade, equipment-strip,
 voice/sound, camera hold).
 
-The current candidate is **2.0.0 (unreleased)**: motion schema 2 global nodes, scene ABI 2.0,
-services ABI 1.0, catalog schema 1 and compact provider input 1. The unpublished 1.5 baseline
+The current release is **2.0.0**: motion schema 2 global nodes, scene ABI 2.0,
+services ABI 1.0 (1.1 typed control/match queries), catalog schema 1 and compact provider input 1. The unpublished 1.5 baseline
 was superseded. Published 1.4 content and clients have a bounded boundary adapter; see
 `docs/V2_MIGRATION.md#published-14-compatibility` (asynchronous admission remains, live compatibility is unqualified). Use `docs/V2_MIGRATION.md` and `docs/internal/RELEASE_2.0.0_ACCEPTANCE.md` for the
 implemented contract and candidate-specific evidence; dated design/profiling records are historical.
@@ -16,9 +16,9 @@ Keep player and mod-author guides in `docs/`. Engine design notes and release wo
 
 - **Native (C++/DLL):** build both DLLs + deploy with `xmake` (mode `releasedbg` — `xmake f -m releasedbg`,
   then `xmake`). This is the only thing an agent compiles.
-- **Tests:** `xmake test` builds and runs the fifteen engine-free C++ suites (profiler core, shared preparation/rollback, actor-state ownership/reconciliation, persistence broker,
+- **Tests:** `xmake test` builds and runs the sixteen engine-free C++ suites (profiler core, shared preparation/rollback, actor-state ownership/reconciliation, persistence broker,
   native scene-event callbacks, browser/engine API boundary, generated GLTF/GLB/gzip import fixtures,
-  synthetic AF/rig/BA2 fixtures, playback session transitions/marks, frame clock/clip specs, clip-duration cache, additive pose math, shared scene launcher, sound registry, scene registry — the registry pair run from
+  synthetic AF/rig/BA2 fixtures, playback session transitions/marks, frame clock/clip specs, clip-duration cache, additive pose math, orbit camera/input routing, shared scene launcher, sound registry, scene registry — the registry pair run from
   `test/fixtures`; the scene registry suite also exercises the production catalog builder). Run it after
   native changes; exit code is the failure count. The view has its own suite:
   `npm --prefix extensions/browser/ui run verify` (typecheck + build + vitest).

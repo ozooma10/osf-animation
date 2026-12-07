@@ -14,6 +14,29 @@ Open release checks include consumer continuation and recovery, camera and input
 visible transitions, audible playback, physical controller use and a real mod-manager upgrade.
 See the [live gate matrix](#current-candidate-live-gates) for the required observations.
 
+## Post-camera & refactor live gate, 2026-12-07
+
+Run `build/smoke/20261207-134254-863-afa957da` passed all 14 stages (`automatedPassed=true`,
+`completeAutomatedSuite=true`) against source revision `224c234` (orbit camera overhaul, MMB
+free-fly handoff, OSF Settings camera options/gamepad parity, and the 5-phase architecture
+cleanup) with `-Hosts Deployed` (deployed OSF UI 2.1.0 and OSF Settings 1.2.0):
+
+- **71/71 live in-game assertions passed** (including `camera.orbit`, `camera.restore`,
+  `mechanisms.*`, `pose.additive-mask`, `persistence.save-reengage`, `persistence.load-restoration`,
+  `integration.browser-*`, `integration.wheel`, `multi-actor.*`, and `foundation.*`).
+- **16/16 native C++ suites**, **163/163 Browser UI tests** (with typecheck + Vite build),
+  58 Papyrus signature checks, both archive checks, and the 5-combination repeated FOMOD install
+  matrix passed.
+
+| Verified production artifact (`224c234`) | SHA-256 |
+| --- | --- |
+| Animation DLL | `873F6ACCD25F19B4F9FCFF916F8DB30BE420DA8155D16CB4294C3574D3637480` |
+| Animation 2.0.0 ZIP | `36A8CACCAD603CD8AAB647457EFFD649E89A81ADE1B9C27E2E7A2403F1C99421` |
+| Browser 2.0.0 ZIP | `C047008023C1C9C5C71CFC0B0A8FFBFC3E69A43F4A3FAADBAB184E15A09DBD4F` |
+
+This documentation entry and the 2.0.0 changelog/Nexus stamp follow that run; no native or script
+code changed after `224c234`, and the retained receipt above is not rewritten.
+
 ## Preparer regression runs, 2026-12-02
 
 These results use the development ABI numbers in effect at the time. Run paths below are

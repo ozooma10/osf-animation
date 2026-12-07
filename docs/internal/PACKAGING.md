@@ -4,10 +4,10 @@ The engine and the optional browser/wheel now have separate release archives. Bo
 Browser sources and installer definitions live in `extensions/browser/`; the root `tools/` and
 `packaging/` scripts remain the build, deployment, and release entry points.
 
-The unpublished 2.0.0 candidate consists of **OSF Animation v2.0.0.zip** and the optional
+The 2.0.0 release consists of **OSF Animation v2.0.0.zip** and the optional
 **OSF Animation Browser v2.0.0.zip**, each with its checksum and manifest.
-Player-facing replacement and settings instructions are in [UPGRADING.md](../UPGRADING.md).
-The [changelog](../../CHANGELOG.md) remains marked unreleased until publication.
+Player-facing install and upgrade notes are in [README.md](../../README.md#installing-or-upgrading-to-200) and [V2_MIGRATION.md](../V2_MIGRATION.md).
+Release notes live in [CHANGELOG.md](../../CHANGELOG.md).
 
 ```powershell
 packaging\build-archive.ps1

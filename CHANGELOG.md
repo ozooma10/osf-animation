@@ -2,12 +2,12 @@
 
 All notable changes to OSF Animation are documented here.
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-07
 
 This release includes the work previously planned as 1.5.0, which was superseded before
-publication. The previous published release is 1.4.0. See [upgrading](docs/UPGRADING.md),
-[content/API migration](docs/V2_MIGRATION.md), and [release acceptance](docs/internal/RELEASE_2.0.0_ACCEPTANCE.md).
-Offline and historical live passes do not imply acceptance of the final candidate.
+publication. The previous published release is 1.4.0. See [installing or upgrading](README.md#installing-or-upgrading-to-200),
+[content/API migration](docs/V2_MIGRATION.md), [scene camera controls](docs/SCENE_CAMERA.md), and
+[release acceptance](docs/internal/RELEASE_2.0.0_ACCEPTANCE.md).
 
 ### Published 1.4 compatibility
 
@@ -42,7 +42,7 @@ Offline and historical live passes do not imply acceptance of the final candidat
 - The nested scene/node address, `entry`, `linearStages`, node `use` splice and synthetic `#s`
   addresses are retired. A single-node `id` plus `clip`/`stages` shorthand remains. Prop-template
   `use` remains supported. Stage indices address actual playback segments inside a node.
-- **Scene ABI 2.0, engine services ABI 1.0, catalog schema 1 and compact provider input schema 1**
+- **Scene ABI 2.0, engine services ABI 1.0 (with 1.1 typed control/match queries), catalog schema 1 and compact provider input schema 1**
   are the new baselines; engine services and the catalog are published for the first time. Development
   native consumers built against the interim numbers must rebuild; update Papyrus and authored content
   together. The persistence C ABI is unchanged, and Animation remains its host. Browser, Intimacy, Seduce
@@ -68,6 +68,13 @@ Offline and historical live passes do not imply acceptance of the final candidat
 
 ### Added
 
+- **Overhauled scene orbit camera:** lockstep FreeFly-driven orbit with critically damped smoothing
+  (`Snappy`, `Balanced`, `Cinematic`), wall/ceiling collision with asymmetric pull-in and smart entry
+  side, Hold-RMB screen-space framing and bone-locked focus shifting (with mouse/keyboard and gamepad
+  D-pad parity), seamless MMB / R3 free-fly handoff and exit glides (available even when
+  `sceneControlsMode` revokes playback controls), seamless third-person and first-person scene exit
+  handback, and OSF Settings camera options (`Sensitivity`, `Invert Y`, `Smoothness`, `Wall collision`).
+  See [scene camera](docs/SCENE_CAMERA.md).
 - **Live alignment:** select a participant, nudge position/heading, reset or save offsets.
   Deltas apply over authored placement across revisits; the HUD marks unsaved changes.
 - **Same-cast transitions and role swaps:** query or exact-node requests retain the handle,
@@ -102,8 +109,8 @@ Offline and historical live passes do not imply acceptance of the final candidat
   search problems and repair hints, reload, compare results, and copy a report.
 - **Development-only profiler** for scopes, lock waits, allocations, per-frame cost and trace dumps.
   Its separate override build is excluded from normal deployment and release packages.
-- **Repeatable release validation:** 15 native suites, Browser verification, private Papyrus/import
-  fixtures, archive verification, five repeated installer combinations and an optional 69-case
+- **Repeatable release validation:** 16 native suites, Browser verification, private Papyrus/import
+  fixtures, archive verification, five repeated installer combinations and an optional 71-case
   disposable game suite. Exact results and acceptance limits live in each retained report.
 
 ### Changed
