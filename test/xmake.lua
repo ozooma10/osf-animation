@@ -71,6 +71,13 @@ target("osf-frame-clock-test")
     add_files("../src/Util/ClipPath.cpp", "../src/Util/NativeMainThreadQueue.cpp", "FrameClockTest.cpp")
     add_includedirs("../src")
 
+target("osf-orbit-camera-test")
+    set_kind("binary")
+    set_default(false)
+    add_tests("default")
+    add_files("../src/Camera/OrbitCamera.cpp", "OrbitCameraTest.cpp")
+    add_includedirs("../src")
+
 target("osf-playback-session-test")
     set_kind("binary")
     set_default(false)

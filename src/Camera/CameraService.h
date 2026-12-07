@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Camera/OrbitCamera.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -28,6 +30,10 @@ namespace OSF::Camera
 		// Gates features that write runtime-verified PlayerCamera/FreeFly fields for this game build.
 		void SetRawLayoutSupport(bool a_enabled);
 		[[nodiscard]] bool RawLayoutSupport() const;
+
+		// Installs verified vfunc hooks on FreeFlyCameraState (Update/GetRotation/GetTranslation)
+		// so kSceneOrbit drives the camera in lockstep with Starfield's camera pass. Idempotent.
+		bool InstallHooks();
 
 		// Ref-counted; each true must be matched by one false.
 		void SetStandaloneLock(bool a_enable);
@@ -90,7 +96,13 @@ namespace OSF::Camera
 		void NativeFreeCamExit();
 		void RestoreAfterPlayerFreeCam(PlayerFreeCamReturn a_mode);
 
-		void DriveSceneOrbit();
+		void DriveSceneOrbit(void* a_state = nullptr);
+		bool ReadActiveOrbitRotation(void* a_state, float (&a_outQuat)[4]);
+		bool ReadActiveOrbitTranslation(void* a_state, float (&a_outPos)[3]);
+
+		static void FreeFlyUpdateThunk(void* a_this, void* a_nextState);
+		static void FreeFlyGetRotationThunk(void* a_this, void* a_outQuat);
+		static void FreeFlyGetTranslationThunk(void* a_this, void* a_outPos);
 
 		std::mutex lock;
 		std::atomic<std::uint64_t> taskEpoch{ 1 };
@@ -110,30 +122,18 @@ namespace OSF::Camera
 		std::atomic<PlayerFreeCamReturn> playerFreeCamReturn{ PlayerFreeCamReturn::kNone };
 		std::atomic<std::uint32_t> inspectionOrbitHolds{ 0 };
 
+		std::atomic<bool> freeFlyHooksInstalled{ false };
 		std::atomic<bool> orbitDriving{ false };
-		std::mutex        driveLock;              // serializes DriveSceneOrbit across job threads
-		std::int64_t      lastDriveMs = 0;
-		// Current values low-pass toward the input-driven targets.
-		float             orbitAzimuth = 0.0f;    // radians about world Z
-		float             orbitElevation = 0.0f;  // radians, + = above center
-		float             orbitRadius = 0.0f;     // meters
-		float             orbitTargetAzimuth = 0.0f;
-		float             orbitTargetElevation = 0.0f;
-		float             orbitTargetRadius = 0.0f;
-		// Seeded once on enter (re-reading a pinned actor's position jitters), then panned by WASD.
-		float             orbitCenterX = 0.0f;
-		float             orbitCenterY = 0.0f;
-		float             orbitCenterZ = 0.0f;    // torso height
-		float             orbitCenterTargetX = 0.0f;
-		float             orbitCenterTargetY = 0.0f;
-		float             orbitCenterTargetZ = 0.0f;
-		float             orbitFloorZ = 0.0f;  // fixed; vertical input must not drag it down
-		// Guarded by driveLock. Any manual input cancels the reframe glide.
-		bool              orbitReframeGlide = false;
+		std::mutex        driveLock;              // serializes DriveSceneOrbit across main/inspection callers
+		std::uint64_t     lastDriveNs = 0;
+		OrbitCamera       orbitCamera;
 		// Guarded by driveLock; validity resets on each enter so a new session can't serve the previous pose.
 		bool              lastOrbitPoseValid = false;
+		void*             lastOrbitState = nullptr;
 		float             lastOrbitPos[3] = {};
 		float             lastOrbitFwd[3] = {};
-		std::vector<std::uint32_t> frameSubjects;  // guarded by driveLock
+		float             lastOrbitQuat[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+		std::vector<std::uint32_t> frameSubjects;    // pending cast seed; guarded by driveLock
+		std::vector<std::uint32_t> trackedSubjects;  // active cast for live bone-centroid tracking; guarded by driveLock
 	};
 }

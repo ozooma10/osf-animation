@@ -3,11 +3,16 @@
 
 #include "Input/InputService.h"
 #include "Player/PlayerInputLockService.h"
+#include "Util/Hooking.h"
+#include "Util/MonotonicClock.h"
+#include "REL/THook.h"
 #include "RE/P/ThirdPersonState.h"
 
 #include <algorithm>
-#include <chrono>
+#include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -60,40 +65,52 @@ namespace OSF::Camera
 		constexpr std::ptrdiff_t kFreeFlyPosOffset = 0x70;
 		constexpr std::ptrdiff_t kFreeFlyRotOffset = 0x7c;
 
+		using FreeFlyUpdate_t = void(void*, void*);
+		using FreeFlyGetRotation_t = void(void*, void*);
+		using FreeFlyGetTranslation_t = void(void*, void*);
+
+		constexpr std::size_t kFreeFlyUpdateSlot = 12;
+		constexpr std::size_t kFreeFlyGetRotationSlot = 13;
+		constexpr std::size_t kFreeFlyGetTranslationSlot = 14;
+
+		// Verified 1.16.244 prologues on RE::VTABLE::FreeFlyCameraState[0] (ID 459741).
+		constexpr std::array<std::uint8_t, 7>  kFreeFlyUpdatePrologue{ 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 };
+		constexpr std::array<std::uint8_t, 10> kFreeFlyGetRotPrologue{ 0xC5, 0xF8, 0x10, 0x41, 0x7C, 0xC5, 0xF8, 0x11, 0x02, 0xC3 };
+		constexpr std::array<std::uint8_t, 9>  kFreeFlyGetTransPrologue{ 0xC5, 0xFB, 0x10, 0x41, 0x70, 0xC5, 0xFB, 0x11, 0x02 };
+
+		std::optional<REL::THookVFT<FreeFlyUpdate_t>>         g_freeFlyUpdateHook;
+		std::optional<REL::THookVFT<FreeFlyGetRotation_t>>    g_freeFlyGetRotHook;
+		std::optional<REL::THookVFT<FreeFlyGetTranslation_t>> g_freeFlyGetTransHook;
+
 		// Normalized zoom [0..2], not meters; <= 0 trips ForceFirstPerson.
 		constexpr float kThirdPersonZoomMin = 0.1f;
 		constexpr float kThirdPersonZoomMax = 2.0f;
 
-		constexpr float kOrbitCenterFwd = 0.5f;      // meters toward the partner
-		constexpr float kOrbitCenterUp = 1.0f;       // meters (torso height)
-		constexpr float kOrbitFloorMargin = 0.3f;    // meters
-		constexpr float kOrbitDefaultRadius = 3.5f;  // meters
-		constexpr float kOrbitDefaultElev = 0.32f;   // radians (~18°)
-		constexpr float kOrbitMinRadius = 1.0f;
-		constexpr float kOrbitMaxRadius = 12.0f;
-		constexpr float kOrbitMouseSens = 0.004f;    // radians per raw mouse unit
-		constexpr float kOrbitPanSpeed = 5.0f;       // m/s
-		constexpr float kOrbitLiftSpeed = 3.0f;      // m/s
-		constexpr float kOrbitWheelStep = 0.6f;      // meters per wheel notch
-		constexpr float kOrbitStickLookSpeed = 2.2f;    // rad/s at full deflection
-		constexpr float kOrbitButtonZoomSpeed = 4.0f;   // m/s
-		constexpr float kOrbitElevLimit = 1.45f;     // ~83°, off the gimbal poles
-		constexpr float kOrbitSmoothTime = 0.07f;    // low-pass tau (s)
-		constexpr float kOrbitReframeTime = 0.35f;   // tau during a reframe glide
-		constexpr float kOrbitFrameFit = 2.5f;       // radius per meter of cast spread
-		constexpr float kOrbitAxisMinSq = 0.04f;     // < 20 cm = co-located
-		constexpr float kPi = 3.14159265f;
-
-		float AngularGap(float a_a, float a_b)
-		{
-			return std::abs(std::remainder(a_a - a_b, 2.0f * kPi));
-		}
+		constexpr float kOrbitCenterFwd = 0.5f;      // fallback meters toward the partner when no subjects exist
+		constexpr float kOrbitCenterUp = 1.0f;       // fallback torso height (meters)
+		constexpr float kDefaultIniMouseSens = 0.0212f;
+		constexpr std::uint64_t kFocusCheckIntervalNs = 250'000'000ULL;
 
 		bool InvertLookY()
 		{
 			// Cache the object, not the value: the Controls menu updates it in place.
 			static const RE::Setting* setting = RE::GetINISetting("bInvertYValues:Controls");
 			return setting && setting->GetType() == RE::Setting::Type::kBool && setting->GetBool();
+		}
+
+		float MouseSensitivityScale()
+		{
+			// Cache the Setting object, not its value: Controls menu updates it live.
+			static const RE::Setting* setting = RE::GetINISetting("fMouseHeadingSensitivity:Controls");
+			if (setting && setting->GetType() == RE::Setting::Type::kFloat) {
+				const float cur = setting->GetFloat(false);
+				const float def = setting->GetFloat(true);
+				const float base = (std::isfinite(def) && def > 0.0f) ? def : kDefaultIniMouseSens;
+				if (std::isfinite(cur) && cur > 0.0f) {
+					return std::clamp(cur / base, 0.25f, 3.0f);
+				}
+			}
+			return 1.0f;
 		}
 
 		// Game thread only. A pilot's camera lives in the ship state machine; Force*Person strands it.
@@ -105,19 +122,6 @@ namespace OSF::Camera
 			}
 			auto* ship = player->GetSpaceship();
 			return ship && ship->GetSpaceshipPilot() == player;
-		}
-
-		std::int64_t NowMs()
-		{
-			using namespace std::chrono;
-			return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-		}
-
-		// Free-camera quaternion convention: forward = (-sin yaw, cos yaw); +pitch tilts up.
-		RE::NiPoint3 LookDirection(float a_yaw, float a_pitch)
-		{
-			const float cp = std::cos(a_pitch);
-			return { -std::sin(a_yaw) * cp, std::cos(a_yaw) * cp, std::sin(a_pitch) };
 		}
 
 		RE::NiQuaternion OrientationQuat(float a_yaw, float a_pitch)
@@ -144,6 +148,164 @@ namespace OSF::Camera
 			rot[2] = q.y;
 			rot[3] = q.z;
 		}
+
+		// FreeFlyCameraState::Update integrates move (SPEED @+0xac), roll (+0x8c/+0x90), lift (+0x94/+0x98),
+		// accumulators (+0x9c..+0xa8), and FOV zoom (+0x68/+0x6c). Zero them so our lockstep pose is authoritative.
+		void ZeroFreeFlyIntegration(void* a_state)
+		{
+			auto* sb = reinterpret_cast<std::byte*>(a_state);
+			*reinterpret_cast<float*>(sb + 0x68) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0x6c) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0x8c) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0x90) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0x94) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0x98) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0x9c) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0xa0) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0xa4) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0xa8) = 0.0f;
+			*reinterpret_cast<float*>(sb + 0xac) = 0.0f;
+		}
+
+		// Game thread only. Samples an actor's upper-torso/chest focal point from live bones so paired
+		// animations smoothly track standing, kneeling, seated, and lying poses.
+		bool ActorFocalPoint(const RE::Actor* a_actor, Vec3& a_outPoint, float& a_outFeetZ)
+		{
+			if (!a_actor || a_actor->IsDeleted()) {
+				return false;
+			}
+			const RE::NiPoint3 loc = a_actor->data.location;
+			if (!std::isfinite(loc.x) || !std::isfinite(loc.y) || !std::isfinite(loc.z)) {
+				return false;
+			}
+			a_outFeetZ = loc.z;
+
+			RE::NiPointer<RE::NiAVObject> root;
+			{
+				const auto loaded = a_actor->loadedData.LockRead();
+				if (*loaded) {
+					root = (*loaded)->data3D;
+				}
+			}
+			if (root) {
+				// Interned once; leaked intentionally so process teardown never releases into a destroyed pool.
+				static const auto* const hipsName = new RE::BSFixedString("C_Hips");
+				static const auto* const headName = new RE::BSFixedString("C_Head");
+
+				const auto readBone = [&](const RE::BSFixedString& a_name, RE::NiPoint3& a_pt) -> bool {
+					auto* obj = root->GetObjectByName(a_name);
+					if (!obj) {
+						return false;
+					}
+					const RE::NiPoint3 p = obj->world.translate;
+					if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+						return false;
+					}
+					// Reject uninitialized origin bones or 1-frame stale post-teleport 3D.
+					const float dx = p.x - loc.x;
+					const float dy = p.y - loc.y;
+					const float dz = p.z - loc.z;
+					if (dx * dx + dy * dy + dz * dz > 6.25f) {
+						return false;
+					}
+					a_pt = p;
+					return true;
+				};
+
+				RE::NiPoint3 hips{}, head{};
+				const bool hasHips = readBone(*hipsName, hips);
+				const bool hasHead = readBone(*headName, head);
+				if (hasHips && hasHead) {
+					a_outPoint = {
+						hips.x * 0.65f + head.x * 0.35f,
+						hips.y * 0.65f + head.y * 0.35f,
+						hips.z * 0.65f + head.z * 0.35f
+					};
+					return true;
+				}
+				if (hasHips) {
+					a_outPoint = { hips.x, hips.y, hips.z + 0.18f };
+					return true;
+				}
+				if (hasHead) {
+					a_outPoint = { head.x, head.y, head.z - 0.35f };
+					return true;
+				}
+			}
+			a_outPoint = { loc.x, loc.y, loc.z + kOrbitCenterUp };
+			return true;
+		}
+
+		struct CastSample
+		{
+			bool  valid{ false };
+			Vec3  centroid{};
+			float minFeetZ{ 0.0f };
+			float spread{ 0.0f };
+			bool  hasLongAxis{ false };
+			float longAxisX{ 0.0f };
+			float longAxisY{ 0.0f };
+		};
+
+		CastSample SampleCastGeometry(const std::vector<std::uint32_t>& a_ids, bool a_withSpreadAndAxis)
+		{
+			CastSample out;
+			if (a_ids.empty()) {
+				return out;
+			}
+			std::vector<Vec3> pts;
+			pts.reserve(a_ids.size());
+			float minFeetZ = std::numeric_limits<float>::max();
+			for (const std::uint32_t id : a_ids) {
+				if (const auto* subject = RE::TESForm::LookupByID<RE::Actor>(id)) {
+					Vec3  pt{};
+					float feetZ = 0.0f;
+					if (ActorFocalPoint(subject, pt, feetZ)) {
+						pts.push_back(pt);
+						minFeetZ = std::min(minFeetZ, feetZ);
+					}
+				}
+			}
+			if (pts.empty()) {
+				return out;
+			}
+			float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+			for (const auto& p : pts) {
+				cx += p.x;
+				cy += p.y;
+				cz += p.z;
+			}
+			const float n = static_cast<float>(pts.size());
+			cx /= n;
+			cy /= n;
+			cz /= n;
+			out.valid = true;
+			out.centroid = { cx, cy, cz };
+			out.minFeetZ = minFeetZ;
+
+			if (a_withSpreadAndAxis) {
+				float spread = 0.0f;
+				float axX = 0.0f, axY = 0.0f, axLenSq = 0.0f;
+				for (std::size_t i = 0; i < pts.size(); ++i) {
+					spread = std::max(spread, std::hypot(pts[i].x - cx, pts[i].y - cy));
+					for (std::size_t j = i + 1; j < pts.size(); ++j) {
+						const float dx = pts[j].x - pts[i].x;
+						const float dy = pts[j].y - pts[i].y;
+						const float d2 = dx * dx + dy * dy;
+						if (d2 > axLenSq) {
+							axLenSq = d2;
+							axX = dx;
+							axY = dy;
+						}
+					}
+				}
+				out.spread = spread;
+				out.hasLongAxis = axLenSq > 0.0f;
+				out.longAxisX = axX;
+				out.longAxisY = axY;
+			}
+			return out;
+		}
 	}
 
 	CameraService& CameraService::GetSingleton()
@@ -160,6 +322,134 @@ namespace OSF::Camera
 	bool CameraService::RawLayoutSupport() const
 	{
 		return g_rawCameraLayoutsAvailable.load(std::memory_order_acquire);
+	}
+
+	bool CameraService::InstallHooks()
+	{
+		if (freeFlyHooksInstalled.load(std::memory_order_acquire)) {
+			return true;
+		}
+		if (!RawLayoutSupport()) {
+			return false;
+		}
+		auto* camera = RE::PlayerCamera::GetSingleton();
+		void* state = camera ? camera->cameraStates[RE::CameraState::kFreeFly] : nullptr;
+		if (!state) {
+			REX::DEBUG("[Camera] FreeFlyCameraState not yet instantiated; deferring vfunc hooks");
+			return false;
+		}
+
+		constexpr REL::ID kFreeFlyVtbl = RE::VTABLE::FreeFlyCameraState[0];
+		const auto        liveVptr = *reinterpret_cast<const std::uintptr_t*>(state);
+		const auto        expectedVptr = kFreeFlyVtbl.address();
+		if (liveVptr != expectedVptr) {
+			REX::WARN("[Camera] FreeFlyCameraState vptr {:#x} != AddressLib ID {} ({:#x}); refusing orbit vfunc hooks",
+				liveVptr, kFreeFlyVtbl.id(), expectedVptr);
+			return false;
+		}
+
+		const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(liveVptr);
+		const bool  okUpdate = Util::Hooking::PrologueMatches(vtbl[kFreeFlyUpdateSlot], kFreeFlyUpdatePrologue);
+		const bool  okRot = Util::Hooking::PrologueMatches(vtbl[kFreeFlyGetRotationSlot], kFreeFlyGetRotPrologue);
+		const bool  okTrans = Util::Hooking::PrologueMatches(vtbl[kFreeFlyGetTranslationSlot], kFreeFlyGetTransPrologue);
+		if (!okUpdate || !okRot || !okTrans) {
+			REX::WARN("[Camera] FreeFlyCameraState prologue mismatch (update={}, rot={}, trans={}); refusing orbit vfunc hooks",
+				okUpdate, okRot, okTrans);
+			return false;
+		}
+
+		g_freeFlyUpdateHook.emplace("[Camera] FreeFlyCameraState::Update", kFreeFlyVtbl, kFreeFlyUpdateSlot, &CameraService::FreeFlyUpdateThunk);
+		g_freeFlyGetRotHook.emplace("[Camera] FreeFlyCameraState::GetRotation", kFreeFlyVtbl, kFreeFlyGetRotationSlot, &CameraService::FreeFlyGetRotationThunk);
+		g_freeFlyGetTransHook.emplace("[Camera] FreeFlyCameraState::GetTranslation", kFreeFlyVtbl, kFreeFlyGetTranslationSlot, &CameraService::FreeFlyGetTranslationThunk);
+
+		if (!g_freeFlyUpdateHook->Enable() || !g_freeFlyGetRotHook->Enable() || !g_freeFlyGetTransHook->Enable()) {
+			if (g_freeFlyUpdateHook->GetEnabled()) g_freeFlyUpdateHook->Disable();
+			if (g_freeFlyGetRotHook->GetEnabled()) g_freeFlyGetRotHook->Disable();
+			if (g_freeFlyGetTransHook->GetEnabled()) g_freeFlyGetTransHook->Disable();
+			g_freeFlyUpdateHook.reset();
+			g_freeFlyGetRotHook.reset();
+			g_freeFlyGetTransHook.reset();
+			REX::WARN("[Camera] failed to enable FreeFlyCameraState vfunc hooks");
+			return false;
+		}
+
+		freeFlyHooksInstalled.store(true, std::memory_order_release);
+		REX::DEBUG("[Camera] installed FreeFlyCameraState vfunc hooks (Update/GetRotation/GetTranslation, vtable ID {})", kFreeFlyVtbl.id());
+		return true;
+	}
+
+	void CameraService::FreeFlyUpdateThunk(void* a_this, void* a_nextState)
+	{
+		auto& svc = CameraService::GetSingleton();
+		if (!svc.orbitDriving.load(std::memory_order_acquire)) {
+			(*g_freeFlyUpdateHook)(a_this, a_nextState);
+			return;
+		}
+		svc.DriveSceneOrbit(a_this);
+		(*g_freeFlyUpdateHook)(a_this, a_nextState);
+	}
+
+	void CameraService::FreeFlyGetRotationThunk(void* a_this, void* a_outQuat)
+	{
+		auto& svc = CameraService::GetSingleton();
+		if (a_outQuat && svc.orbitDriving.load(std::memory_order_acquire)) {
+			float q[4]{};
+			if (svc.ReadActiveOrbitRotation(a_this, q)) {
+				auto* out = reinterpret_cast<float*>(a_outQuat);
+				out[0] = q[0];
+				out[1] = q[1];
+				out[2] = q[2];
+				out[3] = q[3];
+				// Keep [a_this + 0x7c] aligned with our exact quaternion after Update's internal delta step.
+				auto* rot = reinterpret_cast<float*>(reinterpret_cast<std::byte*>(a_this) + kFreeFlyRotOffset);
+				rot[0] = q[0];
+				rot[1] = q[1];
+				rot[2] = q[2];
+				rot[3] = q[3];
+				return;
+			}
+		}
+		(*g_freeFlyGetRotHook)(a_this, a_outQuat);
+	}
+
+	void CameraService::FreeFlyGetTranslationThunk(void* a_this, void* a_outPos)
+	{
+		auto& svc = CameraService::GetSingleton();
+		if (a_outPos && svc.orbitDriving.load(std::memory_order_acquire)) {
+			float p[3]{};
+			if (svc.ReadActiveOrbitTranslation(a_this, p)) {
+				auto* out = reinterpret_cast<float*>(a_outPos);
+				out[0] = p[0];
+				out[1] = p[1];
+				out[2] = p[2];
+				auto* pos = reinterpret_cast<float*>(reinterpret_cast<std::byte*>(a_this) + kFreeFlyPosOffset);
+				pos[0] = p[0];
+				pos[1] = p[1];
+				pos[2] = p[2];
+				return;
+			}
+		}
+		(*g_freeFlyGetTransHook)(a_this, a_outPos);
+	}
+
+	bool CameraService::ReadActiveOrbitRotation(void* a_state, float (&a_outQuat)[4])
+	{
+		std::scoped_lock l{ driveLock };
+		if (!lastOrbitPoseValid || lastOrbitState != a_state) {
+			return false;
+		}
+		std::copy(std::begin(lastOrbitQuat), std::end(lastOrbitQuat), a_outQuat);
+		return true;
+	}
+
+	bool CameraService::ReadActiveOrbitTranslation(void* a_state, float (&a_outPos)[3])
+	{
+		std::scoped_lock l{ driveLock };
+		if (!lastOrbitPoseValid || lastOrbitState != a_state) {
+			return false;
+		}
+		std::copy(std::begin(lastOrbitPos), std::end(lastOrbitPos), a_outPos);
+		return true;
 	}
 
 	void CameraService::QueueTask(std::function<void()> a_task)
@@ -407,97 +697,98 @@ namespace OSF::Camera
 				if (!camera) {
 					return;
 				}
+				const bool wasDriving = orbitDriving.load(std::memory_order_relaxed);
+				// Capture the live camera pose BEFORE switching to kFreeFly so fresh enters swoop seamlessly.
+				bool liveCamValid = false;
+				Vec3 liveCamPos{};
+				Vec3 liveCamFwd{};
+				if (!wasDriving && camera->cameraRoot) {
+					const auto& world = camera->cameraRoot->world;
+					// NiNode row 1 = world forward (+Y in model space; Starfield uses row-vector transforms).
+					liveCamPos = { world.translate.x, world.translate.y, world.translate.z };
+					liveCamFwd = { world.rotate[1][0], world.rotate[1][1], world.rotate[1][2] };
+					liveCamValid =
+						std::isfinite(liveCamPos.x) && std::isfinite(liveCamPos.y) && std::isfinite(liveCamPos.z) &&
+						std::isfinite(liveCamFwd.x) && std::isfinite(liveCamFwd.y) && std::isfinite(liveCamFwd.z);
+				}
+
+				InstallHooks();
 				camera->SetCameraState(RE::CameraState::kFreeFly);
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				{
 					std::scoped_lock l{ driveLock };
 					const float        h = player ? player->data.angle.z : 0.0f;
 					const RE::NiPoint3 loc = player ? player->data.location : RE::NiPoint3{};
-					// Cast seed: center on the midpoint, fit the spread, open side-on to the long axis (side nearest the player's heading).
-					std::vector<RE::NiPoint3> pts;
-					pts.reserve(frameSubjects.size());
-					for (const std::uint32_t id : frameSubjects) {
-						if (const auto* subject = RE::TESForm::LookupByID<RE::Actor>(id)) {
-							pts.push_back(subject->data.location);
-						}
+					if (!frameSubjects.empty()) {
+						trackedSubjects = std::move(frameSubjects);
+						frameSubjects.clear();
+					} else if ((!wasDriving || trackedSubjects.empty()) && player) {
+						trackedSubjects = { player->formID };
 					}
-					frameSubjects.clear();
-					float azimuth = h;
-					float radius = kOrbitDefaultRadius;
-					float centerX, centerY, centerZ;
-					if (pts.empty()) {
-						centerX = loc.x - std::sin(h) * kOrbitCenterFwd;
-						centerY = loc.y + std::cos(h) * kOrbitCenterFwd;
-						centerZ = loc.z + kOrbitCenterUp;
+
+					const CastSample sample = SampleCastGeometry(trackedSubjects, /*a_withSpreadAndAxis*/ true);
+					OrbitEnterSeed seed;
+					seed.alreadyActive = wasDriving;
+					seed.fallbackHeading = h;
+					seed.fallbackOrigin = { loc.x, loc.y, loc.z };
+					seed.hasLiveCamera = liveCamValid;
+					seed.liveCameraPos = liveCamPos;
+					seed.liveCameraFwd = liveCamFwd;
+					if (sample.valid) {
+						seed.castCentroid = sample.centroid;
+						seed.castFloorZ = sample.minFeetZ;
+						seed.castSpread = sample.spread;
+						seed.hasLongAxis = sample.hasLongAxis;
+						seed.longAxisX = sample.longAxisX;
+						seed.longAxisY = sample.longAxisY;
 					} else {
-						float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-						for (const auto& p : pts) {
-							cx += p.x;
-							cy += p.y;
-							cz += p.z;
-						}
-						const float n = static_cast<float>(pts.size());
-						cx /= n;
-						cy /= n;
-						cz /= n;
-						centerX = cx;
-						centerY = cy;
-						centerZ = cz + kOrbitCenterUp;
-						float spread = 0.0f;
-						float axX = 0.0f, axY = 0.0f, axLenSq = 0.0f;
-						for (std::size_t i = 0; i < pts.size(); i++) {
-							spread = std::max(spread, std::hypot(pts[i].x - cx, pts[i].y - cy));
-							for (std::size_t j = i + 1; j < pts.size(); j++) {
-								const float dx = pts[j].x - pts[i].x;
-								const float dy = pts[j].y - pts[i].y;
-								const float d2 = dx * dx + dy * dy;
-								if (d2 > axLenSq) {
-									axLenSq = d2;
-									axX = dx;
-									axY = dy;
-								}
-							}
-						}
-						radius = std::clamp(std::max(kOrbitDefaultRadius, spread * kOrbitFrameFit), kOrbitMinRadius, kOrbitMaxRadius);
-						if (axLenSq > kOrbitAxisMinSq) {
-							const float axisYaw = std::atan2(-axX, axY);
-							const float side1 = axisYaw + 0.5f * kPi;
-							const float side2 = axisYaw - 0.5f * kPi;
-							azimuth = (AngularGap(side1, h) <= AngularGap(side2, h)) ? side1 : side2;
-						}
+						seed.castCentroid = {
+							loc.x - std::sin(h) * kOrbitCenterFwd,
+							loc.y + std::cos(h) * kOrbitCenterFwd,
+							loc.z + kOrbitCenterUp
+						};
+						seed.castFloorZ = loc.z;
 					}
-					if (orbitDriving.load(std::memory_order_relaxed)) {
-						// Live orbit: the user may have steered it, so glide from the rendered pose; lastDriveMs stays live.
-					} else {
-						// Fresh enter: start near the old third-person view so the framing arrives as a swoop.
-						orbitAzimuth = h;
-						orbitElevation = kOrbitDefaultElev;
-						orbitRadius = kOrbitDefaultRadius;
-						orbitCenterX = loc.x;
-						orbitCenterY = loc.y;
-						orbitCenterZ = loc.z + kOrbitCenterUp;
-						lastDriveMs = 0;
+
+					orbitCamera.Enter(seed);
+					if (!wasDriving) {
+						lastDriveNs = 0;
 					}
-					// Unwrap to the nearest turn; a dragged orbit accumulates whole revolutions.
-					orbitTargetAzimuth = orbitAzimuth + std::remainder(azimuth - orbitAzimuth, 2.0f * kPi);
-					orbitTargetElevation = kOrbitDefaultElev;
-					orbitTargetRadius = radius;
-					orbitCenterTargetX = centerX;
-					orbitCenterTargetY = centerY;
-					orbitCenterTargetZ = centerZ;
-					orbitFloorZ = centerZ - kOrbitCenterUp + kOrbitFloorMargin;
-					orbitReframeGlide = true;
 					lastOrbitPoseValid = false;
+					lastOrbitState = nullptr;
+
+					// Seed frame 0 immediately so FreeFly and SceneOrbitPose start valid without a 1-frame gap.
+					if (void* state = camera->cameraStates[RE::CameraState::kFreeFly]) {
+						ZeroFreeFlyIntegration(state);
+						const OrbitPose p0 = orbitCamera.Step(0.0f, {});
+						const RE::NiQuaternion q0 = OrientationQuat(p0.yaw, p0.pitch);
+						WriteFreeFlyTransform(state, { p0.position.x, p0.position.y, p0.position.z }, p0.yaw, p0.pitch);
+						lastOrbitState = state;
+						lastOrbitPos[0] = p0.position.x;
+						lastOrbitPos[1] = p0.position.y;
+						lastOrbitPos[2] = p0.position.z;
+						lastOrbitFwd[0] = p0.forward.x;
+						lastOrbitFwd[1] = p0.forward.y;
+						lastOrbitFwd[2] = p0.forward.z;
+						lastOrbitQuat[0] = q0.w;
+						lastOrbitQuat[1] = q0.x;
+						lastOrbitQuat[2] = q0.y;
+						lastOrbitQuat[3] = q0.z;
+						lastOrbitPoseValid = true;
+					}
 				}
-				orbitDriving.store(true, std::memory_order_relaxed);
+				orbitDriving.store(true, std::memory_order_release);
 				Input::InputService::GetSingleton().SetMouseCapture(true);
 				REX::DEBUG("[Camera] native-assisted scene orbit engaged");
 			});
 			return;
 		}
 		// Stop any TFC driver before vanity; the exit is queued unconditionally to cover a pending enter task.
-		if (orbitDriving.exchange(false, std::memory_order_relaxed)) {
+		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
+			std::scoped_lock dl{ driveLock };
+			lastOrbitPoseValid = false;
+			lastOrbitState = nullptr;
 		}
 		NativeFreeCamExit();
 		QueueTask([this]() {
@@ -532,8 +823,11 @@ namespace OSF::Camera
 				return;
 			}
 			Input::InputService::GetSingleton().SetNativeFreeCamGamepad(a_gamepadPassthrough);
-			if (a_gamepadPassthrough && orbitDriving.exchange(false, std::memory_order_relaxed)) {
+			if (a_gamepadPassthrough && orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 				Input::InputService::GetSingleton().SetMouseCapture(false);
+				std::scoped_lock dl{ driveLock };
+				lastOrbitPoseValid = false;
+				lastOrbitState = nullptr;
 			}
 			if (nativeFreeCamActive.exchange(true, std::memory_order_relaxed)) {
 				// orbit -> pure freefly must restore kFreeWalk; freefly -> orbit is finished by the caller's FreeFly task.
@@ -598,6 +892,10 @@ namespace OSF::Camera
 					return;
 				}
 				Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
+				{
+					std::scoped_lock dl{ driveLock };
+					lastDriveNs = 0;  // do not absorb time spent in free-fly into the first orbit dt
+				}
 				if (auto* camera = RE::PlayerCamera::GetSingleton()) {
 					camera->SetCameraState(RE::CameraState::kFreeFly);
 					Input::InputService::GetSingleton().SetMouseCapture(true);
@@ -623,7 +921,7 @@ namespace OSF::Camera
 		});
 	}
 
-	void CameraService::DriveSceneOrbit()
+	void CameraService::DriveSceneOrbit(void* a_state)
 	{
 		if (!RawLayoutSupport()) {
 			orbitDriving.store(false, std::memory_order_relaxed);
@@ -637,27 +935,18 @@ namespace OSF::Camera
 		if (!camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
 			return;
 		}
-		void* state = camera->cameraStates[RE::CameraState::kFreeFly];
-		if (!state) {
+		void* state = a_state ? a_state : camera->cameraStates[RE::CameraState::kFreeFly];
+		if (!state || state != camera->cameraStates[RE::CameraState::kFreeFly]) {
 			return;
 		}
 
-		// FreeFlyCameraState::Update moves by SPEED(+0xac) * dt * dir in both +0x2dd gate paths. Zero SPEED (persistent),
-		// velocity (+0x68/+0x6c) and accumulators (+0x9c..+0xa8) so the engine can't move our position.
-		{
-			auto* sb = reinterpret_cast<std::byte*>(state);
-			*reinterpret_cast<float*>(sb + 0xac) = 0.0f;
-			*reinterpret_cast<float*>(sb + 0x68) = 0.0f;
-			*reinterpret_cast<float*>(sb + 0x6c) = 0.0f;
-			*reinterpret_cast<float*>(sb + 0x9c) = 0.0f;
-			*reinterpret_cast<float*>(sb + 0xa0) = 0.0f;
-			*reinterpret_cast<float*>(sb + 0xa4) = 0.0f;
-			*reinterpret_cast<float*>(sb + 0xa8) = 0.0f;
-		}
+		const std::uint64_t nowNs = Util::MonotonicNs();
+		ZeroFreeFlyIntegration(state);
 
-		const std::int64_t now = NowMs();
-		float dt = (lastDriveMs == 0) ? 0.0f : static_cast<float>(now - lastDriveMs) / 1000.0f;
-		lastDriveMs = now;
+		float dt = (lastDriveNs == 0 || nowNs <= lastDriveNs)
+			? 0.0f
+			: static_cast<float>(static_cast<double>(nowNs - lastDriveNs) * 1e-9);
+		lastDriveNs = nowNs;
 		dt = std::clamp(dt, 0.0f, 0.1f);
 
 		float mdx = 0.0f, mdy = 0.0f, wheel = 0.0f;
@@ -665,100 +954,66 @@ namespace OSF::Camera
 		input.DrainMouseDelta(mdx, mdy);
 		input.DrainWheelDelta(wheel);
 		const auto pad = input.ReadGamepadState();
-		const float padLift = pad.rightTrigger - pad.leftTrigger;
-		const float padZoom = (pad.rightShoulder ? 1.0f : 0.0f) - (pad.leftShoulder ? 1.0f : 0.0f);
-		const bool padSteering = pad.rightX != 0.0f || pad.rightY != 0.0f || pad.leftX != 0.0f ||
-			pad.leftY != 0.0f || padLift != 0.0f || padZoom != 0.0f;
-		// GetAsyncKeyState is desktop-wide. Background simulation must not pan while
-		// the player types in another application; the engine owns mouse/pad delivery.
-		// Foreground lookup is a cross-process desktop query; refresh it at most every 250 ms (driveLock held).
-		static std::int64_t focusCheckedMs = 0;
-		static bool         gameFocused = false;
-		if (now - focusCheckedMs >= 250 || now < focusCheckedMs) {
+
+		// GetAsyncKeyState is desktop-wide; ignore keys when unfocused or when UI/menus own input.
+		static std::uint64_t focusCheckedNs = 0;
+		static bool          gameFocused = false;
+		if (nowNs - focusCheckedNs >= kFocusCheckIntervalNs || nowNs < focusCheckedNs) {
 			DWORD foregroundPid = 0;
 			GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
 			gameFocused = foregroundPid == GetCurrentProcessId();
-			focusCheckedMs = now;
+			focusCheckedNs = nowNs;
 		}
-		const auto keyDown = [focused = gameFocused](int key) {
-			return focused && (GetAsyncKeyState(key) & 0x8000) != 0;
+		const bool allowKeys = gameFocused && input.KeyboardPanAllowed();
+		const auto keyDown = [allowKeys](int a_vk) {
+			return allowKeys && (GetAsyncKeyState(a_vk) & 0x8000) != 0;
 		};
-		const bool keyW = keyDown('W');
-		const bool keyS = keyDown('S');
-		const bool keyD = keyDown('D');
-		const bool keyA = keyDown('A');
-		// Stick up = camera lowers, matching a mouse drag up (-mdy).
-		orbitTargetAzimuth -= mdx * kOrbitMouseSens + pad.rightX * kOrbitStickLookSpeed * dt;
-		const float lookY = mdy * kOrbitMouseSens - pad.rightY * kOrbitStickLookSpeed * dt;
-		orbitTargetElevation += InvertLookY() ? -lookY : lookY;
-		orbitTargetElevation = std::clamp(orbitTargetElevation, -kOrbitElevLimit, kOrbitElevLimit);
-		orbitTargetRadius -= wheel * kOrbitWheelStep + padZoom * kOrbitButtonZoomSpeed * dt;
-		orbitTargetRadius = std::clamp(orbitTargetRadius, kOrbitMinRadius, kOrbitMaxRadius);
 
-		const float ch = std::cos(orbitAzimuth), sh = std::sin(orbitAzimuth);
-		float panF = pad.leftY, panR = pad.leftX;
-		if (keyW) panF += 1.0f;
-		if (keyS) panF -= 1.0f;
-		if (keyD) panR += 1.0f;
-		if (keyA) panR -= 1.0f;
-		panF = std::clamp(panF, -1.0f, 1.0f);
-		panR = std::clamp(panR, -1.0f, 1.0f);
-		if (panF != 0.0f || panR != 0.0f) {
-			const float step = kOrbitPanSpeed * dt;
-			orbitCenterTargetX += (-sh * panF + ch * panR) * step;  // forward=(-sin,cos), right=(cos,sin)
-			orbitCenterTargetY += (ch * panF + sh * panR) * step;
-		}
-		orbitCenterTargetZ = std::max(orbitCenterTargetZ + padLift * kOrbitLiftSpeed * dt, orbitFloorZ);
+		OrbitInput orbitIn;
+		orbitIn.mouseDx = mdx;
+		orbitIn.mouseDy = mdy;
+		orbitIn.mouseWheel = wheel;
+		orbitIn.mouseSensScale = MouseSensitivityScale();
+		orbitIn.invertY = InvertLookY();
 
-		if (mdx != 0.0f || mdy != 0.0f || wheel != 0.0f || panF != 0.0f || panR != 0.0f || padSteering) {
-			orbitReframeGlide = false;
-		}
+		orbitIn.padRightX = pad.rightX;
+		orbitIn.padRightY = pad.rightY;
+		orbitIn.padLeftX = pad.leftX;
+		orbitIn.padLeftY = pad.leftY;
+		orbitIn.padLift = pad.rightTrigger - pad.leftTrigger;
+		orbitIn.padZoom = (pad.rightShoulder ? 1.0f : 0.0f) - (pad.leftShoulder ? 1.0f : 0.0f);
 
-		// Frame-rate-independent low-pass; alpha = 0 on the first frame (dt unknown).
-		const float tau = orbitReframeGlide ? kOrbitReframeTime : kOrbitSmoothTime;
-		const float alpha = (dt > 0.0f) ? (1.0f - std::exp(-dt / tau)) : 0.0f;
-		orbitAzimuth += (orbitTargetAzimuth - orbitAzimuth) * alpha;
-		orbitElevation += (orbitTargetElevation - orbitElevation) * alpha;
-		orbitRadius += (orbitTargetRadius - orbitRadius) * alpha;
-		orbitCenterX += (orbitCenterTargetX - orbitCenterX) * alpha;
-		orbitCenterY += (orbitCenterTargetY - orbitCenterY) * alpha;
-		orbitCenterZ += (orbitCenterTargetZ - orbitCenterZ) * alpha;
-		if (orbitReframeGlide &&
-			std::abs(orbitTargetAzimuth - orbitAzimuth) < 0.01f &&
-			std::abs(orbitTargetElevation - orbitElevation) < 0.01f &&
-			std::abs(orbitTargetRadius - orbitRadius) < 0.05f &&
-			std::abs(orbitCenterTargetX - orbitCenterX) < 0.05f &&
-			std::abs(orbitCenterTargetY - orbitCenterY) < 0.05f &&
-			std::abs(orbitCenterTargetZ - orbitCenterZ) < 0.05f) {
-			orbitReframeGlide = false;
+		if (keyDown('W')) orbitIn.keyPanForward += 1.0f;
+		if (keyDown('S')) orbitIn.keyPanForward -= 1.0f;
+		if (keyDown('D')) orbitIn.keyPanRight += 1.0f;
+		if (keyDown('A')) orbitIn.keyPanRight -= 1.0f;
+		orbitIn.recenterPan = keyDown('R') || pad.leftThumb;
+
+		// Live deadzoned bone-centroid tracking follows posture changes (standing -> kneeling -> lying)
+		// without jittering on cyclic breathing/idle motion.
+		if (const CastSample live = SampleCastGeometry(trackedSubjects, /*a_withSpreadAndAxis*/ false); live.valid) {
+			orbitIn.hasLiveCentroid = true;
+			orbitIn.liveCentroid = live.centroid;
+			orbitIn.hasLiveFloorZ = true;
+			orbitIn.liveFloorZ = live.minFeetZ;
 		}
 
-		const RE::NiPoint3 center{ orbitCenterX, orbitCenterY, orbitCenterZ };
-		const RE::NiPoint3 fwd = LookDirection(orbitAzimuth, -orbitElevation);
-		RE::NiPoint3       pos{
-			center.x - fwd.x * orbitRadius,
-			center.y - fwd.y * orbitRadius,
-			center.z - fwd.z * orbitRadius
-		};
-		pos.z = std::max(pos.z, orbitFloorZ);
+		const OrbitPose pose = orbitCamera.Step(dt, orbitIn);
+		const RE::NiQuaternion q = OrientationQuat(pose.yaw, pose.pitch);
+		WriteFreeFlyTransform(state, { pose.position.x, pose.position.y, pose.position.z }, pose.yaw, pose.pitch);
 
-		const float dx = center.x - pos.x;
-		const float dy = center.y - pos.y;
-		const float dz = center.z - pos.z;
-		const float yaw = std::atan2(-dx, dy);
-		const float pitch = std::atan2(dz, std::sqrt(dx * dx + dy * dy));
-		WriteFreeFlyTransform(state, pos, yaw, pitch);
-
-		const float aimLen = std::sqrt(dx * dx + dy * dy + dz * dz);
-		if (aimLen > 0.001f) {
-			lastOrbitPos[0] = pos.x;
-			lastOrbitPos[1] = pos.y;
-			lastOrbitPos[2] = pos.z;
-			lastOrbitFwd[0] = dx / aimLen;
-			lastOrbitFwd[1] = dy / aimLen;
-			lastOrbitFwd[2] = dz / aimLen;
-			lastOrbitPoseValid = true;
-		}
+		lastOrbitState = state;
+		lastOrbitPos[0] = pose.position.x;
+		lastOrbitPos[1] = pose.position.y;
+		lastOrbitPos[2] = pose.position.z;
+		lastOrbitFwd[0] = pose.forward.x;
+		lastOrbitFwd[1] = pose.forward.y;
+		lastOrbitFwd[2] = pose.forward.z;
+		lastOrbitQuat[0] = q.w;
+		lastOrbitQuat[1] = q.x;
+		lastOrbitQuat[2] = q.y;
+		lastOrbitQuat[3] = q.z;
+		lastOrbitPoseValid = true;
 	}
 
 	bool CameraService::SceneOrbitPose(float (&a_pos)[3], float (&a_fwd)[3])
@@ -803,8 +1058,11 @@ namespace OSF::Camera
 		if (!released) {
 			return;
 		}
-		if (orbitDriving.exchange(false, std::memory_order_relaxed)) {
+		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
+			std::scoped_lock dl{ driveLock };
+			lastOrbitPoseValid = false;
+			lastOrbitState = nullptr;
 		}
 		if (nativeFreeCamActive.load(std::memory_order_relaxed)) {
 			NativeFreeCamExit();
@@ -853,7 +1111,7 @@ namespace OSF::Camera
 			playerFreeCamReturn.store(returnMode, std::memory_order_relaxed);
 			AcquireStateOverride();
 			if (returnMode == PlayerFreeCamReturn::kSceneOrbit && nativeActive) {
-				// Orbit state is retained (Tick pauses outside kFreeFly); hand TFC back to native input.
+				// Orbit state is retained (FreeFly hook pauses outside kFreeFly); hand TFC back to native input.
 				Input::InputService::GetSingleton().SetMouseCapture(false);
 				Input::InputService::GetSingleton().SetNativeFreeCamGamepad(true);
 				QueueTask([this]() {
@@ -942,12 +1200,17 @@ namespace OSF::Camera
 	{
 		taskEpoch.fetch_add(1, std::memory_order_acq_rel);
 		Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
-		if (orbitDriving.exchange(false, std::memory_order_relaxed)) {
+		if (orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
 		}
 		{
 			std::scoped_lock dl{ driveLock };
 			frameSubjects.clear();  // a stale seed must not frame a post-load scene
+			trackedSubjects.clear();
+			lastDriveNs = 0;
+			lastOrbitPoseValid = false;
+			lastOrbitState = nullptr;
+			orbitCamera.Reset();
 		}
 		if (nativeFreeCamActive.exchange(false, std::memory_order_relaxed)) {
 			QueueTask([]() { SetNativeFreeCam(false); });
@@ -996,7 +1259,7 @@ namespace OSF::Camera
 
 	void CameraService::Tick()
 	{
-		if (orbitDriving.load(std::memory_order_relaxed)) {
+		if (orbitDriving.load(std::memory_order_relaxed) && !freeFlyHooksInstalled.load(std::memory_order_acquire)) {
 			DriveSceneOrbit();
 		}
 		if (!holdArmed.load(std::memory_order_relaxed)) {

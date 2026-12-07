@@ -16,6 +16,7 @@ namespace OSF::Input
 		float rightTrigger{ 0.0f };
 		bool  leftShoulder{ false };
 		bool  rightShoulder{ false };
+		bool  leftThumb{ false };
 	};
 
 	// Vfunc swap on RE::UI's BSInputEventReceiver::PerformInputProcessing, which receives the per-frame raw InputEvent queue.
@@ -43,6 +44,8 @@ namespace OSF::Input
 		void DrainMouseDelta(float& a_dx, float& a_dy);
 		void DrainWheelDelta(float& a_wheel);
 		[[nodiscard]] GamepadState ReadGamepadState() const;
+		// True when raw gameplay orbit steering owns input (no pause/console/cursor menu or external mouse suppression).
+		[[nodiscard]] bool KeyboardPanAllowed() const;
 
 		// Exclusive external channel, using API::InputRouting flags; zero restores normal routing.
         void SetInputRouting(std::uint32_t flags);

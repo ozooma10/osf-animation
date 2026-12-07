@@ -154,7 +154,9 @@
   },
   {
     "feature": "Player input and camera locks; fade; undo ledger",
-    "native": [],
+    "native": [
+      "osf-orbit-camera-test"
+    ],
     "runtime": [
       "mechanisms.engage",
       "mechanisms.restore",

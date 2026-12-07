@@ -1,0 +1,176 @@
+#pragma once
+
+namespace OSF::Camera
+{
+	struct Vec3
+	{
+		float x{ 0.0f };
+		float y{ 0.0f };
+		float z{ 0.0f };
+	};
+
+	struct OrbitConfig
+	{
+		float minRadius{ 0.60f };           // meters (allows close-up framing)
+		float maxRadius{ 12.0f };           // meters
+		float defaultRadius{ 2.8f };        // meters
+		float defaultElevation{ 0.28f };    // radians (~16 deg above pivot)
+		float frameFitFactor{ 2.6f };       // radius per meter of horizontal cast spread
+		float axisMinSq{ 0.04f };           // < 20 cm = co-located
+
+		float baseYawSens{ 0.0022f };       // rad per raw mouse unit (~Starfield 3rd-person orbit feel)
+		float pitchSensRatio{ 0.78f };      // calmer vertical drag than horizontal
+		float wheelZoomFactor{ 0.86f };     // multiplicative radius scale per scroll notch (+ = zoom in)
+		float padZoomRate{ 1.15f };         // exp(-rate * dt) for shoulder zoom
+		float padStickYawSpeed{ 2.4f };     // rad/s at full stick deflection
+		float padStickPitchSpeed{ 1.85f };  // rad/s at full stick deflection
+		float padStickDeadzone{ 0.12f };    // radial deadzone on right stick
+		float padStickExponent{ 2.0f };     // non-linear precision curve
+		float padBoostThreshold{ 0.92f };   // deflection threshold for sustained turn boost
+		float padBoostRampSecs{ 0.40f };    // seconds to reach full boost
+		float padBoostMaxScale{ 1.35f };    // max boost multiplier at full deflection
+
+		float panSpeed{ 4.5f };             // m/s horizontal pan at default radius
+		float liftSpeed{ 2.8f };            // m/s vertical trigger lift
+		float panDeadzone{ 0.14f };         // radial deadzone on left stick
+
+		float elevMin{ -1.35f };            // ~-77 deg (looking up)
+		float elevMax{ 1.42f };             // ~+81 deg (looking down)
+		float poleCushionBand{ 0.18f };     // ~10 deg soft resistance approaching poles
+		float poleMinScale{ 0.15f };        // minimum elevation gain right at the pole
+
+		// Critically damped spring time constants (seconds).
+		float angleSmoothTime{ 0.050f };    // velvety GTA-style spring (constant -> zero overshoot)
+		float inputFilterSlowTime{ 0.032f }; // extra 1st-order micro-jitter filter at low mouse speed
+		float inputSpeedLow{ 0.35f };       // rad/s: below this, full micro-jitter filtering
+		float inputSpeedHigh{ 2.5f };       // rad/s: above this, input filter opens to 1:1
+		float inputSpeedDecay{ 0.08f };     // envelope smoothing for angular input speed
+		float reframeSmoothTime{ 0.28f };   // cinematic opening swoop / distant cast reframe
+		float zoomSmoothTime{ 0.085f };     // smooth zoom dolly
+		float panSmoothTime{ 0.065f };      // responsive manual pan
+		float trackSmoothTime{ 0.35f };     // heavy damping for live bone-centroid tracking
+		float trackDeadzone{ 0.04f };       // 4 cm spherical leash rejecting idle/breathing wobble
+
+		float floorMargin{ 0.18f };         // meters above actor feet / floor plane
+		float floorSoftMargin{ 0.28f };     // smooth radius-compression shoulder near floor
+		float minFloorRadius{ 0.35f };      // never collapse camera onto pivot when floor-clamped
+		float recastTeleportDist{ 1.5f };   // centroid jump > 1.5 m triggers full reframe
+	};
+
+	struct OrbitEnterSeed
+	{
+		Vec3  castCentroid{};
+		float castFloorZ{ 0.0f };           // feet Z of lowest participant (margin added by solver)
+		float castSpread{ 0.0f };           // max horizontal distance from centroid
+		bool  hasLongAxis{ false };
+		float longAxisX{ 0.0f };
+		float longAxisY{ 0.0f };
+		float fallbackHeading{ 0.0f };      // player heading (rad)
+		Vec3  fallbackOrigin{};             // player feet position when no live camera is available
+		bool  hasLiveCamera{ false };       // true when seeded from live cameraRoot
+		Vec3  liveCameraPos{};
+		Vec3  liveCameraFwd{};
+		bool  alreadyActive{ false };       // true when retargeting an active orbit
+	};
+
+	struct OrbitInput
+	{
+		float mouseDx{ 0.0f };
+		float mouseDy{ 0.0f };
+		float mouseWheel{ 0.0f };           // notches (+ = zoom in)
+		float mouseSensScale{ 1.0f };       // normalized Starfield INI sensitivity ratio
+		bool  invertY{ false };
+
+		float padRightX{ 0.0f };
+		float padRightY{ 0.0f };
+		float padLeftX{ 0.0f };
+		float padLeftY{ 0.0f };
+		float padLift{ 0.0f };              // RT - LT in [-1, 1]
+		float padZoom{ 0.0f };              // RB - LB in [-1, 1]
+
+		float keyPanForward{ 0.0f };        // W - S in [-1, 1]
+		float keyPanRight{ 0.0f };          // D - A in [-1, 1]
+		bool  recenterPan{ false };         // smoothly return pan offset to (0,0,0)
+
+		bool  hasLiveCentroid{ false };
+		Vec3  liveCentroid{};
+		bool  hasLiveFloorZ{ false };
+		float liveFloorZ{ 0.0f };           // feet Z of lowest participant
+	};
+
+	struct OrbitPose
+	{
+		Vec3  position{};
+		Vec3  forward{};                    // unit vector from position toward pivot
+		Vec3  pivot{};                      // current smoothed look-at center
+		float yaw{ 0.0f };                  // FreeFly convention: fwd = (-sin yaw, cos yaw)
+		float pitch{ 0.0f };                // + = looking up
+		float effectiveRadius{ 0.0f };
+	};
+
+	// Exact closed-form critically damped spring step (C1 velocity-continuous, zero overshoot
+	// for stationary targets from rest, unconditionally stable for any dt > 0).
+	void SmoothDamp(float& a_current, float& a_velocity, float a_target, float a_smoothTime, float a_dt);
+
+	// Free-camera direction convention: forward = (-sin yaw, cos yaw); +pitch tilts up (+Z).
+	[[nodiscard]] Vec3 OrbitLookDirection(float a_yaw, float a_pitch);
+
+	// Engine-free paired-animation orbit solver.
+	class OrbitCamera
+	{
+	public:
+		explicit OrbitCamera(OrbitConfig a_config = {});
+
+		void Reset();
+		void Enter(const OrbitEnterSeed& a_seed);
+		[[nodiscard]] OrbitPose Step(float a_dt, const OrbitInput& a_input);
+
+		[[nodiscard]] const OrbitConfig& Config() const { return _cfg; }
+		[[nodiscard]] float Azimuth() const { return _azimuth; }
+		[[nodiscard]] float Elevation() const { return _elevation; }
+		[[nodiscard]] float Radius() const { return _radius; }
+		[[nodiscard]] float TargetAzimuth() const { return _targetAzimuth; }
+		[[nodiscard]] float TargetElevation() const { return _targetElevation; }
+		[[nodiscard]] float TargetRadius() const { return _targetRadius; }
+		[[nodiscard]] Vec3  TrackedPivot() const { return _trackedPivot; }
+		[[nodiscard]] Vec3  PanOffset() const { return _panOffset; }
+		[[nodiscard]] float FloorZ() const { return _floorZ; }
+		[[nodiscard]] bool  UserSteered() const { return _userSteered; }
+		[[nodiscard]] bool  IsReframing() const { return _angleReframing || _zoomReframing || _pivotReframing; }
+
+	private:
+		[[nodiscard]] OrbitPose ComputePose() const;
+
+		OrbitConfig _cfg;
+
+		float _azimuth{ 0.0f };
+		float _elevation{ 0.0f };
+		float _radius{ 2.8f };
+		float _targetAzimuth{ 0.0f };
+		float _targetElevation{ 0.0f };
+		float _filteredAzimuth{ 0.0f };
+		float _filteredElevation{ 0.0f };
+		float _inputAngSpeed{ 0.0f };
+		float _targetRadius{ 2.8f };
+		float _velAzimuth{ 0.0f };
+		float _velElevation{ 0.0f };
+		float _velRadius{ 0.0f };
+
+		Vec3  _trackedPivot{};
+		Vec3  _trackedLeash{};
+		Vec3  _trackedPivotTarget{};
+		Vec3  _velTrackedPivot{};
+
+		Vec3  _panOffset{};
+		Vec3  _panOffsetTarget{};
+		Vec3  _velPanOffset{};
+
+		float _floorZ{ 0.0f };
+		float _padBoostTime{ 0.0f };
+
+		bool  _userSteered{ false };
+		bool  _angleReframing{ false };
+		bool  _zoomReframing{ false };
+		bool  _pivotReframing{ false };
+	};
+}

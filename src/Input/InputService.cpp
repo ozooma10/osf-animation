@@ -46,6 +46,8 @@ namespace OSF::Input
 		std::atomic<float> g_padRightTrigger{ 0.0f };
 		std::atomic_bool   g_padLeftShoulder{ false };
 		std::atomic_bool   g_padRightShoulder{ false };
+		std::atomic_bool   g_padLeftThumb{ false };
+		std::atomic_bool   g_keyboardPanAllowed{ true };
 		// MouseMoveEvent: int32 x,y deltas follow the IDEvent base (0x38).
 		constexpr std::ptrdiff_t kMouseMoveDeltaOffset = 0x38;
 		// ThumbstickEvent (not modeled by CommonLibSF): idCode 0x0B/0x0C = left/right; float x/y at +0x38/+0x3C.
@@ -56,6 +58,7 @@ namespace OSF::Input
 		constexpr std::int32_t   kRightThumbstickId = 0x0C;
 		constexpr std::int32_t   kLeftTriggerId = 0x09;
 		constexpr std::int32_t   kRightTriggerId = 0x0A;
+		constexpr std::int32_t   kLeftThumbId = 0x0040;
 		constexpr std::int32_t   kLeftShoulderId = 0x0100;
 		constexpr std::int32_t   kRightShoulderId = 0x0200;
 		// Wheel = kMouse ButtonEvents: 0x800 up / 0x900 down, value = signed WHEEL_DELTA (±120), then a 0-value release.
@@ -75,6 +78,7 @@ namespace OSF::Input
 			g_padRightTrigger.store(0.0f, std::memory_order_relaxed);
 			g_padLeftShoulder.store(false, std::memory_order_relaxed);
 			g_padRightShoulder.store(false, std::memory_order_relaxed);
+			g_padLeftThumb.store(false, std::memory_order_relaxed);
 		}
 
 		void CaptureThumbstick(const RE::InputEvent* a_event)
@@ -108,13 +112,17 @@ namespace OSF::Input
 			case kRightShoulderId:
 				g_padRightShoulder.store(value != 0.0f, std::memory_order_relaxed);
 				break;
+			case kLeftThumbId:
+				g_padLeftThumb.store(value != 0.0f, std::memory_order_relaxed);
+				break;
 			default:
 				break;
 			}
 		}
 
-		// RE::UI::VTABLE (AddressLib 475439) is not in base-declaration order.
-		constexpr std::size_t kReceiverVtblIndex = 10;
+		// UI's BSInputEventReceiver subobject vtable. Pinned by ID: CommonLibSF regenerates RE::UI::VTABLE in
+		// an arbitrary order, so no array index is stable.
+		constexpr REL::ID kReceiverVtbl{ 475439 };
 
 		// idCode and OSF Settings keys both use native Windows VK codes.
 		Verb VerbForKeyboard(std::int32_t a_idCode)
@@ -175,6 +183,18 @@ namespace OSF::Input
 			return false;
 		}
 
+		bool CursorMenuOpen()
+		{
+			if (auto* ui = RE::UI::GetSingleton()) {
+				for (const auto& menu : ui->menuStack) {
+					if (menu && (menu->flags & RE::IMenu::Flag::ShowCursor) != 0) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
 			const bool legacyButtons = g_active.load(std::memory_order_relaxed) && !API::UsesContextualSceneHotkeys();
@@ -184,6 +204,15 @@ namespace OSF::Input
 			// Idle frames skip the menu query; every consumer below is gated on one of these.
 			const bool engaged = legacyButtons || capture || routing;
 			const bool menuOwns = engaged && MenuOwnsInput();
+			const bool suppressRawMouse = (routing & API::SuppressRawMouse) != 0;
+			const bool cursorOwns = capture && !menuOwns && !suppressRawMouse && CursorMenuOpen();
+			const bool steer = !suppressRawMouse && !cursorOwns;
+			if (capture) {
+				g_keyboardPanAllowed.store(!menuOwns && steer, std::memory_order_relaxed);
+				if (menuOwns || cursorOwns) {
+					ResetGamepadState();
+				}
+			}
 			if (engaged && !menuOwns) {
 				OSF_PROFILE_SCOPE("Input.Engaged");
 				for (const auto* event = a_queueHead; event; event = event->next) {
@@ -191,9 +220,20 @@ namespace OSF::Input
 					if (capture && et == RE::InputEvent::EventType::kDeviceConnect) {
 						ResetGamepadState();
 					}
-					if (capture && et == RE::InputEvent::EventType::kThumbstick &&
+					if (event->status == RE::InputEvent::Status::kStop) {
+						continue;
+					}
+					if (capture && !cursorOwns && et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureThumbstick(event);
+						// Consume gamepad sticks while scene orbit owns the camera so FreeFly doesn't fight it.
+						if (steer && !nativeFreeCamGamepad) {
+							auto* bytes = const_cast<std::byte*>(reinterpret_cast<const std::byte*>(event));
+							*reinterpret_cast<float*>(bytes + kThumbstickXOffset) = 0.0f;
+							*reinterpret_cast<float*>(bytes + kThumbstickYOffset) = 0.0f;
+							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+							continue;
+						}
 					}
 					// Requested thumbstick consumption must precede the receiver, where movement dispatch occurs.
 					if ((routing & API::ConsumeThumbsticks) &&
@@ -205,28 +245,31 @@ namespace OSF::Input
 					if (legacyButtons && et == RE::InputEvent::EventType::kButton) {
 						MaybeDispatch(static_cast<const RE::ButtonEvent*>(event));
 					}
-					if (capture && et == RE::InputEvent::EventType::kButton &&
+					if (capture && !cursorOwns && et == RE::InputEvent::EventType::kButton &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureGamepadButton(static_cast<const RE::ButtonEvent*>(event));
 					}
-					if (!capture) {
+					if (!capture || !steer) {
 						continue;
 					}
-					const bool steer = !(routing & API::SuppressRawMouse);
 					if (et == RE::InputEvent::EventType::kMouseMove) {
-						if (steer) {
-							const auto* d = reinterpret_cast<const std::int32_t*>(
-								reinterpret_cast<const std::byte*>(event) + kMouseMoveDeltaOffset);
-							g_mouseDx.fetch_add(static_cast<float>(d[0]), std::memory_order_relaxed);
-							g_mouseDy.fetch_add(static_cast<float>(d[1]), std::memory_order_relaxed);
-						}
+						auto* d = reinterpret_cast<std::int32_t*>(
+							const_cast<std::byte*>(reinterpret_cast<const std::byte*>(event)) + kMouseMoveDeltaOffset);
+						g_mouseDx.fetch_add(static_cast<float>(d[0]), std::memory_order_relaxed);
+						g_mouseDy.fetch_add(static_cast<float>(d[1]), std::memory_order_relaxed);
+						// Zero the raw delta payload too: downstream camera/look handlers ignore Status::kStop on kMouseMove.
+						d[0] = 0;
+						d[1] = 0;
+						const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 					} else if (et == RE::InputEvent::EventType::kButton) {
-						const auto* btn = static_cast<const RE::ButtonEvent*>(event);
+						auto* btn = const_cast<RE::ButtonEvent*>(static_cast<const RE::ButtonEvent*>(event));
 						if (btn->deviceType != RE::InputEvent::DeviceType::kMouse) {
 							continue;
 						}
-						if (steer && (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId)) {
+						if (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId) {
 							g_mouseWheel.fetch_add(btn->value / kWheelNotch, std::memory_order_relaxed);
+							btn->value = 0.0f;
+							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 						}
 					}
 				}
@@ -260,12 +303,12 @@ namespace OSF::Input
 		// The live receiver vptr must equal AddressLib's vtable before anything writes to the UI object.
 		auto*      receiver = static_cast<RE::BSInputEventReceiver*>(ui);
 		const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(receiver);
-		const REL::Relocation<std::uintptr_t> vtbl{ RE::UI::VTABLE[kReceiverVtblIndex] };
+		const REL::Relocation<std::uintptr_t> vtbl{ kReceiverVtbl };
 		if (liveVptr != vtbl.address()) {
 			REX::ERROR("[Input] UI layout guard FAILED — live BSInputEventReceiver vptr {:#x} != "
-					   "AddressLib UI::VTABLE[{}] {:#x} (CommonLibSF layout or address library stale for "
+					   "AddressLib ID {} {:#x} (CommonLibSF layout or address library stale for "
 					   "this game version); dumping all entries:",
-				liveVptr, kReceiverVtblIndex, vtbl.address());
+				liveVptr, kReceiverVtbl.id(), vtbl.address());
 			for (std::size_t i = 0; i < RE::UI::VTABLE.size(); ++i) {
 				const REL::Relocation<std::uintptr_t> entry{ RE::UI::VTABLE[i] };
 				REX::ERROR("[Input]   UI::VTABLE[{:2}] (ID {}) = {:#x}{}",
@@ -288,7 +331,7 @@ namespace OSF::Input
 		}
 
 		// Slot 1 = PerformInputProcessing (0 = destructor).
-		g_inputHook.emplace("[Input] UI::PerformInputProcessing", RE::UI::VTABLE[kReceiverVtblIndex], 1, &Thunk);
+		g_inputHook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
@@ -361,6 +404,7 @@ namespace OSF::Input
 			g_mouseDx.store(0.0f, std::memory_order_relaxed);
 			g_mouseDy.store(0.0f, std::memory_order_relaxed);
 			g_mouseWheel.store(0.0f, std::memory_order_relaxed);
+			g_keyboardPanAllowed.store(true, std::memory_order_relaxed);
 			ResetGamepadState();
 		}
 	}
@@ -409,6 +453,12 @@ namespace OSF::Input
 			.rightTrigger = g_padRightTrigger.load(std::memory_order_relaxed),
 			.leftShoulder = g_padLeftShoulder.load(std::memory_order_relaxed),
 			.rightShoulder = g_padRightShoulder.load(std::memory_order_relaxed),
+			.leftThumb = g_padLeftThumb.load(std::memory_order_relaxed),
 		};
+	}
+
+	bool InputService::KeyboardPanAllowed() const
+	{
+		return g_keyboardPanAllowed.load(std::memory_order_relaxed);
 	}
 }

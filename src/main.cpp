@@ -85,6 +85,7 @@ namespace
 		case SFSE::MessagingInterface::kPostPostDataLoad:
 			OSF::API::HostRequirements::Check();
 			REX::INFO("[Feature] Input Hook {}", OSF::Input::InputService::GetSingleton().Install() ? "INSTALLED" : "UNAVAILABLE");
+			OSF::Camera::CameraService::GetSingleton().InstallHooks();
 			OSF::Animation::GraphManager::GetSingleton().RegisterConsolePauseSink();
 			break;
 		default:
