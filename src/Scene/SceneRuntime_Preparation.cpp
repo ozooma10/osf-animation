@@ -548,7 +548,7 @@ namespace OSF::Scene
 						UndoMechanism(p->context.scene, Mechanism::kCamera);
 						EngageDefaultCamera(p->context.scene, p->playerInputLock, {}, p->cast);
 					}
-					EngageDefaultSceneControls(p->context.scene, p->context.toNode, p->overrides.sceneControls, p->cast);
+					EngageDefaultSceneControls(p->context.scene, p->context.toNode, p->overrides.sceneControls, p->playerInputLock, p->cast);
 					Fire(p->context.scene, Event::kNodeTransition, p->context.toNode, "", p->old.node);
 				}
 				SlotView view;

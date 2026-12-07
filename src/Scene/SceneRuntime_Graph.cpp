@@ -358,7 +358,7 @@ namespace OSF::Scene
 		EngageDefaultPlayerInputLock(a_handle, a_playerInputLock, a_participants);
 		EngageDefaultCamera(a_handle, a_playerInputLock, cameraOverride, a_participants);
 		FadeSceneStart(a_handle, a_fade, a_participants);
-		EngageDefaultSceneControls(a_handle, a_node, a_over.sceneControls, a_participants);
+		EngageDefaultSceneControls(a_handle, a_node, a_over.sceneControls, a_playerInputLock, a_participants);
 		REX::INFO("[Scene] start id='{}' handle={:#010x}", a_node.empty() ? "<ad-hoc>" : a_node, a_handle);
 		Fire(a_handle, Event::kSceneBegin, a_node, "");
 		{
@@ -370,7 +370,7 @@ namespace OSF::Scene
 		Fire(a_handle, Event::kNodeEnter, a_node, "enter");
 	}
 
-	void SceneRuntime::EngageDefaultSceneControls(std::int32_t a_handle, std::string_view a_defId, std::optional<bool> a_controlOverride, const std::vector<RE::Actor*>& a_participants)
+	void SceneRuntime::EngageDefaultSceneControls(std::int32_t a_handle, std::string_view a_defId, std::optional<bool> a_controlOverride, bool a_playerInputLock, const std::vector<RE::Actor*>& a_participants)
 	{
 		Registry::SceneControls controls;  // default: enabled, all capabilities, unlocked
 		if (!a_defId.empty()) {
@@ -380,7 +380,20 @@ namespace OSF::Scene
 			}
 		}
 		if (a_controlOverride.has_value()) {
-			controls.enabled = *a_controlOverride;
+			if (*a_controlOverride) {
+				controls.enabled = true;
+			} else {
+				// Per-start sceneControlsMode=0 revokes playback/direction controls (so a consumer HUD
+				// or auto mode owns progression), while keeping free-camera toggle available when the
+				// player is locked into a scene whose definition allows freecam.
+				constexpr auto kFreecamBit = static_cast<std::uint32_t>(Input::Capability::kFreecam);
+				if (a_playerInputLock && controls.enabled && (controls.capabilities & kFreecamBit) != 0) {
+					controls.capabilities = kFreecamBit;
+					controls.locked = true;
+				} else {
+					controls.enabled = false;
+				}
+			}
 		}
 		if (!controls.enabled || controls.capabilities == 0) {
 			UndoMechanism(a_handle, Mechanism::kInputChannel);

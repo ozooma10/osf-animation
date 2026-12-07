@@ -428,7 +428,7 @@ namespace OSF::Scene
 		// Player participates and the scene specifies no camera: scene orbit.
 		void EngageDefaultCamera(std::int32_t a_handle, bool a_playerInputLock, std::string_view a_cameraOverride, const std::vector<RE::Actor*>& a_participants);
 
-		void EngageDefaultSceneControls(std::int32_t a_handle, std::string_view a_defId, std::optional<bool> a_controlOverride, const std::vector<RE::Actor*>& a_participants);
+		void EngageDefaultSceneControls(std::int32_t a_handle, std::string_view a_defId, std::optional<bool> a_controlOverride, bool a_playerInputLock, const std::vector<RE::Actor*>& a_participants);
 
 		// Self-releasing fade, not ledger-recorded. Async (UI queue), so it can't hide the frame-0 snap.
 		void FadeSceneStart(std::int32_t a_handle, bool a_fade, const std::vector<RE::Actor*>& a_participants);
