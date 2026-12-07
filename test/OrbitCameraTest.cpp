@@ -859,5 +859,93 @@ int main()
 		Check(!glide.active, "Cancel immediately deactivates glide");
 	}
 
+	// 18. ResumeFromLivePose (MMB free-fly return): frame 0 matches live free-fly pose even with
+	//     non-zero framing offset / actor lock, then glides smoothly back to the retained orbit shot.
+	{
+		OrbitCamera cam;
+		OrbitEnterSeed seed = MakeStandingPairSeed();
+		OrbitActorAnchor actorA{ 0x14u, { 10.0f, 19.4f, 0.9f }, { 10.0f, 19.4f, 1.6f }, 0.0f };
+		OrbitActorAnchor actorB{ 0x20u, { 10.0f, 20.6f, 0.9f }, { 10.0f, 20.6f, 1.6f }, 0.0f };
+		seed.actors[0] = actorA;
+		seed.actors[1] = actorB;
+		seed.actorCount = 2;
+		cam.Enter(seed);
+
+		// Establish a customized user shot: lock actorB, raise focus height, zoom closer, and Hold-RMB pan.
+		OrbitInput customize;
+		customize.actors[0] = actorA;
+		customize.actors[1] = actorB;
+		customize.actorCount = 2;
+		customize.actorFocusStep = 1;
+		customize.mouseWheel = 2.0f;
+		(void)cam.Step(1.0f / 60.0f, customize);
+
+		for (int i = 0; i < 20; ++i) {
+			OrbitInput panAndLift;
+			panAndLift.actors[0] = actorA;
+			panAndLift.actors[1] = actorB;
+			panAndLift.actorCount = 2;
+			panAndLift.focusHeightDelta = 1.0f;
+			panAndLift.mousePanHeld = true;
+			panAndLift.mouseDx = 15.0f;
+			panAndLift.mouseDy = -10.0f;
+			(void)cam.Step(1.0f / 60.0f, panAndLift);
+		}
+		OrbitPose retained{};
+		for (int i = 0; i < 180; ++i) {
+			OrbitInput settle;
+			settle.actors[0] = actorA;
+			settle.actors[1] = actorB;
+			settle.actorCount = 2;
+			retained = cam.Step(1.0f / 60.0f, settle);
+		}
+		const std::uint32_t retainedActor = cam.FocusActorId();
+		const float         retainedHeight = cam.FocusBodyT();
+		const float         retainedRadius = cam.Radius();
+		const Vec3          retainedPan = cam.PanOffset();
+		Check(retainedActor == actorB.id && retainedHeight > 0.65f &&
+			(std::abs(retainedPan.x) > 0.05f || std::abs(retainedPan.y) > 0.05f || std::abs(retainedPan.z) > 0.05f),
+			"customized orbit shot established before MMB free-fly");
+
+		// Simulate flying away in MMB free-fly to a completely different vantage point and orientation.
+		const Vec3  freeFlyPos{ 4.5f, 14.0f, 3.2f };
+		const Vec3  freeFlyFwd = OrbitLookDirection(-0.85f, -0.35f);
+		cam.ResumeFromLivePose(freeFlyPos, freeFlyFwd);
+		Check(cam.IsReframing(), "ResumeFromLivePose arms smooth reframe swoop");
+
+		// Frame 0 must match the live free-fly camera position and look direction with zero snap.
+		const OrbitPose p0 = cam.Step(0.0f, {});
+		Check(Dist(p0.position, freeFlyPos) < 1e-4f,
+			"MMB-OFF frame 0 matches live free-fly position even with retained pan offset");
+		Check(Near(p0.forward.x, freeFlyFwd.x, 1e-4f) &&
+			Near(p0.forward.y, freeFlyFwd.y, 1e-4f) &&
+			Near(p0.forward.z, freeFlyFwd.z, 1e-4f),
+			"MMB-OFF frame 0 matches live free-fly look direction");
+
+		// Step smoothly to settle: must return right back to the retained orbit framing & actor lock.
+		OrbitPose returned{};
+		for (int i = 0; i < 240; ++i) {
+			OrbitInput idle;
+			idle.actors[0] = actorA;
+			idle.actors[1] = actorB;
+			idle.actorCount = 2;
+			returned = cam.Step(1.0f / 60.0f, idle);
+		}
+		Check(Dist(returned.position, retained.position) < 0.02f,
+			"MMB-OFF swoop settles back onto the exact retained orbit position");
+		Check(Near(cam.Radius(), retainedRadius, 0.01f) &&
+			cam.FocusActorId() == retainedActor &&
+			Near(cam.FocusBodyT(), retainedHeight, 1e-3f),
+			"MMB-OFF swoop preserves retained zoom radius, locked actor, and body height");
+
+		// Degenerate inputs (zero-length forward / NaN) must be safely ignored.
+		const Vec3 beforeBad = returned.position;
+		cam.ResumeFromLivePose(freeFlyPos, { 0.0f, 0.0f, 0.0f });
+		cam.ResumeFromLivePose({ std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f }, freeFlyFwd);
+		const OrbitPose afterBad = cam.Step(0.0f, {});
+		Check(Dist(afterBad.position, beforeBad) < 1e-4f,
+			"ResumeFromLivePose ignores degenerate/non-finite live camera inputs");
+	}
+
 	return Finish("OrbitCamera");
 }

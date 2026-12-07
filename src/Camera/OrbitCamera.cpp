@@ -569,6 +569,58 @@ namespace OSF::Camera
 		_pivotReframing = true;
 	}
 
+	void OrbitCamera::ResumeFromLivePose(const Vec3& a_livePos, const Vec3& a_liveFwd)
+	{
+		if (!IsFiniteVec(a_livePos) || !IsFiniteVec(a_liveFwd)) {
+			return;
+		}
+		const float fwdLen = Length(a_liveFwd);
+		if (fwdLen <= 1e-4f) {
+			return;
+		}
+		const Vec3 liveFwd{ a_liveFwd.x / fwdLen, a_liveFwd.y / fwdLen, a_liveFwd.z / fwdLen };
+		const float liveYaw = std::atan2(-liveFwd.x, liveFwd.y);
+		const float liveElev = std::clamp(-std::asin(std::clamp(liveFwd.z, -0.999f, 0.999f)), _cfg.elevMin, _cfg.elevMax);
+
+		const Vec3 retainedPivot{
+			_trackedPivotTarget.x + _panOffsetTarget.x,
+			_trackedPivotTarget.y + _panOffsetTarget.y,
+			_trackedPivotTarget.z + _panOffsetTarget.z
+		};
+		const float startRadius = std::clamp(Distance(a_livePos, retainedPivot), _cfg.minRadius, _cfg.maxRadius);
+
+		// Place _trackedPivot so (_trackedPivot + _panOffset) - OrbitLookDirection(liveYaw, -liveElev) * startRadius == a_livePos.
+		const Vec3 lookDir = OrbitLookDirection(liveYaw, -liveElev);
+		_trackedPivot = {
+			a_livePos.x + lookDir.x * startRadius - _panOffset.x,
+			a_livePos.y + lookDir.y * startRadius - _panOffset.y,
+			a_livePos.z + lookDir.z * startRadius - _panOffset.z
+		};
+		_azimuth = liveYaw;
+		_elevation = liveElev;
+		_radius = startRadius;
+		_collisionRadius = startRadius;
+		_velCollisionRadius = 0.0f;
+		_wallClamped = false;
+
+		// Preserve retained orbit framing targets; wrap target azimuth onto the shortest arc from liveYaw.
+		_targetAzimuth = _azimuth + std::remainder(_targetAzimuth - _azimuth, kTwoPi);
+		_filteredAzimuth = _targetAzimuth;
+		_filteredElevation = _targetElevation;
+		_inputAngSpeed = 0.0f;
+
+		_velAzimuth = 0.0f;
+		_velElevation = 0.0f;
+		_velRadius = 0.0f;
+		_velTrackedPivot = {};
+		_velPanOffset = {};
+
+		_angleReframing = true;
+		_zoomReframing = true;
+		_pivotReframing = true;
+		_focusTransitioning = false;
+	}
+
 	OrbitPose OrbitCamera::Step(float a_dt, const OrbitInput& a_input, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
 		const float dt = std::isfinite(a_dt) ? std::clamp(a_dt, 0.0f, 0.1f) : 0.0f;

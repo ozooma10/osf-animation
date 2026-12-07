@@ -186,6 +186,9 @@ namespace OSF::Camera
 
 		void Reset();
 		void Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe = nullptr, void* a_probeData = nullptr);
+		// Seeds current pose from a live world camera (e.g. returning from MMB free-fly) so frame 0
+		// matches with zero jump, then glides smoothly back to the retained orbit framing.
+		void ResumeFromLivePose(const Vec3& a_livePos, const Vec3& a_liveFwd);
 		[[nodiscard]] OrbitPose Step(float a_dt, const OrbitInput& a_input, OrbitCollisionProbe a_probe = nullptr, void* a_probeData = nullptr);
 
 		[[nodiscard]] const OrbitConfig& Config() const { return _cfg; }

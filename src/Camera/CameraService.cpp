@@ -65,6 +65,12 @@ namespace OSF::Camera
 		constexpr std::ptrdiff_t kFreeFlyPosOffset = 0x70;
 		constexpr std::ptrdiff_t kFreeFlyRotOffset = 0x7c;
 
+		// Verified 1.16.244 FreeWalkCameraState (RE::VTABLE::FreeWalkCameraState[0], ID 459737):
+		// position NiPoint3 @+0x70, pitch (rad, + = down) @+0x7c, yaw (rad, CW from +Y) @+0x80.
+		constexpr std::ptrdiff_t kFreeWalkPosOffset = 0x70;
+		constexpr std::ptrdiff_t kFreeWalkPitchOffset = 0x7c;
+		constexpr std::ptrdiff_t kFreeWalkYawOffset = 0x80;
+
 		// Verified 1.16.244 TESCameraState / ThirdPersonState / PlayerCameraTransitionState offsets.
 		constexpr std::size_t    kCameraStateBeginSlot = 10;
 		constexpr std::ptrdiff_t kCameraStateRefCountOffset = 0x40;
@@ -264,6 +270,51 @@ namespace OSF::Camera
 			}
 			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(a_obj);
 			return liveVptr == a_vtblId.address();
+		}
+
+		// Reads live cameraRoot world position and unit forward vector (+Y row in Starfield's row-vector NiMatrix3).
+		bool ReadLiveCameraRay(const RE::PlayerCamera& a_camera, Vec3& a_outPos, Vec3& a_outFwd)
+		{
+			if (!a_camera.cameraRoot) {
+				return false;
+			}
+			const auto& world = a_camera.cameraRoot->world;
+			const Vec3 pos{ world.translate.x, world.translate.y, world.translate.z };
+			const Vec3 fwd{ world.rotate[1][0], world.rotate[1][1], world.rotate[1][2] };
+			if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z) ||
+				!std::isfinite(fwd.x) || !std::isfinite(fwd.y) || !std::isfinite(fwd.z)) {
+				return false;
+			}
+			const float len = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+			if (len <= 1e-4f || !std::isfinite(len)) {
+				return false;
+			}
+			a_outPos = pos;
+			a_outFwd = { fwd.x / len, fwd.y / len, fwd.z / len };
+			return true;
+		}
+
+		// Seeds Starfield's FreeWalkCameraState (native TFC) directly from an orbit pose so MMB-ON has zero jump.
+		bool WriteFreeWalkPose(void* a_state, const Vec3& a_pos, float a_orbitYaw, float a_orbitPitch)
+		{
+			if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire) ||
+				!VptrMatches(a_state, RE::VTABLE::FreeWalkCameraState[0])) {
+				return false;
+			}
+			float sfYaw = 0.0f;
+			float sfPitch = 0.0f;
+			OrbitToStarfieldAngles(a_orbitYaw, a_orbitPitch, sfYaw, sfPitch);
+
+			auto* base = reinterpret_cast<std::byte*>(a_state);
+			auto* pos = reinterpret_cast<float*>(base + kFreeWalkPosOffset);
+			pos[0] = a_pos.x;
+			pos[1] = a_pos.y;
+			pos[2] = a_pos.z;
+			*reinterpret_cast<float*>(base + kFreeWalkPitchOffset) = sfPitch;
+			*reinterpret_cast<float*>(base + kFreeWalkYawOffset) = sfYaw;
+			*reinterpret_cast<float*>(base + 0x68) = 0.0f;
+			*reinterpret_cast<float*>(base + 0x6c) = 0.0f;
+			return true;
 		}
 
 		// Intrusive BSTSmartPointer<TESCameraState> assignment matching Starfield's refcount at +0x40.
@@ -1129,9 +1180,19 @@ namespace OSF::Camera
 				return;
 			}
 			Input::InputService::GetSingleton().SetNativeFreeCamGamepad(a_gamepadPassthrough);
+			bool  hadOrbitPose = false;
+			Vec3  orbitPos{};
+			float orbitYaw = 0.0f;
+			float orbitPitch = 0.0f;
 			if (a_gamepadPassthrough && orbitDriving.exchange(false, std::memory_order_acq_rel)) {
 				Input::InputService::GetSingleton().SetMouseCapture(false);
 				std::scoped_lock dl{ driveLock };
+				if (lastOrbitPoseValid) {
+					hadOrbitPose = true;
+					orbitPos = { lastOrbitPos[0], lastOrbitPos[1], lastOrbitPos[2] };
+					orbitYaw = lastOrbitYaw;
+					orbitPitch = lastOrbitPitch;
+				}
 				lastOrbitPoseValid = false;
 				lastOrbitState = nullptr;
 			}
@@ -1139,6 +1200,9 @@ namespace OSF::Camera
 				// orbit -> pure freefly must restore kFreeWalk; freefly -> orbit is finished by the caller's FreeFly task.
 				if (a_gamepadPassthrough) {
 					if (auto* camera = RE::PlayerCamera::GetSingleton()) {
+						if (hadOrbitPose) {
+							WriteFreeWalkPose(camera->cameraStates[RE::CameraState::kFreeWalk], orbitPos, orbitYaw, orbitPitch);
+						}
 						camera->SetCameraState(RE::CameraState::kFreeWalk);
 					}
 				}
@@ -1290,6 +1354,27 @@ namespace OSF::Camera
 				return;
 			}
 
+			const bool inFreeFly = camera->QCameraEquals(RE::CameraState::kFreeFly);
+			const bool inFreeWalk = camera->QCameraEquals(RE::CameraState::kFreeWalk);
+			const bool inFreeCam = inFreeFly || inFreeWalk;
+			if (inFreeWalk) {
+				// Exiting while in native MMB free-fly (or authored freefly): capture the live cameraRoot
+				// pose instead of any stale pre-MMB orbit snapshot so the exit glide starts right here.
+				Vec3 livePos{}, liveFwd{};
+				if (ReadLiveCameraRay(*camera, livePos, liveFwd)) {
+					const float yaw = std::atan2(-liveFwd.x, liveFwd.y);
+					const float pitch = std::asin(std::clamp(liveFwd.z, -0.999f, 0.999f));
+					const RE::NiQuaternion q = OrientationQuat(yaw, pitch);
+					snap.valid = true;
+					snap.pos = livePos;
+					snap.quat = { q.w, q.x, q.y, q.z };
+					snap.yaw = yaw;
+					snap.pitch = pitch;
+				} else {
+					snap = {};
+				}
+			}
+
 			const auto armPendingThirdPersonSync = [this](float a_yaw, bool a_restoreZoom, float a_curZoom, float a_tgtZoom) {
 				{
 					std::scoped_lock l{ lock };
@@ -1308,7 +1393,7 @@ namespace OSF::Camera
 				SetNativeFreeCam(false);
 				Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
 				float syncedYaw = 0.0f;
-				if (snap.valid && camera->QCameraEquals(RE::CameraState::kFreeFly) &&
+				if (snap.valid && inFreeCam &&
 					StartThirdPersonExitTransition(*camera, snap.pos, snap.quat, snap.yaw, snap.pitch,
 						/*a_restoreZoom*/ true, kThirdPersonZoomMax, kThirdPersonZoomMax, syncedYaw)) {
 					armPendingThirdPersonSync(syncedYaw, true, kThirdPersonZoomMax, kThirdPersonZoomMax);
@@ -1346,8 +1431,10 @@ namespace OSF::Camera
 			// First-person baseline: swoop smoothly into live C_Head eye position inside FreeFly hooks
 			// BEFORE calling ForceFirstPerson() (avoids instant body-to-arms swap mid-air).
 			if (hasBaseline && wantFirst && !PlayerIsPilot() && snap.valid && RawLayoutSupport() &&
-				freeFlyHooksInstalled.load(std::memory_order_acquire) &&
-				camera->QCameraEquals(RE::CameraState::kFreeFly)) {
+				freeFlyHooksInstalled.load(std::memory_order_acquire) && inFreeCam) {
+				if (inFreeWalk) {
+					camera->SetCameraState(RE::CameraState::kFreeFly);
+				}
 				if (void* freeFlyState = camera->cameraStates[RE::CameraState::kFreeFly]) {
 					{
 						std::scoped_lock dl{ driveLock };
@@ -1432,7 +1519,7 @@ namespace OSF::Camera
 				}
 			} else {
 				float syncedYaw = 0.0f;
-				if (snap.valid && camera->QCameraEquals(RE::CameraState::kFreeFly) &&
+				if (snap.valid && inFreeCam &&
 					StartThirdPersonExitTransition(*camera, snap.pos, snap.quat, snap.yaw, snap.pitch,
 						restoreZoom, currentZoom, targetZoom, syncedYaw)) {
 					armPendingThirdPersonSync(syncedYaw, restoreZoom, currentZoom, targetZoom);
@@ -1464,7 +1551,8 @@ namespace OSF::Camera
 			return;
 		}
 		if (a_mode == PlayerFreeCamReturn::kSceneOrbit) {
-			// Keep TFC's renderer flags, return the gamepad to OSF, resume the retained orbit in kFreeFly.
+			// Keep TFC's renderer flags, return the gamepad to OSF, and swoop smoothly from the live
+			// FreeWalk pose back into the retained scene orbit in kFreeFly (zero snap on MMB-OFF).
 			QueueTask([this]() {
 				if (!suppressBounce.load(std::memory_order_relaxed) ||
 				    !nativeFreeCamActive.load(std::memory_order_relaxed) ||
@@ -1472,15 +1560,44 @@ namespace OSF::Camera
 					return;
 				}
 				Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
+				auto* camera = RE::PlayerCamera::GetSingleton();
+				if (!camera) {
+					return;
+				}
+				Vec3 livePos{}, liveFwd{};
+				const bool hasLive = ReadLiveCameraRay(*camera, livePos, liveFwd);
+				camera->SetCameraState(RE::CameraState::kFreeFly);
 				{
 					std::scoped_lock dl{ driveLock };
 					lastDriveNs = 0;  // do not absorb time spent in free-fly into the first orbit dt
+					prevKeyA = false;
+					prevKeyD = false;
+					if (hasLive) {
+						orbitCamera.ResumeFromLivePose(livePos, liveFwd);
+					}
+					if (void* state = camera->cameraStates[RE::CameraState::kFreeFly]) {
+						ZeroFreeFlyIntegration(state);
+						const OrbitPose p0 = orbitCamera.Step(0.0f, {});
+						const RE::NiQuaternion q0 = OrientationQuat(p0.yaw, p0.pitch);
+						WriteFreeFlyTransform(state, { p0.position.x, p0.position.y, p0.position.z }, p0.yaw, p0.pitch);
+						lastOrbitState = state;
+						lastOrbitPos[0] = p0.position.x;
+						lastOrbitPos[1] = p0.position.y;
+						lastOrbitPos[2] = p0.position.z;
+						lastOrbitFwd[0] = p0.forward.x;
+						lastOrbitFwd[1] = p0.forward.y;
+						lastOrbitFwd[2] = p0.forward.z;
+						lastOrbitQuat[0] = q0.w;
+						lastOrbitQuat[1] = q0.x;
+						lastOrbitQuat[2] = q0.y;
+						lastOrbitQuat[3] = q0.z;
+						lastOrbitYaw = p0.yaw;
+						lastOrbitPitch = p0.pitch;
+						lastOrbitPoseValid = true;
+					}
 				}
-				if (auto* camera = RE::PlayerCamera::GetSingleton()) {
-					camera->SetCameraState(RE::CameraState::kFreeFly);
-					Input::InputService::GetSingleton().SetMouseCapture(true);
-					REX::DEBUG("[Camera] native free camera handed back to the prior native-assisted scene orbit");
-				}
+				Input::InputService::GetSingleton().SetMouseCapture(true);
+				REX::DEBUG("[Camera] native free camera smoothly handed back to the prior native-assisted scene orbit");
 			});
 			return;
 		}
@@ -1711,13 +1828,38 @@ namespace OSF::Camera
 			playerFreeCamReturn.store(returnMode, std::memory_order_relaxed);
 			AcquireStateOverride();
 			if (returnMode == PlayerFreeCamReturn::kSceneOrbit && nativeActive) {
-				// Orbit state is retained (FreeFly hook pauses outside kFreeFly); hand TFC back to native input.
+				// Orbit state is retained (FreeFly hook pauses outside kFreeFly); seed FreeWalk from our
+				// live orbit pose so MMB-ON starts right at the current shot with zero jump.
 				Input::InputService::GetSingleton().SetMouseCapture(false);
 				Input::InputService::GetSingleton().SetNativeFreeCamGamepad(true);
 				QueueTask([this]() {
 					if (suppressBounce.load(std::memory_order_relaxed) &&
 					    nativeFreeCamActive.load(std::memory_order_relaxed)) {
 						if (auto* camera = RE::PlayerCamera::GetSingleton()) {
+							bool  hasPose = false;
+							Vec3  pos{};
+							float yaw = 0.0f;
+							float pitch = 0.0f;
+							{
+								std::scoped_lock dl{ driveLock };
+								if (lastOrbitPoseValid) {
+									hasPose = true;
+									pos = { lastOrbitPos[0], lastOrbitPos[1], lastOrbitPos[2] };
+									yaw = lastOrbitYaw;
+									pitch = lastOrbitPitch;
+								}
+							}
+							if (!hasPose) {
+								Vec3 fwd{};
+								if (ReadLiveCameraRay(*camera, pos, fwd)) {
+									hasPose = true;
+									yaw = std::atan2(-fwd.x, fwd.y);
+									pitch = std::asin(std::clamp(fwd.z, -0.999f, 0.999f));
+								}
+							}
+							if (hasPose) {
+								WriteFreeWalkPose(camera->cameraStates[RE::CameraState::kFreeWalk], pos, yaw, pitch);
+							}
 							camera->SetCameraState(RE::CameraState::kFreeWalk);
 						}
 					}
