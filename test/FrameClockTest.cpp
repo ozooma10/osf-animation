@@ -8,6 +8,7 @@
 #include "Util/RegistryFiles.h"
 #include "Input/SceneKeymap.h"
 #include "Input/PlaybackSpeedStep.h"
+#include "Packs/ReloadRequests.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,33 @@ using OSF::Test::Finish;
 
 int main()
 {
+	{
+		using Requests = OSF::Content::ReloadRequests;
+		Requests requests;
+		std::vector<Requests::Handle> started;
+		const auto start = [&](Requests::Handle job) { started.push_back(std::move(job)); };
+		std::vector<int> results;
+		const auto receive = [&](int count) { results.push_back(count); };
+		Check(requests.Admit(receive, start) && requests.Admit(receive, start) && started.size() == 1,
+			"concurrent reload callers share one worker job and remain pending");
+		requests.Supersede();
+		Check(!requests.Current(started[0]) && requests.Admit(receive, start) && started.size() == 2,
+			"world reset or synchronous legacy reload supersedes every uncommitted frame step");
+		requests.Finish(started[0], 100);
+		Check(results == std::vector<int>{-1, -1} && requests.Current(started[1]),
+			"stale completion cancels both old clients without clearing the replacement job");
+		Check(requests.Admit([&](int) { throw std::runtime_error("test consumer"); }, start) &&
+			requests.Admit(receive, start) && started.size() == 2, "late callers join the replacement");
+		requests.Published(started[1]);
+		Check(requests.Admit(receive, start) && started.size() == 3,
+			"a subscriber requesting reload after publication starts a fresh job before old cleanup completes");
+		requests.Finish(started[1], 17);
+		requests.Finish(started[1], 99);
+		Check(results == std::vector<int>{-1, -1, 17, 17}, "every waiter receives the exact published count once despite consumer failure");
+		requests.Finish(started[2], 18);
+		Check(results.back() == 18, "the notification subscriber receives the next publication's count");
+		Check(!requests.Admit({}, start), "empty completion is refused without callback ownership");
+	}
 	{
 		using namespace OSF::Input;
 		Grant old{ .handle = 42, .capabilities = kAllCapabilities, .revision = 1 };

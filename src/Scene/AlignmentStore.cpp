@@ -10,18 +10,21 @@ namespace OSF::Scene::Alignment
 	namespace
 	{
 		std::mutex g_lock;
-		Table g_table;
-		bool g_loadFailed = false;
+		StoredOverrides g_overrides;
 #ifdef OSF_ANIMATION_SMOKE
 		std::filesystem::path g_smokeFile;
 #endif
+		std::filesystem::path DefaultFilePath()
+		{
+			if (const auto dir = SFSE::log::log_directory()) return dir->parent_path() / "OSF" / "alignment-overrides.json";
+			return {};
+		}
 		std::filesystem::path UserFilePath()
 		{
 #ifdef OSF_ANIMATION_SMOKE
 			if (!g_smokeFile.empty()) return g_smokeFile;
 #endif
-			if (const auto dir = SFSE::log::log_directory()) return dir->parent_path() / "OSF" / "alignment-overrides.json";
-			return {};
+			return DefaultFilePath();
 		}
 		void Problem(const char* detail)
 		{
@@ -32,44 +35,65 @@ namespace OSF::Scene::Alignment
 #ifdef OSF_ANIMATION_SMOKE
 	void SetFileForSmoke(const std::filesystem::path& file)
 	{
-		{ std::lock_guard l{ g_lock }; g_smokeFile = file; g_table.clear(); }
+		{ std::lock_guard l{ g_lock }; g_smokeFile = file; Table empty; g_overrides.Saved(empty); }
 		Load();
 	}
 #endif
 	void Load()
 	{
-		std::lock_guard l{ g_lock };
-		// A rejected document may contain rows absent from memory. Never overwrite it on save.
-		g_loadFailed = true;
+		PrepareReload()();
+	}
+	std::function<void()> PrepareReload()
+	{
+		std::uint64_t generation{};
+		std::filesystem::path file;
+		std::optional<Table> next;
+		const char* problem = nullptr;
 		try {
-			const auto file = UserFilePath();
-			if (file.empty()) { Problem("User directory is unavailable; alignment overrides were not loaded."); return; }
-			if (!std::filesystem::exists(file)) { g_table.clear(); g_loadFailed = false; API::Health::Clear("alignment.overrides"); return; }
-			if (std::filesystem::file_size(file) > Util::kMaxRegistryFileBytes) { Problem("Alignment file exceeds the size limit; previous overrides retained."); return; }
-			std::ifstream input(file, std::ios::binary);
-			std::size_t skipped = 0;
-			const auto next = input ? Parse(nlohmann::json::parse(input, nullptr, false, true), &skipped) : std::nullopt;
-			if (!next) { Problem("Invalid or unreadable alignment file; previous overrides retained."); return; }
-			g_table = *next;
-			g_loadFailed = false;
-			if (skipped) Problem("Invalid alignment entries were skipped; valid overrides were loaded.");
+			{
+				std::lock_guard l{ g_lock };
+				generation = g_overrides.generation;
+#ifdef OSF_ANIMATION_SMOKE
+				file = g_smokeFile;
+#endif
+			}
+			if (file.empty()) file = DefaultFilePath();
+			if (file.empty()) {
+				problem = "User directory is unavailable; alignment overrides were not loaded.";
+			} else if (!std::filesystem::exists(file)) {
+				next.emplace();
+			} else if (std::filesystem::file_size(file) > Util::kMaxRegistryFileBytes) {
+				problem = "Alignment file exceeds the size limit; previous overrides retained.";
+			} else {
+				std::uint64_t bytes{};
+				const auto input = Util::ReadRegistryFile(file, Util::kMaxRegistryFileBytes, bytes);
+				std::size_t skipped{};
+				if (input) next = Parse(nlohmann::json::parse(*input, nullptr, false, true), &skipped);
+				if (!next) problem = "Invalid or unreadable alignment file; previous overrides retained.";
+				else if (skipped) problem = "Invalid alignment entries were skipped; valid overrides were loaded.";
+			}
+		} catch (...) { problem = "Alignment file could not be loaded; previous overrides retained."; }
+		return [generation, next = std::move(next), problem]() mutable {
+			std::lock_guard l{ g_lock };
+			if (!g_overrides.Publish(generation, next)) return;
+			if (problem) Problem(problem);
 			else API::Health::Clear("alignment.overrides");
-		} catch (...) { Problem("Alignment file could not be loaded; previous overrides retained."); }
+		};
 	}
 	std::vector<Delta> Read(std::string_view node, const std::vector<std::string>& roles)
 	{
 		std::lock_guard l{ g_lock };
 		std::vector<Delta> result;
-		for (const auto& role : RoleKeys(roles)) result.push_back(Find(g_table, node, role));
+		for (const auto& role : RoleKeys(roles)) result.push_back(Find(g_overrides.table, node, role));
 		return result;
 	}
 	bool Save(const std::string& node, const std::vector<std::string>& roles, const std::vector<Delta>& values)
 	{
 		if (node.empty() || roles.size() != values.size() || !std::ranges::all_of(values, Valid)) return false;
 		std::lock_guard l{ g_lock };
-		if (g_loadFailed) { Problem("Alignment file was not loaded; repair it and reload before saving. Changes remain unsaved."); return false; }
+		if (g_overrides.loadFailed) { Problem("Alignment file was not loaded; repair it and reload before saving. Changes remain unsaved."); return false; }
 		try {
-			auto next = g_table;
+			auto next = g_overrides.table;
 			const auto keys = RoleKeys(roles);
 			for (std::size_t i = 0; i < keys.size(); ++i) Put(next, node, keys[i], values[i]);
 			const auto doc = Serialize(next);
@@ -86,7 +110,7 @@ namespace OSF::Scene::Alignment
 			if (!output || !::MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
 				Problem("Alignment file could not be replaced; changes remain unsaved."); return false;
 			}
-			g_table = std::move(next);
+			g_overrides.Saved(next);
 			API::Health::Clear("alignment.overrides");
 			return true;
 		} catch (...) { Problem("Alignment file could not be saved; changes remain unsaved."); return false; }

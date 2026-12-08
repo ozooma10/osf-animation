@@ -6,14 +6,18 @@
 
 namespace OSF::Registry
 {
-	bool ContentRegistry::RegisterClipProvider(std::string owner, ClipProvider provider)
+	bool ContentRegistry::RegisterClipProvider(std::string owner, ClipProvider callback, bool workerSafe)
 	{
-		if (owner.empty() || owner.size() > 128 || !provider) return false;
+		if (owner.empty() || owner.size() > 128 || !callback) return false;
+		auto provider = std::make_shared<Provider>();
+		provider->callback = std::move(callback);
+		provider->workerSafe = workerSafe;
 		std::lock_guard lock(providerMutex);
 		const auto [it, inserted] = providers.emplace(std::move(owner), std::move(provider));
 		if (!inserted) return false;
-		try { PublishProviders(); }
+		try { snapshot.store(BuildPublication(*base, providers, {})); }
 		catch (...) { providers.erase(it); throw; }
+		++providerRevision;
 		return true;
 	}
 
@@ -22,18 +26,82 @@ namespace OSF::Registry
 		std::lock_guard lock(providerMutex);
 		auto removed = providers.extract(std::string(owner));
 		if (removed.empty()) return false;
-		try { PublishProviders(); }
+		try { snapshot.store(BuildPublication(*base, providers, {})); }
 		catch (...) { providers.insert(std::move(removed)); throw; }
+		++providerRevision;
+		// A worker may have copied the old roster. Wait for a running opt-in callback,
+		// then prevent invocation through any such copy after the owner releases context.
+		std::lock_guard call(removed.mapped()->callMutex);
+		removed.mapped()->registered = false;
 		return true;
 	}
 
-	void ContentRegistry::PublishProviders()
+	void ContentRegistry::LoadAll()
+	{
+		OSF_PROFILE_SCOPE("Registry.LoadAll");
+		auto prepared = PrepareBase({});
+		std::lock_guard lock(providerMutex);
+		auto published = BuildPublication(*prepared, providers, {});
+		base = std::move(prepared);
+		snapshot.store(published);
+		LogPublication(*base, *published);
+	}
+
+	bool ContentRegistry::ReloadAsync(const FrameDispatch& onFrame, const std::function<void()>& afterPublish)
+	{
+		OSF_PROFILE_SCOPE("Registry.LoadAll");
+		std::shared_ptr<const Base> previous;
+		{
+			std::lock_guard lock(providerMutex);
+			previous = base;
+		}
+		const auto prepared = PrepareBase(onFrame);
+		for (;;) {
+			Providers roster;
+			std::uint64_t revision;
+			{
+				std::lock_guard lock(providerMutex);
+				if (previous != base) return false;
+				roster = providers;
+				revision = providerRevision;
+			}
+			const auto publication = BuildPublication(*prepared, roster, onFrame);
+			std::shared_ptr<const ContentRegistrySnapshot> retired;
+			bool committed = false;
+			onFrame([&] {
+				{
+					std::lock_guard lock(providerMutex);
+					if (previous != base || revision != providerRevision) return;
+					base = prepared;
+					retired = snapshot.exchange(publication);
+					committed = true;
+				}
+				if (afterPublish) afterPublish();
+			});
+			// Pin both retired snapshots until back on the worker. Rebuild only the provider
+			// projection if a registration changed while parsing files or preparing a reply.
+			if (committed) {
+				LogPublication(*prepared, *publication);
+				return true;
+			}
+		}
+	}
+
+	std::shared_ptr<const ContentRegistrySnapshot> ContentRegistry::BuildPublication(
+		const Base& sourceBase, const Providers& roster, const FrameDispatch& onFrame)
 	{
 		OSF_PROFILE_SCOPE("Registry.PublishProviders");
+		const auto& baseSnapshot = sourceBase.content;
 		auto next = std::make_shared<ContentRegistrySnapshot>(*baseSnapshot);
-		for (const auto& [owner, provider] : providers) {
+		for (const auto& [owner, provider] : roster) {
 			try {
-				const auto entries = provider(*baseSnapshot);
+				std::vector<API::ClipScene> entries;
+				auto invoke = [&] {
+					std::lock_guard call(provider->callMutex);
+					if (provider->registered) entries = provider->callback(*baseSnapshot);
+				};
+				if (onFrame && !provider->workerSafe) onFrame(invoke);
+				else invoke();
 				if (entries.size() > 100000) throw std::runtime_error("too many clip scenes");
 				std::unordered_map<std::string, NodeDef> additions;
 				for (const auto& entry : entries) {
@@ -83,7 +151,7 @@ namespace OSF::Registry
 				REX::ERROR("[Registry] content provider '{}' failed", owner);
 			}
 		}
-		FinalizePublication(*next);
-		snapshot.store(std::move(next), std::memory_order_release);
+		FinalizePublication(*next, sourceBase.files);
+		return next;
 	}
 }

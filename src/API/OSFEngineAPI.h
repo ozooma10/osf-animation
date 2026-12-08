@@ -8,7 +8,7 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010002;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010003;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -70,6 +70,7 @@ namespace OSF::API
 	// Invoked exactly once for an accepted post at a later verified frame drain. execute=false means
 	// world replacement canceled the command: release context only, without touching game objects.
 	using FrameCallback = void (*)(void* context, bool execute);
+	using ContentReloadCallback = void (*)(std::int32_t sceneCount, void* context);
 
 	// Singleton table owned by Animation. All callbacks must catch exceptions and remain loaded
 	// until unregistered / all accepted posts have completed (SFSE DLLs normally live to process exit).
@@ -214,6 +215,14 @@ namespace OSF::API
 		// on the actor's moving emitter, using this channel's lifetime, replacement and deadline.
 		// The channel may be independent of authored actor sounds. Missing emitters return false.
 		bool (*PlayRoleAudioChannelAt)(std::uint64_t channel, RE::Actor* actor, const char* spec, std::uint64_t detectedNs);
+		// Services 1.3. Game thread. Accepted requests complete once on a subsequent verified frame, after
+		// ContentReloaded on success. Nonnegative = published scene count; negative = failed
+		// or canceled. On refusal no callback runs and the caller retains its context.
+		bool (*RequestContentReload)(ContentReloadCallback callback, void* context);
+		// Game thread. Same schema/IDs as RegisterClipSourceProvider. Opts a metadata-only
+		// callback into worker execution during async reload. No game access or API reentry.
+		// Keep the callback and context alive until UnregisterClipSceneProvider returns.
+		bool (*RegisterWorkerClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
 	};
 
 	// 1.0 consumers only require the prefix ending at ReadActorInventory.
@@ -221,6 +230,7 @@ namespace OSF::API
 	{
 		if (version == 0x00010000) return offsetof(OSFEngineAPI, ReadControlState);
 		if (version == 0x00010001) return offsetof(OSFEngineAPI, PlayRoleAudioChannelAt);
+		if (version == 0x00010002) return offsetof(OSFEngineAPI, RequestContentReload);
 		return sizeof(OSFEngineAPI);
 	}
 

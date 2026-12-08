@@ -13,6 +13,29 @@ namespace OSF::Scene::Alignment
 	using Roles = std::map<std::string, Delta, std::less<>>;
 	using Table = std::map<std::string, Roles, std::less<>>;
 
+	// The caller serializes access. A slow file read must not overwrite a save
+	// or change its health status after another operation updated this table.
+	struct StoredOverrides
+	{
+		Table table;
+		std::uint64_t generation{};
+		bool loadFailed{};
+
+		bool Publish(std::uint64_t readGeneration, std::optional<Table>& prepared)
+		{
+			if (generation != readGeneration) return false;
+			loadFailed = !prepared;
+			if (prepared) table.swap(*prepared);
+			++generation;
+			return true;
+		}
+		void Saved(Table& next)
+		{
+			table.swap(next);
+			++generation;
+		}
+	};
+
 	inline auto FindRole(const std::vector<std::string>& roles, std::string_view role)
 	{
 		const auto key = Util::ToLower(role);

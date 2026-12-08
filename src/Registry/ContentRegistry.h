@@ -454,9 +454,13 @@ namespace OSF::Registry
 
 		// Bad scenes are skipped, logged, and recorded for LoadErrors(). Also runs on OSF.ReloadPacks().
 		void LoadAll();
+		// Worker only. The dispatcher synchronously runs engine-affine work on a later frame, or
+		// throws if canceled. Only the worker waits. A newer base publication supersedes this one.
+		using FrameDispatch = std::function<void(std::function<void()>)>;
+		bool ReloadAsync(const FrameDispatch& onFrame, const std::function<void()>& afterPublish);
 		using ClipProvider = std::function<std::vector<API::ClipScene>(const ContentRegistrySnapshot&)>;
 		// Providers run synchronously under the publication lock; they must not reenter the registry.
-		bool RegisterClipProvider(std::string a_owner, ClipProvider a_provider);
+		bool RegisterClipProvider(std::string a_owner, ClipProvider a_provider, bool workerSafe = false);
 		bool UnregisterClipProvider(std::string_view a_owner);
 
 		// Case-insensitive. The ref pins the snapshot, so it stays valid across ReloadPacks.
@@ -482,12 +486,28 @@ namespace OSF::Registry
 		std::vector<std::string> MissingClipRefs() const;
 
 	private:
-		void PublishProviders();  // providerMutex held; readers keep the old publication until complete
-		void FinalizePublication(ContentRegistrySnapshot& a_next);
-		std::unordered_map<std::string, std::size_t> baseFileIndex;
+		using FileIndex = std::unordered_map<std::string, std::size_t>;
+		struct Base {
+			std::shared_ptr<const ContentRegistrySnapshot> content{std::make_shared<ContentRegistrySnapshot>()};
+			FileIndex files;
+			std::size_t fileCount{}, clipEntryCount{};
+		};
+		struct Provider {
+			ClipProvider callback;
+			bool workerSafe{};
+			std::mutex callMutex;
+			bool registered{true}; // protected by callMutex, including the entire callback
+		};
+		using Providers = std::map<std::string, std::shared_ptr<Provider>>;
+		static std::shared_ptr<Base> PrepareBase(const FrameDispatch& onFrame);
+		static std::shared_ptr<const ContentRegistrySnapshot> BuildPublication(
+			const Base& base, const Providers& providers, const FrameDispatch& onFrame);
+		static void FinalizePublication(ContentRegistrySnapshot& a_next, const FileIndex& files);
+		static void LogPublication(const Base& base, const ContentRegistrySnapshot& published);
 		std::mutex providerMutex;
-		std::map<std::string, ClipProvider> providers;
-		std::shared_ptr<const ContentRegistrySnapshot> baseSnapshot{std::make_shared<const ContentRegistrySnapshot>()};
+		Providers providers;
+		std::uint64_t providerRevision{};
+		std::shared_ptr<const Base> base{std::make_shared<Base>()};
 		std::atomic<std::shared_ptr<const ContentRegistrySnapshot>> snapshot{
 			std::make_shared<const ContentRegistrySnapshot>()
 		};

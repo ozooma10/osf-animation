@@ -261,6 +261,11 @@ namespace OSF::Equipment::Gear
 
 	void LoadAll()
 	{
+		PrepareReload()();
+	}
+
+	std::function<void()> PrepareReload()
+	{
 		OSF_PROFILE_SCOPE("Registry.Gear.LoadAll");
 		std::vector<Entry>                           items;
 		std::vector<OverrideRow>                     overrides;
@@ -291,16 +296,16 @@ namespace OSF::Equipment::Gear
 				}
 			});
 
-		const auto itemCount = items.size();
-		const auto overrideCount = overrides.size();
-		{
-			std::lock_guard l{ g_lock };
-			g_items = std::move(items);
-			g_overrides = std::move(overrides);
-		}
-		if (itemCount || overrideCount) {
-			REX::INFO("[Equip] gear registry: {} item(s), {} override(s) loaded", itemCount, overrideCount);
-		}
+		return [items = std::move(items), overrides = std::move(overrides)]() mutable {
+			const auto itemCount = items.size(), overrideCount = overrides.size();
+			{
+				std::lock_guard l{ g_lock };
+				g_items.swap(items);
+				g_overrides.swap(overrides);
+			}
+			if (itemCount || overrideCount)
+				REX::INFO("[Equip] gear registry: {} item(s), {} override(s) loaded", itemCount, overrideCount);
+		};
 	}
 	std::string SlotOfForm(RE::TESFormID a_formId)
 	{
