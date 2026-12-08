@@ -14,7 +14,7 @@ namespace OSF::Scene {
             if (auto* s = Resolve(p->context.scene); s && s->cover == p) {
                 s->cover.reset();
                 if (!s->preparation) s->transitioning = false;
-                resume = p->committed && !p->reset && s->playbackId == p->published;
+                resume = p->committed && !p->reset && !p->cancelled && s->playbackId == p->published;
             }
         }
         if (resume) {
@@ -43,7 +43,7 @@ namespace OSF::Scene {
             if (!p->committed && p->context.attempt)
                 _preparers.Cancel(p->context.attempt, expired ? Preparation::Outcome::TimedOut : Preparation::Outcome::Cancelled);
             ReleaseCover(p);
-            if (p->committed) Stop(p->context.scene);
+            if (p->committed) StopWithCause(p->context.scene, expired ? TerminationCause::kInterrupted : TerminationCause::kCancelled);
             // A not-yet-admitted preparation observes cancellation on its next StartPreparation.
             return false;
         }

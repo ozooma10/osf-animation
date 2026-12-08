@@ -462,6 +462,7 @@ namespace OSF::Scene
 		void EndTransition(std::int32_t a_handle);
 
 		bool TakeEdge(std::int32_t a_scene, const std::function<const Registry::SceneEdge*(const Registry::NodeDef&)>& a_selectEdge);
+		bool StopWithCause(std::int32_t a_scene, TerminationCause a_cause);
 
 		// Invoked outside _lock; the observer may re-enter via ListScenes.
 		void NotifySceneObserver();

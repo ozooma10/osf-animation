@@ -557,6 +557,11 @@ namespace OSF::Scene
 
 	bool SceneRuntime::Stop(std::int32_t a_scene)
 	{
+		return StopWithCause(a_scene, TerminationCause::kCancelled);
+	}
+
+	bool SceneRuntime::StopWithCause(std::int32_t a_scene, TerminationCause a_cause)
+	{
 		std::string oldNode;
 		{
 			std::lock_guard l{ _lock };
@@ -579,7 +584,7 @@ namespace OSF::Scene
 			if (s->transitioning)
 				return false;
 			oldNode = s->node;
-			s->terminationCause = TerminationCause::kCancelled;
+			s->terminationCause = a_cause;
 			s->transitioning = true;
 		}
 

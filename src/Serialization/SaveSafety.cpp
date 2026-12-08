@@ -51,8 +51,10 @@ namespace OSF::Serialization::SaveSafety
 
 		void EndSave()
 		{
+			if (!g_saveOpen.exchange(false)) {
+				return;
+			}
 			OSF_PROFILE_SCOPE("Save.End");
-			g_saveOpen = false;
 			Util::FrameTime::Get().SetSuspended(false);
 			Scene::SceneRuntime::GetSingleton().OnSaveEnd();
 			Player::PlayerInputLockService::GetSingleton().OnSaveEnd();
@@ -147,10 +149,16 @@ namespace OSF::Serialization::SaveSafety
 						PersistenceHost::BeginLoad("SaveLoadEvent begin");
 					}
 				} else {
-					// Any terminal status closes the save window; no-op when none is open.
-					EndSave();
-					if (IsWorldReplacingLoadOp(a_event.opType)) {
-						PersistenceHost::AbortLoad();
+					if (a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToMainMenu &&
+						a_event.status == RE::SaveLoadEvent::Status::kSaveCompleted) {
+						// Exit save completed; drop live world state before Main Menu / New Game.
+						OnWorldReset("exit to main menu");
+					} else {
+						// Any terminal status closes the save window; no-op when none is open.
+						EndSave();
+						if (IsWorldReplacingLoadOp(a_event.opType)) {
+							PersistenceHost::AbortLoad();
+						}
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -186,6 +194,9 @@ namespace OSF::Serialization::SaveSafety
 
 	void OnWorldReset(const char* a_reason)
 	{
+		// A load can begin mid-save (or after an exit save); never leave active frame time frozen in the new world.
+		g_saveOpen.store(false, std::memory_order_relaxed);
+		Util::FrameTime::Get().SetSuspended(false);
 #ifdef OSF_ANIMATION_SMOKE
 		Testing::AnimationSmoke::OnWorldReset();
 #endif
