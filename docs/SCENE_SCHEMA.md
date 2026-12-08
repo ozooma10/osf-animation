@@ -87,6 +87,7 @@ Name a role to address it from a cue, action, sound, or named-cast start. An emp
 | `offset` | Local `x`, `y`, `z` and `heading` in degrees, relative to the scene anchor. A clip's `offset` replaces the role offset for that stage. |
 | `poseMode`, `poseWeight` | `override` (default) uses the sampled pose. `additive` layers the clip's rest-relative rotation and translation over the actor's live pose. A finite `poseWeight` controls strength in either mode, clamped to `0`–`1` (default `1`). |
 | `mask`, `preserveBones` | Limit playback to `upperBody` (feathered at the spine), `arms`, `leftArm`, `rightArm`, `lowerBody`, or `hands`. A clip can override the role's mask for one stage. List individual bones in `preserveBones` to leave them engine-driven. Names match case-insensitively and each excluded bone must be named separately. |
+| `skeleton` | `thirdPerson` (default) targets the actor's third-person skeleton. `firstPerson` targets the player's first-person viewmodel skeleton (player-only; rejected for NPCs and incompatible with world anchoring/pinning). Use `mask` (such as `arms`) and `followActor` + `playerInputLock: false` + `camera: "none"` to keep player camera and locomotion under engine control. |
 | `equip` | An item form reference or an object keyed by `male`, `female`, and optional `any` fallback. Schema 2 keeps existing equipment by default. An explicit role item must resolve during preparation. OSF releases the scene's equipment claims on cleanup. See [actor state](ACTOR_STATE.md). |
 
 A file-level `roles` **array** supplies the default cast. A node's own array replaces it. Use a file-level **object** to define reusable role templates instead:
@@ -207,7 +208,7 @@ An attach needs a `source` and an `attachmentNode` on the actor's rig. Supply th
 
 Choose one source. Use `form` with a form reference to clone its ground visual. `equippedArmor.keyword` takes one keyword EditorID or an array and uses the first matching equipped armor. Optional `position` and `rotation` are local XYZ arrays (rotation in degrees), both defaulting to zero. `scale` defaults to `1` and must be greater than zero and at most `10`.
 
-By default, `prop` also names the template. Use `"prop":"spare","use":"helmet"` for a second instance. Template IDs are case-sensitive. Inline fields override the template, and an inline `source` replaces its entire selector. If the visual or attachment bone is missing at playback, the scene continues without the prop.
+By default, `prop` also names the template. Use `"prop":"spare","use":"helmet"` for a second instance. Template IDs are case-sensitive. Inline fields override the template, and an inline `source` replaces its entire selector. When the target role uses `"skeleton": "firstPerson"`, OSF attaches the prop to the player's first-person skeleton and applies first-person render flags so it sorts on the first-person depth layer. If the visual or attachment bone is missing at playback, the scene continues without the prop.
 
 ## Placement and player controls
 

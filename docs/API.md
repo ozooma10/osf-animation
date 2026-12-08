@@ -228,6 +228,9 @@ std::int32_t StartSolo(RE::Actor* actor, const char* nodeId)
 
 A nonzero handle reserves the cast. To observe playback, register with `RegisterSceneEventCallback`
 before starting. Native callbacks run synchronously. Copy any event data you need after the callback returns.
+In `OSFStartOptions`, a finite non-negative `blendIn` overrides the initial blend-in duration for both
+registered-node and ad-hoc starts (subsequent node transitions keep their default blend). `OSF_RegisterClipPoseV1`
+callbacks also apply to first-person clips (`roles[].skeleton: "firstPerson"`).
 See [OSFSceneAPI.h](../src/API/OSFSceneAPI.h) for signatures.
 
 For catalog reads, node replacement, and scene preparation, request engine services ABI 1.0 with

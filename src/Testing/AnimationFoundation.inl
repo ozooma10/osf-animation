@@ -128,6 +128,9 @@ void AdvanceFoundation()
 		Phase(204); break;
 	case 204: {
 		if (PhaseSeconds() < 0.15f || !AwaitSettled("foundation.alignment-revisit", 6, "Return transition did not finish preparation")) break;
+		// Transition placement blends over blendIn (~0.4s), so wait for the capsule to settle before asserting revisit parity.
+		if (!WaitFeature("foundation.alignment-revisit", NearPosition(actor->GetPosition(), foundation.aligned), 3,
+			"Return transition did not finish blending back to the aligned position")) break;
 		float delta[4]{}; const auto controls = SceneControls();
 		if (!Check("foundation.alignment-revisit", engine->GetSceneAlignment(g.scene, "lead", delta) && delta[0] == 0.25f &&
 			NearPosition(actor->GetPosition(), foundation.aligned) && engine->GetSceneSpeed(g.scene) == 0 &&

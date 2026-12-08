@@ -97,6 +97,10 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
   Additive playback itself was already available in 1.4.
 - **Scene-owned render props**, reusable file-level prop templates, held final/normalized poses,
   frame-positioned tracks via `atFrame`, role-addressed cues, and optional held-item preservation.
+- **First-person skeleton and prop support:** roles can set `skeleton: "firstPerson"` to drive the
+  player's first-person viewmodel skeleton (with partial-body masks, `OSF_RegisterClipPoseV1` pose
+  callbacks, and first-person depth-layer scene props). Native `OSFStartOptions::blendIn` also
+  applies to initial registered-scene starts.
 - **Global-backed loops:** `{ "global": "Plugin.esm|0xID", "default": N }`, captured per node
   admission with fallback and overflow-safe loop scaling.
 - **Native synchronous scene callbacks**, termination causes, version requirements, per-actor
