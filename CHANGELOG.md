@@ -69,11 +69,12 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
 ### Added
 
 - **Overhauled scene orbit camera:** lockstep FreeFly-driven orbit with critically damped smoothing
-  (`Snappy`, `Balanced`, `Cinematic`), wall/ceiling collision with asymmetric pull-in and smart entry
+  (`Snappy`, `Cinematic`, `Silky`), wall/ceiling collision with asymmetric pull-in and smart entry
   side, Hold-RMB screen-space framing and bone-locked focus shifting (with mouse/keyboard and gamepad
   D-pad parity), seamless MMB / R3 free-fly handoff and exit glides (available even when
   `sceneControlsMode` revokes playback controls), seamless third-person and first-person scene exit
-  handback, and OSF Settings camera options (`Sensitivity`, `Invert Y`, `Smoothness`, `Wall collision`).
+  handback, and OSF Settings camera options (`Orbit sensitivity`, `Camera smoothing`,
+  `Default orbit distance`, `Wall and ceiling collision`, `Seamless scene exit`, `Invert vertical look`).
   See [scene camera](docs/SCENE_CAMERA.md).
 - **Live alignment:** select a participant, nudge position/heading, reset or save offsets.
   Deltas apply over authored placement across revisits; the HUD marks unsaved changes.
