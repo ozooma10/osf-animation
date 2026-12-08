@@ -215,7 +215,7 @@ namespace OSF::Registry
 		};
 
 		Util::ForEachRegistryJson(".sounds.json",
-			[](std::ifstream& a_input) {
+			[](std::string_view a_input) {
 				return nlohmann::json::parse(a_input, nullptr, true, true);
 			},
 			[&](const Util::RegistryJsonSource& a_source, const nlohmann::json& a_json) {

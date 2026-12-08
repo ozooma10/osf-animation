@@ -1,4 +1,5 @@
 #include "API/BrowserClipLibrary.h"
+#include "API/BrowserCatalogJson.h"
 #include "API/EngineClient.h"
 #include "Util/StringUtil.h"
 #include <algorithm>
@@ -77,9 +78,9 @@ namespace OSF::API::BrowserClipLibrary
 
 	std::vector<ClipScene> BuildFromCatalogJson(const char* text)
 	{
-		const auto source = nlohmann::json::parse(text).get<Catalog::ClipSourceSnapshot>();
-		if (source.schema != 1) throw std::runtime_error("unsupported clip-source catalog schema");
-		return Build(source);
+		const auto source = text ? BrowserCatalogJson::ParseClipSources(text) : nullptr;
+		if (!source) throw std::runtime_error("invalid clip-source catalog");
+		return Build(*source);
 	}
 	void Decorate(Catalog::Snapshot& catalog)
 	{

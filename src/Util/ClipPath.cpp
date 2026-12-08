@@ -8,16 +8,13 @@ namespace OSF::Util
 {
 	std::string NormalizeResourcePath(std::string_view a_path)
 	{
+		const auto begin = a_path.find_first_not_of("/\\");
+		if (begin == std::string_view::npos) return {};
+		a_path.remove_prefix(begin);
+		if (a_path.size() >= 5 && (a_path[4] == '/' || a_path[4] == '\\') &&
+			IEquals(a_path.substr(0, 4), "data")) a_path.remove_prefix(5);
 		std::string s{ a_path };
 		std::replace(s.begin(), s.end(), '/', '\\');
-		while (!s.empty() && (s.front() == '\\' || s.front() == '/')) {
-			s.erase(s.begin());
-		}
-
-		const auto lower = ToLower(s);
-		if (lower.starts_with("data\\")) {
-			s.erase(0, 5);
-		}
 		return s;
 	}
 
@@ -51,7 +48,7 @@ namespace OSF::Util
 	std::string ClipSpecDisplay(const std::filesystem::path& a_spec)
 	{
 		const std::string raw = a_spec.string();
-		if (ToLower(raw).starts_with("naf:")) {
+		if (IEquals(std::string_view{ raw }.substr(0, 4), "naf:")) {
 			return NormalizeResourcePath(std::string{ "NAF\\" } + raw.substr(4));
 		}
 		if (a_spec.is_absolute()) {

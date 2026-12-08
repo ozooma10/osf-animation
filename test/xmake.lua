@@ -68,7 +68,7 @@ target("osf-frame-clock-test")
     set_kind("binary")
     set_default(false)
     add_tests("default")
-    add_files("../src/Util/ClipPath.cpp", "../src/Util/NativeMainThreadQueue.cpp", "FrameClockTest.cpp")
+    add_files("../src/Util/ClipPath.cpp", "../src/Util/NativeMainThreadQueue.cpp", "../src/Util/RegistryFileReader.cpp", "FrameClockTest.cpp")
     add_includedirs("../src")
 
 target("osf-orbit-camera-test")
@@ -115,7 +115,7 @@ target("osf-sound-registry-test")
     add_deps("commonlibsf")
     add_packages("nlohmann_json")
     add_defines("OSF_AUDIO_TEST")
-    add_files("../src/Registry/SoundRegistry.cpp", "../src/Audio/SoundService.cpp", "SoundRegistryTest.cpp", "SoundServiceTest.cpp")
+    add_files("../src/Registry/SoundRegistry.cpp", "../src/Util/RegistryFileReader.cpp", "../src/Audio/SoundService.cpp", "SoundRegistryTest.cpp", "SoundServiceTest.cpp")
     add_includedirs("../src")
     set_pcxxheader("../src/pch.h")
     set_rundir("fixtures")
@@ -129,7 +129,7 @@ target("osf-scene-registry-test")
     add_files("../src/Animation/Scene.cpp", "../src/Registry/ContentRegistry.cpp", "../src/Registry/ContentContact.cpp",
               "../src/Registry/ContentRoles.cpp", "../src/Registry/ContentTracks.cpp", "../src/Registry/LegacyContent14.cpp",
               "../src/Registry/ContentRegistryClips.cpp", "../src/Registry/ContentProviders.cpp",
-              "../src/Util/ClipPath.cpp", "../src/Util/Species.cpp", "../src/API/CatalogBuilder.cpp",
+              "../src/Util/ClipPath.cpp", "../src/Util/RegistryFileReader.cpp", "../src/Util/Species.cpp", "../src/API/CatalogBuilder.cpp",
               "../src/Serialization/ClipDurations.cpp", "ContentRegistryTest.cpp", "CatalogBuilderTest.cpp", "ContentProvidersTest.cpp",
               "LoopGlobalsTest.cpp")
     add_includedirs("../src")

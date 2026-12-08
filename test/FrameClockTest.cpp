@@ -13,6 +13,7 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -187,6 +188,83 @@ int main()
 		const std::filesystem::path root{ R"(C:\Game\Data\OSF)" };
 		const auto label = OSF::Util::RegistryPathLabel(root, root / "Packs" / "test.osf.json");
 		Check(label == "Packs/test.osf.json", "registry labels are root-relative");
+	}
+	{
+		namespace fs = std::filesystem;
+		const auto root = fs::temp_directory_path() / ("osf-registry-reader-" +
+			std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		if (Check(fs::create_directory(root), "created private registry input directory")) {
+			const auto a = root / L"\u00c9.osf.json";
+			const auto b = root / L"a.osf.json";
+			const std::string binary("x\0y", 3);
+			std::ofstream(a, std::ios::binary).write(binary.data(), binary.size());
+			std::ofstream(b, std::ios::binary).close();
+
+			const auto discovered = OSF::Util::DiscoverRegistryFiles(root, ".osf.json", 3);
+			Check(discovered.files.size() == 2 && discovered.files[0].path == b &&
+				discovered.files[0].bytes == 0 && discovered.files[1].path == a &&
+				discovered.files[1].bytes == 3, "discovery keeps sorted paths and their own byte counts");
+			std::uint64_t bytes = 0;
+			Check(OSF::Util::ReadRegistryFile(a, 3, bytes) == binary && bytes == 3,
+				"bounded read retains exact bytes from a Unicode path at the limit");
+			Check(OSF::Util::ReadRegistryFile(b, 0, bytes) == "" && bytes == 0,
+				"zero-byte registry input reaches the parser as empty");
+
+			std::ofstream(a, std::ios::app | std::ios::binary).put('z');
+			bool rejected = false;
+			try { OSF::Util::ReadRegistryFile(a, 3, bytes); }
+			catch (const std::runtime_error&) { rejected = true; }
+			Check(rejected && bytes == 4, "opened-file bound rejects growth since discovery");
+			std::ofstream(a, std::ios::binary) << "new";
+			Check(OSF::Util::ReadRegistryFile(a, 3, bytes) == "new", "reload reads edited content at the same path");
+			fs::remove(a);
+			rejected = false;
+			try { OSF::Util::ReadRegistryFile(a, 3, bytes); }
+			catch (const std::runtime_error&) { rejected = true; }
+			Check(rejected, "a removed registry file reports an error and releases its handle");
+			fs::remove(b);
+
+			const auto packs = root / "Data/OSF";
+			fs::create_directories(packs);
+			for (int i = 5; i >= 0; --i) std::ofstream(packs / (std::to_string(i) + ".osf.json")) << i;
+			const auto previous = fs::current_path();
+			const auto caller = std::this_thread::get_id();
+			std::vector<std::string> published;
+			fs::current_path(root);
+			auto visit = OSF::Util::ForEachRegistryJson(".osf.json",
+				[caller](std::string_view text) {
+					if (text == "1") throw std::runtime_error("bad input");
+					if (text == "555") Check(std::this_thread::get_id() == caller,
+						"a grown file is parsed serially");
+					return std::string(text);
+				},
+				[&](const auto& source, const std::string& text) {
+					Check(std::this_thread::get_id() == caller && source.bytes == text.size(),
+						"ordered registry publication runs on its caller with the opened byte count");
+					published.push_back(text);
+					// Discovery is complete. Neither later-batch file has been submitted.
+					if (text == "0") {
+						std::ofstream(packs / "4.osf.json") << "4444";
+						std::ofstream(packs / "5.osf.json") << "555";
+					}
+				},
+				[&](OSF::Util::RegistryJsonProblemKind kind, const OSF::Util::RegistryJsonSource* source,
+					const std::string& why) {
+					Check(std::this_thread::get_id() == caller && kind == OSF::Util::RegistryJsonProblemKind::kFile &&
+						source && ((source->file.filename() == "1.osf.json" && why == "bad input") ||
+							(source->file.filename() == "4.osf.json" && source->bytes == 4 &&
+							 why.find("size limit") != std::string::npos)),
+						"worker failures reach the caller with original file attribution and error");
+					published.emplace_back("error");
+				}, 3);
+			fs::current_path(previous);
+			Check(visit.discovered == 6 && published == std::vector<std::string>{ "0", "error", "2", "3", "error", "555" },
+				"cross-batch merge preserves discovery order and continues after a parse failure");
+			for (int i = 0; i < 6; ++i) fs::remove(packs / (std::to_string(i) + ".osf.json"));
+			fs::remove(packs);
+			fs::remove(root / "Data");
+			fs::remove(root);
+		}
 	}
 	{
 		const auto safe = OSF::Util::SanitizeDiagnosticPaths(

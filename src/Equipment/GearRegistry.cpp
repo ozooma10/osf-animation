@@ -273,7 +273,7 @@ namespace OSF::Equipment::Gear
 		}
 
 		Util::ForEachRegistryJson(".osfgear.json",
-			[](std::ifstream& a_input) {
+			[](std::string_view a_input) {
 				return json::parse(a_input, nullptr, /*allow_exceptions*/ false, /*ignore_comments*/ true);
 			},
 			[&](const Util::RegistryJsonSource& a_source, const json& a_document) {

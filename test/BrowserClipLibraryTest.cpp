@@ -69,6 +69,9 @@ void RunBrowserClipLibraryTests()
 	rich["files"] = nlohmann::json::array({{{"problems", {{{"message", "ignored"}}}}}});
 	Check(nlohmann::json(API::BrowserClipLibrary::BuildFromCatalogJson(rich.dump().c_str())) ==
 		nlohmann::json(API::BrowserClipLibrary::Build(ordered)), "unused nested fields do not affect provider input projection");
+	const auto duplicateSchema = std::string{R"({"schema":99,)"} + rich.dump().substr(1);
+	Check(nlohmann::json(API::BrowserClipLibrary::BuildFromCatalogJson(duplicateSchema.c_str())) ==
+		nlohmann::json(API::BrowserClipLibrary::Build(ordered)), "duplicate compact fields retain the last value");
 	for (const auto field : {"schema", "nodes", "sourceClips"}) {
 		auto malformed = rich; malformed[field] = nullptr;
 		bool rejected = false;

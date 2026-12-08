@@ -4,6 +4,8 @@
 #include "API/ClipProviderBridge.h"
 #include "Registry/ContentRegistry.h"
 #include "Serialization/ClipDurations.h"
+#include "Util/ClipPath.h"
+#include "Util/Species.h"
 #include <bit>
 #include <limits>
 
@@ -178,6 +180,8 @@ namespace
 	{
 		Registry::ContentRegistrySnapshot registry;
 		auto def = MakeNode();
+		def.tags = { "z\\\n", "first\xF0\x80\x80\x80", "a" };
+		def.stages[0].clips[0].animId = "take\"two";
 		registry.nodes.emplace("demo.scene", def);
 		Registry::NodeDef empty; empty.id = "Reserved.NoClips"; empty.sourceFile = kRoot / "other.osf.json";
 		registry.nodes.emplace("reserved.noclips", empty);
@@ -192,21 +196,29 @@ namespace
 			for (const auto& [key, value] : projected.items())
 				Check(expected.at(key) == value, "compact scene metadata matches the full catalog, including reserved IDs without clips");
 		}
-		struct State { int replies; bool malformed; };
+		const auto expectedInput = json::parse(json(compact).dump(-1, ' ', false, json::error_handler_t::replace));
+		Check(json::parse(API::CatalogJson::Serialize(Catalog::ClipSourceSnapshot{})) == json(Catalog::ClipSourceSnapshot{}),
+			"empty compact documents preserve the schema and both arrays");
+		auto edge = compact;
+		edge.sourceClips.front().seconds = std::numeric_limits<float>::quiet_NaN();
+		Check(json::parse(API::CatalogJson::Serialize(edge)) == json::parse(json(edge).dump(-1, ' ', false, json::error_handler_t::replace)),
+			"compact JSON preserves replacement UTF-8, escaped strings, array ordering and nonfinite duration nulls");
+		struct State { int replies; bool malformed; const json& expected; };
 		const auto callback = [](const char* input, API::TextCallback emit, void* output, void* context) {
 			const auto& state = *static_cast<State*>(context);
 			const auto data = json::parse(input);
+			Check(data == state.expected, "the provider receives the same decoded document as the original DOM serializer");
 			Check(data.at("schema") == 1 && !data.contains("files"), "providers receive the compact clip-source snapshot");
 			Check(data.at("nodes").size() == 2, "the production bridge supplies the entire base scene namespace");
 			API::ClipScene entry; entry.id = "provided"; entry.source = "Demo.Scene";
 			const auto response = state.malformed ? std::string("null") : json(std::vector{entry}).dump();
 			for (int i = 0; i < state.replies; ++i) emit(response.c_str(), output);
 		};
-		State valid{1, false};
+		State valid{1, false, expectedInput};
 		const auto result = API::ClipProviderBridge::Invoke(registry, callback, &valid);
 		Check(result.size() == 1 && result[0].id == "provided" && result[0].source == "Demo.Scene",
 			"provider response decodes into owned scenes");
-		for (auto invalid : {State{0, false}, State{2, false}, State{1, true}}) {
+		for (auto invalid : {State{0, false, expectedInput}, State{2, false, expectedInput}, State{1, true, expectedInput}}) {
 			bool rejected = false;
 			try { (void)API::ClipProviderBridge::Invoke(registry, callback, &invalid); } catch (...) { rejected = true; }
 			Check(rejected, "provider response must be one well-formed scene array");
@@ -321,6 +333,15 @@ namespace
 
 void CheckCatalogBuilder()
 {
+	constexpr auto rigClip = R"(//Meshes\ACTORS//DLC/ModelA//Animations\idle.af)";
+	Check(Util::SpeciesFromAnimPath(rigClip) == "modela" &&
+		Util::RigResourcePathFromAnimPath(rigClip) == R"(meshes\actors\dlc\modela\characterassets\skeleton.rig)" &&
+		Util::SpeciesFromAnimPath("actors_extra/human/animations/x.af").empty(),
+		"catalog clip paths retain exact actor segments, subfolders and mixed separators");
+	Check(Util::NormalizeResourcePath("///DaTa/Foo//BAR") == R"(Foo\\BAR)" &&
+		Util::NormalizeResourcePath("/\\/").empty() &&
+		Util::ClipSpecDisplay("NaF:Mixed/Walk.glb") == R"(NAF\Mixed\Walk.glb)",
+		"display paths preserve the authored case after normalizing the resource prefix");
 	Check(json(Builder::Build({}, {})) == json::parse(R"({"schema":1,"files":[],"errors":[],"clips":[],"sourceClips":[],"nodes":[]})"),
 		"empty registries still produce the complete schema-5 envelope");
 	CheckNodesAndStages();

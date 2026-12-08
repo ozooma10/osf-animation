@@ -1,78 +1,52 @@
 #include "Util/Species.h"
+#include "Util/StringUtil.h"
 
 #include <array>
 #include <cctype>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace OSF::Util
 {
 	namespace
 	{
-		std::string Normalize(std::string_view a_path)
-		{
-			std::string s(a_path);
-			for (auto& c : s) {
-				if (c == '\\') {
-					c = '/';
-				} else {
-					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-				}
-			}
-			return s;
-		}
-
-		std::vector<std::string> Split(const std::string& a_s)
-		{
-			std::vector<std::string> out;
-			std::size_t              start = 0;
-			for (std::size_t i = 0; i <= a_s.size(); ++i) {
-				if (i == a_s.size() || a_s[i] == '/') {
-					if (i > start) {
-						out.emplace_back(a_s.substr(start, i - start));
-					}
-					start = i + 1;
-				}
-			}
-			return out;
-		}
-
-		// Index of a_marker after an "actors" segment, or -1.
-		int MarkerIndex(const std::vector<std::string>& a_segs, std::string_view a_marker)
+		// Return the segment just before the first marker following an "actors" segment.
+		std::string_view SpeciesSegment(std::string_view path, std::string_view marker)
 		{
 			bool haveActors = false;
-			for (std::size_t i = 0; i < a_segs.size(); ++i) {
-				if (a_segs[i] == "actors") {
-					haveActors = true;
-				} else if (haveActors && i > 0 && a_segs[i] == a_marker) {
-					return static_cast<int>(i);
-				}
+			std::string_view previous;
+			for (auto begin = path.find_first_not_of("/\\"); begin != path.npos;) {
+				const auto end = path.find_first_of("/\\", begin);
+				const auto segment = path.substr(begin, end - begin);
+				if (haveActors && IEquals(segment, marker)) return previous;
+				if (IEquals(segment, "actors")) haveActors = true;
+				previous = segment;
+				begin = path.find_first_not_of("/\\", end);
 			}
-			return -1;
+			return {};
 		}
 	}
 
 	std::string SpeciesFromAnimPath(std::string_view a_animPath)
 	{
-		const auto segs = Split(Normalize(a_animPath));
-		const int  idx = MarkerIndex(segs, "animations");
-		return idx > 0 ? segs[static_cast<std::size_t>(idx) - 1] : std::string{};
+		return ToLower(SpeciesSegment(a_animPath, "animations"));
 	}
 
 	std::string RigResourcePathFromAnimPath(std::string_view a_animPath)
 	{
-		const auto segs = Split(Normalize(a_animPath));
-		const int  idx = MarkerIndex(segs, "animations");
-		if (idx <= 0) {
-			return {};
-		}
+		const auto segment = SpeciesSegment(a_animPath, "animations");
+		if (segment.empty()) return {};
+		const auto prefix = a_animPath.substr(0, segment.data() - a_animPath.data() + segment.size());
 		std::string rig;
-		for (int i = 0; i < idx; ++i) {
-			rig += segs[static_cast<std::size_t>(i)];
-			rig += '\\';
+		rig.reserve(prefix.size() + sizeof("\\characterassets\\skeleton.rig"));
+		for (char c : prefix) {
+			if (c == '/' || c == '\\') {
+				if (!rig.empty() && rig.back() != '\\') rig += '\\';
+			} else {
+				rig += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			}
 		}
-		rig += "characterassets\\skeleton.rig";
+		rig += "\\characterassets\\skeleton.rig";
 		return rig;
 	}
 
@@ -113,12 +87,7 @@ namespace OSF::Util
 			if (!a_model || !a_model[0]) {
 				return {};
 			}
-			const auto segs = Split(Normalize(a_model));
-			const int  idx = MarkerIndex(segs, "characterassets");
-			if (idx <= 0) {
-				return {};
-			}
-			std::string sp = segs[static_cast<std::size_t>(idx) - 1];
+			const auto sp = ToLower(SpeciesSegment(a_model, "characterassets"));
 			return IsKnownSpecies(sp) ? sp : std::string{};
 		};
 

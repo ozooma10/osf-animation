@@ -1,5 +1,6 @@
 #pragma once
 #include "API/CatalogBuilder.h"
+#include "API/CatalogJson.h"
 #include "API/OSFEngineAPI.h"
 #include "API/OSFClipScene.h"
 #include "Profiling/Profile.h"
@@ -17,7 +18,7 @@ namespace OSF::API::ClipProviderBridge
 		struct Output { std::uint32_t calls{}; std::optional<std::vector<ClipScene>> scenes; } output;
 		const auto text = [&] {
 			OSF_PROFILE_SCOPE("API.ClipProviderInput");
-			return json(CatalogBuilder::BuildClipSources(source)).dump(-1, ' ', false, json::error_handler_t::replace);
+			return CatalogJson::Serialize(CatalogBuilder::BuildClipSources(source));
 		}();
 		OSF_PROFILE_GAUGE("API.ClipProviderInput.Bytes", text.size());
 		{

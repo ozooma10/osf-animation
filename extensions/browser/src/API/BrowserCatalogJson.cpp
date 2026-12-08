@@ -77,7 +77,7 @@ namespace OSF::API::BrowserCatalogJson
 		class Reader : public nlohmann::json_sax<json>
 		{
 		public:
-			explicit Reader(Catalog::Snapshot& snapshot) : m_root(Ref(snapshot)) { m_stack.reserve(8); }
+			explicit Reader(Target root) : m_root(root) { m_stack.reserve(8); }
 			bool legacy{};
 			bool null() override { return Scalar(nullptr); }
 			bool boolean(bool v) override { return Scalar(v); }
@@ -145,21 +145,31 @@ namespace OSF::API::BrowserCatalogJson
 			std::vector<Frame> m_stack;
 			std::size_t m_skip{};
 		};
+		template <class Snapshot>
+		std::unique_ptr<Snapshot> ParseSchemaOne(std::string_view text) noexcept
+		{
+			try {
+				auto snapshot = std::make_unique<Snapshot>();
+				Reader reader(Ref(*snapshot));
+				if (json::sax_parse(text, &reader))
+					return snapshot->schema == 1 ? std::move(snapshot) : nullptr;
+				if (!reader.legacy) return {};
+				snapshot.reset(); // Release partial data before the exceptional compatibility path.
+				const auto value = json::parse(text);
+				if (!value.is_object() || value.value("schema", 0) != 1) return {};
+				return std::make_unique<Snapshot>(value.get<Snapshot>());
+			} catch (...) { return {}; }
+		}
 	}
 
 	std::unique_ptr<Catalog::Snapshot> Parse(std::string_view text) noexcept
 	{
-		try {
-			auto snapshot = std::make_unique<Catalog::Snapshot>();
-			Reader reader(*snapshot);
-			if (json::sax_parse(text, &reader))
-				return snapshot->schema == 1 ? std::move(snapshot) : nullptr;
-			if (!reader.legacy) return {};
-			snapshot.reset(); // Release partial data before the exceptional compatibility path.
-			const auto value = json::parse(text);
-			if (!value.is_object() || value.value("schema", 0) != 1) return {};
-			return std::make_unique<Catalog::Snapshot>(value.get<Catalog::Snapshot>());
-		} catch (...) { return {}; }
+		return ParseSchemaOne<Catalog::Snapshot>(text);
+	}
+
+	std::unique_ptr<Catalog::ClipSourceSnapshot> ParseClipSources(std::string_view text) noexcept
+	{
+		return ParseSchemaOne<Catalog::ClipSourceSnapshot>(text);
 	}
 
 	void Read(const char* text, void* context) noexcept

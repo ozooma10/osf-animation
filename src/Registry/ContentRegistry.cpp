@@ -1488,7 +1488,7 @@ namespace OSF::Registry
 		};
 
 		Util::ForEachRegistryJson(".osf.json",
-			[](std::ifstream& a_input) {
+			[](std::string_view a_input) {
 				OSF_PROFILE_SCOPE("Registry.LoadAll.ParseJson");
 				return nlohmann::json::parse(a_input, nullptr, true, true);
 			},

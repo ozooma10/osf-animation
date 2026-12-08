@@ -74,4 +74,11 @@ namespace OSF::API::CatalogJson
 		writer.Write(snapshot);
 		return std::move(writer).Take();
 	}
+
+	inline std::string Serialize(const Catalog::ClipSourceSnapshot& snapshot)
+	{
+		Detail::Writer writer;
+		writer.Write(snapshot);
+		return std::move(writer).Take();
+	}
 }
