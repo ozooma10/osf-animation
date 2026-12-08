@@ -54,7 +54,7 @@ namespace OSF::Util
         return (vtbl && vtbl[7]) ? reinterpret_cast<GetAsFadeNodeFn>(vtbl[7])(a_object) : nullptr;
     }
 
-    void ApplyFirstPersonRenderFlags(::RE::NiAVObject* a_root)
+    void ApplyFirstPersonRenderFlags(::RE::NiAVObject* a_root, bool a_enable)
     {
         if (!a_root) {
             return;
@@ -64,6 +64,7 @@ namespace OSF::Util
         static const REL::Relocation<void (*)(::RE::BSFadeNode*, std::uint16_t, bool)> setModelFlag{ REL::ID(126965) };
 
         std::vector<::RE::NiAVObject*> stack;
+        stack.reserve(16);
         stack.push_back(a_root);
         std::size_t geomCount = 0;
         std::size_t fadeCount = 0;
@@ -74,16 +75,17 @@ namespace OSF::Util
                 continue;
             }
             if (auto* geom = obj->GetAsBSGeometry()) {
-                setGeometryFlag(geom, 0x0008u, true);
-                setGeometryFlag(geom, 0x1000u, true);
+                setGeometryFlag(geom, 0x0008u, a_enable);
+                setGeometryFlag(geom, 0x1000u, a_enable);
                 ++geomCount;
+                continue;
             }
             if (auto* fade = GetAsFadeNode(obj)) {
-                setModelFlag(fade, 0x0008u, true);
-                setModelFlag(fade, 0x1000u, true);
+                setModelFlag(fade, 0x0008u, a_enable);
+                setModelFlag(fade, 0x1000u, a_enable);
                 ++fadeCount;
             }
-            if (auto* node = obj->GetAsNiNode()) {
+            if (auto* node = obj->GetAsNiNode(); node && node->children) {
                 for (std::uint16_t i = 0; i < node->childrenSize; ++i) {
                     if (auto* child = node->children[i]) {
                         stack.push_back(child);
@@ -91,8 +93,8 @@ namespace OSF::Util
                 }
             }
         }
-        REX::DEBUG("[Scene] applied 1P render flags (0x1008) to {} geometry node(s), {} fade node(s)",
-            geomCount, fadeCount);
+        REX::DEBUG("[Scene] {} 1P render flags (0x1008) on {} geometry node(s), {} fade node(s)",
+            a_enable ? "applied" : "cleared", geomCount, fadeCount);
     }
 
     void UpdateSubtree(::RE::NiAVObject* a_root)

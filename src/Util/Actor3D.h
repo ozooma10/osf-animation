@@ -21,8 +21,8 @@ namespace OSF::Util
 
 	[[nodiscard]] ::RE::BSFadeNode* GetAsFadeNode(::RE::NiAVObject* a_object);
 
-	// Marks cloned BSGeometry (ID 147296) and nested BSFadeNode (ID 126965) with 1P render flags 0x0008 + 0x1000.
-	void ApplyFirstPersonRenderFlags(::RE::NiAVObject* a_root);
+	// Marks or clears cloned BSGeometry (ID 147296) and nested BSFadeNode (ID 126965) 1P render flags 0x0008 + 0x1000.
+	void ApplyFirstPersonRenderFlags(::RE::NiAVObject* a_root, bool a_enable = true);
 
 	// Forces an immediate world-transform/bounds update (zeroed NiUpdateData flags).
 	void UpdateSubtree(::RE::NiAVObject* a_root);

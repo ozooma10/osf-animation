@@ -203,36 +203,35 @@ namespace OSF::Props
 			return false;
 		}
 
+		const bool want1P = a_skeleton == Animation::SkeletonTarget::kFirstPerson;
 		auto* current = a_instance.object->parent;
-		ApplyTransform(*a_instance.object, a_attachment);
-		if (a_skeleton == Animation::SkeletonTarget::kFirstPerson) {
-			OSF::Util::ApplyFirstPersonRenderFlags(a_instance.object.get());
-		}
-		if (current == target) {
-			if (a_skeleton == Animation::SkeletonTarget::kFirstPerson) {
-				OSF::Util::UpdateSubtree(a_instance.object.get());
+		if (current != target) {
+			const bool attached = current ?
+				OSF::RE::Reparent(a_instance.object.get(), target, a_error) :
+				OSF::RE::AttachChild(target, a_instance.object.get(), a_error);
+			if (!attached) {
+				return false;
 			}
-			a_instance.actorRoot = std::move(actorRoot);
-			return true;
 		}
 
-		const bool attached = current ?
-			OSF::RE::Reparent(a_instance.object.get(), target, a_error) :
-			OSF::RE::AttachChild(target, a_instance.object.get(), a_error);
-		if (!attached) {
-			return false;
+		ApplyTransform(*a_instance.object, a_attachment);
+		if (want1P != a_instance.firstPersonFlags) {
+			OSF::Util::ApplyFirstPersonRenderFlags(a_instance.object.get(), want1P);
+			a_instance.firstPersonFlags = want1P;
 		}
-		if (a_skeleton == Animation::SkeletonTarget::kFirstPerson) {
+		if (want1P) {
 			OSF::Util::UpdateSubtree(a_instance.object.get());
-			::RE::BSFadeNode* fadeRoot = nullptr;
-			for (::RE::NiAVObject* n = target; n; n = n->parent) {
-				if (auto* fade = OSF::Util::GetAsFadeNode(n)) {
-					fadeRoot = fade;
-					break;
+			if (current != target) {
+				::RE::BSFadeNode* fadeRoot = nullptr;
+				for (::RE::NiAVObject* n = target; n; n = n->parent) {
+					if (auto* fade = OSF::Util::GetAsFadeNode(n)) {
+						fadeRoot = fade;
+						break;
+					}
 				}
-			}
-			if (fadeRoot) {
-				OSF::Util::RegisterFadeNodeModel(fadeRoot);
+				if (fadeRoot) {
+					OSF::Util::RegisterFadeNodeModel(fadeRoot);
+				}
 			}
 		}
 		a_instance.actorRoot = std::move(actorRoot);
@@ -244,6 +243,7 @@ namespace OSF::Props
 		if (!a_instance.object) {
 			a_instance.actorRoot.reset();
 			a_instance.sourceForm = 0;
+			a_instance.firstPersonFlags = false;
 			return true;
 		}
 
@@ -256,6 +256,7 @@ namespace OSF::Props
 		a_instance.object.reset();
 		a_instance.actorRoot.reset();
 		a_instance.sourceForm = 0;
+		a_instance.firstPersonFlags = false;
 		return true;
 	}
 }

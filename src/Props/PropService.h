@@ -22,6 +22,7 @@ namespace OSF::Props
 		::RE::NiPointer<::RE::NiAVObject> object;
 		::RE::NiPointer<::RE::NiAVObject> actorRoot;
 		std::uint32_t                     sourceForm = 0;
+		bool                              firstPersonFlags = false;
 
 		[[nodiscard]] bool Empty() const noexcept { return !object; }
 	};

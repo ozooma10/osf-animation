@@ -77,7 +77,7 @@ namespace OSF::Scene
 								a_prop.instance.object.get() == existing.object.get();
 						});
 					if (it != slot->props.end()) {
-						it->instance.actorRoot = existing.actorRoot;
+						it->instance = std::move(existing);
 						retained = true;
 					}
 				}
