@@ -66,7 +66,7 @@ namespace OSF::Animation
 			std::array<std::uint16_t, 3>                     joints{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
 			std::vector<std::uint16_t>                       skinBones;
 			std::vector<std::optional<FootPlant::Transform>> skinPose;
-			const SurfacePatch*                              patch{};
+			std::uint64_t                                    patchRevision{};
 			struct Digit
 			{
 				std::array<std::uint16_t, 3> bones{};

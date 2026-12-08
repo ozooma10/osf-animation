@@ -30,6 +30,8 @@ namespace OSF::Animation
 		// XY is tangent space. For overlapping folds, keep the surface facing the palm.
 		std::optional<float> OuterDepth(std::span<const RE::NiPoint3> posed, float x, float y) const
 		{
+			if (posed.size() < vertices.size())
+				return {};
 			std::optional<float> depth;
 			for (const auto& tri : triangles) {
 				const auto a = posed[tri[0]], b = posed[tri[1]], c = posed[tri[2]];
@@ -53,6 +55,8 @@ namespace OSF::Animation
 		// Nothing when the point is neither within `reach` of a triangle nor beneath one.
 		std::optional<float> Distance(std::span<const RE::NiPoint3> posed, const RE::NiPoint3& p, float reach) const
 		{
+			if (posed.size() < vertices.size())
+				return {};
 			const auto dot = [](const RE::NiPoint3& u, const RE::NiPoint3& v) { return u.x * v.x + u.y * v.y + u.z * v.z; };
 			float      nearest = reach, squared = reach * reach;
 			bool       found = false;
@@ -94,6 +98,8 @@ namespace OSF::Animation
 			const bool inside = under && p.z < *under;
 			if (!found && !inside)
 				return {};
+			if (inside && !found)
+				return p.z - *under;
 			return inside ? -nearest : nearest;
 		}
 	};

@@ -162,8 +162,10 @@ namespace OSF::Animation
 				auto&            track = session.contactTracking;
 				const auto       fit = MeasureWornSurface(actors[hand->surfaceRole], *hand);
 				std::scoped_lock guard(track.lock);
+				const std::uint64_t nextRevision = track.hand.patchRevision + 1;
 				track.hand = {};
 				track.hand.stage = stage;
+				track.hand.patchRevision = nextRevision == 0 ? 1 : nextRevision;
 				track.hand.depth = fit.depth;
 				track.hand.patch = fit.patch;
 				REX::DEBUG("[Anim] hand surface actor={:08X} bone={} model={} depth={:.4f}", actors[hand->surfaceRole]->GetFormID(), hand->surfaceBone, fit.source, fit.depth);
@@ -655,9 +657,41 @@ namespace OSF::Animation
             l.unlock();
             return sink && sink->prepareStage && sink->prepareStage(id, a_stage, false);
         }
-        if (!scene->SetSegment(a_stage)) {
+		if (!scene->SetSegment(a_stage)) {
 			REX::WARN("[Anim] SetSceneStage: segment {} out of range ({} segments)", a_stage, scene->stages.size());
 			return false;
+		}
+		const auto targetStage = static_cast<std::uint32_t>(a_stage);
+		const auto& stageData = scene->stages[targetStage];
+		if (stageData.handContact || (stageData.contactAlignment && stageData.contactAlignment->UsesClipTargets())) {
+			std::shared_ptr<PlaybackSession> sessionRef;
+			for (const auto& s : playbackSessions) {
+				if (s.get() == scene) {
+					sessionRef = s;
+					break;
+				}
+			}
+			if (sessionRef) {
+				std::vector<RE::NiPointer<RE::Actor>> pins;
+				pins.reserve(sessionRef->participants.size());
+				for (const auto& p : sessionRef->participants) {
+					if (p && p->target) {
+						pins.emplace_back(static_cast<RE::Actor*>(p->target.get()));
+					}
+				}
+				const std::uint64_t epoch = sessionRef->worldEpoch;
+				l.unlock();
+				Util::NativeMainThreadQueue::Post([sessionRef, pins, targetStage, epoch]() {
+					if (GetSingleton()._worldEpoch.load(std::memory_order_acquire) != epoch ||
+						sessionRef->CurrentSegment() != targetStage) {
+						return;
+					}
+					std::vector<RE::Actor*> actors;
+					actors.reserve(pins.size());
+					for (const auto& a : pins) actors.push_back(a.get());
+					ResolveStageLandmarks(*sessionRef, targetStage, actors);
+				});
+			}
 		}
 		REX::DEBUG("[Anim] playback session jumped to segment {}", a_stage);
 		return true;

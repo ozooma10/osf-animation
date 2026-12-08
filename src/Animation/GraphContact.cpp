@@ -208,7 +208,7 @@ namespace OSF::Animation
 			handBinding.joints = surface
 				? std::array<std::uint16_t, 3>{ UINT16_MAX, UINT16_MAX, UINT16_MAX }
 				: resolveJoints(spec.chain);
-			handBinding.patch = nullptr;
+			handBinding.patchRevision = 0;
 			handBinding.digitCount = 0;
 			if (!surface) {
 				const size_t n = std::min(spec.digits.size(), handBinding.digits.size());
@@ -253,8 +253,8 @@ namespace OSF::Animation
 			hand.bitangent = point(TransformVector(bone.rotation, bitangent));
 			hand.scale = bone.scale;
 			if (const auto& patch = hand.patch; patch && !spec.handProbes.empty()) {
-				if (fresh || handBinding.patch != patch.get()) {
-					handBinding.patch = patch.get();
+				if (fresh || handBinding.patchRevision != hand.patchRevision) {
+					handBinding.patchRevision = hand.patchRevision;
 					handBinding.skinBones.clear();
 					for (const auto& name : patch->bones) {
 						const std::string empty;
@@ -310,9 +310,14 @@ namespace OSF::Animation
 		const auto second = Read(locals[lower]), tip = Read(locals[wrist]);
 		if (!second || !tip)
 			return;
+		if (!std::isfinite(parent->scale) || parent->scale <= 1e-5f ||
+			!std::isfinite(hand.scale) || hand.scale <= 1e-5f)
+			return;
 		const auto elbow = Compose(*first, *second), end = Compose(elbow, *tip);
 		const auto contactPoint = parent->InverseDirection(vec(hand.sample->point) - parent->position);
 		const auto normal = Normalize(parent->InverseDirection(vec(hand.sample->normal)));
+		if (!Finite(contactPoint) || !Finite(normal))
+			return;
 		float      weight = 1.f;
 		if (layer.blendPhase == BlendPhase::kIn && layer.blendDuration > 0)
 			weight = Smooth(layer.blendClock.time / layer.blendDuration);
@@ -362,8 +367,10 @@ namespace OSF::Animation
 		const float distance = Length(delta);
 		const float limit = spec.maxDistance / parent->scale;
 		const auto  shift = delta * (weight * std::min(1.f, limit / std::max(distance, 1e-6f)));
+		if (!Finite(shift))
+			return;
 		const auto  solution = Solve(*first, *second, *tip, shift, parent->InverseDirection(Float3::z_axis()));
-		if (!solution && LengthSqr(shift) >= 1e-12f)
+		if (!solution && !(LengthSqr(shift) < 1e-12f))
 			return;
 		const auto q = solution ? solution->rotations : std::array{ first->rotation, second->rotation, tip->rotation };
 		const auto wristLocal = Normalize(Conjugate(q[0] * q[1]) * rotation);

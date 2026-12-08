@@ -1123,5 +1123,35 @@ int main()
 			loadedTargets[1] == SkeletonTarget::kThirdPerson,
 			"same clip path on 1P and 3P roles decodes separately instead of colliding in dedup");
 	});
+	Run("SurfacePatch deep penetration stays monotonic and guards undersized posed spans", [] {
+		SurfacePatch patch;
+		patch.vertices.resize(3);
+		patch.triangles.push_back({ 0, 1, 2 });
+		const std::array<RE::NiPoint3, 3> posed{
+			RE::NiPoint3{ -0.2f, -0.2f, 0.0f },
+			RE::NiPoint3{  0.2f, -0.2f, 0.0f },
+			RE::NiPoint3{  0.0f,  0.2f, 0.0f }
+		};
+
+		// Undersized posed span must fail safely instead of reading out of bounds.
+		const std::array<RE::NiPoint3, 2> shortPosed{ posed[0], posed[1] };
+		Check(!patch.OuterDepth(shortPosed, 0.0f, 0.0f).has_value(), "OuterDepth rejects undersized posed span");
+		Check(!patch.Distance(shortPosed, { 0.0f, 0.0f, 0.01f }, 0.05f).has_value(), "Distance rejects undersized posed span");
+
+		// Deep beneath the surface (past reach = 0.05m): Distance must return actual negative depth, not flat -reach.
+		const auto shallow = patch.Distance(posed, { 0.0f, 0.0f, -0.08f }, 0.05f);
+		const auto deeper = patch.Distance(posed, { 0.0f, 0.0f, -0.12f }, 0.05f);
+		Check(shallow.has_value() && deeper.has_value(), "deep penetration beneath surface reports signed distance");
+		Near(*shallow, -0.08f, "depth past reach returns exact negative penetration depth");
+		Check(*deeper < *shallow, "deeper penetration stays strictly more negative instead of saturating at -reach");
+
+		// HandDigit::Advance must open back out of deep penetration rather than stalling on zero slope.
+		float closure = 0.9f;
+		const float next = HandDigit::Advance(closure, [&](float c) {
+			const float z = -0.15f * c;  // closing pushes deeper beneath z=0 surface
+			return patch.Distance(posed, { 0.0f, 0.0f, z }, 0.05f);
+		});
+		Check(next < closure, "HandDigit::Advance opens digit out of deep penetration beyond reach");
+	});
 	return OSF::Test::Finish("Playback session");
 }

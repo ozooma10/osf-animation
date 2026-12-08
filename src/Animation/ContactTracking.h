@@ -41,6 +41,7 @@ namespace OSF::Animation
 		struct HandSurface
 		{
 			std::uint32_t                       stage = UINT32_MAX;
+			std::uint64_t                       patchRevision{};
 			float                               depth{};
 			std::shared_ptr<const SurfacePatch> patch;
 			std::vector<RE::NiPoint3>           posed;  // tangent, bitangent and depth in surface-bone space
