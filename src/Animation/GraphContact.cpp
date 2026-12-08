@@ -3,6 +3,7 @@
 #include "Animation/HandDigit.h"
 #include "Animation/ClipContact.h"
 #include "Animation/SegmentAim.h"
+#include "Profiling/Profile.h"
 #include "Util/StringUtil.h"
 #include "Scene/ContactAlignment.h"
 #include "Scene/ContactSegment.h"
@@ -230,7 +231,8 @@ namespace OSF::Animation
 		if (!root)
 			return;
 		auto&      handBinding = participant.handBinding;
-		const bool fresh = handBinding.playback != participant.playbackSession->playbackId ||
+		const bool fresh = handBinding.stageRevision != layer.lastSessionTick.stageRevision ||
+			handBinding.playback != participant.playbackSession->playbackId ||
 			handBinding.stage != participant.appliedStage || handBinding.revision != rig.bindingRevision;
 		if (fresh) {
 			const auto resolveJoints = [&](const std::array<std::string, 3>& names) {
@@ -242,6 +244,7 @@ namespace OSF::Animation
 				}
 				return out;
 			};
+			handBinding.stageRevision = layer.lastSessionTick.stageRevision;
 			handBinding.revision = rig.bindingRevision;
 			handBinding.stage = participant.appliedStage;
 			handBinding.playback = participant.playbackSession->playbackId;
@@ -277,6 +280,7 @@ namespace OSF::Animation
 	void Graph::PublishHandSurface(const RE::BGSModelNode& model, const FootPlant::Transform& root,
 		const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, bool fresh)
 	{
+		OSF_PROFILE_SCOPE("Contact.PublishSurface");
 		using namespace FootPlant;
 		auto&      handBinding = participant.handBinding;
 		const auto upper = handBinding.bones[0];
@@ -290,7 +294,7 @@ namespace OSF::Animation
 		{
 			std::scoped_lock lock(tracking.lock);
 			auto&            hand = tracking.hand;
-			if (hand.stage != participant.appliedStage)
+			if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision))
 				return;
 			if (fresh)
 				hand.sample.reset();
@@ -443,12 +447,13 @@ namespace OSF::Animation
 				buf->posed[i] = { Dot(relative, tangent), Dot(relative, bitangent), Dot(relative, vec(spec.normal)) };
 			}
 			buf->BuildGrid(*patch);
+			OSF_PROFILE_COUNTER("Contact.SkinnedVertices", patch->vertices.size());
 			publishedPosed = std::move(buf);
 		}
 
 		std::scoped_lock lock(tracking.lock);
 		auto&            hand = tracking.hand;
-		if (hand.stage != participant.appliedStage || hand.patchRevision != patchRevision)
+		if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision) || hand.patchRevision != patchRevision)
 			return;
 		hand.tangent = worldTangent;
 		hand.bitangent = worldBitangent;
@@ -460,6 +465,7 @@ namespace OSF::Animation
 	void Graph::SolveHandContact(const RE::BGSModelNode& model, const FootPlant::Transform& root,
 		const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, HandEdits& edits)
 	{
+		OSF_PROFILE_SCOPE("Contact.SolveHand");
 		using namespace FootPlant;
 		auto&      handBinding = participant.handBinding;
 		const auto [upper, lower, wrist] = handBinding.bones;
@@ -498,7 +504,7 @@ namespace OSF::Animation
 			auto&            tracking = participant.playbackSession->contactTracking;
 			std::scoped_lock lock(tracking.lock);
 			const auto&      hand = tracking.hand;
-			if (hand.stage != participant.appliedStage || !hand.sample)
+			if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision) || !hand.sample)
 				return;
 			sample = *hand.sample;
 			surfaceTangent = hand.tangent;
@@ -582,6 +588,7 @@ namespace OSF::Animation
 		edits[0].Apply(locals, upper, q[0]);
 		edits[1].Apply(locals, lower, q[1]);
 		edits[2].Apply(locals, wrist, wristLocal);
+		OSF_PROFILE_COUNTER("Contact.HandApplied", 1);
 		// The rigid hand rests on its most prominent pad. Close each declared digit
 		// the rest of the way, which depends on how far this garment curves away.
 		for (size_t d = 0; seated && d < handBinding.digitCount; ++d) {
@@ -750,7 +757,6 @@ namespace OSF::Animation
 
 	Graph::ContactFrame Graph::PrepareContact(const RE::BGSModelNode& model)
 	{
-		if (participant.appliedStage != participant.playbackSession->CurrentSegment()) return {};
 		const auto& stage = participant.playbackSession->stages[participant.appliedStage];
 		const auto& spec = *stage.contactAlignment;
 		const auto role = static_cast<std::size_t>(participant.participantIndex);
@@ -759,6 +765,7 @@ namespace OSF::Animation
 		const auto& source = moving ? spec.moving : spec.reference;
 		auto& track = participant.playbackSession->contactTracking;
 		std::scoped_lock guard(track.lock);
+		if (track.stageRevision != layer.lastSessionTick.stageRevision) return {};
 		const bool paired = spec.UsesClipTargets();
 		if (paired && (track.resolvedStage != participant.appliedStage || !track.liveMarkers)) return {};
 		const auto& marker = paired ? (*track.liveMarkers)[moving] : source;

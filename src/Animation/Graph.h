@@ -59,6 +59,7 @@ namespace OSF::Animation
 
 		struct HandBinding
 		{
+			std::uint64_t                                    stageRevision{};
 			std::uint64_t                                    revision{};
 			std::uint32_t                                    stage = UINT32_MAX;
 			PlaybackId                                       playback{};

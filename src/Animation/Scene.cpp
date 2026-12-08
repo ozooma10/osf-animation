@@ -214,7 +214,7 @@ namespace OSF::Animation
 		// Only an actual loop-end boundary clamps to the final pose.
 		const bool holdEnd = (pendingSegment.load(std::memory_order_relaxed) >= 0 && duration > 0 && clock.time >= duration) || (ended.load(std::memory_order_relaxed) && endReason.load(std::memory_order_relaxed) == PlaybackEndReason::kLoopComplete);
 		const bool holding = currentSegment < stages.size() && stages[currentSegment].hold >= 0.0f;
-		return { clock.time, currentSegment, holdEnd, holding };
+		return { clock.time, currentSegment, holdEnd, holding, contactTracking.stageRevision };
 	}
 
 	void PlaybackSession::AdvanceSegmentLocked(uint32_t segment)
@@ -232,17 +232,26 @@ namespace OSF::Animation
 		return true;
 	}
 
-    bool PlaybackSession::SetSegment(int32_t a_segment, bool a_prepared)
+    std::uint64_t PlaybackSession::SetSegment(int32_t a_segment, bool a_prepared, ContactTracking::StageContacts a_contacts)
 	{
 		std::scoped_lock l{ lock };
 		if ((prepareStages && !a_prepared) || a_segment < 0 || static_cast<size_t>(a_segment) >= stages.size()) {
-			return false;
+			return 0;
 		}
-		ApplySegmentLocked(static_cast<uint32_t>(a_segment));
+		ApplySegmentLocked(static_cast<uint32_t>(a_segment), std::move(a_contacts));
         pendingSegment.store(-1, std::memory_order_relaxed);
-        stageQueued.store(false, std::memory_order_relaxed);
+		stageQueued = false;
 		ended.store(false, std::memory_order_relaxed);  // a manual jump revives an ended playback session
 		endQueued.store(false, std::memory_order_relaxed);
+		return contactTracking.stageRevision;
+	}
+
+	bool PlaybackSession::PublishStageContacts(std::uint32_t a_stage, std::uint64_t a_revision,
+		ContactTracking::StageContacts a_contacts)
+	{
+		std::scoped_lock guard{ contactTracking.lock };
+		if (!a_revision || contactTracking.stageRevision != a_revision || contactTracking.resolvedStage != a_stage) return false;
+		contactTracking.Publish(a_stage, std::move(a_contacts));
 		return true;
 	}
 
@@ -261,7 +270,7 @@ namespace OSF::Animation
 	PlaybackSession::PlaybackSnapshot PlaybackSession::GetPlaybackSnapshot()
 	{
 		std::scoped_lock l{ lock };
-		return { clock.time, duration, speed.load(std::memory_order_relaxed), currentSegment };
+		return { clock.time, duration, speed.load(std::memory_order_relaxed), currentSegment, contactTracking.stageRevision };
 	}
 
 	uint32_t PlaybackSession::CurrentSegment()
@@ -277,6 +286,16 @@ namespace OSF::Animation
 		return { clock.time, currentSegment, clock.owner, ownerAge };
 	}
 
+	bool PlaybackSession::InterruptIfStalled(std::int64_t now, std::int64_t maxAge)
+	{
+		std::scoped_lock guard{ lock };
+		const auto last = lastAdvanceMs.load(std::memory_order_relaxed);
+		if (!last || now - last <= maxAge || ended.load(std::memory_order_relaxed)) return false;
+		endReason.store(PlaybackEndReason::kInterrupted, std::memory_order_relaxed);
+		ended.store(true, std::memory_order_relaxed);
+		return true;
+	}
+
 	void PlaybackSession::DrainFiredMarks(std::vector<FiredMark>& a_out)
 	{
 		std::scoped_lock l{ lock };
@@ -287,9 +306,14 @@ namespace OSF::Animation
 		}
 	}
 
-	void PlaybackSession::ApplySegmentLocked(uint32_t a_segment)
+	void PlaybackSession::ApplySegmentLocked(uint32_t a_segment, ContactTracking::StageContacts a_contacts)
 	{
 		currentSegment = a_segment;
+		{
+			std::scoped_lock guard{ contactTracking.lock };
+			if (++contactTracking.stageRevision == 0) ++contactTracking.stageRevision;
+			contactTracking.Publish(a_segment, std::move(a_contacts));
+		}
 		stageElapsed = 0.0f;
 		stageLoops = 0;
 		clock.time = 0.0f;

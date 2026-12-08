@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 namespace OSF::Animation
 {
@@ -14,6 +15,11 @@ namespace OSF::Animation
 	struct ContactTracking
 	{
 		using Clock = std::chrono::steady_clock;
+		struct StageContacts
+		{
+			std::optional<SurfaceFit> hand;
+			std::optional<std::array<ContactMarker, 3>> markers;
+		};
 		struct Observation
 		{
 			RE::NiPoint3 world{}, applied{};
@@ -29,6 +35,8 @@ namespace OSF::Animation
 			const char* aimStatus = "missing-pair";
 		};
 		std::mutex lock;
+		// Updated under both the session clock and contact locks when a segment starts or restarts.
+		std::uint64_t stageRevision{};
 		std::optional<std::array<ContactMarker, 3>> liveMarkers; // reference, moving, optional segment base
 		std::uint32_t resolvedStage = UINT32_MAX;
 		std::uint64_t landmarkRevision = 0;
@@ -57,6 +65,30 @@ namespace OSF::Animation
 		std::optional<RE::NiPoint3> solution;
 		Clock::time_point acquired{};
 		bool reported = false;
+
+		// Caller holds lock. The sampled revision also distinguishes restarts of the same index.
+		bool HasHand(std::uint32_t index, std::uint64_t revision) const noexcept
+		{
+			return revision && hand.stage == index && stageRevision == revision;
+		}
+
+		void Publish(std::uint32_t index, StageContacts contacts)
+		{
+			liveMarkers = std::move(contacts.markers);
+			resolvedStage = index;
+			++landmarkRevision;
+			stage = UINT32_MAX;
+			samples = {};
+			solution.reset();
+			reportedPhaseBin = -1;
+			hand = {};
+			if (contacts.hand) {
+				hand.stage = index;
+				hand.patchRevision = landmarkRevision;
+				hand.depth = contacts.hand->depth;
+				hand.patch = std::move(contacts.hand->patch);
+			}
+		}
 	};
 
 	struct ContactBones

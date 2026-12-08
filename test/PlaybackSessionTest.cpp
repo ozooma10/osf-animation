@@ -30,8 +30,10 @@ extern "C" bool __cdecl OSF_RegisterClipPoseV1(const char*, const char* const*, 
 #include <array>
 #include <cmath>
 #include <functional>
+#include <latch>
 #include <limits>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -1087,6 +1089,108 @@ int main()
 		Check(!empty.SetSegment(0), "empty session has no valid segment");
 		const auto tick = empty.Advance(&owner, 1);
 		Check(tick.time == 0 && tick.stage == 0 && !empty.ended && Drain(empty).empty(), "empty session is safe to tick");
+	});
+	Run("two participant jobs publish marks before a stage change or final stop", [] {
+		for (bool finalStage : { false, true }) {
+			for (bool boundaryAlreadyReached : { false, true }) {
+				PlaybackSession session;
+				auto stage = Segment(1, 1);
+				stage.marks = { { .fraction = 0.25f, .token = "early" }, { .atEnd = true, .token = "last" } };
+				session.stages = { stage };
+				if (!finalStage) session.stages.push_back(Segment(1));
+				session.prepareStages = true;
+				const auto revision = session.SetSegment(0, true);
+				int firstToken{}, secondToken{};
+				session.Advance(&firstToken, boundaryAlreadyReached ? 1.0f : 0.5f, 10);
+
+				std::latch publishing{1}, secondAttempt{1};
+				std::atomic<int> nextOrder{};
+				int firstOrder = -1, secondOrder = -1;
+				PlaybackSession::FrameEvents first, second;
+				std::jthread other([&] {
+					publishing.wait();
+					secondAttempt.count_down();
+					if (!boundaryAlreadyReached) session.Advance(&secondToken, 0.5f, 10 + kClockOwnerStaleMs + 1);
+					session.PublishFrameEvents([&](PlaybackSession::FrameEvents events) {
+						secondOrder = nextOrder.fetch_add(1);
+						second = std::move(events);
+					});
+				});
+				session.PublishFrameEvents([&](PlaybackSession::FrameEvents events) {
+					publishing.count_down();
+					secondAttempt.wait(); // the other participant may try to publish before this one posts
+					firstOrder = nextOrder.fetch_add(1);
+					first = std::move(events);
+				});
+				if (firstOrder == -1) publishing.count_down(); // report a missing batch without stranding the peer
+				other.join();
+
+				Check(firstOrder == 0 && !first.marks.empty() && first.marks[0].token == "early",
+					"an earned mark reaches the queue before a competing participant's boundary");
+				Check(boundaryAlreadyReached ? secondOrder == -1 : secondOrder == 1,
+					"only the worker owning the boundary posts it");
+				const auto& boundary = boundaryAlreadyReached ? first : second;
+				Check(boundary.stageRevision == revision && !boundary.marks.empty() && boundary.marks.back().token == "last" &&
+					boundary.end == finalStage && boundary.nextStage == (finalStage ? -1 : 1),
+					"the last cue and its matching stage request or final stop share one publication");
+				session.PublishFrameEvents([](auto) { Check(false, "a later participant cannot duplicate the boundary"); });
+			}
+		}
+	});
+	Run("stalled playback rechecks its heartbeat and publishes earned marks before interruption", [] {
+		PlaybackSession session;
+		session.stages = { Segment(1) };
+		session.stages[0].marks.push_back({ .fraction = 0, .token = "earned" });
+		session.SetSegment(0);
+		int owner{};
+		session.Advance(&owner, 0.1f, 1000);
+		Check(!session.InterruptIfStalled(2500, 1500), "a resumed participant survives an earlier scan");
+		Check(session.InterruptIfStalled(2501, 1500) && !session.InterruptIfStalled(2502, 1500),
+			"only one interrupted completion can be claimed");
+		bool published = false;
+		session.PublishFrameEvents([&](PlaybackSession::FrameEvents events) {
+			published = events.end && events.marks.size() == 1 && events.marks.front().token == "earned";
+		});
+		Check(published && session.endReason == PlaybackEndReason::kInterrupted,
+			"watchdog preserves the outstanding cue and interruption reason");
+	});
+	Run("contact observations cannot cross an automatic stage change or a restart", [] {
+		PlaybackSession session;
+		session.stages = { Segment(1, 1), Segment(1) };
+		session.stages[0].handContact.emplace();
+		ContactTracking::StageContacts contacts;
+		contacts.hand.emplace();
+		contacts.hand->depth = 0.12f;
+		contacts.hand->patch = std::make_shared<SurfacePatch>();
+		contacts.markers.emplace();
+		auto& tracking = session.contactTracking;
+		const auto first = session.SetSegment(0, true, contacts);
+		Check(tracking.HasHand(0, first) && tracking.liveMarkers && tracking.hand.patch == contacts.hand->patch,
+			"contact stage publishes its fit and markers");
+		tracking.hand.sample.emplace();
+		tracking.hand.posed = std::make_shared<PosedSurface>();
+		tracking.samples[0].emplace();
+		tracking.solution.emplace();
+		int owner = 0;
+		const auto next = session.Advance(&owner, 1.0f);
+		Check(next.stage == 1 && next.stageRevision != first && !tracking.HasHand(0, first),
+			"automatic boundary rejects a producer still sampling the previous stage");
+		Check(!tracking.hand.sample && !tracking.hand.posed && !tracking.hand.patch && !tracking.liveMarkers &&
+			!tracking.samples[0] && !tracking.solution, "contact-free destination clears the previous observations");
+		Check(!session.PublishStageContacts(0, first, contacts), "delayed fit cannot overwrite a new stage");
+
+		const auto previous = session.SetSegment(0, true, contacts);
+		const auto displayed = session.Advance(&owner, 0.0f);
+		tracking.hand.sample.emplace();
+		tracking.hand.posed = std::make_shared<PosedSurface>();
+		contacts.hand->depth = 0.07f;
+		const auto restart = session.SetSegment(0, true, contacts);
+		Check(restart != previous && displayed.stageRevision == previous && !tracking.HasHand(0, displayed.stageRevision),
+			"restarting the same clip invalidates its last sampled pose");
+		Check(tracking.HasHand(0, restart) && !tracking.hand.posed && !tracking.hand.sample &&
+			tracking.hand.depth == contacts.hand->depth, "restarted hand uses its new fit before accumulating observations");
+		Check(!session.PublishStageContacts(0, previous, contacts) && !session.PublishStageContacts(1, restart, contacts) &&
+			session.PublishStageContacts(0, restart, contacts), "only the active stage occurrence can publish a resolved fit");
 	});
 	Run("prepared stages cannot bypass the frame admission gate", [] {
         for (bool held : {false,true}) {

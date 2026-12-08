@@ -17,6 +17,14 @@ namespace OSF::Scene
 	namespace
 	{
 		constexpr std::size_t kMaxRetiredRosters = 256;
+
+		std::int32_t ReadPlaybackStage(RE::Actor* actor, Animation::PlaybackId playback)
+		{
+			if (!playback) return -1;  // A reserved handle does not own the actor's current graph yet.
+			const auto state = Animation::GraphManager::GetSingleton().GetScenePlayback(actor, playback);
+			return state ? state->stage : -1;
+		}
+
 		// Bails if the scene ended since the keypress, keeping us off a stale driver Actor*.
 		void DispatchInputVerb(Input::Verb a_verb, const Input::Grant& a_grant)
 		{
@@ -141,7 +149,7 @@ namespace OSF::Scene
 		}
 		const auto slot = static_cast<std::uint16_t>(a_handle & 0xFFFF);
 		const auto gen = static_cast<std::uint16_t>((a_handle >> 16) & 0xFFFF);
-		if (slot >= _slots.size() || _slots[slot].generation != gen) {
+		if (gen == 0 || slot >= _slots.size() || _slots[slot].generation != gen) {
 			return nullptr;
 		}
 		if (_slots[slot].ended && !a_includeEnded) {
@@ -487,6 +495,7 @@ namespace OSF::Scene
 	std::int32_t SceneRuntime::GetStage(std::int32_t a_scene)
 	{
 		RE::Actor* first = nullptr;
+		Animation::PlaybackId playback = 0;
 		{
 			std::lock_guard l{ _lock };
 			const Slot*     s = Resolve(a_scene);
@@ -497,13 +506,15 @@ namespace OSF::Scene
 				return FindLegacyStageIndex(s->definition.get(), s->node);
 			}
 			first = s->participants.empty() ? nullptr : s->participants.front();
+			playback = s->playbackId;
 		}
-		return Animation::GraphManager::GetSingleton().GetSceneStage(first);
+		return ReadPlaybackStage(first, playback);
 	}
 
 	bool SceneRuntime::ReadControlState(std::int32_t a_scene, ControlStateSnapshot& a_out)
 	{
 		RE::Actor* first = nullptr;
+		Animation::PlaybackId playback = 0;
 		bool       isLegacy = false;
 		{
 			std::lock_guard l{ _lock };
@@ -528,9 +539,10 @@ namespace OSF::Scene
 				}
 			}
 			first = s->participants.empty() ? nullptr : s->participants.front();
+			playback = s->playbackId;
 		}
 		if (!isLegacy) {
-			a_out.stage = Animation::GraphManager::GetSingleton().GetSceneStage(first);
+			a_out.stage = ReadPlaybackStage(first, playback);
 		}
 		return true;
 	}
@@ -550,7 +562,7 @@ namespace OSF::Scene
 			return AdmitTransition(a_scene, stages[a_stage], {}, options, TransitionOrigin::Caller);
 		}
 		RE::Actor* first = view.participants.empty() ? nullptr : view.participants.front();
-		return Animation::GraphManager::GetSingleton().SetSceneStage(first, a_stage, view.playbackId);
+		return view.playbackId && Animation::GraphManager::GetSingleton().SetSceneStage(first, a_stage, view.playbackId);
 	}
 
 	std::int32_t SceneRuntime::GetSceneForActor(RE::Actor* a_actor)

@@ -205,14 +205,12 @@ namespace OSF::Animation
 
 		// Called from Hook_AnimGraphUpdate under shared stateLock + the graph lock; follow-ups go to
 		// a_deferred and are flushed after both locks are released.
-		void QueueAutoEndIfFinished(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);
-		void QueueTimedMarksIfFired(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);
 		void QueueFadeRemovalIfDone(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);
+		// Publishes to the frame queue under the session clock lock; callbacks run after the drain takes the batch.
+		void QueuePlaybackEvents(PlaybackSession& a_session);
 
 		// Game thread, no manager lock held: the runtime auto-end handler takes over, else we stop it.
 		void HandlePlaybackEndOnGameThread(std::shared_ptr<PlaybackSession> a_session);
-
-		void QueuePlaybackEndDeferred(std::shared_ptr<PlaybackSession> a_session, std::vector<std::function<void()>>* a_deferred = nullptr);
 
 		// AnimationManager::Update (vfunc 4): ~7x/frame per graph on job threads, subdivided dt (timeDelta @ +0x60).
 		// Clock + sampling only: the snapshot applier (vfunc 7) overwrites rig locals after every update.

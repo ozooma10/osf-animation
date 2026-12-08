@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace OSF::Animation
@@ -260,7 +261,7 @@ namespace OSF::Animation
 		});
 	}
 
-	class PlaybackSession
+class PlaybackSession : public std::enable_shared_from_this<PlaybackSession>
 	{
 	public:
 		struct ParticipantSlot
@@ -297,6 +298,7 @@ namespace OSF::Animation
 			// and fade-out land.
 			bool holdEnd = false;
 			bool holding = false;  // authored hold on the current stage, including while paused
+			std::uint64_t stageRevision{};
 
 			// Participant clips can differ from the reference duration used by the shared clock.
 			// Holds clamp to each clip's end; normal playback wraps. Caller supplies a positive duration.
@@ -328,6 +330,7 @@ namespace OSF::Animation
 			float duration;
 			float speed;
 			uint32_t stage;
+			std::uint64_t stageRevision;
 		};
 
 		std::mutex lock;
@@ -374,13 +377,13 @@ namespace OSF::Animation
 		// Hot path: the caller already read the steady clock for this Sample.
 		Tick Advance(const void* a_token, float a_deltaTime, std::int64_t a_nowMs);
 
-		// Also sets the initial stage. Resets the stage clock; false if out of range.
-		bool SetSegment(int32_t a_segment, bool a_prepared = false);
+		// Starts or restarts the segment and returns its revision. Zero means the change was refused.
+		std::uint64_t SetSegment(int32_t a_segment, bool a_prepared = false, ContactTracking::StageContacts a_contacts = {});
+		bool PublishStageContacts(std::uint32_t a_stage, std::uint64_t a_revision, ContactTracking::StageContacts a_contacts);
 		bool HoldForPreparation(bool hold);
 		// Runtime-owned sessions gate all internal stage changes before the next clip is sampled.
         bool prepareStages = false; // immutable after publication
         std::atomic<int32_t> pendingSegment{-1};
-        std::atomic<bool> stageQueued{false};
         std::atomic<bool> preparationHeld{false};
 
 		// Refuses an already-ended session. Re-enabling starts a fresh completion budget, without replaying cues.
@@ -396,9 +399,36 @@ namespace OSF::Animation
 		// Swaps out marks fired since the last drain. Caller must NOT hold `lock`.
 		void DrainFiredMarks(std::vector<FiredMark>& a_out);
 
+		struct FrameEvents
+		{
+			std::vector<FiredMark> marks;
+			std::int32_t nextStage = -1;
+			bool end = false;
+			std::uint64_t stageRevision{};
+		};
+
+		// The publisher only enqueues work. Keep insertion under the clock lock so neither
+		// a different participant nor the next sample can post a boundary ahead of its marks.
+		template <class Enqueue>
+		void PublishFrameEvents(Enqueue&& enqueue)
+		{
+			std::scoped_lock guard{ lock };
+			const auto stage = pendingSegment.load(std::memory_order_relaxed);
+			const bool requestStage = stage >= 0 && !stageQueued;
+			const bool end = ended.load(std::memory_order_relaxed) && !endQueued.load(std::memory_order_relaxed);
+			if (firedMarks.empty() && !requestStage && !end) return;
+			FrameEvents events{ {}, requestStage ? stage : -1, end, contactTracking.stageRevision };
+			events.marks.swap(firedMarks);
+			enqueue(std::move(events));
+			if (requestStage) stageQueued = true;
+			if (end) endQueued.store(true, std::memory_order_relaxed);
+		}
+		bool InterruptIfStalled(std::int64_t now, std::int64_t maxAge);
+
 	private:
+		bool stageQueued = false;  // protected by lock
 		void AdvanceSegmentLocked(uint32_t a_segment);
-		void ApplySegmentLocked(uint32_t a_segment);  // caller holds `lock`
+		void ApplySegmentLocked(uint32_t a_segment, ContactTracking::StageContacts a_contacts = {});  // caller holds `lock`
 
 		bool autoAdvance = true;  // protected by lock
 		FrameClock clock;

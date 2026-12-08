@@ -68,7 +68,7 @@ namespace OSF::Animation
 #endif
 	namespace
 	{
-		// Final marks and their stop command must land in the same frame batch, in order.
+		// Publish the game-thread follow-ups collected while holding graph-manager locks.
 		void FlushDeferredTasks(std::vector<std::function<void()>>& a_tasks)
 		{
 			Util::NativeMainThreadQueue::PostBatch(std::move(a_tasks));
@@ -157,26 +157,19 @@ namespace OSF::Animation
 			return true;
 		}
 
-		void ResolveStageLandmarks(PlaybackSession& session, std::uint32_t stage, const std::vector<RE::Actor*>& actors)
+		ContactTracking::StageContacts ResolveStageLandmarks(PlaybackSession& session, std::uint32_t stage, const std::vector<RE::Actor*>& actors)
 		{
+			ContactTracking::StageContacts result;
 			const auto& hand = session.stages[stage].handContact;
 			if (hand && hand->surfaceRole < actors.size()) {
-				auto&            track = session.contactTracking;
-				const auto       fit = MeasureWornSurface(actors[hand->surfaceRole], *hand);
-				std::scoped_lock guard(track.lock);
-				const std::uint64_t nextRevision = track.hand.patchRevision + 1;
-				track.hand = {};
-				track.hand.stage = stage;
-				track.hand.patchRevision = nextRevision == 0 ? 1 : nextRevision;
-				track.hand.depth = fit.depth;
-				track.hand.patch = fit.patch;
+				auto& fit = result.hand.emplace(MeasureWornSurface(actors[hand->surfaceRole], *hand));
 				REX::DEBUG("[Anim] hand surface actor={:08X} bone={} model={} depth={:.4f}", actors[hand->surfaceRole]->GetFormID(), hand->surfaceBone, fit.source, fit.depth);
 			}
 			const auto& contact = session.stages[stage].contactAlignment;
-			if (!contact || !contact->UsesClipTargets()) return;
+			if (!contact || !contact->UsesClipTargets()) return result;
 			const auto& ref = contact->reference;
 			const auto& moving = contact->moving;
-			std::optional<std::array<ContactMarker, 3>> markers;
+			auto& markers = result.markers;
 			if (ref.role < actors.size() && moving.role < actors.size() && Util::NativeMainThreadQueue::IsDraining()) {
 				// The callback may query engine and equipment APIs. No engine or session locks here.
 				const auto fixed = API::ResolveContactLandmark(actors[ref.role], ref);
@@ -195,14 +188,7 @@ namespace OSF::Animation
 				REX::DEBUG("[Anim] contact trajectory node={} playback={} stage={} skipped=unresolved-live-landmarks reference={} moving={}",
 					session.animId, session.playbackId, stage, ref.landmark, moving.landmark);
 			}
-			auto& track = session.contactTracking;
-			std::scoped_lock guard(track.lock);
-			track.liveMarkers = std::move(markers);
-			track.resolvedStage = stage;
-			++track.landmarkRevision;
-			track.samples = {};
-			track.solution.reset();
-			track.reportedPhaseBin = -1;
+			return result;
 		}
 
 		std::shared_ptr<PlaybackSession> BuildPlaybackFromPlan(const PlaybackPlan& a_plan, std::size_t a_actorCount,
@@ -472,11 +458,12 @@ namespace OSF::Animation
 		if (sink) scene->prepareStages = static_cast<bool>(sink->prepareStage);
 
 		const auto startSegment = static_cast<uint32_t>(a_startSegment);
-		ResolveStageLandmarks(*scene, startSegment, a_actors);
+		const auto initial = scene->GetPlaybackSnapshot();
+		scene->PublishStageContacts(startSegment, initial.stageRevision, ResolveStageLandmarks(*scene, startSegment, a_actors));
 		// A stop can detach a participant before its first animation update.
 		const PlaybackSession::Tick initialTick{
-			.time = scene->GetPlaybackSnapshot().time, .stage = startSegment,
-			.holding = scene->stages[startSegment].hold >= 0.0f
+			.time = initial.time, .stage = startSegment,
+			.holding = scene->stages[startSegment].hold >= 0.0f, .stageRevision = initial.stageRevision
 		};
 		std::vector<std::function<void()>> deferred;
 		{
@@ -663,7 +650,8 @@ namespace OSF::Animation
             l.unlock();
             return sink && sink->prepareStage && sink->prepareStage(id, a_stage, false);
         }
-		if (!scene->SetSegment(a_stage)) {
+		const auto revision = scene->SetSegment(a_stage);
+		if (!revision) {
 			REX::WARN("[Anim] SetSceneStage: segment {} out of range ({} segments)", a_stage, scene->stages.size());
 			return false;
 		}
@@ -687,15 +675,18 @@ namespace OSF::Animation
 				}
 				const std::uint64_t epoch = sessionRef->worldEpoch;
 				l.unlock();
-				Util::NativeMainThreadQueue::Post([sessionRef, pins, targetStage, epoch]() {
+				Util::NativeMainThreadQueue::Post([sessionRef, pins, targetStage, epoch, revision]() {
 					if (GetSingleton()._worldEpoch.load(std::memory_order_acquire) != epoch ||
-						sessionRef->CurrentSegment() != targetStage) {
+						sessionRef->GetPlaybackSnapshot().stageRevision != revision ||
+						pins.empty() || !GetSingleton().WithGraphLocked(pins.front().get(), [&](Graph& g) {
+							return g.participant.playbackSession == sessionRef.get();
+						})) {
 						return;
 					}
 					std::vector<RE::Actor*> actors;
 					actors.reserve(pins.size());
 					for (const auto& a : pins) actors.push_back(a.get());
-					ResolveStageLandmarks(*sessionRef, targetStage, actors);
+					sessionRef->PublishStageContacts(targetStage, revision, ResolveStageLandmarks(*sessionRef, targetStage, actors));
 				});
 			}
 		}
@@ -713,9 +704,9 @@ namespace OSF::Animation
 			if (found == playbackSessions.end() || static_cast<std::size_t>(stage) >= (*found)->stages.size()) return false;
 			session = *found;
 		}
-		ResolveStageLandmarks(*session, static_cast<std::uint32_t>(stage), actors);
-		return WithGraphLocked(actors.front(), [&session, stage](Graph& g) {
-			return g.participant.playbackSession == session.get() && session->SetSegment(stage, true);
+		auto contacts = ResolveStageLandmarks(*session, static_cast<std::uint32_t>(stage), actors);
+		return WithGraphLocked(actors.front(), [&](Graph& g) {
+			return g.participant.playbackSession == session.get() && session->SetSegment(stage, true, std::move(contacts));
 		});
 	}
 
@@ -1297,47 +1288,6 @@ namespace OSF::Animation
 		REX::DEBUG("[Anim] stopped synchronized playback session");
 	}
 
-	void GraphManager::QueueAutoEndIfFinished(Graph& a_graph, std::vector<std::function<void()>>& a_deferred)
-	{
-		// Sampling only requests a stage. Preparers and the eventual commit run in the frame drain.
-		auto* pending = a_graph.participant.playbackSession;
-		if (pending && pending->pendingSegment.load(std::memory_order_relaxed) >= 0 &&
-			!pending->stageQueued.exchange(true, std::memory_order_relaxed)) {
-			for (const auto& session : playbackSessions) {
-				if (session.get() != pending) continue;
-				const auto stage = pending->pendingSegment.load(std::memory_order_relaxed);
-				a_deferred.emplace_back([session, stage] {
-					auto& gm = GetSingleton();
-					if (gm._worldEpoch.load(std::memory_order_acquire) != session->worldEpoch ||
-						session->pendingSegment.load(std::memory_order_relaxed) != stage) return;
-					const auto sink = gm.GetPlaybackSink(session->playbackSinkId);
-					if (!sink || !sink->prepareStage || !sink->prepareStage(session->playbackId, stage, true))
-						gm.StopPlaybackByPtr(session.get());
-				});
-				break;
-			}
-		}
-		// Deferred: StopScene needs stateLock unique (the hook holds it shared). The once-only gate is the
-		// exchange in QueuePlaybackEndDeferred; the shared_ptr keeps the session alive.
-		if (!pending || !pending->ended.load(std::memory_order_relaxed) ||
-			pending->endQueued.load(std::memory_order_relaxed)) {
-			return;
-		}
-		std::shared_ptr<PlaybackSession> keepAlive;
-		for (const auto& s : playbackSessions) {
-			if (s.get() == pending) {
-				keepAlive = s;
-				break;
-			}
-		}
-		if (!keepAlive) {
-			REX::ERROR("[Anim] playback-session end: session not found in the live list — cannot stop (this should be impossible)");
-			return;
-		}
-		REX::DEBUG("[Anim] playback session finished its final segment — queueing stop task (from job thread)");
-		QueuePlaybackEndDeferred(std::move(keepAlive), &a_deferred);
-	}
-
 	void GraphManager::HandlePlaybackEndOnGameThread(std::shared_ptr<PlaybackSession> a_session)
 	{
 		if (!a_session) {
@@ -1366,23 +1316,6 @@ namespace OSF::Animation
 		}
 		if (!handled) {
 			StopPlaybackByPtr(a_session.get());
-		}
-	}
-
-	void GraphManager::QueuePlaybackEndDeferred(std::shared_ptr<PlaybackSession> a_session, std::vector<std::function<void()>>* a_deferred)
-	{
-		// Fire once: a concurrent caller that loses the exchange no-ops.
-		if (!a_session || a_session->endQueued.exchange(true, std::memory_order_relaxed)) {
-			return;
-		}
-		auto task = [keepAlive = std::move(a_session)]() {
-			REX::DEBUG("[Anim] playback-session end task executing on game thread");
-			GetSingleton().HandlePlaybackEndOnGameThread(std::move(keepAlive));
-		};
-		if (a_deferred) {
-			a_deferred->emplace_back(std::move(task));
-		} else {
-			Util::NativeMainThreadQueue::Post(std::move(task));
 		}
 	}
 
@@ -1439,13 +1372,12 @@ namespace OSF::Animation
 			}
 		}
 		for (auto& s : stalled) {
-			REX::WARN("[Anim] playback session stalled {}ms (engine stopped ticking it — actor unloaded / AI-disabled / interrupted) — ending it as interrupted",
-				now - s->lastAdvanceMs.load(std::memory_order_relaxed));
-			s->endReason.store(PlaybackEndReason::kInterrupted, std::memory_order_relaxed);
-			s->ended.store(true, std::memory_order_relaxed);
-			// Claim against a concurrent auto-end, then complete inline (game thread, no manager lock).
-			if (!s->endQueued.exchange(true, std::memory_order_relaxed)) {
-				HandlePlaybackEndOnGameThread(s);
+			// A participant may have resumed or finished since the scan. Publish any last marks
+			// before the interruption through the same ordered queue as a normal completion.
+			if (s->InterruptIfStalled(now, kSceneStallMs)) {
+				REX::WARN("[Anim] playback session stalled {}ms (engine stopped ticking it — actor unloaded / AI-disabled / interrupted) — ending it as interrupted",
+					now - s->lastAdvanceMs.load(std::memory_order_relaxed));
+				QueuePlaybackEvents(*s);
 			}
 		}
 
@@ -1473,46 +1405,42 @@ namespace OSF::Animation
 		}
 	}
 
-	void GraphManager::QueueTimedMarksIfFired(Graph& a_graph, std::vector<std::function<void()>>& a_deferred)
+	void GraphManager::QueuePlaybackEvents(PlaybackSession& a_session)
 	{
-		auto* session = a_graph.participant.playbackSession;
-		if (!session) {
-			return;
-		}
-		// Token-gated: only the advancing graph fills the buffer; any participant drains it once. Drain before
-		// the sink lookup so the common no-mark Sample never copies the sink, and sinkless marks never pile up.
-		std::vector<FiredMark> marks;
-		session->DrainFiredMarks(marks);
-		if (marks.empty()) {
-			return;
-		}
-		const PlaybackSinkId sinkId = session->playbackSinkId;
-		const auto sink = GetPlaybackSink(sinkId);
-		if (!sink || !sink->timedMarks) {
-			return;
-		}
-		// Game thread: the handler enters the VM (and may transition). NiPointers keep the actors alive.
-		std::vector<RE::NiPointer<RE::Actor>> keep;
-		for (auto& p : session->participants) {
-			if (p && p->target) {
-				keep.emplace_back(static_cast<RE::Actor*>(p->target.get()));
+		a_session.PublishFrameEvents([&](PlaybackSession::FrameEvents events) {
+			if (!events.end && events.nextStage < 0 && !a_session.playbackSinkId) return;
+			auto session = a_session.shared_from_this();
+			std::vector<std::function<void()>> tasks;
+			if (!events.marks.empty() && session->playbackSinkId) {
+				tasks.emplace_back([session, marks = std::move(events.marks)] {
+					auto& gm = GetSingleton();
+					if (gm._worldEpoch.load(std::memory_order_acquire) != session->worldEpoch) return;
+					const auto sink = gm.GetPlaybackSink(session->playbackSinkId);
+					if (!sink || !sink->timedMarks) return;
+					// The published session owns its participant graphs and their immutable actor pins.
+					std::vector<RE::Actor*> actors;
+					actors.reserve(session->participants.size());
+					for (const auto& graph : session->participants) {
+						if (graph && graph->target) actors.push_back(static_cast<RE::Actor*>(graph->target.get()));
+					}
+					sink->timedMarks(session->playbackId, actors, marks);
+				});
 			}
-		}
-		const PlaybackId playbackId = session->playbackId;
-		const std::uint64_t worldEpoch = session->worldEpoch;
-		a_deferred.emplace_back([keep, marks, playbackId, worldEpoch, sinkId]() {
-			auto& gm = GetSingleton();
-			if (gm._worldEpoch.load(std::memory_order_acquire) != worldEpoch) {
-				return;
+			if (events.nextStage >= 0 || events.end) {
+				tasks.emplace_back([session, stage = events.nextStage, end = events.end, revision = events.stageRevision] {
+					auto& gm = GetSingleton();
+					if (gm._worldEpoch.load(std::memory_order_acquire) != session->worldEpoch ||
+						session->GetPlaybackSnapshot().stageRevision != revision) return;
+					if (end) {
+						gm.HandlePlaybackEndOnGameThread(session);
+					} else if (session->pendingSegment.load(std::memory_order_relaxed) == stage) {
+						const auto sink = gm.GetPlaybackSink(session->playbackSinkId);
+						if (!sink || !sink->prepareStage || !sink->prepareStage(session->playbackId, stage, true))
+							gm.StopPlaybackByPtr(session.get());
+					}
+				});
 			}
-			std::vector<RE::Actor*> actors;
-			actors.reserve(keep.size());
-			for (auto& a : keep) {
-				actors.push_back(a.get());
-			}
-			if (const auto currentSink = gm.GetPlaybackSink(sinkId); currentSink && currentSink->timedMarks) {
-				currentSink->timedMarks(playbackId, actors, marks);
-			}
+			Util::NativeMainThreadQueue::PostBatch(std::move(tasks));
 		});
 	}
 
@@ -1590,11 +1518,10 @@ namespace OSF::Animation
 				}
 			}
 
-			// Marks before auto-end: the queue is FIFO and final at:"end" marks must precede the stop task.
+			// Publish earned marks and their scene boundary in clock order across participant jobs.
 			{
 				OSF_PROFILE_SCOPE("Anim.GraphUpdate.Queue");
-				gm.QueueTimedMarksIfFired(*g, deferred);
-				gm.QueueAutoEndIfFinished(*g, deferred);
+				if (auto* session = g->participant.playbackSession) gm.QueuePlaybackEvents(*session);
 				gm.QueueFadeRemovalIfDone(*g, deferred);
 			}
 		}

@@ -518,7 +518,7 @@ namespace OSF::Testing::AnimationSmoke
 				Phase(3);
 				break;
 			}
-			case 3:
+			case 3: {
 				if (g.sceneAPI->IsPlaying(actor)) {
 					if (!OwnsSoloPlayback()) {
 						g.soloOwned = false;
@@ -530,10 +530,27 @@ namespace OSF::Testing::AnimationSmoke
 				g.soloOwned = false;
 				if (!Check("solo.stop", true, "Solo fade-out completed and released the graph")) return;
 				if (!ActorUnclaimed(actor)) { Finish("blocked", "Player became occupied before linear scene start"); return; }
+				// A reserved scene must not expose or control the actor's independently owned sequence.
+				Animation::PlaybackPlan sequence;
+				sequence.SetWorldPlacementMode(Animation::WorldPlacementMode::kFollowActor);
+				Animation::PlaybackPlan::Segment holding;
+				holding.files = { kClip };
+				holding.loops = 0;
+				sequence.stages = { holding, holding };
+				Animation::PlaybackId sequenceId{};
+				if (!manager.PlaySynchronized({ actor }, sequence, 0, &sequenceId)) {
+					Check("scene.start", false, "Standalone playback fixture failed"); return;
+				}
 				g.scene = g.sceneAPI->StartScene(&actor, 1, "osf.smoke.linear", options);
-				if (!g.scene) { Check("scene.start", false, "Registered scene start was rejected"); return; }
+				Scene::SceneRuntime::ControlStateSnapshot controls;
+				const bool isolated = g.scene && g.sceneAPI->GetSceneStage(g.scene) == -1 &&
+					runtime.ReadControlState(g.scene, controls) && controls.stage == -1 &&
+					!g.sceneAPI->SetStage(g.scene, 1) && manager.GetSceneStage(actor) == 0;
+				const bool released = manager.StopScene(actor, sequenceId);
+				if (!isolated || !released) { Check("scene.start", false, "Reserved scene failed standalone playback isolation"); return; }
 				Phase(30);
 				break;
+			}
 			case 30:
 				if (!AwaitSettled("scene.start", 6, "Registered scene start did not finish preparation within 6 seconds")) break;
 				if (!Check("scene.start", g.sceneAPI->GetSceneForActor(actor) == g.scene &&

@@ -483,28 +483,33 @@ namespace OSF::Scene
 			p->published = p->old.playbackId;
 		} else {
 			float speed = 1.0f;
-			std::vector<Alignment::Delta> alignment;
-			std::optional<Alignment::WorkingCopy> nextAlign;
+			std::optional<std::vector<Alignment::Delta>> alignment;
+			const bool hasRoles = p->target && p->target->roles.size() == p->cast.size();
+			const bool resetAlignment = p->context.kind == Kind::Transition &&
+				!p->target.SamePublication(p->old.definition);
 			{
 				std::lock_guard l{ _lock };
 				const auto*     s = Resolve(handle);
 				if (!s || s->preparation != p)
 					return false;
 				speed = s->speed.value;
-				if (p->target && p->target->roles.size() == p->cast.size()) {
-					const bool resetAlign = p->context.kind == Kind::Transition &&
-						!p->target.SamePublication(p->old.definition);
-					nextAlign = resetAlign ? Alignment::WorkingCopy{} : s->align;
-					std::vector<std::string> roles;
-					roles.reserve(p->target->roles.size());
-					for (const auto& role : p->target->roles) roles.push_back(role.name);
-					alignment = nextAlign->Enter(p->context.toNode, Alignment::Read(p->context.toNode, roles));
+				if (hasRoles && !resetAlignment) {
+					const auto it = s->align.nodes.find(p->context.toNode);
+					if (it != s->align.nodes.end()) alignment = it->second;
 				}
+			}
+			if (hasRoles && !alignment) {
+				std::vector<std::string> roles;
+				roles.reserve(p->target->roles.size());
+				for (const auto& role : p->target->roles) roles.push_back(role.name);
+				alignment = Alignment::Read(p->context.toNode, roles);
 			}
 			if (!Animation::GraphManager::GetSingleton().PlayPrepared(p->playback, speed, &p->published, p->old.playbackId))
 				return false;
-			for (std::size_t i = 0; i < alignment.size(); ++i)
-				Animation::GraphManager::GetSingleton().SetAlignmentDelta(p->cast[i], alignment[i], p->published);
+			if (alignment) {
+				for (std::size_t i = 0; i < alignment->size(); ++i)
+					Animation::GraphManager::GetSingleton().SetAlignmentDelta(p->cast[i], (*alignment)[i], p->published);
+			}
 			const auto playback = Animation::GraphManager::GetSingleton().GetScenePlayback(p->cast.front(), p->published);
 			bool publishedToSlot = false;
 			{
@@ -518,10 +523,10 @@ namespace OSF::Scene
 						s->anchor = p->anchor;
 						s->anchorBase = p->anchorBase;
 						s->anchorRef = p->anchorRef;
-						if (!p->target.SamePublication(p->old.definition)) s->align = {};
+						if (resetAlignment) s->align = {};
 						s->alignSelected = 0;
 					}
-					if (nextAlign) s->align = std::move(*nextAlign);
+					if (alignment) s->align.Enter(p->context.toNode, std::move(*alignment));
 					s->playbackId = p->published;
 					if (playback && !s->frozenAnchor.set)
 						s->frozenAnchor = { true, playback->anchorPos, playback->anchorHeading };
