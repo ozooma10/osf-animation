@@ -107,6 +107,60 @@ namespace OSF::Camera
 			float pitch{ 0.0f };
 		};
 
+		// Lock-free seqlock mirror of lastOrbitPose for FreeFly getters and SceneOrbitPose.
+		// Atomic scalar fields keep concurrent reads/writes data-race-free under C++20.
+		struct PublishedPoseBuffer
+		{
+			std::atomic<std::uint32_t> seq{ 0 };  // odd = write in progress, even = stable
+			std::atomic<bool>          valid{ false };
+			std::atomic<void*>         state{ nullptr };
+			std::atomic<float>         px{ 0.0f }, py{ 0.0f }, pz{ 0.0f };
+			std::atomic<float>         fx{ 0.0f }, fy{ 0.0f }, fz{ 0.0f };
+			std::atomic<float>         qw{ 1.0f }, qx{ 0.0f }, qy{ 0.0f }, qz{ 0.0f };
+
+			void Store(const OrbitPoseSnapshot& a_snap) noexcept
+			{
+				const std::uint32_t s = seq.load(std::memory_order_relaxed);
+				seq.store(s + 1, std::memory_order_release);
+				valid.store(a_snap.valid, std::memory_order_relaxed);
+				state.store(a_snap.state, std::memory_order_relaxed);
+				px.store(a_snap.pos.x, std::memory_order_relaxed);
+				py.store(a_snap.pos.y, std::memory_order_relaxed);
+				pz.store(a_snap.pos.z, std::memory_order_relaxed);
+				fx.store(a_snap.fwd.x, std::memory_order_relaxed);
+				fy.store(a_snap.fwd.y, std::memory_order_relaxed);
+				fz.store(a_snap.fwd.z, std::memory_order_relaxed);
+				qw.store(a_snap.quat.w, std::memory_order_relaxed);
+				qx.store(a_snap.quat.x, std::memory_order_relaxed);
+				qy.store(a_snap.quat.y, std::memory_order_relaxed);
+				qz.store(a_snap.quat.z, std::memory_order_relaxed);
+				seq.store(s + 2, std::memory_order_release);
+			}
+
+			bool Load(OrbitPoseSnapshot& a_out) const noexcept
+			{
+				for (int attempt = 0; attempt < 4; ++attempt) {
+					const std::uint32_t s1 = seq.load(std::memory_order_acquire);
+					if ((s1 & 1u) != 0) {
+						continue;
+					}
+					OrbitPoseSnapshot copy{};
+					copy.valid = valid.load(std::memory_order_relaxed);
+					copy.state = state.load(std::memory_order_relaxed);
+					copy.pos = { px.load(std::memory_order_relaxed), py.load(std::memory_order_relaxed), pz.load(std::memory_order_relaxed) };
+					copy.fwd = { fx.load(std::memory_order_relaxed), fy.load(std::memory_order_relaxed), fz.load(std::memory_order_relaxed) };
+					copy.quat = { qw.load(std::memory_order_relaxed), qx.load(std::memory_order_relaxed), qy.load(std::memory_order_relaxed), qz.load(std::memory_order_relaxed) };
+					std::atomic_thread_fence(std::memory_order_acquire);
+					const std::uint32_t s2 = seq.load(std::memory_order_relaxed);
+					if (s1 == s2) {
+						a_out = copy;
+						return true;
+					}
+				}
+				return false;
+			}
+		};
+
 		struct OwnershipState
 		{
 			Bridge::CameraBaseline baseline{};
@@ -147,6 +201,9 @@ namespace OSF::Camera
 			float        a_yaw,
 			float        a_pitch);
 		void PublishFreeFlyPoseLocked(void* a_state, const OrbitPose& a_pose);
+		void ClearLastOrbitPoseLocked() noexcept;
+		void SeedFreeFlyFrame0Locked(RE::PlayerCamera& a_camera);
+		static OrbitPoseSnapshot CaptureLivePoseSnapshot(const RE::PlayerCamera& a_camera);
 
 		// ToggleFreeCameraMode enters kFreeWalk and sets renderer/input flags; scene-orbit then switches to driven kFreeFly.
 		void NativeFreeCamEnter(bool a_gamepadPassthrough);
@@ -179,6 +236,7 @@ namespace OSF::Camera
 		std::atomic<bool>           pendingSyncArmed{ false };
 
 		std::mutex                  driveLock;                       // serializes DriveSceneOrbit / DriveExitGlide
+		PublishedPoseBuffer         publishedPose;                   // lock-free mirror of lastOrbitPose
 		std::uint64_t               lastDriveNs{ 0 };                // guarded by driveLock
 		OrbitUserSettings           userSettings;                    // guarded by driveLock
 		OrbitCamera                 orbitCamera;                     // guarded by driveLock
@@ -186,6 +244,7 @@ namespace OSF::Camera
 		OrbitPoseSnapshot           exitHandback;                    // guarded by driveLock
 		std::vector<std::uint32_t>  frameSubjects;                   // guarded by driveLock
 		std::vector<std::uint32_t>  trackedSubjects;                 // guarded by driveLock
+		Bridge::CastBoneCache       castBoneCache;                   // guarded by driveLock
 		bool                        prevKeyA{ false };               // guarded by driveLock
 		bool                        prevKeyD{ false };               // guarded by driveLock
 		OrbitExitGlide              exitGlide;                       // guarded by driveLock

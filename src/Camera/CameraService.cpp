@@ -99,21 +99,21 @@ namespace OSF::Camera
 
 	bool CameraService::ReadActivePoseRotation(void* a_state, Quat4& a_outQuat)
 	{
-		std::scoped_lock l{ driveLock };
-		if (!lastOrbitPose.valid || lastOrbitPose.state != a_state) {
+		OrbitPoseSnapshot snap{};
+		if (!publishedPose.Load(snap) || !snap.valid || snap.state != a_state) {
 			return false;
 		}
-		a_outQuat = lastOrbitPose.quat;
+		a_outQuat = snap.quat;
 		return true;
 	}
 
 	bool CameraService::ReadActivePoseTranslation(void* a_state, Vec3& a_outPos)
 	{
-		std::scoped_lock l{ driveLock };
-		if (!lastOrbitPose.valid || lastOrbitPose.state != a_state) {
+		OrbitPoseSnapshot snap{};
+		if (!publishedPose.Load(snap) || !snap.valid || snap.state != a_state) {
 			return false;
 		}
-		a_outPos = lastOrbitPose.pos;
+		a_outPos = snap.pos;
 		return true;
 	}
 
@@ -154,7 +154,8 @@ namespace OSF::Camera
 				exitHandback = (a_captureExitHandback && cur == DriverMode::kSceneOrbit && lastOrbitPose.valid)
 					? lastOrbitPose
 					: OrbitPoseSnapshot{};
-				lastOrbitPose = {};
+				ClearLastOrbitPoseLocked();
+				castBoneCache.Clear();
 				return;
 			}
 		}
@@ -204,12 +205,45 @@ namespace OSF::Camera
 		lastOrbitPose.quat = a_quat;
 		lastOrbitPose.yaw = a_yaw;
 		lastOrbitPose.pitch = a_pitch;
+		publishedPose.Store(lastOrbitPose);
 	}
 
 	void CameraService::PublishFreeFlyPoseLocked(void* a_state, const OrbitPose& a_pose)
 	{
 		const Quat4 q = Bridge::OrientationQuat(a_pose.yaw, a_pose.pitch);
 		PublishFreeFlyPoseLocked(a_state, a_pose.position, a_pose.forward, q, a_pose.yaw, a_pose.pitch);
+	}
+
+	void CameraService::ClearLastOrbitPoseLocked() noexcept
+	{
+		lastOrbitPose = {};
+		publishedPose.Store(lastOrbitPose);
+	}
+
+	void CameraService::SeedFreeFlyFrame0Locked(RE::PlayerCamera& a_camera)
+	{
+		if (void* state = a_camera.cameraStates[RE::CameraState::kFreeFly]) {
+			Bridge::ZeroFreeFlyIntegration(state);
+			PublishFreeFlyPoseLocked(state, orbitCamera.Step(0.0f, {}));
+		}
+	}
+
+	CameraService::OrbitPoseSnapshot CameraService::CaptureLivePoseSnapshot(const RE::PlayerCamera& a_camera)
+	{
+		OrbitPoseSnapshot snap{};
+		Vec3              livePos{}, liveFwd{};
+		float             yaw = 0.0f;
+		float             pitch = 0.0f;
+		if (Bridge::ReadLiveCameraRay(a_camera, livePos, liveFwd) &&
+			OrbitDirectionToAngles(liveFwd, yaw, pitch)) {
+			snap.valid = true;
+			snap.pos = livePos;
+			snap.fwd = liveFwd;
+			snap.quat = Bridge::OrientationQuat(yaw, pitch);
+			snap.yaw = yaw;
+			snap.pitch = pitch;
+		}
+		return snap;
 	}
 
 	void CameraService::RestoreBaseline()
@@ -390,11 +424,14 @@ namespace OSF::Camera
 					if (!frameSubjects.empty()) {
 						trackedSubjects = std::move(frameSubjects);
 						frameSubjects.clear();
+						castBoneCache.Clear();
 					} else if ((!wasDriving || trackedSubjects.empty()) && player) {
 						trackedSubjects = { player->formID };
+						castBoneCache.Clear();
 					}
 
-					const Bridge::CastSample sample = Bridge::SampleCastGeometry(trackedSubjects, /*a_withSpreadAndAxis*/ true);
+					const Bridge::CastSample sample = Bridge::SampleCastGeometry(
+						trackedSubjects, /*a_withSpreadAndAxis*/ true, &castBoneCache);
 					OrbitEnterSeed seed;
 					seed.alreadyActive = wasDriving;
 					seed.fallbackHeading = h;
@@ -427,13 +464,10 @@ namespace OSF::Camera
 						prevKeyA = false;
 						prevKeyD = false;
 					}
-					lastOrbitPose = {};
+					ClearLastOrbitPoseLocked();
 
 					// Seed frame 0 immediately so FreeFly and SceneOrbitPose start valid without a 1-frame gap.
-					if (void* state = camera->cameraStates[RE::CameraState::kFreeFly]) {
-						Bridge::ZeroFreeFlyIntegration(state);
-						PublishFreeFlyPoseLocked(state, orbitCamera.Step(0.0f, {}));
-					}
+					SeedFreeFlyFrame0Locked(*camera);
 				}
 				driverMode.store(DriverMode::kSceneOrbit, std::memory_order_release);
 				Input::InputService::GetSingleton().SetMouseCapture(true);
@@ -466,6 +500,7 @@ namespace OSF::Camera
 	{
 		std::scoped_lock l{ driveLock };
 		frameSubjects = std::move(a_actorIds);
+		castBoneCache.Clear();
 	}
 
 	void CameraService::NativeFreeCamEnter(bool a_gamepadPassthrough)
@@ -488,7 +523,7 @@ namespace OSF::Camera
 						if (cur == DriverMode::kSceneOrbit) {
 							handoffPose = lastOrbitPose;
 						}
-						lastOrbitPose = {};
+						ClearLastOrbitPoseLocked();
 						break;
 					}
 				}
@@ -529,7 +564,7 @@ namespace OSF::Camera
 				exitGlide.Cancel();
 				exitGlideLastNs = 0;
 				exitGlideFinishing = false;
-				lastOrbitPose = {};
+				ClearLastOrbitPoseLocked();
 			}
 		}
 		if (pendingSyncArmed.exchange(false, std::memory_order_acq_rel)) {
@@ -549,7 +584,7 @@ namespace OSF::Camera
 			exitGlide.Cancel();
 			exitGlideLastNs = 0;
 			exitGlideFinishing = false;
-			lastOrbitPose = {};
+			ClearLastOrbitPoseLocked();
 		}
 		ExitNativeFreeCamHardware();
 
@@ -641,20 +676,7 @@ namespace OSF::Camera
 			if (inFreeWalk) {
 				// Exiting while in native MMB free-fly (or authored freefly): capture the live cameraRoot
 				// pose instead of any stale pre-MMB orbit snapshot so the exit glide starts right here.
-				Vec3  livePos{}, liveFwd{};
-				float yaw = 0.0f;
-				float pitch = 0.0f;
-				if (Bridge::ReadLiveCameraRay(*camera, livePos, liveFwd) &&
-					OrbitDirectionToAngles(liveFwd, yaw, pitch)) {
-					snap.valid = true;
-					snap.pos = livePos;
-					snap.fwd = liveFwd;
-					snap.quat = Bridge::OrientationQuat(yaw, pitch);
-					snap.yaw = yaw;
-					snap.pitch = pitch;
-				} else {
-					snap = {};
-				}
+				snap = CaptureLivePoseSnapshot(*camera);
 			}
 
 			bool hasHold = false;
@@ -782,10 +804,7 @@ namespace OSF::Camera
 					if (hasLive) {
 						orbitCamera.ResumeFromLivePose(livePos, liveFwd);
 					}
-					if (void* state = camera->cameraStates[RE::CameraState::kFreeFly]) {
-						Bridge::ZeroFreeFlyIntegration(state);
-						PublishFreeFlyPoseLocked(state, orbitCamera.Step(0.0f, {}));
-					}
+					SeedFreeFlyFrame0Locked(*camera);
 				}
 				driverMode.store(DriverMode::kSceneOrbit, std::memory_order_release);
 				Input::InputService::GetSingleton().SetMouseCapture(true);
@@ -887,9 +906,8 @@ namespace OSF::Camera
 		orbitIn.recenterFraming = keyDown('R') || rmbDoubleClick || pad.leftThumb;
 
 		// Live per-actor hips/head bones track posture changes and bone-locked focus shifts cleanly.
-		if (const Bridge::CastSample live = Bridge::SampleCastGeometry(trackedSubjects, /*a_withSpreadAndAxis*/ false); live.valid) {
-			orbitIn.hasLiveCentroid = true;
-			orbitIn.liveCentroid = live.centroid;
+		if (const Bridge::CastSample live = Bridge::SampleCastGeometry(
+				trackedSubjects, /*a_withSpreadAndAxis*/ false, &castBoneCache); live.valid) {
 			orbitIn.hasLiveFloorZ = true;
 			orbitIn.liveFloorZ = live.minFeetZ;
 			orbitIn.actors = live.actors;
@@ -905,16 +923,16 @@ namespace OSF::Camera
 		if (driverMode.load(std::memory_order_relaxed) != DriverMode::kSceneOrbit) {
 			return false;
 		}
-		std::unique_lock l{ driveLock, std::try_to_lock };
-		if (!l.owns_lock() || !lastOrbitPose.valid) {
+		OrbitPoseSnapshot snap{};
+		if (!publishedPose.Load(snap) || !snap.valid) {
 			return false;
 		}
-		a_pos[0] = lastOrbitPose.pos.x;
-		a_pos[1] = lastOrbitPose.pos.y;
-		a_pos[2] = lastOrbitPose.pos.z;
-		a_fwd[0] = lastOrbitPose.fwd.x;
-		a_fwd[1] = lastOrbitPose.fwd.y;
-		a_fwd[2] = lastOrbitPose.fwd.z;
+		a_pos[0] = snap.pos.x;
+		a_pos[1] = snap.pos.y;
+		a_pos[2] = snap.pos.z;
+		a_fwd[0] = snap.fwd.x;
+		a_fwd[1] = snap.fwd.y;
+		a_fwd[2] = snap.fwd.z;
 		return true;
 	}
 
@@ -1020,19 +1038,10 @@ namespace OSF::Camera
 					{
 						std::scoped_lock dl{ driveLock };
 						snap = lastOrbitPose;
-						lastOrbitPose = {};
+						ClearLastOrbitPoseLocked();
 					}
 					if (!snap.valid) {
-						Vec3  pos{}, fwd{};
-						float yaw = 0.0f;
-						float pitch = 0.0f;
-						if (Bridge::ReadLiveCameraRay(*camera, pos, fwd) &&
-							OrbitDirectionToAngles(fwd, yaw, pitch)) {
-							snap.valid = true;
-							snap.pos = pos;
-							snap.yaw = yaw;
-							snap.pitch = pitch;
-						}
+						snap = CaptureLivePoseSnapshot(*camera);
 					}
 					if (snap.valid) {
 						Bridge::WriteFreeWalkPose(
@@ -1145,8 +1154,9 @@ namespace OSF::Camera
 			std::scoped_lock dl{ driveLock };
 			frameSubjects.clear();  // a stale seed must not frame a post-load scene
 			trackedSubjects.clear();
+			castBoneCache.Clear();
 			lastDriveNs = 0;
-			lastOrbitPose = {};
+			ClearLastOrbitPoseLocked();
 			exitHandback = {};
 			prevKeyA = false;
 			prevKeyD = false;

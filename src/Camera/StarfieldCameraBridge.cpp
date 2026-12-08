@@ -90,22 +90,14 @@ namespace OSF::Camera::Bridge
 		constexpr float         kDefaultIniMouseSens = 0.0212f;
 		constexpr std::uint64_t kFocusCheckIntervalNs = 250'000'000ULL;
 
-		std::uint8_t* FreeCamFlag(std::ptrdiff_t a_off)
-		{
-			if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire)) {
-				return nullptr;
-			}
-			auto* camera = RE::PlayerCamera::GetSingleton();
-			return camera ? reinterpret_cast<std::uint8_t*>(reinterpret_cast<std::byte*>(camera) + a_off) : nullptr;
-		}
-
-		bool VptrMatches(const void* a_obj, REL::ID a_vtblId)
+		template <std::uint64_t VtblId>
+		bool VptrMatches(const void* a_obj)
 		{
 			if (!a_obj) {
 				return false;
 			}
-			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(a_obj);
-			return liveVptr == a_vtblId.address();
+			static const std::uintptr_t expected = REL::ID(VtblId).address();
+			return *reinterpret_cast<const std::uintptr_t*>(a_obj) == expected;
 		}
 
 		void WriteThirdPersonYawRaw(void* a_tpRaw, float a_sfYaw)
@@ -213,17 +205,15 @@ namespace OSF::Camera::Bridge
 			return root;
 		}
 
-		bool SampleActorBone(
-			RE::NiAVObject&          a_root,
-			const RE::BSFixedString& a_boneName,
-			const RE::NiPoint3&      a_actorLoc,
-			RE::NiPoint3&            a_outPt)
+		bool ReadValidBonePos(
+			const RE::NiAVObject* a_obj,
+			const RE::NiPoint3&   a_actorLoc,
+			RE::NiPoint3&         a_outPt) noexcept
 		{
-			auto* obj = a_root.GetObjectByName(a_boneName);
-			if (!obj) {
+			if (!a_obj) {
 				return false;
 			}
-			const RE::NiPoint3 p = obj->world.translate;
+			const RE::NiPoint3 p = a_obj->world.translate;
 			if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
 				return false;
 			}
@@ -238,7 +228,32 @@ namespace OSF::Camera::Bridge
 			return true;
 		}
 
-		bool SampleActorAnchor(const RE::Actor* a_actor, OrbitActorAnchor& a_out)
+		bool SampleActorBone(
+			RE::NiAVObject&          a_root,
+			const RE::BSFixedString& a_boneName,
+			const RE::NiPoint3&      a_actorLoc,
+			RE::NiPoint3&            a_outPt)
+		{
+			return ReadValidBonePos(a_root.GetObjectByName(a_boneName), a_actorLoc, a_outPt);
+		}
+
+		CastBoneCacheEntry* FindOrCreateBoneCacheEntry(CastBoneCache& a_cache, std::uint32_t a_formId) noexcept
+		{
+			for (std::uint8_t i = 0; i < a_cache.count; ++i) {
+				if (a_cache.entries[i].formId == a_formId) {
+					return &a_cache.entries[i];
+				}
+			}
+			if (a_cache.count < kMaxOrbitActors) {
+				auto& slot = a_cache.entries[a_cache.count++];
+				slot = {};
+				slot.formId = a_formId;
+				return &slot;
+			}
+			return nullptr;
+		}
+
+		bool SampleActorAnchor(const RE::Actor* a_actor, OrbitActorAnchor& a_out, CastBoneCache* a_cache)
 		{
 			if (!a_actor || a_actor->IsDeleted()) {
 				return false;
@@ -251,9 +266,42 @@ namespace OSF::Camera::Bridge
 			a_out.feetZ = loc.z;
 
 			if (auto root = LoadActorRoot3D(a_actor)) {
+				RE::NiAVObject* hipsObj = nullptr;
+				RE::NiAVObject* headObj = nullptr;
+				CastBoneCacheEntry* cached = a_cache ? FindOrCreateBoneCacheEntry(*a_cache, a_actor->formID) : nullptr;
+				if (cached && cached->rootPtr == root.get()) {
+					if (cached->hips && (cached->hips->parent != nullptr || cached->hips.get() == root.get())) {
+						hipsObj = cached->hips.get();
+					}
+					if (cached->head && (cached->head->parent != nullptr || cached->head.get() == root.get())) {
+						headObj = cached->head.get();
+					}
+				} else if (cached) {
+					cached->rootPtr = root.get();
+					cached->hips.reset();
+					cached->head.reset();
+				}
+
+				if (!hipsObj) {
+					hipsObj = root->GetObjectByName(HipsBoneName());
+					if (cached && hipsObj) {
+						cached->hips.reset(hipsObj);
+					}
+				}
+				if (!headObj) {
+					// Search under C_Hips first (much smaller subtree than the full character + worn gear).
+					headObj = hipsObj ? hipsObj->GetObjectByName(HeadBoneName()) : nullptr;
+					if (!headObj) {
+						headObj = root->GetObjectByName(HeadBoneName());
+					}
+					if (cached && headObj) {
+						cached->head.reset(headObj);
+					}
+				}
+
 				RE::NiPoint3 hips{}, head{};
-				const bool hasHips = SampleActorBone(*root, HipsBoneName(), loc, hips);
-				const bool hasHead = SampleActorBone(*root, HeadBoneName(), loc, head);
+				const bool hasHips = ReadValidBonePos(hipsObj, loc, hips);
+				const bool hasHead = ReadValidBonePos(headObj, loc, head);
 				if (hasHips && hasHead) {
 					a_out.hips = { hips.x, hips.y, hips.z };
 					a_out.head = { head.x, head.y, head.z };
@@ -414,15 +462,16 @@ namespace OSF::Camera::Bridge
 
 	void SetNativeFreeCam(bool a_on)
 	{
+		if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire)) {
+			return;
+		}
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!camera) {
 			return;
 		}
-		auto* gate = FreeCamFlag(kFreeCamGateOffset);
-		auto* entered = FreeCamFlag(kFreeCamEnteredOffset);
-		if (!gate || !entered) {
-			return;
-		}
+		auto* base = reinterpret_cast<std::byte*>(camera);
+		auto* gate = reinterpret_cast<std::uint8_t*>(base + kFreeCamGateOffset);
+		auto* entered = reinterpret_cast<std::uint8_t*>(base + kFreeCamEnteredOffset);
 		if (a_on) {
 			if (*entered == 0) {
 				camera->ToggleFreeCameraMode(kNativeFreeCamState, false);
@@ -483,7 +532,7 @@ namespace OSF::Camera::Bridge
 
 	bool WriteFreeWalkPose(void* a_state, const Vec3& a_pos, float a_orbitYaw, float a_orbitPitch)
 	{
-		if (!RawLayoutSupport() || !VptrMatches(a_state, RE::VTABLE::FreeWalkCameraState[0]) ||
+		if (!RawLayoutSupport() || !VptrMatches<RE::VTABLE::FreeWalkCameraState[0].id()>(a_state) ||
 			!std::isfinite(a_pos.x) || !std::isfinite(a_pos.y) || !std::isfinite(a_pos.z) ||
 			!std::isfinite(a_orbitYaw) || !std::isfinite(a_orbitPitch)) {
 			return false;
@@ -539,27 +588,6 @@ namespace OSF::Camera::Bridge
 		}
 	}
 
-	bool SyncThirdPersonOrientation(RE::PlayerCamera& a_camera, float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw)
-	{
-		if (!RawLayoutSupport()) {
-			return false;
-		}
-		void* tpRaw = a_camera.cameraStates[RE::CameraState::kThirdPerson];
-		if (!VptrMatches(tpRaw, RE::VTABLE::ThirdPersonState[0])) {
-			return false;
-		}
-		float sfYaw = 0.0f;
-		float sfPitch = 0.0f;
-		OrbitToStarfieldAngles(a_orbitYaw, a_orbitPitch, sfYaw, sfPitch);
-
-		WriteThirdPersonYawRaw(tpRaw, sfYaw);
-		if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-			player->data.angle.x = sfPitch;
-		}
-		a_outSfYaw = sfYaw;
-		return true;
-	}
-
 	bool ReadThirdPersonTransitionLive(
 		RE::PlayerCamera& a_camera,
 		float&            a_inOutYaw,
@@ -571,7 +599,7 @@ namespace OSF::Camera::Bridge
 			return false;
 		}
 		void* tpRaw = a_camera.cameraStates[RE::CameraState::kThirdPerson];
-		if (!VptrMatches(tpRaw, RE::VTABLE::ThirdPersonState[0])) {
+		if (!VptrMatches<RE::VTABLE::ThirdPersonState[0].id()>(tpRaw)) {
 			return false;
 		}
 		const auto* tpBytes = reinterpret_cast<const std::byte*>(tpRaw);
@@ -599,7 +627,7 @@ namespace OSF::Camera::Bridge
 			return false;
 		}
 		void* tpRaw = a_camera.cameraStates[RE::CameraState::kThirdPerson];
-		if (!VptrMatches(tpRaw, RE::VTABLE::ThirdPersonState[0])) {
+		if (!VptrMatches<RE::VTABLE::ThirdPersonState[0].id()>(tpRaw)) {
 			return false;
 		}
 		WriteThirdPersonYawRaw(tpRaw, a_sfYaw);
@@ -626,9 +654,9 @@ namespace OSF::Camera::Bridge
 		void* freeFly = a_camera.cameraStates[RE::CameraState::kFreeFly];
 		void* thirdPerson = a_camera.cameraStates[RE::CameraState::kThirdPerson];
 		void* transition = a_camera.cameraStates[RE::CameraState::kPCTransition];
-		if (!VptrMatches(freeFly, RE::VTABLE::FreeFlyCameraState[0]) ||
-			!VptrMatches(thirdPerson, RE::VTABLE::ThirdPersonState[0]) ||
-			!VptrMatches(transition, RE::VTABLE::PlayerCameraTransitionState[0])) {
+		if (!VptrMatches<RE::VTABLE::FreeFlyCameraState[0].id()>(freeFly) ||
+			!VptrMatches<RE::VTABLE::ThirdPersonState[0].id()>(thirdPerson) ||
+			!VptrMatches<RE::VTABLE::PlayerCameraTransitionState[0].id()>(transition)) {
 			return false;
 		}
 
@@ -662,9 +690,14 @@ namespace OSF::Camera::Bridge
 			ApplyThirdPersonZoom(a_camera, kThirdPersonZoomMin, kThirdPersonZoomMin, /*a_snapCurrent*/ true);
 		}
 
-		if (!SyncThirdPersonOrientation(a_camera, a_orbitYaw, a_orbitPitch, a_outSfYaw)) {
-			return false;
+		float sfYaw = 0.0f;
+		float sfPitch = 0.0f;
+		OrbitToStarfieldAngles(a_orbitYaw, a_orbitPitch, sfYaw, sfPitch);
+		WriteThirdPersonYawRaw(thirdPerson, sfYaw);
+		if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+			player->data.angle.x = sfPitch;
 		}
+		a_outSfYaw = sfYaw;
 
 		a_camera.SetCameraState(RE::CameraState::kPCTransition);
 		return true;
@@ -795,7 +828,10 @@ namespace OSF::Camera::Bridge
 		return true;
 	}
 
-	CastSample SampleCastGeometry(const std::vector<std::uint32_t>& a_ids, bool a_withSpreadAndAxis)
+	CastSample SampleCastGeometry(
+		const std::vector<std::uint32_t>& a_ids,
+		bool                              a_withSpreadAndAxis,
+		CastBoneCache*                    a_cache)
 	{
 		CastSample out;
 		if (a_ids.empty()) {
@@ -809,12 +845,14 @@ namespace OSF::Camera::Bridge
 			}
 			if (const auto* subject = RE::TESForm::LookupByID<RE::Actor>(id)) {
 				OrbitActorAnchor anchor{};
-				if (SampleActorAnchor(subject, anchor)) {
-					pts[out.actorCount] = {
-						anchor.hips.x * 0.65f + anchor.head.x * 0.35f,
-						anchor.hips.y * 0.65f + anchor.head.y * 0.35f,
-						anchor.hips.z * 0.65f + anchor.head.z * 0.35f
-					};
+				if (SampleActorAnchor(subject, anchor, a_cache)) {
+					if (a_withSpreadAndAxis) {
+						pts[out.actorCount] = {
+							anchor.hips.x * 0.65f + anchor.head.x * 0.35f,
+							anchor.hips.y * 0.65f + anchor.head.y * 0.35f,
+							anchor.hips.z * 0.65f + anchor.head.z * 0.35f
+						};
+					}
 					out.actors[out.actorCount++] = anchor;
 					minFeetZ = std::min(minFeetZ, anchor.feetZ);
 				}
@@ -823,21 +861,22 @@ namespace OSF::Camera::Bridge
 		if (out.actorCount == 0) {
 			return out;
 		}
-		float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-		for (std::uint8_t i = 0; i < out.actorCount; ++i) {
-			cx += pts[i].x;
-			cy += pts[i].y;
-			cz += pts[i].z;
-		}
-		const float n = static_cast<float>(out.actorCount);
-		cx /= n;
-		cy /= n;
-		cz /= n;
 		out.valid = true;
-		out.centroid = { cx, cy, cz };
 		out.minFeetZ = minFeetZ;
 
 		if (a_withSpreadAndAxis) {
+			float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+			for (std::uint8_t i = 0; i < out.actorCount; ++i) {
+				cx += pts[i].x;
+				cy += pts[i].y;
+				cz += pts[i].z;
+			}
+			const float n = static_cast<float>(out.actorCount);
+			cx /= n;
+			cy /= n;
+			cz /= n;
+			out.centroid = { cx, cy, cz };
+
 			float spread = 0.0f;
 			float axX = 0.0f, axY = 0.0f, axLenSq = 0.0f;
 			for (std::uint8_t i = 0; i < out.actorCount; ++i) {

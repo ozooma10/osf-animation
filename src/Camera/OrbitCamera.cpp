@@ -20,17 +20,27 @@ namespace OSF::Camera
 			return std::isfinite(a_value) ? a_value : a_fallback;
 		}
 
-		float Length(const Vec3& a_v)
+		float LengthSqr(const Vec3& a_v) noexcept
 		{
-			return std::sqrt(a_v.x * a_v.x + a_v.y * a_v.y + a_v.z * a_v.z);
+			return a_v.x * a_v.x + a_v.y * a_v.y + a_v.z * a_v.z;
 		}
 
-		float Distance(const Vec3& a_a, const Vec3& a_b)
+		float Length(const Vec3& a_v)
+		{
+			return std::sqrt(LengthSqr(a_v));
+		}
+
+		float DistanceSqr(const Vec3& a_a, const Vec3& a_b) noexcept
 		{
 			const float dx = a_a.x - a_b.x;
 			const float dy = a_a.y - a_b.y;
 			const float dz = a_a.z - a_b.z;
-			return std::sqrt(dx * dx + dy * dy + dz * dz);
+			return dx * dx + dy * dy + dz * dz;
+		}
+
+		float Distance(const Vec3& a_a, const Vec3& a_b)
+		{
+			return std::sqrt(DistanceSqr(a_a, a_b));
 		}
 
 		Vec3 LerpVec3(const Vec3& a_a, const Vec3& a_b, float a_t)
@@ -207,11 +217,51 @@ namespace OSF::Camera
 			return t * t * (3.0f - 2.0f * t);
 		}
 
+		inline void SmoothDampStep(
+			float& a_current, float& a_velocity, float a_target, float a_omega, float a_expTerm, float a_dt) noexcept
+		{
+			const float delta = a_current - a_target;
+			const float temp = (a_velocity + a_omega * delta) * a_dt;
+			a_velocity = (a_velocity - a_omega * temp) * a_expTerm;
+			a_current = a_target + (delta + temp) * a_expTerm;
+		}
+
+		void SmoothDampPair(
+			float& a_cur0, float& a_vel0, float a_target0,
+			float& a_cur1, float& a_vel1, float a_target1,
+			float  a_smoothTime, float a_dt)
+		{
+			if (a_dt <= 0.0f || !std::isfinite(a_dt)) {
+				return;
+			}
+			if (a_smoothTime <= 1e-4f) {
+				a_cur0 = a_target0;
+				a_vel0 = 0.0f;
+				a_cur1 = a_target1;
+				a_vel1 = 0.0f;
+				return;
+			}
+			const float omega = 2.0f / a_smoothTime;
+			const float expTerm = std::exp(-omega * a_dt);
+			SmoothDampStep(a_cur0, a_vel0, a_target0, omega, expTerm, a_dt);
+			SmoothDampStep(a_cur1, a_vel1, a_target1, omega, expTerm, a_dt);
+		}
+
 		void SmoothDampVec3(Vec3& a_cur, Vec3& a_vel, const Vec3& a_target, float a_smoothTime, float a_dt)
 		{
-			SmoothDamp(a_cur.x, a_vel.x, a_target.x, a_smoothTime, a_dt);
-			SmoothDamp(a_cur.y, a_vel.y, a_target.y, a_smoothTime, a_dt);
-			SmoothDamp(a_cur.z, a_vel.z, a_target.z, a_smoothTime, a_dt);
+			if (a_dt <= 0.0f || !std::isfinite(a_dt)) {
+				return;
+			}
+			if (a_smoothTime <= 1e-4f) {
+				a_cur = a_target;
+				a_vel = {};
+				return;
+			}
+			const float omega = 2.0f / a_smoothTime;
+			const float expTerm = std::exp(-omega * a_dt);
+			SmoothDampStep(a_cur.x, a_vel.x, a_target.x, omega, expTerm, a_dt);
+			SmoothDampStep(a_cur.y, a_vel.y, a_target.y, omega, expTerm, a_dt);
+			SmoothDampStep(a_cur.z, a_vel.z, a_target.z, omega, expTerm, a_dt);
 		}
 	}
 
@@ -740,8 +790,9 @@ namespace OSF::Camera
 				const float dx = rawFocus.x - _trackedLeash.x;
 				const float dy = rawFocus.y - _trackedLeash.y;
 				const float dz = rawFocus.z - _trackedLeash.z;
-				const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-				if (dist > _cfg.trackDeadzone) {
+				const float distSq = dx * dx + dy * dy + dz * dz;
+				if (distSq > _cfg.trackDeadzone * _cfg.trackDeadzone) {
+					const float dist = std::sqrt(distSq);
 					const float pull = (dist - _cfg.trackDeadzone) / dist;
 					_trackedLeash.x += dx * pull;
 					_trackedLeash.y += dy * pull;
@@ -754,7 +805,7 @@ namespace OSF::Camera
 		// 2. Shape right-stick input (radial deadzone + power curve + sustained full-deflection boost).
 		float stickYaw = 0.0f;
 		float stickPitch = 0.0f;
-		{
+		if (padRightX != 0.0f || padRightY != 0.0f) {
 			const float r = std::hypot(padRightX, padRightY);
 			if (r > _cfg.padStickDeadzone) {
 				const float mag = std::clamp((r - _cfg.padStickDeadzone) / (1.0f - _cfg.padStickDeadzone), 0.0f, 1.0f);
@@ -771,6 +822,8 @@ namespace OSF::Camera
 			} else {
 				_padBoostTime = 0.0f;
 			}
+		} else {
+			_padBoostTime = 0.0f;
 		}
 
 		// 3. Apply mouse (when not holding RMB pan) + right-stick orbit steering.
@@ -868,9 +921,9 @@ namespace OSF::Camera
 				panRightMeters += mouseDx * panScale;
 				panUpMeters += (-mouseDy) * panScale;  // screen-up: mouse up shifts framing up
 			}
-			{
+			if ((padLeftX != 0.0f || padLeftY != 0.0f) && dt > 0.0f) {
 				const float r = std::hypot(padLeftX, padLeftY);
-				if (r > _cfg.panDeadzone && dt > 0.0f) {
+				if (r > _cfg.panDeadzone) {
 					const float mag = std::clamp((r - _cfg.panDeadzone) / (1.0f - _cfg.panDeadzone), 0.0f, 1.0f);
 					const float radiusScale = std::clamp(_radius / std::max(_cfg.defaultRadius, 0.5f), 0.45f, 1.8f);
 					const float step = _cfg.padPanSpeed * radiusScale * dt;
@@ -933,8 +986,7 @@ namespace OSF::Camera
 			? _cfg.reframeSmoothTime
 			: (_focusTransitioning ? _cfg.focusSmoothTime : _cfg.trackSmoothTime);
 
-		SmoothDamp(_azimuth, _velAzimuth, _filteredAzimuth, angleTau, dt);
-		SmoothDamp(_elevation, _velElevation, _filteredElevation, angleTau, dt);
+		SmoothDampPair(_azimuth, _velAzimuth, _filteredAzimuth, _elevation, _velElevation, _filteredElevation, angleTau, dt);
 		SmoothDamp(_radius, _velRadius, _targetRadius, zoomTau, dt);
 		SmoothDampVec3(_trackedPivot, _velTrackedPivot, _trackedPivotTarget, pivotTau, dt);
 		SmoothDampVec3(_panOffset, _velPanOffset, _panOffsetTarget, _cfg.panSmoothTime, dt);
@@ -951,11 +1003,11 @@ namespace OSF::Camera
 			std::abs(_velRadius) < 0.05f) {
 			_zoomReframing = false;
 		}
-		if (_pivotReframing && Distance(_trackedPivot, _trackedPivotTarget) < 0.03f) {
+		if (_pivotReframing && DistanceSqr(_trackedPivot, _trackedPivotTarget) < 0.03f * 0.03f) {
 			_pivotReframing = false;
 		}
 		if (_focusTransitioning && heightInput == 0.0f && !a_input.recenterFraming &&
-			Distance(_trackedPivot, _trackedPivotTarget) < 0.015f) {
+			DistanceSqr(_trackedPivot, _trackedPivotTarget) < 0.015f * 0.015f) {
 			_focusTransitioning = false;
 		}
 
@@ -972,8 +1024,9 @@ namespace OSF::Camera
 
 		// Keep Hold-RMB framing offset from sliding the pivot itself through walls or ceilings.
 		if (a_probe && a_dt > 0.0f) {
-			const float panLen = Length(_panOffset);
-			if (panLen > 0.05f) {
+			const float panLenSq = LengthSqr(_panOffset);
+			if (panLenSq > 0.05f * 0.05f) {
+				const float panLen = std::sqrt(panLenSq);
 				const float clearPan = a_probe(_trackedPivot, pivot, _cfg.collisionSphereRadius * 0.75f, a_probeData);
 				if (std::isfinite(clearPan) && clearPan < panLen) {
 					const float scale = std::clamp(clearPan / panLen, 0.0f, 1.0f);
@@ -1000,7 +1053,7 @@ namespace OSF::Camera
 		// radius along the look ray so the camera glides above the floor without a pitch kink.
 		float unobstructedRadius = _radius;
 		if (_elevation < -1e-4f) {
-			const float sinDown = -std::sin(_elevation);
+			const float sinDown = fwd.z;  // sin(-_elevation) == -sin(_elevation)
 			const float clearance = std::max(0.0f, pivot.z - _floorZ);
 			const float floorRayLimit = clearance / sinDown;
 			const float softRadius = SmoothMin(_radius, floorRayLimit, _cfg.floorSoftMargin);
@@ -1066,27 +1119,35 @@ namespace OSF::Camera
 			pivot.z - fwd.z * effectiveRadius
 		};
 		// Hard backstop in case the pivot sits right on the floor plane.
+		bool floorClamped = false;
 		if (pos.z < _floorZ) {
 			pos.z = _floorZ;
+			floorClamped = true;
 		}
-
-		const float dx = pivot.x - pos.x;
-		const float dy = pivot.y - pos.y;
-		const float dz = pivot.z - pos.z;
-		const float aimLen = std::sqrt(dx * dx + dy * dy + dz * dz);
 
 		OrbitPose pose;
 		pose.position = pos;
 		pose.pivot = pivot;
-		pose.effectiveRadius = aimLen;
-		if (aimLen > 1e-4f) {
-			pose.forward = { dx / aimLen, dy / aimLen, dz / aimLen };
-			pose.yaw = std::atan2(-dx, dy);
-			pose.pitch = std::atan2(dz, std::hypot(dx, dy));
-		} else {
+		if (!floorClamped) {
+			pose.effectiveRadius = effectiveRadius;
 			pose.forward = fwd;
 			pose.yaw = _azimuth;
 			pose.pitch = -_elevation;
+		} else {
+			const float dx = pivot.x - pos.x;
+			const float dy = pivot.y - pos.y;
+			const float dz = pivot.z - pos.z;
+			const float aimLen = std::sqrt(dx * dx + dy * dy + dz * dz);
+			pose.effectiveRadius = aimLen;
+			if (aimLen > 1e-4f) {
+				pose.forward = { dx / aimLen, dy / aimLen, dz / aimLen };
+				pose.yaw = std::atan2(-dx, dy);
+				pose.pitch = std::atan2(dz, std::hypot(dx, dy));
+			} else {
+				pose.forward = fwd;
+				pose.yaw = _azimuth;
+				pose.pitch = -_elevation;
+			}
 		}
 		return pose;
 	}

@@ -2,6 +2,9 @@
 
 #include "Camera/OrbitCamera.h"
 
+#include "RE/N/NiAVObject.h"
+#include "RE/N/NiSmartPointer.h"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -50,6 +53,28 @@ namespace OSF::Camera::Bridge
 		std::uint8_t                                  actorCount{ 0 };
 	};
 
+	struct CastBoneCacheEntry
+	{
+		std::uint32_t                 formId{ 0 };
+		const RE::NiAVObject*         rootPtr{ nullptr };
+		RE::NiPointer<RE::NiAVObject> hips;
+		RE::NiPointer<RE::NiAVObject> head;
+	};
+
+	struct CastBoneCache
+	{
+		std::array<CastBoneCacheEntry, kMaxOrbitActors> entries{};
+		std::uint8_t                                    count{ 0 };
+
+		void Clear() noexcept
+		{
+			for (std::uint8_t i = 0; i < count; ++i) {
+				entries[i] = {};
+			}
+			count = 0;
+		}
+	};
+
 	// Gates features that touch version-verified PlayerCamera / FreeFly / ThirdPerson raw offsets.
 	void SetRawLayoutSupport(bool a_enabled);
 	[[nodiscard]] bool RawLayoutSupport();
@@ -72,7 +97,6 @@ namespace OSF::Camera::Bridge
 
 	// Writes ThirdPersonState zoom offsets; when a_snapCurrent is true, keeps savedZoomOffset aligned too.
 	void ApplyThirdPersonZoom(RE::PlayerCamera& a_camera, float a_curZoom, float a_targetZoom, bool a_snapCurrent);
-	bool SyncThirdPersonOrientation(RE::PlayerCamera& a_camera, float a_orbitYaw, float a_orbitPitch, float& a_outSfYaw);
 	bool ReadThirdPersonTransitionLive(
 		RE::PlayerCamera& a_camera,
 		float&            a_inOutYaw,
@@ -104,7 +128,10 @@ namespace OSF::Camera::Bridge
 	void RestoreBaselineToEngine(RE::PlayerCamera& a_camera, const CameraBaseline& a_baseline);
 
 	bool       SamplePlayerEyeTarget(const RE::PlayerCharacter* a_player, Vec3& a_outPos, Quat4& a_outQuat);
-	CastSample SampleCastGeometry(const std::vector<std::uint32_t>& a_ids, bool a_withSpreadAndAxis);
+	CastSample SampleCastGeometry(
+		const std::vector<std::uint32_t>& a_ids,
+		bool                              a_withSpreadAndAxis,
+		CastBoneCache*                    a_cache = nullptr);
 
 	[[nodiscard]] bool  PlayerIsPilot();
 	[[nodiscard]] bool  PlayerShipInSpace();

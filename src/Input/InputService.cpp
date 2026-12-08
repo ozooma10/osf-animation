@@ -157,7 +157,7 @@ namespace OSF::Input
 			}
 		}
 
-		void CaptureGamepadButton(const RE::ButtonEvent* a_event)
+		void CaptureGamepadButton(const RE::ButtonEvent* a_event, int& a_frameActorStep)
 		{
 			const float value = std::clamp(a_event->value, 0.0f, 1.0f);
 			switch (a_event->idCode) {
@@ -178,12 +178,12 @@ namespace OSF::Input
 				break;
 			case kDpadLeftId:
 				if (value > 0.0f && a_event->heldDownSecs == 0.0f) {
-					g_orbit.padActorStep.fetch_sub(1, std::memory_order_relaxed);
+					--a_frameActorStep;
 				}
 				break;
 			case kDpadRightId:
 				if (value > 0.0f && a_event->heldDownSecs == 0.0f) {
-					g_orbit.padActorStep.fetch_add(1, std::memory_order_relaxed);
+					++a_frameActorStep;
 				}
 				break;
 			default:
@@ -296,10 +296,16 @@ namespace OSF::Input
 			}
 			if (route.engaged && !ctx.menuOwnsInput) {
 				OSF_PROFILE_SCOPE("Input.Engaged");
+				float frameDx = 0.0f;
+				float frameDy = 0.0f;
+				float frameWheel = 0.0f;
+				int   frameActorStep = 0;
+				bool  rmbHeld = route.captureOrbitMouse && g_orbit.mouseRightHeld.load(std::memory_order_relaxed);
 				for (const auto* event = a_queueHead; event; event = event->next) {
 					const auto et = event->eventType;
 					if (ctx.captureMouse && et == RE::InputEvent::EventType::kDeviceConnect) {
 						g_orbit.ResetGamepad();
+						frameActorStep = 0;
 					}
 					if (route.captureOrbitGamepad && et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
@@ -320,7 +326,7 @@ namespace OSF::Input
 					}
 					if (route.captureOrbitGamepad && et == RE::InputEvent::EventType::kButton &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
-						CaptureGamepadButton(static_cast<const RE::ButtonEvent*>(event));
+						CaptureGamepadButton(static_cast<const RE::ButtonEvent*>(event), frameActorStep);
 					}
 					if (!route.captureOrbitMouse) {
 						continue;
@@ -330,9 +336,9 @@ namespace OSF::Input
 							reinterpret_cast<const std::byte*>(event) + kMouseMoveDeltaOffset);
 						const float dx = static_cast<float>(d[0]);
 						const float dy = static_cast<float>(d[1]);
-						g_orbit.mouseDx.fetch_add(dx, std::memory_order_relaxed);
-						g_orbit.mouseDy.fetch_add(dy, std::memory_order_relaxed);
-						if (g_orbit.mouseRightHeld.load(std::memory_order_relaxed)) {
+						frameDx += dx;
+						frameDy += dy;
+						if (rmbHeld) {
 							g_orbit.rmbPressTravel += std::hypot(dx, dy);
 						}
 					} else if (et == RE::InputEvent::EventType::kButton) {
@@ -354,13 +360,26 @@ namespace OSF::Input
 								}
 								g_orbit.rmbPressTravel = 0.0f;
 							}
+							rmbHeld = down;
 							g_orbit.mouseRightHeld.store(down, std::memory_order_relaxed);
 							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 						} else if (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId) {
-							g_orbit.mouseWheel.fetch_add(btn->value / kWheelNotch, std::memory_order_relaxed);
+							frameWheel += btn->value / kWheelNotch;
 							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 						}
 					}
+				}
+				if (frameDx != 0.0f) {
+					g_orbit.mouseDx.fetch_add(frameDx, std::memory_order_relaxed);
+				}
+				if (frameDy != 0.0f) {
+					g_orbit.mouseDy.fetch_add(frameDy, std::memory_order_relaxed);
+				}
+				if (frameWheel != 0.0f) {
+					g_orbit.mouseWheel.fetch_add(frameWheel, std::memory_order_relaxed);
+				}
+				if (frameActorStep != 0) {
+					g_orbit.padActorStep.fetch_add(frameActorStep, std::memory_order_relaxed);
 				}
 			}
 			(*g_inputHook)(a_this, a_queueHead);
