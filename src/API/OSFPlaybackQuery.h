@@ -24,6 +24,17 @@ namespace OSF::API
 		inline constexpr std::uint32_t kLocksPlayerInput = 1u << 4;  // OSF player input lock is active for the player
 	}
 
+	namespace detail
+	{
+		inline constexpr std::uint32_t GraphPlaybackFlags(bool a_firstPerson, bool a_anchored, bool a_drivesLowerBody) noexcept
+		{
+			using namespace ActorPlaybackFlags;
+			// The 1P viewmodel never pins the actor's world root or stamps the third-person rig.
+			if (a_firstPerson) return kPlaying | kFirstPerson;
+			return kPlaying | (a_anchored ? kAnchored : 0u) | (a_drivesLowerBody ? kDrivesLowerBody : 0u);
+		}
+	}
+
 	inline constexpr bool BlocksThirdPersonLocomotion(std::uint32_t a_flags) noexcept
 	{
 		constexpr std::uint32_t kBlockingMask =

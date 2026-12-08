@@ -901,24 +901,17 @@ namespace OSF::Animation
 			if (g.IsFadedOut()) {
 				return API::ActorPlaybackFlags::kNone;
 			}
-			std::uint32_t flags = API::ActorPlaybackFlags::kPlaying;
-			if (g.IsFirstPerson()) {
-				flags |= API::ActorPlaybackFlags::kFirstPerson;
-			}
 			const bool anchored =
 				(g.participant.playbackSession && g.participant.playbackSession->anchored) ||
 				(!g.participant.playbackSession && g.participant.hasAnchor && g.participant.rootMode != RootMode::kFollow);
-			if (anchored) {
-				flags |= API::ActorPlaybackFlags::kAnchored;
-			}
 			const bool retiringLowerBody =
 				g.layer.blendPhase == BlendPhase::kIn &&
+				g.layer.poseMode == PoseMode::kOverride &&
 				g.layer.blendFromValid &&
 				g.layer.blendFromDrivesLowerBody;
-			if (BoneMask::DrivesLowerBody(g.layer.boneMask) || retiringLowerBody) {
-				flags |= API::ActorPlaybackFlags::kDrivesLowerBody;
-			}
-			return flags;
+			const bool drivesLowerBody = (g.layer.poseWeight > 0.0f && BoneMask::DrivesLowerBody(g.layer.boneMask)) ||
+				retiringLowerBody;
+			return API::detail::GraphPlaybackFlags(g.IsFirstPerson(), anchored, drivesLowerBody);
 		});
 	}
 

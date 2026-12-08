@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Player/InputLockState.h"
+
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -27,7 +29,7 @@ namespace OSF::Player
 		// Lock-free, any-thread snapshot of whether the OSF player input lock is engaged.
 		[[nodiscard]] bool IsPlayerInputLocked() const noexcept
 		{
-			return inputLocked.load(std::memory_order_acquire);
+			return state.applied.load(std::memory_order_acquire);
 		}
 
 		// Needed after a load and after tfc, which can leave it set.
@@ -37,15 +39,14 @@ namespace OSF::Player
 		PlayerInputLockService();
 
 		bool EnsureLayer();
-		void ApplyDisabled();
-		void RestoreEnabled();
+		bool UpdateLayer(bool a_owned, bool a_saving);
 
 		std::mutex lock;
+		// Submission order keeps a new-world request behind the corresponding reset.
+		std::mutex requestLock;
 		std::atomic<std::uint64_t> taskEpoch{ 1 };
-		std::atomic<bool> inputLocked{ false };
+		InputLockState state;
 		RE::BSInputEnableLayer* inputLayer = nullptr;
-		bool playerInputLockActive = false;
-		bool saveSuspended = false;
 		// kSceneUserEvents / kSceneOtherEvents, fixed at construction.
 		const uint32_t userMask;
 		const uint32_t otherMask;

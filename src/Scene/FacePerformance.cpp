@@ -51,8 +51,7 @@ namespace OSF::Scene::FacePerformance
 
 		bool Owns(const Track& a_track, Controller* a_controller)
 		{
-			return !a_track.yielded && a_controller && a_controller == a_track.controller &&
-			       Active(a_controller) == a_track.applied;
+			return detail::Owns(a_track, a_controller, Active);
 		}
 
 		void Restore(RE::TESFormID a_id, const Track& a_track)
@@ -147,6 +146,11 @@ namespace OSF::Scene::FacePerformance
 				return true;
 			});
 		}
+	}
+
+	void ReleaseBeforeLoad()
+	{
+		detail::ReleaseBeforeLoad(tracks, mutex, Restore);
 	}
 
 	void WorldReset()

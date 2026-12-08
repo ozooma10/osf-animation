@@ -58,20 +58,19 @@ namespace OSF::Player
 
 	void PlayerInputLockService::OnStopAll()
 	{
+		std::scoped_lock requestGuard{ requestLock };
 		const auto epoch = taskEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
-		inputLocked.store(false, std::memory_order_release);
 		// OnStopAll runs only on a load; clear a persisted AI-driven flag.
 		SetPlayerAIDriven(false);
 
 		Util::NativeMainThreadQueue::Post([this, epoch]() {
+			std::scoped_lock guard{ lock };
 			if (taskEpoch.load(std::memory_order_acquire) != epoch) {
 				return;
 			}
-			std::scoped_lock l{ lock };
-			saveSuspended = false;
-			if (playerInputLockActive) {
-				playerInputLockActive = false;
-				RestoreEnabled();
+			const bool wasOwned = state.owned;
+			UpdateLayer(false, false);
+			if (wasOwned) {
 				REX::DEBUG("[Player] input lock restored for StopAll");
 			}
 		});
@@ -79,18 +78,14 @@ namespace OSF::Player
 
 	void PlayerInputLockService::OnSaveBegin()
 	{
-		std::scoped_lock l{ lock };
-		if (!playerInputLockActive || saveSuspended) return;
-		saveSuspended = true;
-		RestoreEnabled();
+		std::scoped_lock guard{ lock };
+		UpdateLayer(state.owned, true);
 	}
 
 	void PlayerInputLockService::OnSaveEnd()
 	{
-		std::scoped_lock l{ lock };
-		if (!saveSuspended) return;
-		saveSuspended = false;
-		if (playerInputLockActive) ApplyDisabled();
+		std::scoped_lock guard{ lock };
+		UpdateLayer(state.owned, false);
 	}
 
 	void PlayerInputLockService::ClearAIDriven()
@@ -100,33 +95,21 @@ namespace OSF::Player
 
 	void PlayerInputLockService::SetPlayerInputLock(bool a_enable)
 	{
-		inputLocked.store(a_enable, std::memory_order_release);
+		std::scoped_lock requestGuard{ requestLock };
 		const auto epoch = taskEpoch.load(std::memory_order_acquire);
 		Util::NativeMainThreadQueue::Post([this, a_enable, epoch]() {
-			if (taskEpoch.load(std::memory_order_acquire) != epoch) {
+			std::scoped_lock guard{ lock };
+			if (taskEpoch.load(std::memory_order_acquire) != epoch || a_enable == state.owned) {
 				return;
 			}
-			std::scoped_lock l{ lock };
+			if (!UpdateLayer(a_enable, state.saveSuspended)) {
+				REX::WARN("[Player] input lock: failed to allocate input-disable layer");
+				return;
+			}
 			if (a_enable) {
-				if (playerInputLockActive) {
-					return;
-				}
-				if (!EnsureLayer()) {
-					inputLocked.store(false, std::memory_order_release);
-					REX::WARN("[Player] input lock: failed to allocate input-disable layer");
-					return;
-				}
-				playerInputLockActive = true;
-				if (!saveSuspended) ApplyDisabled();
-				// Movement/Fighting/Sneaking/Activation only; looking stays free.
 				REX::DEBUG("[Player] input lock engaged (movement only -- camera look stays free)");
 			} else {
-				if (!playerInputLockActive) {
-					return;
-				}
-				playerInputLockActive = false;
-				RestoreEnabled();
-				// tfc sets AI-driven and toggling it off doesn't reliably clear it for a pinned participant (player can't move).
+				// tfc can leave AI-driven set on a pinned participant after toggling off.
 				SetPlayerAIDriven(false);
 				REX::DEBUG("[Player] input lock released");
 			}
@@ -153,29 +136,11 @@ namespace OSF::Player
 		return inputLayer != nullptr;
 	}
 
-	void PlayerInputLockService::ApplyDisabled()
+	bool PlayerInputLockService::UpdateLayer(bool a_owned, bool a_saving)
 	{
-		if (!inputLayer) {
-			return;
-		}
-		if (userMask) {
-			inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), false, RE::USER_EVENT_SENDER_ID::Script);
-		}
-		if (otherMask) {
-			inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), false, RE::USER_EVENT_SENDER_ID::Script);
-		}
-	}
-
-	void PlayerInputLockService::RestoreEnabled()
-	{
-		if (!inputLayer) {
-			return;
-		}
-		if (userMask) {
-			inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), true, RE::USER_EVENT_SENDER_ID::Script);
-		}
-		if (otherMask) {
-			inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), true, RE::USER_EVENT_SENDER_ID::Script);
-		}
+		return state.Update(a_owned, a_saving, [this] { return EnsureLayer(); }, [this](bool disabled) {
+			inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+			inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+		});
 	}
 }

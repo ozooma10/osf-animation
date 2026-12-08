@@ -6,6 +6,7 @@
 #include "Animation/BoneMask.h"
 #include "Animation/LiveBasePose.h"
 #include "Animation/PoseMath.h"
+#include "Player/InputLockState.h"
 
 #include <algorithm>
 #include <array>
@@ -655,6 +656,31 @@ int main()
 			"input-locked playback blocks third-person locomotion");
 		Check(OSF::API::BlocksThirdPersonLocomotion(kLocksPlayerInput),
 			"standalone player input lock blocks third-person locomotion");
+		const auto firstPerson = OSF::API::detail::GraphPlaybackFlags(true, true, true);
+		Check(firstPerson == (kPlaying | kFirstPerson), "1P unmasked playback in an anchored session owns only its viewmodel");
+		Check(OSF::API::BlocksThirdPersonLocomotion(firstPerson | kLocksPlayerInput), "explicit input lock still applies to 1P");
+		Check(OSF::API::detail::GraphPlaybackFlags(false, true, true) == (kPlaying | kAnchored | kDrivesLowerBody),
+			"3P playback still reports world and lower-body ownership");
+	}
+	{
+		OSF::Player::InputLockState state;
+		bool layerReady = false;
+		std::vector<bool> writes;
+		const auto update = [&](bool owned, bool saving) {
+			return state.Update(owned, saving, [&] { return layerReady; }, [&](bool disabled) {
+				Check(state.applied.load() != disabled, "input query changes only after writing the movement layer");
+				writes.push_back(disabled);
+			});
+		};
+		Check(!update(true, false) && !state.applied.load() && !state.owned, "failed lock acquisition remains retryable");
+		layerReady = true;
+		Check(update(true, false) && state.applied.load(), "successful retry publishes the input lock");
+		Check(update(true, true) && !state.applied.load() && state.owned, "save temporarily restores movement");
+		Check(update(true, false) && state.applied.load(), "save end resumes a held lock");
+		Check(update(false, false) && !state.applied.load(), "release restores movement");
+		Check(update(false, true) && update(true, true) && !state.applied.load(), "lock acquired during a save waits for save end");
+		Check(update(false, true) && update(false, false) && !state.applied.load(), "release during a save cancels reapplication");
+		Check(writes == std::vector<bool>{true, false, true, false}, "input-layer transitions occur once");
 	}
 
 	return Finish("Additive pose");

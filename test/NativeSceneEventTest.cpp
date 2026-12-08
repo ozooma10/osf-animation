@@ -2,10 +2,12 @@
 
 #include "API/NativeSceneEventRegistry.h"
 #include "API/SceneEventPayload.h"
+#include "Scene/FacePerformance.h"
 
 #include <chrono>
 #include <condition_variable>
 #include <future>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -108,6 +110,35 @@ namespace
 		} else {
 			state.cv.wait(lock, [&] { return state.releasePeer || state.abort; });
 		}
+	}
+
+	void TestLoadBeginFaceRelease()
+	{
+		using namespace OSF::Scene::FacePerformance::detail;
+		struct Track { int* controller; int previous, applied; bool yielded; };
+		int owned = 1, superseded = 2, yielded = 1, unloaded = 1, replaced = 1, replacement = 1;
+		std::map<int, Track> tracks{
+			{ 1, { &owned, 0, 1, false } }, { 2, { &superseded, 0, 1, false } },
+			{ 3, { &yielded, 0, 1, true } }, { 4, { &unloaded, 0, 1, false } },
+			{ 5, { &replaced, 0, 1, false } }
+		};
+		std::map<int, int*> live{ { 1, &owned }, { 2, &superseded }, { 3, &yielded }, { 4, nullptr }, { 5, &replacement } };
+		std::mutex mutex;
+		int visited = 0, reads = 0, writes = 0;
+		const auto restore = [&](int id, const Track& track) {
+			CHECK(tracks.empty()); // discard ownership before any engine call is made
+			++visited;
+			auto* controller = live.at(id);
+			if (Owns(track, controller, [&](int* value) { ++reads; return *value; })) {
+				*controller = track.previous;
+				++writes;
+			}
+		};
+		ReleaseBeforeLoad(tracks, mutex, restore);
+		CHECK(owned == 0 && superseded == 2 && yielded == 1 && replacement == 1);
+		CHECK(tracks.empty() && visited == 5 && reads == 2 && writes == 1);
+		ReleaseBeforeLoad(tracks, mutex, restore); // repeated notification or another attempt after refusal
+		CHECK(visited == 5 && writes == 1);
 	}
 
 	void TestFilterMaskAndUnregister()
@@ -326,6 +357,7 @@ int main()
 		CHECK(registry.Dispatch(NativeEventPayload(event)) == 0);
 		CHECK(received == std::vector<std::string>({ "16:old/entry::0", "16:old/entry::1", "16:old/entry::2", "64:new/entry:old/entry:-1" }));
 	}
+	TestLoadBeginFaceRelease();
 	TestFilterMaskAndUnregister();
 	TestSelfUnregisterAndGeneration();
 	TestZeroMaskAndExceptionIsolation();

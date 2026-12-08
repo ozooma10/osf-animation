@@ -9,6 +9,7 @@
 #include "Input/InputService.h"
 #include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
+#include "Scene/FacePerformance.h"
 #include "Scene/SceneEventRelay.h"
 #include "Scene/SceneRuntime.h"
 #include "Serialization/PersistenceHost.h"
@@ -142,6 +143,9 @@ namespace OSF::Serialization::SaveSafety
 					}
 					// Loads only: saving must retain live scene ownership, including exit saves.
 					if (IsWorldReplacingLoadOp(a_event.opType)) {
+						// The request pump sends Begin on the main thread while the old controllers are live,
+						// including a quickload that will be refused before it reaches the loader.
+						Scene::FacePerformance::ReleaseBeforeLoad();
 						PersistenceHost::BeginLoad("SaveLoadEvent begin");
 					}
 				} else {
