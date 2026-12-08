@@ -75,13 +75,14 @@ namespace OSF::Input
 			std::atomic<std::uint64_t> captureGeneration{ 0 };
 			std::atomic<std::uint32_t> inputRouting{ 0 };  // consumer-selected API::InputRouting flags
 			std::atomic_bool           nativeFreeCamGamepad{ false };
-			std::atomic_bool           keyboardPanAllowed{ true };
 
 			std::atomic<float> mouseDx{ 0.0f };
 			std::atomic<float> mouseDy{ 0.0f };
 			std::atomic<float> mouseWheel{ 0.0f };  // notches (+ = up / zoom in)
 			std::atomic_bool   mouseRightHeld{ false };
-			std::atomic_bool   mouseRightDoubleClick{ false };
+			std::atomic_bool   orbitKeyW{ false };
+			std::atomic_bool   orbitKeyS{ false };
+			std::atomic_bool   orbitRecenter{ false };  // RMB double-click or 'R' press
 			// Thunk-thread-only RMB double-click state (never mutated by SetMouseCapture).
 			std::uint64_t      seenCaptureGeneration{ 0 };
 			std::uint64_t      lastRmbPressNs{ 0 };
@@ -96,7 +97,7 @@ namespace OSF::Input
 			std::atomic_bool   padLeftShoulder{ false };
 			std::atomic_bool   padRightShoulder{ false };
 			std::atomic_bool   padLeftThumb{ false };
-			std::atomic<int>   padActorStep{ 0 };
+			std::atomic<int>   actorStep{ 0 };  // A/D or D-pad Left/Right presses
 
 			void ResetGamepad() noexcept
 			{
@@ -109,17 +110,18 @@ namespace OSF::Input
 				padLeftShoulder.store(false, std::memory_order_relaxed);
 				padRightShoulder.store(false, std::memory_order_relaxed);
 				padLeftThumb.store(false, std::memory_order_relaxed);
-				padActorStep.store(0, std::memory_order_relaxed);
+				actorStep.store(0, std::memory_order_relaxed);
 			}
 
-			void ResetMouse() noexcept
+			void ResetMouseAndKeys() noexcept
 			{
 				mouseDx.store(0.0f, std::memory_order_relaxed);
 				mouseDy.store(0.0f, std::memory_order_relaxed);
 				mouseWheel.store(0.0f, std::memory_order_relaxed);
 				mouseRightHeld.store(false, std::memory_order_relaxed);
-				mouseRightDoubleClick.store(false, std::memory_order_relaxed);
-				keyboardPanAllowed.store(true, std::memory_order_relaxed);
+				orbitKeyW.store(false, std::memory_order_relaxed);
+				orbitKeyS.store(false, std::memory_order_relaxed);
+				orbitRecenter.store(false, std::memory_order_relaxed);
 			}
 
 			[[nodiscard]] GamepadState ReadGamepad() const noexcept
@@ -284,15 +286,14 @@ namespace OSF::Input
 			                     (ctx.routingFlags & kRouteSuppressRawMouse) == 0 && CursorMenuOpen();
 
 			const InputRoutingDecision route = ComputeInputRouting(ctx);
-			if (ctx.captureMouse) {
-				g_orbit.keyboardPanAllowed.store(route.keyboardPanAllowed, std::memory_order_relaxed);
-				if (route.resetOrbitInputs) {
-					g_orbit.ResetGamepad();
-					g_orbit.mouseRightHeld.store(false, std::memory_order_relaxed);
-					g_orbit.mouseRightDoubleClick.store(false, std::memory_order_relaxed);
-					g_orbit.lastRmbPressNs = 0;
-					g_orbit.rmbPressTravel = 0.0f;
-				}
+			if (route.resetOrbitInputs) {
+				g_orbit.ResetGamepad();
+				g_orbit.mouseRightHeld.store(false, std::memory_order_relaxed);
+				g_orbit.orbitKeyW.store(false, std::memory_order_relaxed);
+				g_orbit.orbitKeyS.store(false, std::memory_order_relaxed);
+				g_orbit.orbitRecenter.store(false, std::memory_order_relaxed);
+				g_orbit.lastRmbPressNs = 0;
+				g_orbit.rmbPressTravel = 0.0f;
 			}
 			if (route.engaged && !ctx.menuOwnsInput) {
 				OSF_PROFILE_SCOPE("Input.Engaged");
@@ -300,14 +301,15 @@ namespace OSF::Input
 				float frameDy = 0.0f;
 				float frameWheel = 0.0f;
 				int   frameActorStep = 0;
-				bool  rmbHeld = route.captureOrbitMouse && g_orbit.mouseRightHeld.load(std::memory_order_relaxed);
+				bool  frameRecenter = false;
+				bool  rmbHeld = route.captureOrbit && g_orbit.mouseRightHeld.load(std::memory_order_relaxed);
 				for (const auto* event = a_queueHead; event; event = event->next) {
 					const auto et = event->eventType;
 					if (ctx.captureMouse && et == RE::InputEvent::EventType::kDeviceConnect) {
 						g_orbit.ResetGamepad();
 						frameActorStep = 0;
 					}
-					if (route.captureOrbitGamepad && et == RE::InputEvent::EventType::kThumbstick &&
+					if (route.captureOrbit && et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureThumbstick(event);
 						if (route.stopOrbitThumbsticks) {
@@ -324,11 +326,7 @@ namespace OSF::Input
 					if (route.dispatchLegacyButtons && et == RE::InputEvent::EventType::kButton) {
 						MaybeDispatch(static_cast<const RE::ButtonEvent*>(event));
 					}
-					if (route.captureOrbitGamepad && et == RE::InputEvent::EventType::kButton &&
-						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
-						CaptureGamepadButton(static_cast<const RE::ButtonEvent*>(event), frameActorStep);
-					}
-					if (!route.captureOrbitMouse) {
+					if (!route.captureOrbit) {
 						continue;
 					}
 					if (et == RE::InputEvent::EventType::kMouseMove) {
@@ -343,29 +341,52 @@ namespace OSF::Input
 						}
 					} else if (et == RE::InputEvent::EventType::kButton) {
 						const auto* btn = static_cast<const RE::ButtonEvent*>(event);
-						if (btn->deviceType != RE::InputEvent::DeviceType::kMouse) {
-							continue;
-						}
-						if (btn->idCode == kMouseRightButtonId) {
+						if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
+							CaptureGamepadButton(btn, frameActorStep);
+						} else if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
 							const bool down = btn->value > 0.0f;
-							if (down && btn->heldDownSecs == 0.0f) {
-								const std::uint64_t nowNs = Util::MonotonicNs();
-								if (g_orbit.lastRmbPressNs != 0 && nowNs >= g_orbit.lastRmbPressNs &&
-									(nowNs - g_orbit.lastRmbPressNs) <= kDoubleClickWindowNs &&
-									g_orbit.rmbPressTravel <= kDoubleClickMaxTravel) {
-									g_orbit.mouseRightDoubleClick.store(true, std::memory_order_relaxed);
-									g_orbit.lastRmbPressNs = 0;
-								} else {
-									g_orbit.lastRmbPressNs = nowNs;
-								}
-								g_orbit.rmbPressTravel = 0.0f;
+							const bool pressed = down && btn->heldDownSecs == 0.0f;
+							switch (btn->idCode) {
+							case 'W':
+								g_orbit.orbitKeyW.store(down, std::memory_order_relaxed);
+								break;
+							case 'S':
+								g_orbit.orbitKeyS.store(down, std::memory_order_relaxed);
+								break;
+							case 'A':
+								if (pressed) --frameActorStep;
+								break;
+							case 'D':
+								if (pressed) ++frameActorStep;
+								break;
+							case 'R':
+								if (pressed) frameRecenter = true;
+								break;
+							default:
+								break;
 							}
-							rmbHeld = down;
-							g_orbit.mouseRightHeld.store(down, std::memory_order_relaxed);
-							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
-						} else if (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId) {
-							frameWheel += btn->value / kWheelNotch;
-							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+						} else if (btn->deviceType == RE::InputEvent::DeviceType::kMouse) {
+							if (btn->idCode == kMouseRightButtonId) {
+								const bool down = btn->value > 0.0f;
+								if (down && btn->heldDownSecs == 0.0f) {
+									const std::uint64_t nowNs = Util::MonotonicNs();
+									if (g_orbit.lastRmbPressNs != 0 && nowNs >= g_orbit.lastRmbPressNs &&
+										(nowNs - g_orbit.lastRmbPressNs) <= kDoubleClickWindowNs &&
+										g_orbit.rmbPressTravel <= kDoubleClickMaxTravel) {
+										frameRecenter = true;
+										g_orbit.lastRmbPressNs = 0;
+									} else {
+										g_orbit.lastRmbPressNs = nowNs;
+									}
+									g_orbit.rmbPressTravel = 0.0f;
+								}
+								rmbHeld = down;
+								g_orbit.mouseRightHeld.store(down, std::memory_order_relaxed);
+								const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+							} else if (btn->idCode == kMouseWheelUpId || btn->idCode == kMouseWheelDownId) {
+								frameWheel += btn->value / kWheelNotch;
+								const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+							}
 						}
 					}
 				}
@@ -379,7 +400,10 @@ namespace OSF::Input
 					g_orbit.mouseWheel.fetch_add(frameWheel, std::memory_order_relaxed);
 				}
 				if (frameActorStep != 0) {
-					g_orbit.padActorStep.fetch_add(frameActorStep, std::memory_order_relaxed);
+					g_orbit.actorStep.fetch_add(frameActorStep, std::memory_order_relaxed);
+				}
+				if (frameRecenter) {
+					g_orbit.orbitRecenter.store(true, std::memory_order_relaxed);
 				}
 			}
 			(*g_inputHook)(a_this, a_queueHead);
@@ -518,7 +542,7 @@ namespace OSF::Input
 	{
 		g_orbit.captureGeneration.fetch_add(1, std::memory_order_acq_rel);
 		g_orbit.captureMouse.store(a_on, std::memory_order_release);
-		g_orbit.ResetMouse();
+		g_orbit.ResetMouseAndKeys();
 		g_orbit.ResetGamepad();
 	}
 
@@ -564,23 +588,25 @@ namespace OSF::Input
 		return g_orbit.mouseRightHeld.load(std::memory_order_relaxed);
 	}
 
-	bool InputService::DrainMouseRightDoubleClick()
+	float InputService::OrbitFocusHeightInput() const
 	{
-		return g_orbit.mouseRightDoubleClick.exchange(false, std::memory_order_relaxed);
+		const float up = g_orbit.orbitKeyW.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+		const float down = g_orbit.orbitKeyS.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+		return up - down;
 	}
 
-	int InputService::DrainGamepadActorStep()
+	bool InputService::DrainOrbitRecenter()
 	{
-		return g_orbit.padActorStep.exchange(0, std::memory_order_relaxed);
+		return g_orbit.orbitRecenter.exchange(false, std::memory_order_relaxed);
+	}
+
+	int InputService::DrainOrbitActorStep()
+	{
+		return g_orbit.actorStep.exchange(0, std::memory_order_relaxed);
 	}
 
 	GamepadState InputService::ReadGamepadState() const
 	{
 		return g_orbit.ReadGamepad();
-	}
-
-	bool InputService::KeyboardPanAllowed() const
-	{
-		return g_orbit.keyboardPanAllowed.load(std::memory_order_relaxed);
 	}
 }

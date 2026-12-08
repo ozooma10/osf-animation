@@ -137,6 +137,4 @@ namespace OSF::Camera::Bridge
 	[[nodiscard]] bool  PlayerShipInSpace();
 	[[nodiscard]] bool  InvertLookY();
 	[[nodiscard]] float MouseSensitivityScale();
-	[[nodiscard]] bool  IsGameWindowFocused(std::uint64_t a_nowNs);
-	[[nodiscard]] bool  IsVirtualKeyDown(int a_vk);
 }

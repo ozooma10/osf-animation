@@ -461,8 +461,6 @@ namespace OSF::Camera
 					orbitCamera.Enter(seed, probe, camera);
 					if (!wasDriving) {
 						lastDriveNs = 0;
-						prevKeyA = false;
-						prevKeyD = false;
 					}
 					ClearLastOrbitPoseLocked();
 
@@ -796,8 +794,6 @@ namespace OSF::Camera
 				{
 					std::scoped_lock dl{ driveLock };
 					lastDriveNs = 0;  // do not absorb time spent in free-fly into the first orbit dt
-					prevKeyA = false;
-					prevKeyD = false;
 					if (hasLive) {
 						orbitCamera.ResumeFromLivePose(livePos, liveFwd);
 					}
@@ -857,17 +853,12 @@ namespace OSF::Camera
 		input.DrainWheelDelta(wheel);
 		const auto pad = input.ReadGamepadState();
 
-		const bool allowKeys = Bridge::IsGameWindowFocused(nowNs) && input.KeyboardPanAllowed();
-		const auto keyDown = [allowKeys](int a_vk) {
-			return allowKeys && Bridge::IsVirtualKeyDown(a_vk);
-		};
-
 		OrbitInput orbitIn;
 		orbitIn.mouseDx = mdx;
 		orbitIn.mouseDy = mdy;
 		orbitIn.mouseWheel = wheel;
 		orbitIn.mouseSensScale = Bridge::MouseSensitivityScale();
-		orbitIn.mousePanHeld = allowKeys && input.MouseRightHeld();
+		orbitIn.mousePanHeld = input.MouseRightHeld();
 		switch (userSettings.invertY) {
 		case OrbitInvertYMode::kNormal:
 			orbitIn.invertY = false;
@@ -888,19 +879,10 @@ namespace OSF::Camera
 		orbitIn.padHeight = pad.rightTrigger - pad.leftTrigger;
 		orbitIn.padZoom = (pad.rightShoulder ? 1.0f : 0.0f) - (pad.leftShoulder ? 1.0f : 0.0f);
 
-		// W/S smoothly glide bone-locked height (hips <-> face); A/D and D-pad Left/Right step actor focus.
-		if (keyDown('W')) orbitIn.focusHeightDelta += 1.0f;
-		if (keyDown('S')) orbitIn.focusHeightDelta -= 1.0f;
-		const bool aDown = keyDown('A');
-		const bool dDown = keyDown('D');
-		if (aDown && !prevKeyA) orbitIn.actorFocusStep -= 1;
-		if (dDown && !prevKeyD) orbitIn.actorFocusStep += 1;
-		prevKeyA = aDown;
-		prevKeyD = dDown;
-		orbitIn.actorFocusStep += input.DrainGamepadActorStep();
-
-		const bool rmbDoubleClick = allowKeys && input.DrainMouseRightDoubleClick();
-		orbitIn.recenterFraming = keyDown('R') || rmbDoubleClick || pad.leftThumb;
+		// W/S smoothly glide bone-locked height (hips <-> face); A/D and D-pad Left/Right step actor focus; R / RMB double-click / L3 recenter.
+		orbitIn.focusHeightDelta = input.OrbitFocusHeightInput();
+		orbitIn.actorFocusStep = input.DrainOrbitActorStep();
+		orbitIn.recenterFraming = input.DrainOrbitRecenter() || pad.leftThumb;
 
 		// Live per-actor hips/head bones track posture changes and bone-locked focus shifts cleanly.
 		if (const Bridge::CastSample live = Bridge::SampleCastGeometry(
@@ -1157,8 +1139,6 @@ namespace OSF::Camera
 			lastDriveNs = 0;
 			ClearLastOrbitPoseLocked();
 			exitHandback = {};
-			prevKeyA = false;
-			prevKeyD = false;
 			exitGlide.Reset();
 			orbitCamera.Reset();
 		}

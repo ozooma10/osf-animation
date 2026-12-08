@@ -259,8 +259,6 @@ namespace OSF::Camera
 		std::vector<std::uint32_t>  frameSubjects;                   // guarded by driveLock
 		std::vector<std::uint32_t>  trackedSubjects;                 // guarded by driveLock
 		Bridge::CastBoneCache       castBoneCache;                   // guarded by driveLock
-		bool                        prevKeyA{ false };               // guarded by driveLock
-		bool                        prevKeyD{ false };               // guarded by driveLock
 		ExitGlideState              exitGlide;                       // guarded by driveLock
 	};
 }

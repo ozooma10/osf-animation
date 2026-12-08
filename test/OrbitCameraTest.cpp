@@ -1080,38 +1080,34 @@ int main()
 
 		// Idle frame: nothing engaged.
 		const auto idle = ComputeInputRouting({});
-		Check(!idle.engaged && !idle.captureOrbitMouse && !idle.captureOrbitGamepad &&
-			!idle.resetOrbitInputs && idle.keyboardPanAllowed,
+		Check(!idle.engaged && !idle.captureOrbit && !idle.resetOrbitInputs,
 			"idle frame stays unengaged");
 
-		// Active scene orbit gameplay: captures mouse + gamepad, stops thumbsticks from moving actor, allows keyboard pan.
+		// Active scene orbit gameplay: captures mouse/keyboard/gamepad, stops thumbsticks from moving actor.
 		const auto orbit = ComputeInputRouting({ .legacyButtons = true, .captureMouse = true });
-		Check(orbit.engaged && orbit.dispatchLegacyButtons && orbit.captureOrbitMouse &&
-			orbit.captureOrbitGamepad && orbit.stopOrbitThumbsticks &&
-			orbit.keyboardPanAllowed && !orbit.resetOrbitInputs,
-			"scene orbit captures mouse, gamepad, and keyboard pan while stopping actor thumbsticks");
+		Check(orbit.engaged && orbit.dispatchLegacyButtons && orbit.captureOrbit &&
+			orbit.stopOrbitThumbsticks && !orbit.resetOrbitInputs,
+			"scene orbit captures mouse, keyboard, and gamepad while stopping actor thumbsticks");
 
 		// Pause/console menu open: drops all dispatch/capture and resets orbit inputs.
 		const auto paused = ComputeInputRouting({
 			.legacyButtons = true, .captureMouse = true, .routingFlags = kBrowserFlags, .menuOwnsInput = true });
-		Check(paused.engaged && !paused.dispatchLegacyButtons && !paused.captureOrbitMouse &&
-			!paused.captureOrbitGamepad && !paused.keyboardPanAllowed && paused.resetOrbitInputs &&
+		Check(paused.engaged && !paused.dispatchLegacyButtons && !paused.captureOrbit &&
+			paused.resetOrbitInputs &&
 			!paused.consumeThumbsticksPreDispatch && !paused.consumeGamepadPostDispatch,
 			"pause/console menu blocks all OSF capture/consumption and resets orbit state");
 
 		// Cursor menu open (no external suppression): suspends orbit steering and resets orbit inputs.
 		const auto cursor = ComputeInputRouting({ .captureMouse = true, .cursorMenuOpen = true });
-		Check(!cursor.captureOrbitMouse && !cursor.captureOrbitGamepad &&
-			!cursor.keyboardPanAllowed && cursor.resetOrbitInputs,
+		Check(!cursor.captureOrbit && cursor.resetOrbitInputs,
 			"cursor menu suspends orbit steering and resets orbit inputs consistently");
 
-		// Browser UI open while orbit capture is active: suppresses raw mouse AND gamepad capture (no 1-frame pulses),
+		// Browser UI open while orbit capture is active: suppresses all orbit steering (no 1-frame pulses),
 		// resets orbit inputs, and consumes thumbsticks + post-dispatch gamepad.
 		const auto browser = ComputeInputRouting({ .captureMouse = true, .routingFlags = kBrowserFlags });
-		Check(!browser.captureOrbitMouse && !browser.captureOrbitGamepad &&
-			!browser.keyboardPanAllowed && browser.resetOrbitInputs &&
+		Check(!browser.captureOrbit && browser.resetOrbitInputs &&
 			browser.consumeThumbsticksPreDispatch && browser.consumeGamepadPostDispatch,
-			"Browser UI suppression gates gamepad capture consistently with resetOrbitInputs");
+			"Browser UI suppression gates orbit capture consistently with resetOrbitInputs");
 
 		// Browser UI open + native FreeCam active: AllowNativeFreeCamera lets engine receive thumbsticks.
 		const auto browserFreeCam = ComputeInputRouting({

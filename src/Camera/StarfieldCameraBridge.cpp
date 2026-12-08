@@ -87,8 +87,7 @@ namespace OSF::Camera::Bridge
 		std::optional<REL::THookVFT<FreeFlyGetRotation_t>>    g_freeFlyGetRotHook;
 		std::optional<REL::THookVFT<FreeFlyGetTranslation_t>> g_freeFlyGetTransHook;
 
-		constexpr float         kDefaultIniMouseSens = 0.0212f;
-		constexpr std::uint64_t kFocusCheckIntervalNs = 250'000'000ULL;
+		constexpr float kDefaultIniMouseSens = 0.0212f;
 
 		template <std::uint64_t VtblId>
 		bool VptrMatches(const void* a_obj)
@@ -943,23 +942,5 @@ namespace OSF::Camera::Bridge
 			}
 		}
 		return 1.0f;
-	}
-
-	bool IsGameWindowFocused(std::uint64_t a_nowNs)
-	{
-		static std::uint64_t focusCheckedNs = 0;
-		static bool          gameFocused = false;
-		if (a_nowNs - focusCheckedNs >= kFocusCheckIntervalNs || a_nowNs < focusCheckedNs) {
-			DWORD foregroundPid = 0;
-			GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
-			gameFocused = foregroundPid == GetCurrentProcessId();
-			focusCheckedNs = a_nowNs;
-		}
-		return gameFocused;
-	}
-
-	bool IsVirtualKeyDown(int a_vk)
-	{
-		return (GetAsyncKeyState(a_vk) & 0x8000) != 0;
 	}
 }
