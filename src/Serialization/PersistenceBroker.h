@@ -72,12 +72,14 @@ namespace OSF::Serialization
 		using ClientPtr = std::shared_ptr<Client>;
 
 		std::vector<ClientPtr> Snapshot() const;
+		std::shared_ptr<const std::vector<ClientPtr>> FormDeleteSubscribers();
 		void RevertSnapshot(const std::vector<ClientPtr>& clients);
 		void Log(LogLevel level, std::string message) const;
 
 		Logger _logger;
 		mutable std::mutex _registryMutex;
 		std::map<std::uint32_t, ClientPtr> _clients;
+		std::shared_ptr<const std::vector<ClientPtr>> _formDeleteSubscribers;  // protected by _registryMutex
 		std::mutex _operationMutex;
 	};
 }

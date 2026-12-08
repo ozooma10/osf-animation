@@ -300,6 +300,7 @@ namespace OSF::Serialization
 			return false;
 		}
 		_clients.emplace(client->id, std::move(client));
+		if (descriptor.formDeleted) _formDeleteSubscribers.reset();
 		return true;
 	}
 
@@ -314,6 +315,7 @@ namespace OSF::Serialization
 			}
 			client = it->second;
 			_clients.erase(it);
+			if (client->formDeleted) _formDeleteSubscribers.reset();
 		}
 		std::unique_lock lock(client->lifetimeMutex);
 		client->active = false;
@@ -568,14 +570,27 @@ namespace OSF::Serialization
 		return stats;
 	}
 
+	std::shared_ptr<const std::vector<PersistenceBroker::ClientPtr>> PersistenceBroker::FormDeleteSubscribers()
+	{
+		std::lock_guard lock(_registryMutex);
+		if (!_formDeleteSubscribers) {
+			auto subscribers = std::make_shared<std::vector<ClientPtr>>();
+			for (const auto& [id, client] : _clients) {
+				if (client->formDeleted) subscribers->push_back(client);
+			}
+			_formDeleteSubscribers = std::move(subscribers);
+		}
+		return _formDeleteSubscribers;
+	}
+
 	void PersistenceBroker::NotifyFormDeleted(std::uint32_t formID)
 	{
 		OSF_PROFILE_SCOPE("Persist.FormDeleted");
 		std::lock_guard operationLock(_operationMutex);
-		for (const auto& client : Snapshot()) {
-			if (!client->formDeleted) {
-				continue;
-			}
+		// A load can deliver tens of thousands of deletions with the same listeners.
+		// Pin their list across callbacks, including callbacks that unregister themselves.
+		const auto subscribers = FormDeleteSubscribers();
+		for (const auto& client : *subscribers) {
 			ClientLease lease(client);
 			if (!lease) {
 				continue;

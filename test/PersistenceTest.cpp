@@ -366,6 +366,13 @@ namespace
 		CHECK(target.resolveOK && target.resolved == 0x5678);
 		consumer.NotifyFormDeleted(0xCAFE);
 		CHECK(target.deleted == std::vector<std::uint32_t>({ 0xCAFE }));
+		CHECK(consumer.UnregisterClient(A, &target));
+		consumer.NotifyFormDeleted(0xBAD);
+		State replacement{ .label = "B" };
+		CHECK(consumer.RegisterClient(Client(B, "B", replacement)));
+		consumer.NotifyFormDeleted(0xFACE);
+		CHECK(target.deleted == std::vector<std::uint32_t>({ 0xCAFE }));
+		CHECK(replacement.deleted == std::vector<std::uint32_t>({ 0xFACE }));
 	}
 
 	void TestDeterministicOrdering()
