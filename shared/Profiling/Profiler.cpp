@@ -92,6 +92,7 @@ namespace OSF::Profiling
 				std::uint64_t begin = 0;
 				std::uint64_t ticks = 0;
 				std::uint64_t osfTicks = 0;
+				std::uint64_t osfMainTicks = 0;
 				bool          osfFinal = false;
 			};
 
@@ -556,6 +557,7 @@ namespace OSF::Profiling
 		}
 		const std::uint64_t index = ++g_frameCounter;
 		std::uint64_t osfTicks = 0;
+		std::uint64_t osfMainTicks = 0;
 		ForEachThread([&](ThreadState& thread) {
 			auto balance = thread.rootClock.load(std::memory_order_acquire);
 			while (balance < 0) {
@@ -570,7 +572,11 @@ namespace OSF::Profiling
 			// A writer can be preempted between its exit timestamp and publishing the final total.
 			// Carry the larger sample forward until the completed clock catches up.
 			const auto sample = std::max(thread.previousSample, static_cast<std::uint64_t>(balance));
-			osfTicks += sample - thread.previousSample;
+			const auto delta = sample - thread.previousSample;
+			osfTicks += delta;
+			if (&thread == g_mainThread) {
+				osfMainTicks = delta;
+			}
 			thread.previousSample = sample;
 		});
 		if (g_prevMark != 0 && now > g_prevMark && g_frames.size() < kMaxFrames) {
@@ -578,7 +584,7 @@ namespace OSF::Profiling
 				if (g_frames.capacity() == 0) {
 					g_frames.reserve(8192);
 				}
-				g_frames.push_back({ index - 1, g_prevMark, now - g_prevMark, osfTicks, true });
+				g_frames.push_back({ index - 1, g_prevMark, now - g_prevMark, osfTicks, osfMainTicks, true });
 			} catch (...) {
 			}
 		}
@@ -681,7 +687,7 @@ namespace OSF::Profiling
 			snapshot.startedAt = g_windowStartedAt;
 			snapshot.frames.reserve(g_frames.size());
 			for (const auto& frame : g_frames) {
-				snapshot.frames.push_back({ frame.index, frame.begin, frame.ticks, frame.osfTicks, frame.osfFinal });
+				snapshot.frames.push_back({ frame.index, frame.begin, frame.ticks, frame.osfTicks, frame.osfMainTicks, frame.osfFinal });
 			}
 		}
 		snapshot.endTicks = Ticks();
@@ -846,6 +852,7 @@ namespace OSF::Profiling
 			double              gapMs = 0;
 			Distribution        frameMs;
 			Distribution        osfMs;
+			Distribution        osfMainMs;
 			double              osfShareMean = 0;
 			double              osfShareP95 = 0;
 			double              windowSeconds = 0;
@@ -940,6 +947,7 @@ namespace OSF::Profiling
 			const auto           freq = a_snapshot.frequency;
 			std::vector<double> frameMs;
 			std::vector<double> osfMs;
+			std::vector<double> osfMainMs;
 			std::vector<double> share;
 			out.frameRecords = a_snapshot.frames.size();
 			for (const auto& frame : a_snapshot.frames) {
@@ -953,11 +961,13 @@ namespace OSF::Profiling
 				if (frame.osfFinal) {
 					const double osf = TicksToMs(static_cast<double>(frame.osfTicks), freq);
 					osfMs.push_back(osf);
+					osfMainMs.push_back(TicksToMs(static_cast<double>(frame.osfMainTicks), freq));
 					share.push_back(ms > 0 ? osf / ms : 0.0);
 				}
 			}
 			out.frameMs = Distribute(std::move(frameMs));
 			out.osfMs = Distribute(std::move(osfMs));
+			out.osfMainMs = Distribute(std::move(osfMainMs));
 			const Distribution shareDist = Distribute(std::move(share));
 			out.osfShareMean = shareDist.mean;
 			out.osfShareP95 = shareDist.p95;
@@ -1299,6 +1309,7 @@ namespace OSF::Profiling
 				{ "gapMs", a_analysis.gapMs },
 				{ "frameMs", DistributionJson(a_analysis.frameMs) },
 				{ "osfMsPerFrame", DistributionJson(a_analysis.osfMs) },
+				{ "osfMainMsPerFrame", DistributionJson(a_analysis.osfMainMs) },
 				{ "osfShareOfFrame", { { "mean", a_analysis.osfShareMean }, { "p95", a_analysis.osfShareP95 } } },
 			};
 			// Keep full boundary-to-boundary wall times, including long gaps. The budget

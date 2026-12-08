@@ -104,10 +104,16 @@ $frameTable = @(
     [pscustomobject]@{ Measure = 'Frame ms'; Mean = [Math]::Round($frames.frameMs.mean, 3); P50 = [Math]::Round($frames.frameMs.p50, 3); P95 = [Math]::Round($frames.frameMs.p95, 3); P99 = [Math]::Round($frames.frameMs.p99, 3); Max = [Math]::Round($frames.frameMs.max, 3) }
     [pscustomobject]@{ Measure = 'OSF ms/frame'; Mean = [Math]::Round($frames.osfMsPerFrame.mean, 3); P50 = [Math]::Round($frames.osfMsPerFrame.p50, 3); P95 = [Math]::Round($frames.osfMsPerFrame.p95, 3); P99 = [Math]::Round($frames.osfMsPerFrame.p99, 3); Max = [Math]::Round($frames.osfMsPerFrame.max, 3) }
 )
+if ($frames.PSObject.Properties['osfMainMsPerFrame']) {
+    $frameTable += [pscustomobject]@{ Measure = 'OSF main ms/frame'; Mean = [Math]::Round($frames.osfMainMsPerFrame.mean, 3); P50 = [Math]::Round($frames.osfMainMsPerFrame.p50, 3); P95 = [Math]::Round($frames.osfMainMsPerFrame.p95, 3); P99 = [Math]::Round($frames.osfMainMsPerFrame.p99, 3); Max = [Math]::Round($frames.osfMainMsPerFrame.max, 3) }
+}
 if ($baseline) {
     $b = $baseline.frames
     $frameTable += [pscustomobject]@{ Measure = 'Baseline frame ms'; Mean = [Math]::Round($b.frameMs.mean, 3); P50 = [Math]::Round($b.frameMs.p50, 3); P95 = [Math]::Round($b.frameMs.p95, 3); P99 = [Math]::Round($b.frameMs.p99, 3); Max = [Math]::Round($b.frameMs.max, 3) }
     $frameTable += [pscustomobject]@{ Measure = 'Baseline OSF ms/frame'; Mean = [Math]::Round($b.osfMsPerFrame.mean, 3); P50 = [Math]::Round($b.osfMsPerFrame.p50, 3); P95 = [Math]::Round($b.osfMsPerFrame.p95, 3); P99 = [Math]::Round($b.osfMsPerFrame.p99, 3); Max = [Math]::Round($b.osfMsPerFrame.max, 3) }
+    if ($b.PSObject.Properties['osfMainMsPerFrame']) {
+        $frameTable += [pscustomobject]@{ Measure = 'Baseline OSF main ms/frame'; Mean = [Math]::Round($b.osfMainMsPerFrame.mean, 3); P50 = [Math]::Round($b.osfMainMsPerFrame.p50, 3); P95 = [Math]::Round($b.osfMainMsPerFrame.p95, 3); P99 = [Math]::Round($b.osfMainMsPerFrame.p99, 3); Max = [Math]::Round($b.osfMainMsPerFrame.max, 3) }
+    }
 }
 Write-Host ''
 Write-Host "Frames: $($frames.count) timed, $($frames.gaps) gap(s) totalling $([Math]::Round($frames.gapMs)) ms; OSF share of frame mean $([Math]::Round(100 * $frames.osfShareOfFrame.mean, 2))%, p95 $([Math]::Round(100 * $frames.osfShareOfFrame.p95, 2))%" -ForegroundColor Cyan

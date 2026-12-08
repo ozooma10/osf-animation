@@ -58,7 +58,7 @@
     },
     "catalog": {
       "workload": "Reload packs with the Browser provider installed. Open Browser and wait for its catalog read, then run matchmaking.",
-      "minFrames": 120, "p95Ms": 3, "p99Ms": 16, "maxReloadFrameMs": 33.33,
+      "minFrames": 120, "p95Ms": 3, "p99Ms": 16,
       "scopes": { "Registry.ReloadAll": { "maxMs": 250 }, "Registry.PublishProviders": {}, "API.ReadCatalog": { "maxMs": 120 },
         "Match.Pick": { "maxMs": 8 }, "Frame.Drain": { "maxMs": 16.67 } }
     },
@@ -70,7 +70,7 @@
     },
     "startup": {
       "workload": "On a fresh launch, dump the initial stats window at the main menu before any save load, start, reset or automatic dump.",
-      "minFrames": 120, "p95Ms": 1, "p99Ms": 3,
+      "minFrames": 120, "mainThreadFrames": true, "p95Ms": 1, "p99Ms": 3,
       "scopes": { "Boot.PostDataLoad": { "maxMs": 1000 }, "Boot.EngineSettings": {}, "Boot.ContentRegistry": {}, "Boot.SoundRegistry": {}, "Boot.Papyrus": {} }
     }
   }

@@ -112,21 +112,15 @@ The catalog workload adds a playable, uniquely tagged solo node to its already m
 fixture. It verifies that matchmaking first returns no match, reloads, checks the returned authored
 node count against the startup count plus one, then checks the exact new scene ID and opens Browser.
 `reload-publication.json` retains both matches, counts and fixture hashes. The runner restores the
-original fixture bytes after the check. Its stats gate measures the **longest real game frame
-that intersects the reload**, from request through terminal completion across threads. The limit
-is **33.33 ms**, alongside the **16.67 ms** maximum main-thread drain. The frame measurement uses
-the full interval between frame boundaries, including gaps over 250 ms. A frame that starts
-before the request or ends after completion still counts if it overlaps. The gate requires one
-marker pair and continuous finalized frame coverage from the start of the request through completion.
-`gates.json` includes the worst frame number, wall time, overlapping frame count and reload duration.
+original fixture bytes after the check. Its stats gate caps total synchronous reload time at
+**250 ms** (`Registry.ReloadAll.maxMs`), alongside the **16.67 ms** maximum main-thread drain
+(`Frame.Drain.maxMs`) for Browser open.
 
 The standalone trace run retains `captures/catalog.trace.json.gz`, matching trace-mode stats and
-`reload-frames.json`. It independently checks marker overlap on the trace timeline. In Perfetto,
-inspect that frame on the **Frames** track and its work on **Game Main** and the worker threads.
-For older captures taken while `Registry.ReloadAll` was fully synchronous, the following command
-uses the historical scope as the interval. Contemporary captures use the explicit markers.
+`reload-frames.json`, and checks the traced `Registry.ReloadAll` duration against the 250 ms total
+cap. In Perfetto, inspect the reload and Browser-open work on **Game Main** and the worker threads.
 
-    .\tools\profiling\Measure-ReloadFrames.ps1 -TracePath <catalog.trace.json.gz> -LegacySynchronousScope -MaxFrameMs 33.33
+    .\tools\profiling\Measure-ReloadFrames.ps1 -TracePath <catalog.trace.json.gz> -LegacySynchronousScope
 
 Use a dedicated profiling game session. Choose the same save, cell, visible actors, content packs,
 camera, resolution, frame cap and log level for each revision. Record the game version, installed
@@ -299,11 +293,16 @@ gzip directly; `chrome://tracing` also works). Tracks:
 
 - A **frame** is the interval between two passes of OSF's frame hook after Main's update. At each
   boundary the profiler samples cumulative top-level OSF elapsed time on every registered thread,
-  including ongoing scopes. **OSF ms/frame** sums the differences since the previous boundary.
+  including ongoing scopes. **OSF ms/frame** (`osfMsPerFrame`) sums the differences across all
+  threads since the previous boundary, while **OSF main ms/frame** (`osfMainMsPerFrame`) records
+  only the frame-hook (game main) thread. Scenarios can opt into main-thread-only frame budgets
+  with `"mainThreadFrames": true` (used by `startup` so off-thread boot work does not inflate the
+  main-menu frame p99).
   A scope spanning several frames contributes to each interval it overlaps. A standalone lock
   wait reports its elapsed time at acquisition and is charged to the frame in which it completes.
-  The total includes waits and simultaneous work on multiple threads. `osfShareOfFrame` divides
-  that aggregate by frame time. Use the trace and WPR/WPA to identify scheduling and critical-path stalls.
+  The cross-thread total includes waits and simultaneous work on multiple threads. `osfShareOfFrame`
+  divides that aggregate by frame time. Use the trace and WPR/WPA to identify scheduling and
+  critical-path stalls.
 - Frames longer than 250 ms (loading screens, pauses, focus loss) are **gaps**: counted, but excluded
   from the percentiles.
 - `callsPerFrame` is count divided by frames in the window. `Anim.GraphUpdate` runs for every

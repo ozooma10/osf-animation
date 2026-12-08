@@ -247,7 +247,8 @@ namespace
 		const Totals outer = Sum(snapshot, "Test.Frame.Outer");
 		CHECK(outer.count == 1);
 		CHECK(!snapshot.frames.empty() && snapshot.frames.front().osfFinal);
-		CHECK(!snapshot.frames.empty() && static_cast<std::int64_t>(snapshot.frames.front().osfTicks) == outer.total);
+		CHECK(!snapshot.frames.empty() && static_cast<std::int64_t>(snapshot.frames.front().osfTicks) == outer.total &&
+			static_cast<std::int64_t>(snapshot.frames.front().osfMainTicks) == outer.total);
 	}
 
 	void LongScopeAcrossFrames()
@@ -273,8 +274,13 @@ namespace
 		const auto snapshot = Capture();
 		CHECK(snapshot.frames.size() == 9);
 		std::uint64_t charged = 0;
-		for (const auto& frame : snapshot.frames) charged += frame.osfTicks;
+		std::uint64_t mainCharged = 0;
+		for (const auto& frame : snapshot.frames) {
+			charged += frame.osfTicks;
+			mainCharged += frame.osfMainTicks;
+		}
 		CHECK(charged == static_cast<std::uint64_t>(Sum(snapshot, "Test.Frame.LongWorker").total));
+		CHECK(mainCharged == 0);
 		if (snapshot.frames.size() == 9) {
 			for (std::size_t i = 1; i < 7; ++i) CHECK(snapshot.frames[i].osfTicks > 0);
 			CHECK(snapshot.frames.back().osfTicks == 0);
@@ -567,6 +573,7 @@ namespace
 			CHECK(stats["frames"].at("osfSamples") == stats["frames"].at("count"));
 			CHECK(stats["frames"].value("gaps", 0) >= 1);
 			CHECK(stats["frames"]["frameMs"].contains("p95"));
+			CHECK(stats["frames"]["osfMainMsPerFrame"].contains("p99") && stats["frames"]["osfMainMsPerFrame"]["max"].get<double>() > 0.0);
 			const auto& reload = stats.at("reloadWindow");
 			CHECK(reload.at("begins").size() == 1 && reload.at("ends").size() == 1);
 			if (CHECK(reload.at("frames").size() == 1)) {

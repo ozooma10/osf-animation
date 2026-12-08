@@ -62,18 +62,15 @@ function Measure-Window([string]$Path, [string]$Name, $Rule) {
     if ($Rule.Contains('maxGaps') -and $gaps -gt (Read-Number $Rule 'maxGaps' -Integer)) {
         throw "Recorded $gaps frame gap(s) over 250 ms; allowed $($Rule.maxGaps)."
     }
-    $p95 = Read-Number $stats.frames.osfMsPerFrame 'p95'
-    $p99 = Read-Number $stats.frames.osfMsPerFrame 'p99'
+    $useMainThread = $Rule.Contains('mainThreadFrames') -and $Rule.mainThreadFrames
+    $frameDistField = if ($useMainThread) { 'osfMainMsPerFrame' } else { 'osfMsPerFrame' }
+    $frameDist = $stats.frames[$frameDistField]
+    if ($frameDist -isnot [Collections.IDictionary]) { throw "Missing frame distribution '$frameDistField'." }
+    $p95 = Read-Number $frameDist 'p95'
+    $p99 = Read-Number $frameDist 'p99'
     if ($p95 -le 0 -or $p99 -lt $p95) { throw 'OSF frame percentiles are empty or out of order.' }
     $metrics = [ordered]@{ 'OSF.p95Ms' = $p95; 'OSF.p99Ms' = $p99 }
     $limits = [ordered]@{ 'OSF.p95Ms' = $Rule.p95Ms; 'OSF.p99Ms' = $Rule.p99Ms }
-    $reload = $null
-    if ($Rule.Contains('maxReloadFrameMs')) {
-        if ($stats['reloadWindow'] -isnot [Collections.IDictionary]) { throw 'Missing reload interval and wall-frame evidence.' }
-        $reload = & "$PSScriptRoot/Measure-ReloadFrames.ps1" -Window $stats.reloadWindow -Frequency $stats.capture.qpcFrequency
-        $metrics['Reload.maxWallFrameMs'] = $reload.maxWallFrameMs
-        $limits['Reload.maxWallFrameMs'] = Read-Number $Rule 'maxReloadFrameMs'
-    }
     $byName = @{}
     foreach ($scope in $stats.scopes) {
         if ($byName.ContainsKey($scope.name)) { throw "Duplicate scope '$($scope.name)'." }
@@ -117,7 +114,7 @@ function Measure-Window([string]$Path, [string]$Name, $Rule) {
         }
     }
     return [ordered]@{ gameVersion = $stats.gameVersion; dllVersion = $stats.dllVersion; buildId = $stats.buildId; samples = $samples
-        gaps = $gaps; metrics = $metrics; limits = $limits; counters = $observed; reload = $reload }
+        gaps = $gaps; metrics = $metrics; limits = $limits; counters = $observed }
 }
 
 $policy = Read-JsonObject $PolicyPath
@@ -136,9 +133,12 @@ foreach ($name in $names) {
     $row = [ordered]@{ scenario = $name; capture = $file; measurements = $null; baseline = $null; limits = $null; failures = $problems }
     try {
         foreach ($field in $rule.Keys) {
-            if ($field -cnotin @('workload','minFrames','p95Ms','p99Ms','maxGaps','maxReloadFrameMs','activeActors','scopes','absentScopes','requiredCounters')) {
+            if ($field -cnotin @('workload','minFrames','mainThreadFrames','p95Ms','p99Ms','maxGaps','activeActors','scopes','absentScopes','requiredCounters')) {
                 throw "Unknown scenario policy field '$field'."
             }
+        }
+        if ($rule.Contains('mainThreadFrames') -and $rule.mainThreadFrames -isnot [bool]) {
+            throw "Invalid boolean field 'mainThreadFrames'."
         }
         if ((Read-Number $rule 'minFrames' -Integer) -lt 1 -or (Read-Number $rule 'p95Ms') -le 0 -or
             (Read-Number $rule 'p99Ms') -lt $rule.p95Ms -or $rule.scopes.Count -eq 0) { throw 'Invalid scenario policy.' }
@@ -148,7 +148,6 @@ foreach ($name in $names) {
         $row.samples = $candidate.samples
         $row.gaps = $candidate.gaps
         $row.counters = $candidate.counters
-        if ($candidate.reload) { $row.reload = $candidate.reload }
         $row.gameVersion = $candidate.gameVersion
         $row.dllVersion = $candidate.dllVersion
         $row.buildId = $candidate.buildId

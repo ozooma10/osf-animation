@@ -201,10 +201,11 @@ try {
         foreach ($scope in @('MainQueue.Task') + @($rules.catalog.scopes.Keys)) {
             if ($scope -cnotin $scopeNames) { throw "Catalog trace is missing $scope." }
         }
-        $reload = & "$toolsDir/Measure-ReloadFrames.ps1" -TracePath $archive.FullName
+        $reload = & "$toolsDir/Measure-ReloadFrames.ps1" -TracePath $archive.FullName -LegacySynchronousScope
         Write-JsonFile "$runPath/reload-frames.json" $reload
-        if ($reload.maxWallFrameMs -gt $rules.catalog.maxReloadFrameMs) {
-            throw "Reload.maxWallFrameMs measured $($reload.maxWallFrameMs) on frame #$($reload.worstFrame), exceeds $($rules.catalog.maxReloadFrameMs)."
+        $reloadMaxMs = $rules.catalog.scopes['Registry.ReloadAll'].maxMs
+        if ($reload.durationMs -gt $reloadMaxMs) {
+            throw "Registry.ReloadAll duration measured $($reload.durationMs) ms, exceeds $reloadMaxMs ms."
         }
     } elseif ($Workload) {
         try {

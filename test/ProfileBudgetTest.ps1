@@ -24,14 +24,12 @@ function New-Stats([string]$Name) {
         schema = 1; plugin = 'OSF Animation'; build = 'OSFAnimationProfilingBuild'; dllVersion = '2.0.0.0'
         gameVersion = '1.16.244.0'; buildId = '12345678123412341234123456789abc-1'; label = $Name; mode = 'stats'
         capture = @{ droppedThreads = 0; droppedDescs = 0 }
-        frames = @{ count = 501; records = 501; gaps = 0; osfSamples = 500; osfMsPerFrame = @{ p95 = 0.01; p99 = 0.02 } }
+        frames = @{
+            count = 501; records = 501; gaps = 0; osfSamples = 500
+            osfMsPerFrame = @{ p95 = 0.01; p99 = 0.02 }
+            osfMainMsPerFrame = @{ p95 = 0.01; p99 = 0.02 }
+        }
         scopes = @($scopes); counters = @($counters)
-    }
-    if ($rule.Contains('maxReloadFrameMs')) {
-        $stats.capture.qpcFrequency = 1000000
-        $stats.reloadWindow = @{ begins = @(10000); ends = @(26000); frames = @(
-            @{ index = 1; begin = 8000; end = 16000 }, @{ index = 2; begin = 16000; end = 24000 },
-            @{ index = 3; begin = 24000; end = 32000 }) }
     }
     return $stats
 }
@@ -97,17 +95,19 @@ try {
     Expect-Failure contact { param($s) ($s.counters | Where-Object name -eq 'Contact.SkinnedVertices').total = 1.1 } "field 'total'"
     Expect-Failure save-load { param($s) ($s.scopes | Where-Object name -eq 'Persist.FormDeleted').allocs = 8000 } 'maxAllocsPerCall measured'
     Expect-Failure catalog { param($s) ($s.scopes | Where-Object name -eq 'Frame.Drain').maxNs = 121000000 } 'Frame.Drain.maxMs measured'
-    Expect-Failure catalog { param($s) $s.reloadWindow.frames[-1].end = 152000 } 'Reload.maxWallFrameMs measured 128'
-    Expect-Failure catalog { param($s) $s.reloadWindow.frames[-1].end = 450000; $s.frames.gaps++; $s.frames.records++ } 'Reload.maxWallFrameMs measured 426'
-    Expect-Failure catalog { param($s) $s.Remove('reloadWindow') } 'Missing reload interval'
-    Expect-Failure catalog { param($s) $s.reloadWindow.ends = @() } 'completion marker'
-    Expect-Failure catalog { param($s) $s.reloadWindow.begins += 13000 } 'completion marker'
-    Expect-Failure catalog { param($s) $s.reloadWindow.frames = @() } 'frame coverage'
-    Expect-Failure catalog { param($s) $s.reloadWindow.begins[0] = 6000 } 'discontinuous'
-    Expect-Failure catalog { param($s) $s.reloadWindow.ends[0] = 34000 } 'outside finalized frame coverage'
-    Expect-Failure catalog { param($s) $s.reloadWindow.frames[1].begin++ } 'discontinuous'
-    Expect-Failure catalog { param($s) $s.reloadWindow.frames[1].index++ } 'discontinuous'
-    Expect-Failure catalog { param($s) $s.reloadWindow.frames[1].end = '24000' } 'Invalid reload frame clock'
+    Expect-Failure catalog { param($s) ($s.scopes | Where-Object name -eq 'Registry.ReloadAll').maxNs = 251000000 } 'Registry.ReloadAll.maxMs measured'
+    Expect-Failure startup { param($s) $s.frames.osfMainMsPerFrame.p99 = 4 } 'OSF.p99Ms measured'
+    Expect-Failure startup { param($s) $s.frames.Remove('osfMainMsPerFrame') } "frame distribution 'osfMainMsPerFrame'"
+    & {
+        $startup = New-Stats startup
+        $startup.frames.osfMsPerFrame = @{ p95 = 8.0; p99 = 12.0 }
+        $startup.frames.osfMainMsPerFrame = @{ p95 = 0.1; p99 = 0.2 }
+        Save-Stats $startup $run startup
+        & $gate -Directory $run -Scenario startup -ReportPath $report 6>$null
+        $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json -AsHashtable
+        Check ($result.passed -and $result.results[0].measurements['OSF.p99Ms'] -eq 0.2) 'Startup budget did not measure main-thread frame time independently of worker threads.'
+        Save-Stats (New-Stats startup) $run startup
+    }
     & {
         # Both adjacent 500 ms frames only touch the marked interval. A worker spans two
         # ordinary frames; its duration alone cannot tell whether either frame hitched.

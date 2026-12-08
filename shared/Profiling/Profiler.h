@@ -227,6 +227,7 @@ namespace OSF::Profiling
 		std::uint64_t begin = 0;
 		std::uint64_t ticks = 0;
 		std::uint64_t osfTicks = 0;
+		std::uint64_t osfMainTicks = 0;
 		bool          osfFinal = false;
 	};
 
