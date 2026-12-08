@@ -32,17 +32,21 @@ namespace OSF::Scene
 
 		// `atFrame` entries use absolute `seconds` so they land on the authored frame at any clip length.
 		// Enter/exit entries are fired by lifecycle dispatch, not here.
-		template <class Entry, class Pos, class TokenFn>
-		void ScheduleMarks(std::vector<Animation::TimedMark>& a_marks, const std::vector<Entry>& a_entries,
-			Pos a_fractionPos, Pos a_endPos, std::uint8_t a_lane, TokenFn a_token)
+		template <class Entry>
+		void ScheduleMarks(Animation::PlaybackPlan& a_plan, const std::vector<Entry>& a_entries, std::uint8_t a_lane)
 		{
 			for (std::size_t i = 0; i < a_entries.size(); i++) {
 				const auto& e = a_entries[i];
-				if (e.pos == a_fractionPos) {
-					a_marks.push_back({ .fraction = e.fraction, .seconds = Registry::TrackSeconds(e),
-						.everyLoop = e.everyLoop, .atEnd = false, .lane = a_lane, .token = a_token(e, i) });
-				} else if (e.pos == a_endPos) {
-					a_marks.push_back({ .atEnd = true, .lane = a_lane, .token = a_token(e, i) });
+				auto stage = a_plan.stages.size() - 1;
+				if constexpr (requires { e.stage; }) {
+					stage = e.stage.value_or(stage);
+				}
+				auto& marks = a_plan.stages.at(stage).marks;
+				if (e.pos == Registry::TrackPos::kFraction) {
+					marks.push_back({ .fraction = e.fraction, .seconds = Registry::TrackSeconds(e),
+						.everyLoop = e.everyLoop, .atEnd = false, .lane = a_lane, .token = std::to_string(i) });
+				} else if (e.pos == Registry::TrackPos::kEnd) {
+					marks.push_back({ .atEnd = true, .lane = a_lane, .token = std::to_string(i) });
 				}
 			}
 		}
@@ -64,12 +68,11 @@ namespace OSF::Scene
 			if (a_plan.stages.empty()) {
 				return;
 			}
-			auto& marks = a_plan.stages.back().marks;
 			// Every lane's token is the entry index into the node's lane.
-			ScheduleMarks(marks, a_node.cues, Registry::CuePos::kFraction, Registry::CuePos::kEnd, kLaneCue, [](const auto&, std::size_t a_i) { return std::to_string(a_i); });
-			ScheduleMarks(marks, a_node.actions, Registry::ActionPos::kFraction, Registry::ActionPos::kEnd, kLaneAction, [](const auto&, std::size_t a_i) { return std::to_string(a_i); });
-			ScheduleMarks(marks, a_node.sounds, Registry::SoundPos::kFraction, Registry::SoundPos::kEnd, kLaneSound, [](const auto&, std::size_t a_i) { return std::to_string(a_i); });
-			ScheduleMarks(marks, a_node.cameras, Registry::CameraPos::kFraction, Registry::CameraPos::kEnd, kLaneCamera, [](const auto&, std::size_t a_i) { return std::to_string(a_i); });
+			ScheduleMarks(a_plan, a_node.cues, kLaneCue);
+			ScheduleMarks(a_plan, a_node.actions, kLaneAction);
+			ScheduleMarks(a_plan, a_node.sounds, kLaneSound);
+			ScheduleMarks(a_plan, a_node.cameras, kLaneCamera);
 		}
 
 		// Highest priority wins; ties keep declaration order.

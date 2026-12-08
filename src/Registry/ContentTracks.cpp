@@ -156,6 +156,19 @@ namespace OSF::Registry::Detail
 			}
 		}
 
+		std::optional<std::size_t> ReadTrackStage(const json& a_entry, const NodeDef& a_node, TrackPos a_pos)
+		{
+			const auto it = a_entry.find("stage");
+			if (it == a_entry.end()) return std::nullopt;
+			if (a_pos == TrackPos::kEnter || a_pos == TrackPos::kExit) {
+				throw std::runtime_error("node '" + a_node.id + "': 'stage' applies only to timed marks");
+			}
+			if (!it->is_number_integer() || it->get<std::uint64_t>() >= a_node.stages.size()) {
+				throw std::runtime_error("node '" + a_node.id + "': 'stage' must index a stage in this node (zero based)");
+			}
+			return it->get<std::size_t>();
+		}
+
 		Props::Source ParsePropSource(const json& a_source, const std::string& a_subject)
 		{
 			if (!a_source.is_object()) {
@@ -300,7 +313,7 @@ namespace OSF::Registry::Detail
 			const char* const laneKey = laneFrames ? "atFrame" : "at";
 
 			const auto emit = [&](const std::string& a_spec, const json& a_at, const std::string& a_repeat,
-				const std::string& a_role, SoundEmitter a_emitter, const char* a_key) {
+				const std::string& a_role, SoundEmitter a_emitter, const char* a_key, const json& a_stageSource) {
 				if (a_spec.empty()) {
 					throw std::runtime_error("node '" + a_nodeOut.id + "': a sound mark has no spec (set the lane 'spec' or a per-mark 'spec')");
 				}
@@ -312,6 +325,7 @@ namespace OSF::Registry::Detail
 				timing[a_key] = a_at;
 				timing["repeat"] = a_repeat;
 				ParseTrackTiming(timing, se, a_nodeOut.id, "sound '" + se.spec + "'", /*a_atRequired*/ true);
+				se.stage = ReadTrackStage(a_stageSource, a_nodeOut, se.pos);
 				a_nodeOut.sounds.push_back(std::move(se));
 			};
 
@@ -337,7 +351,7 @@ namespace OSF::Registry::Detail
 						spec += "," + it.key();
 					}
 					for (const auto& at : it.value()) {
-						emit(spec, at, laneRepeat, laneRole, laneEmitter, laneKey);
+						emit(spec, at, laneRepeat, laneRole, laneEmitter, laneKey, a_lane);
 					}
 				}
 				return;
@@ -347,7 +361,7 @@ namespace OSF::Registry::Detail
 			}
 			for (const auto& m : positions) {
 				if (m.is_number() || m.is_string()) {
-					emit(baseSpec, m, laneRepeat, laneRole, laneEmitter, laneKey);
+					emit(baseSpec, m, laneRepeat, laneRole, laneEmitter, laneKey, a_lane);
 				} else if (m.is_array()) {
 					if (m.empty()) {
 						throw std::runtime_error("node '" + a_nodeOut.id + "': an empty sound ladder position");
@@ -359,7 +373,7 @@ namespace OSF::Registry::Detail
 						}
 						spec += "," + m[i].get<std::string>();
 					}
-					emit(spec, m[0], laneRepeat, laneRole, laneEmitter, laneKey);
+					emit(spec, m[0], laneRepeat, laneRole, laneEmitter, laneKey, a_lane);
 				} else if (m.is_object()) {
 					std::string spec = baseSpec;
 					if (auto it = m.find("spec"); it != m.end()) {
@@ -390,7 +404,8 @@ namespace OSF::Registry::Detail
 					const char* const hitKey = m.contains("atFrame") ? "atFrame" : m.contains("at") ? "at" : laneKey;
 					const json        at = m.contains(hitKey) ? m.at(hitKey) : json();
 					emit(spec, at, ToLower(m.value("repeat", laneRepeat)), m.value("role", laneRole),
-						ParseSoundEmitter(m, laneEmitter, a_nodeOut.id, "sound ladder mark"), hitKey);
+						ParseSoundEmitter(m, laneEmitter, a_nodeOut.id, "sound ladder mark"), hitKey,
+						m.contains("stage") ? m : a_lane);
 				} else {
 					throw std::runtime_error("node '" + a_nodeOut.id + "': a sound ladder hit must be a number, [at, tags...] array, or { at, ... } object");
 				}
@@ -460,6 +475,7 @@ namespace OSF::Registry::Detail
 				ce.role = role->get<std::string>();
 			}
 			ParseTrackTiming(c, ce, a_node.id, "cue '" + ce.id + "'", /*a_atRequired*/ true);
+			ce.stage = ReadTrackStage(c, a_node, ce.pos);
 			a_node.cues.push_back(std::move(ce));
 		}
 	}
@@ -571,6 +587,7 @@ namespace OSF::Registry::Detail
 			se.emitter = ParseSoundEmitter(s, SoundEmitter::kListener, a_nodeOut.id,
 				"sound '" + se.spec + "'");
 			ParseTrackTiming(s, se, a_nodeOut.id, "sound '" + se.spec + "'", /*a_atRequired*/ false);
+			se.stage = ReadTrackStage(s, a_nodeOut, se.pos);
 			a_nodeOut.sounds.push_back(std::move(se));
 		}
 	}

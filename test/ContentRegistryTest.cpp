@@ -827,8 +827,12 @@ int main(int argc, char** argv)
 	}
 
 	if (const auto s = reg.Find("test.reg.frames")) {
-		if (s->stages.size() == 1) {
+		if (s->stages.size() == 2) {
 			const auto& node = *s;
+			Check(node.cues.size() == 3 && !node.cues[0].stage && node.cues[1].stage == 0,
+				"default timed cues use the last stage and explicit cues retain their stage");
+			Check(node.sounds.size() == 3 && node.sounds[0].stage == 0 && node.sounds[1].stage == 1 && node.sounds[2].stage == 0,
+				"sound ladder hits inherit or override the stage");
 			Check(node.cues.size() == 3 && node.cues[1].role == "PLAYER" && node.cues[0].role.empty(),
 				"a cue role is kept as authored and is optional");
 			Check(node.cues.size() == 3 && !node.cues[0].nativeOnly && node.cues[1].nativeOnly && !node.cues[2].nativeOnly,
@@ -866,7 +870,7 @@ int main(int argc, char** argv)
 				node.sounds[2].frame < 0.0f && node.sounds[2].fraction == 0.9f,
 				"an atFrame sound ladder expands in frames, and a per-hit `at` opts back into fractions");
 		} else {
-			Check(false, "test.reg.frames desugars to one node");
+			Check(false, "test.reg.frames has two stages");
 		}
 	} else {
 		Check(false, "test.reg.frames loads");
@@ -1226,6 +1230,8 @@ int main(int argc, char** argv)
 	Check(!reg.Find("test.err.mask-type"), "wrong-type mask rejects its scene");
 	Check(!reg.Find("test.err.clear-held-type"), "wrong-type clearHeldItems rejects its scene");
 	Check(!reg.Find("test.err.sound-emitter"), "unknown sound emitter rejects its scene");
+	Check(!reg.Find("test.err.track-stage") && !reg.Find("test.err.track-stage-enter"),
+		"unreachable stage indices and stage-specific node entry marks reject the scene");
 	Check(!reg.Find("test.route.compiled.error.mask"), "compiled route rejects an unknown mask");
 	Check(!reg.Find("test.route.compiled.error.scale"), "compiled route rejects a zero prop scale");
 	Check(!reg.Find("test.route.compiled.error.source"), "compiled route rejects a malformed prop source");
@@ -1263,7 +1269,9 @@ int main(int argc, char** argv)
 	for (const auto& e : errors) {
 		std::cout << "  diag: " << e << '\n';
 	}
-	Check(errors.size() == 59, "exactly the fifty-nine expected diagnostics");
+	Check(errors.size() == 61, "all expected registry diagnostics");
+	CheckError(errors, "node 'test.err.track-stage': 'stage' must index a stage", "out-of-range stage diagnostic");
+	CheckError(errors, "node 'test.err.track-stage-enter': 'stage' applies only to timed marks", "stage on entry diagnostic");
 	CheckError(errors, "'fixture_registry_errors.osf.json': scene 'test.err.unknown': role reference 'nope'",
 		"unknown-reference diagnostic carries file + scene + role id");
 	CheckError(errors, "scene 'test.err.case': role reference 'F'", "case-sensitive reference diagnostic");
@@ -1481,9 +1489,9 @@ int main(int argc, char** argv)
 		Check(malformed && malformed->Rejected(), "a file that contributed nothing is flagged rejected");
 
 		const auto* partial = find("fixture_registry_errors.osf.json");
-		Check(partial && partial->nodes == 1 && partial->errors == 25,
+		Check(partial && partial->nodes == 1 && partial->errors == 27,
 			"a partially-loaded file reports both its scenes and its rejected ones");
-		Check(partial && partial->declaredNodes == 26 && partial->rejectedNodes == 25,
+		Check(partial && partial->declaredNodes == 28 && partial->rejectedNodes == 27,
 			"partial files report exact authored and rejected scene counts");
 		Check(partial && std::ranges::all_of(partial->problems, [](const auto& a_problem) {
 			return !a_problem.code.empty() && !a_problem.hint.empty(); }), "scene diagnostics carry structured codes and repair hints");

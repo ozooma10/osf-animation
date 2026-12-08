@@ -1,5 +1,6 @@
 #include "Equipment/GearRegistry.h"
 #include "Scene/AlignmentStore.h"
+#include "Scene/FacePerformance.h"
 #include "Audio/WwiseBackend.h"
 #include "Testing/D3OutputBuffers.h"
 #include "API/Health.h"
@@ -116,6 +117,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 
 	const auto runtime = a_sfse->RuntimeVersion();
 	const bool verifiedGameVersion = runtime == kVerifiedGameVersion;
+	OSF::Scene::FacePerformance::Initialize(verifiedGameVersion);
 	OSF::Audio::Wwise::InitializeRoleEmitters(runtime);
 	OSF::Util::InitializeSceneGraphSupport(verifiedGameVersion);
 	OSF::Camera::CameraService::GetSingleton().SetRawLayoutSupport(verifiedGameVersion);

@@ -99,6 +99,7 @@ namespace OSF::Registry
 		bool         everyLoop = false;  // repeat:"loop" (numeric only)
 		std::string  id;
 		std::string  role;               // optional: the event carries this role and its bound actor
+		std::optional<std::size_t> stage; // omitted timed marks run on the final stage
 	};
 
 	enum class ActionKind : std::uint8_t
@@ -143,6 +144,7 @@ namespace OSF::Registry
 		std::string  spec;
 		std::string  role;    // optional voice channel, gender source, and subtitle speaker
 		SoundEmitter emitter = SoundEmitter::kListener;
+		std::optional<std::size_t> stage;
 	};
 
 	enum class CameraState : std::uint8_t

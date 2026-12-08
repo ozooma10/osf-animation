@@ -1,4 +1,5 @@
 #include "Scene/SceneEventRelay.h"
+#include "Scene/FacePerformance.h"
 #include "Profiling/Profile.h"
 #include "Scene/SceneRuntime.h"
 
@@ -168,6 +169,7 @@ namespace OSF::Scene
 	void SceneEventRelay::Dispatch(const SceneEvent& a_event)
 	{
 		OSF_PROFILE_SCOPE("Scene.Relay.Dispatch");
+		FacePerformance::OnEvent(a_event);
 		// Snapshot the legacy name before native callbacks can end or replace the scene.
 		auto legacyEvent = a_event;
 		legacyEvent.node = SceneRuntime::GetSingleton().LegacyEventNode(a_event.scene, a_event.node);

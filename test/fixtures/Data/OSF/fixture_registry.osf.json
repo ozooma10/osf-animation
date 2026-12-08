@@ -243,6 +243,7 @@
         {
           "atFrame": 24,
           "id": "frames.beat",
+          "stage": 0,
           "role": "PLAYER",
           "delivery": "native"
         },
@@ -262,10 +263,12 @@
         {
           "spec": "$test,voice",
           "role": "player",
+          "stage": 0,
           "atFrame": [
             12,
             {
               "atFrame": 30,
+              "stage": 1,
               "emitter": "listener"
             },
             {
@@ -281,6 +284,7 @@
         }
       ],
       "stages": [
+        {"clips": ["Fixture/x.glb"]},
         {
           "clips": [
             "Fixture/x.glb"

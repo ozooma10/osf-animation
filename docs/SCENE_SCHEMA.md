@@ -141,9 +141,11 @@ Put `cue`, `action`, `sound`, and `camera` directly on the node. Use separate no
 | `"at": 0.5` | Halfway through the clip. Fractions start at `0` and must be less than `1`. |
 | `"atFrame": 15` | Zero-based whole frame at 30 fps. A frame beyond the clip never fires. |
 
-Choose one of `at` and `atFrame`. Numeric and frame marks run on the node's final stage and fire once by default. Add `"repeat": "loop"` to fire on each loop. At the same timed mark OSF processes actions, camera changes, sounds, then cues.
+Choose one of `at` and `atFrame`. Timed marks default to the final stage. A cue or sound can select a zero-based stage explicitly, for example `{"stage":0,"atFrame":24,"id":"release","role":"partner"}`. This also works with `"at":"end"`. A sound ladder passes its stage to each hit unless the hit names its own. Node entry and exit are shared across stages. Numeric and frame marks fire once per stage visit by default. Add `"repeat":"loop"` to fire on each loop. At the same timed mark OSF processes actions, camera changes, sounds, then cues.
 
 A **cue** requires an `id`. An optional `role` names the participant sent with the event. `delivery` defaults to `both` (native and Papyrus). Use `native` for native-only callbacks. Either setting can drive a `trigger:<cueId>` route. See [scene-event callbacks](API.md#scene-event-callbacks).
+
+For a facial expression on Starfield 1.16.244, give the cue a role and the ID `osf.face.` followed by an `AnimFaceArchetype` keyword's full editor ID. For example, `{"stage":0,"atFrame":24,"role":"partner","id":"osf.face.AnimFaceArchetypeEyesClosed","delivery":"native"}` closes the partner's eyes at frame 24 of the first stage. A later cue can change the expression. The actor's original face animation resumes when the node exits or the scene ends. If the actor has no active face yet, Starfield first resolves the actor's existing face keywords or its Neutral fallback. That resolved animation becomes the one restored. If the game or another mod changes the active face in the meantime, the scene yields that actor's face.
 
 ### Sounds and subtitles
 

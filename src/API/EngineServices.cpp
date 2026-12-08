@@ -17,6 +17,7 @@
 #include "Packs/PackReload.h"
 #include "Registry/ContentRegistry.h"
 #include "Scene/AnchorResolve.h"
+#include "Scene/FacePerformance.h"
 #include "Scene/SceneRuntime.h"
 #include "Serialization/ClipDurationProbe.h"
 #include "Serialization/ClipDurations.h"
@@ -383,7 +384,7 @@ namespace OSF::API::EngineServices
 				} catch (...) { return false; }
 			} };
 	}
-	void WorldReset() { ActorState::Get().Reset(); g_state.ResetWorld(); }
+	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }
 	void CatalogChanged() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::CatalogChanged)); }
 	void ScenesChanged() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ScenesChanged)); }

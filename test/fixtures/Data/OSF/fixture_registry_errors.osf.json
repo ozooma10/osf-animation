@@ -336,6 +336,16 @@
       "clip": "Fixture/x.glb"
     },
     {
+      "id": "test.err.track-stage",
+      "clip": "Fixture/x.glb",
+      "cue": [{"stage": 1, "atFrame": 6, "id": "bad-stage"}]
+    },
+    {
+      "id": "test.err.track-stage-enter",
+      "clip": "Fixture/x.glb",
+      "sound": [{"stage": 0, "at": "enter", "spec": "example.wav"}]
+    },
+    {
       "id": "test.err.ok",
       "roles": [
         "f"
