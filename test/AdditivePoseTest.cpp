@@ -565,5 +565,40 @@ int main()
 		}
 	}
 
+	// Teardown head-release policy and exit-blend shortest-arc reseeding.
+	{
+		Check(!ShouldReleaseHeadOnFadeOut(/*anchored*/ false, /*isPlayer*/ true),
+			"followActor player keeps C_Head bound through fade-out");
+		Check(!ShouldReleaseHeadOnFadeOut(/*anchored*/ true, /*isPlayer*/ true),
+			"anchored player keeps C_Head bound through fade-out");
+		Check(!ShouldReleaseHeadOnFadeOut(/*anchored*/ false, /*isPlayer*/ false),
+			"followActor NPC keeps C_Head bound through fade-out");
+		Check(ShouldReleaseHeadOnFadeOut(/*anchored*/ true, /*isPlayer*/ false),
+			"anchored NPC releases C_Head immediately on teardown");
+
+		// A full-weight override frame clears stale blend-in hemisphere continuity so a later
+		// fade-out picks the shortest arc to a newly turned live look-at pose.
+		constexpr float kDeg = std::numbers::pi_v<float> / 180.0f;
+		OverrideBlendState continuity;
+		Matrix out{};
+		const Matrix liveStart = Transform();
+		const Matrix animStart = Transform();
+		Check(WriteOverrideTransition(out.data(), liveStart.data(), animStart.data(), nullptr, 0.5f, 1.0f, &continuity),
+			"blend-in seeds continuity state");
+		Check(continuity.incoming.valid, "blend-in marks continuity active");
+		Check(WriteOverrideTransition(out.data(), liveStart.data(), animStart.data(), nullptr, 1.0f, 1.0f, &continuity),
+			"steady full-weight frame writes sampled pose");
+		Check(!continuity.incoming.valid, "full-weight frame clears stale blend-in continuity");
+
+		const Matrix liveLookLeft = Transform(AxisAngle(0.0f, 0.0f, 1.0f, 100.0f * kDeg));
+		const Matrix animLookRight = Transform(AxisAngle(0.0f, 0.0f, 1.0f, -100.0f * kDeg));
+		Check(WriteOverrideTransition(out.data(), liveLookLeft.data(), animLookRight.data(), nullptr, 0.5f, 1.0f, &continuity),
+			"fade-out blends from exit pose toward turned live look-at");
+		const Quat mid = MatrixToUnitQuat(out.data());
+		// Shortest arc between +100 deg and -100 deg crosses 180 deg (cos(90 deg)=0), not 0 deg.
+		Check(std::abs(mid.w) < 0.05f && std::abs(std::abs(mid.z) - 1.0f) < 0.05f,
+			"fade-out after full-weight playback takes the shortest arc rather than a stale blend-in hemisphere");
+	}
+
 	return Finish("Additive pose");
 }

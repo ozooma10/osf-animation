@@ -275,9 +275,15 @@ namespace OSF::Animation::PoseMath
 
 		const float weight = transition * strength;
 		if (weight <= 0.0f) {
+			if (a_continuity) {
+				a_continuity->incoming.valid = false;
+			}
 			return false;
 		}
 		if (weight >= 1.0f) {
+			if (a_continuity) {
+				a_continuity->incoming.valid = false;
+			}
 			std::memcpy(a_slot, a_sampled, 16 * sizeof(float));
 			a_slot[15] = 1.0f;
 			return true;
@@ -349,5 +355,12 @@ namespace OSF::Animation::PoseMath
 		const Quat twistRef = MatrixToUnitQuat(a_twistReference);
 		const Quat finalRot = Multiply(twistRef, twistDelta);
 		QuatToMatrix3x3(finalRot, a_twistSlot);
+	}
+
+	// Anchored NPC teardowns release C_Head immediately so scene-end facial/equipment rebuilds do
+	// not cache a half-blended head pose; player and followActor scenes keep C_Head bound to fade out.
+	[[nodiscard]] constexpr bool ShouldReleaseHeadOnFadeOut(bool a_anchored, bool a_isPlayer) noexcept
+	{
+		return a_anchored && !a_isPlayer;
 	}
 }

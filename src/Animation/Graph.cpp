@@ -541,6 +541,9 @@ namespace OSF::Animation
 
 	void Graph::DetachAndFadeOut()
 	{
+		const bool anchored = participant.playbackSession && participant.playbackSession->anchored;
+		const bool isPlayer = target && target.get() == static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton());
+
 		participant.playbackSession = nullptr;
 		participant.participantIndex = -1;
 		participant.hasLiveScenePlacement = false;
@@ -548,9 +551,12 @@ namespace OSF::Animation
 		participant.syncGroup = std::make_shared<SyncGroup>();  // solo group of 1
 		participant.syncGroup->clock.time = layer.localTime;
 
-		// Hand C_Head back on the first teardown frame: blending it through the fade lets facial/equipment
-		// rebuilds cache a half-OSF head pose (stuck on NPCs). BeginFadeOut's rebind picks this up.
-		layer.preserveBones.emplace("c_head");
+		// Hand C_Head back on the first teardown frame only for anchored NPCs: blending it through the
+		// fade lets scene-end facial/equipment rebuilds cache a half-OSF head pose (stuck on NPCs).
+		// Player and followActor scenes keep C_Head bound so it blends smoothly back to live look-at.
+		if (PoseMath::ShouldReleaseHeadOnFadeOut(anchored, isPlayer)) {
+			layer.preserveBones.emplace("c_head");
+		}
 
 		BeginFadeOut();
 	}
