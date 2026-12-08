@@ -62,6 +62,36 @@ The SFSE log confirms the override:
 
 The override starts in `stats` at plugin load, so the first dump includes boot and registry loading.
 
+### Measure Browser rendering offline
+
+Run from the repository root with an installed Edge or Chrome and the UI's npm dependencies.
+Schedule this separately from a live engine capture so the two processes can use the same CPU
+without competing during a measurement.
+
+    npm --prefix extensions/browser/ui run bench -- --report ../../../build/browser-render-budget.json
+
+To compare two packaged builds under the same display conditions, run the same benchmark for
+each unpacked Browser view directory. Each report records the hash of the bundle it served.
+
+    node extensions/browser/ui/bench/run.mjs --view "<path to the directory containing index.html>" --report build/browser-package-budget.json
+
+This builds the shipping UI bundle, launches an isolated headless Chromium profile on loopback,
+and supplies the recorded catalogs from `extensions/browser/ui/fixtures/live`. A small host
+adapter delivers the two documents through the view's 64 KiB chunk decoder and supplies a matching
+single-player cast. The workload requests real catalogs, types a broad and narrow search into the
+production input, and opens the largest matching result group. Missing result rows, missing paints,
+or a timed-out workload fail the run.
+
+The output reports Chromium's first contentful paint since navigation, catalog delivery until the
+populated list has had a render opportunity, and input-to-render times for searching and opening a
+group. The interaction measures include two animation frame callbacks after the expected DOM update.
+The first navigation warms the process. Ten subsequent navigations contribute nearest-rank p50 and
+p95 times. The p95 limits in `extensions/browser/ui/bench/budgets.json` are adjustable engineering
+targets. `--samples`, `--browser` and `--policy` override the measured navigation count, Chromium path
+and budget file. `--report` retains the raw samples, thresholds, fixture and view bundle hashes,
+runtime and browser identity. This measures the renderer locally. The in-game OSF UI bridge,
+native addon and GPU composition still require an in-game capture.
+
 ## Commands
 
 `tools/profiling/Invoke-Profiler.ps1` writes `command.json` into the profiles folder and waits for

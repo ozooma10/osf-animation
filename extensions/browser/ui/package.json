@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite --port 8791",
     "build": "vite build",
+    "prebench": "vite build",
+    "bench": "node bench/run.mjs",
     "check": "tsc --noEmit",
     "verify": "npm test && npm run check && npm run build",
     "test": "vitest run",
