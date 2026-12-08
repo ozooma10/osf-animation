@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBrowserController } from "../src/app/controller";
 
 /** Exercise the real bridge, controller, effects and reducer together. Only the host is replaced. */
-function nativeHost() {
+function nativeHost(initialSettings?: Record<string, unknown>, replay?: Map<string, unknown>) {
   const listeners = new Map<string, (payload: unknown) => void>();
   let settings: (payload: unknown) => void = () => {};
   const send = vi.fn((_command: string, _fields?: unknown) => true);
@@ -15,12 +15,14 @@ function nativeHost() {
     postMessage() {}, send, request,
     on(name: string, listener: (payload: unknown) => void) {
       listeners.set(name, listener);
+      if (replay?.has(name)) listener(replay.get(name));
       return () => { listeners.delete(name); unsubscribed(name); };
     },
     state: {
       get: () => undefined,
       on(_key: string, listener: (payload: unknown) => void) {
         settings = listener;
+        if (initialSettings) settings(initialSettings);
         return () => { settings = () => {}; unsubscribed("settings"); };
       },
     },
@@ -126,14 +128,17 @@ describe("native browser startup and lifetime", () => {
     expect(result.current.state.cast.map(({ token }) => token)).toEqual([8]);
   });
 
-  it("requests both catalogs on document initialization and grants gamepad/back routing", async () => {
-    const host = nativeHost();
+  it("coalesces document mount, ready, synchronous settings replay and tab requests while awaiting each document", async () => {
+    const host = nativeHost({ "browser.afterLaunch": "stay" });
     const { result } = renderHook(() => useBrowserController());
     expect(result.current.standalone).toBe(false);
     expect(host.send).toHaveBeenCalledWith("osfui.gamepadMode", { mode: "buttons" });
     expect(host.send).toHaveBeenCalledWith("osfui.handleBack", { handle: true });
-    expect(host.calls("osf.animation.catalog.get").length).toBeGreaterThan(0);
-    expect(host.calls("osf.animation.library.get").length).toBeGreaterThan(0);
+    await host.emit("ui.visibility", { visible: true });
+    await act(() => result.current.commands.setMode("scenes"));
+    await act(() => result.current.commands.refresh());
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(1);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(1);
 
     await host.emit("osf.animation.catalog.data", []);
     await host.emit("osf.animation.library.data", []);
@@ -142,6 +147,97 @@ describe("native browser startup and lifetime", () => {
     expect(host.calls("osf.animation.catalog.get")).toHaveLength(0);
     expect(host.calls("osf.animation.library.get")).toHaveLength(0);
     expect(result.current.state).toMatchObject({ ready: true, catalogReceived: true, libraryReceived: true });
+  });
+
+  it("retries only a missing lane and restarts delivery when a new document receives the previous transfer's tail", async () => {
+    const replay = new Map<string, unknown>();
+    const host = nativeHost(undefined, replay);
+    const first = renderHook(() => useBrowserController());
+    await host.emit("osf.animation.catalog.data", []);
+    await act(() => vi.advanceTimersByTime(1500));
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(1);
+    expect(host.calls("osf.animation.library.get")).toEqual([
+      ["osf.animation.library.get", { newDocument: true }], ["osf.animation.library.get", {}],
+    ]);
+    const start = { osfAnimationTransfer: 1, id: "1", index: 0, count: 2, bytes: 13, data: '{"scenes":' };
+    await host.emit("osf.animation.library.data", start);
+    first.unmount();
+    replay.set("osf.animation.library.data", { ...start, index: 1, data: "[]}" });
+    host.send.mockClear();
+    const next = renderHook(() => useBrowserController());
+    expect(host.calls("osf.animation.catalog.get")).toEqual([["osf.animation.catalog.get", { newDocument: true }]]);
+    expect(host.calls("osf.animation.library.get")).toEqual([["osf.animation.library.get", { newDocument: true }]]);
+    expect(next.result.current.state.libraryReceived).toBe(false);
+    await host.emit("osf.animation.library.data", { ...start, id: "2" });
+    await host.emit("osf.animation.library.data", { ...start, id: "2", index: 1, data: "[]}" });
+    expect(next.result.current.state.libraryReceived).toBe(true);
+  });
+
+  it("allows a progressing transfer to finish and retries a stall without extending the deadline for duplicate chunks", async () => {
+    const host = nativeHost();
+    const { result } = renderHook(() => useBrowserController());
+    await host.emit("osf.animation.catalog.data", []);
+    const start = { osfAnimationTransfer: 1, id: "1", index: 0, count: 6, bytes: 17, data: '{"scenes":' };
+    await host.emit("osf.animation.library.data", start);
+    for (let index = 1; index <= 4; ++index) {
+      await act(() => vi.advanceTimersByTime(1500));
+      await host.emit("osf.animation.library.data", { ...start, index, data: " " });
+    }
+    await act(() => vi.advanceTimersByTime(2999));
+    await host.emit("osf.animation.library.data", { ...start, index: 4, data: " " });
+    expect(host.calls("osf.animation.library.get")).toHaveLength(1);
+    expect(result.current.state.libraryReceived).toBe(false);
+    await act(() => vi.advanceTimersByTime(1));
+    expect(host.calls("osf.animation.library.get")).toHaveLength(2);
+    const retry = { ...start, id: "2", count: 2, bytes: 13 };
+    await host.emit("osf.animation.library.data", retry);
+    await host.emit("osf.animation.library.data", { ...retry, index: 1, data: "[]}" });
+    expect(result.current.state.libraryReceived).toBe(true);
+    await act(() => vi.advanceTimersByTime(30_000));
+    expect(host.calls("osf.animation.library.get")).toHaveLength(2);
+  });
+
+  it("recovers an interrupted unsolicited library transfer on reopen without rebuilding the complete catalog", async () => {
+    const { host, result } = await browser();
+    await host.emit("osf.animation.catalog.data", { revision: 3, scenes: [] });
+    await host.emit("osf.animation.library.data", { revision: 3, scenes: [{ id: "original" }] });
+    const head = '{"revision":3,"scenes":', tail = '[{"id":"updated"}]}';
+    const chunk = { osfAnimationTransfer: 1, id: "1", index: 0, count: 2, bytes: head.length + tail.length, data: head };
+    await host.emit("osf.animation.library.data", chunk);
+    await host.emit("ui.visibility", { visible: false });
+    await act(() => vi.advanceTimersByTime(60_000));
+    expect(host.calls("osf.animation.library.get")).toHaveLength(0);
+    await host.emit("ui.visibility", { visible: true });
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 3 });
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(0);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(1);
+    await host.emit("osf.animation.library.data", { ...chunk, index: 1, data: tail });
+    expect(result.current.state.libraryReceived).toBe(false);
+    await host.emit("osf.animation.library.data", { ...chunk, id: "2" });
+    await host.emit("osf.animation.library.data", { ...chunk, id: "2", index: 1, data: tail });
+    expect(result.current.state.library.map((scene) => scene.id)).toEqual(["updated"]);
+    expect(result.current.state.libraryReceived).toBe(true);
+  });
+
+  it("keeps a versioned reload pending across older replies and stale reopen messages", async () => {
+    const host = nativeHost();
+    const { result } = renderHook(() => useBrowserController());
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 3 });
+    await host.emit("osf.animation.catalog.data", { revision: 3, scenes: [{ id: "previous" }] });
+    await host.emit("osf.animation.imports.reloadResult", { ok: true, catalogRevision: 4, report: {} });
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(2);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(1);
+    await host.emit("osf.animation.world", { generation: 1, catalogRevision: 3 });
+    await host.emit("osf.animation.library.data", { revision: 3, scenes: [{ id: "discarded" }] });
+    expect(result.current.state.libraryReceived).toBe(false);
+    await host.emit("osf.animation.catalog.data", { revision: 4, scenes: [{ id: "new" }] });
+    await act(() => vi.advanceTimersByTime(1500));
+    expect(host.calls("osf.animation.catalog.get")).toHaveLength(2);
+    expect(host.calls("osf.animation.library.get")).toHaveLength(2);
+    await host.emit("osf.animation.library.data", { revision: 4, scenes: [{ id: "new.lib" }] });
+    await host.emit("osf.animation.catalog.data", { revision: 3, scenes: [] });
+    expect(result.current.state.catalog.map((scene) => scene.id)).toEqual(["new"]);
+    expect(result.current.state.library.map((scene) => scene.id)).toEqual(["new.lib"]);
   });
 
   it("bounds missing-engine retries and leaves an actionable persistent error", async () => {

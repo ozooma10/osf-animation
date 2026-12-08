@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "octane";
 import type { BrowserCommands } from "./commands";
+import { CatalogRequest } from "./catalog-request";
 import { browserReducer } from "./reducer";
 import { normalizeCatalog, normalizeImportReport, type SceneModel } from "../model";
 import {
@@ -135,14 +136,8 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
   const handlerRef = useRef<(message: NativeMessage) => void>(() => undefined);
   const preferencesReceived = useRef(false);
   const noticeTimer = useRef<number | undefined>(undefined);
-  const catalogTimer = useRef<number | undefined>(undefined);
-  const libraryTimer = useRef<number | undefined>(undefined);
   const importsTimer = useRef<number | undefined>(undefined);
   const wheelTimer = useRef<number | undefined>(undefined);
-  const catalogTries = useRef(0);
-  const libraryTries = useRef(0);
-  const catalogRevision = useRef(0);
-  const libraryRevision = useRef(0);
   const importsTries = useRef(0);
   const lastAdvance = useRef(0);
 
@@ -161,23 +156,18 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
     bridge.send(command, fields);
   }, [bridge]);
 
-  const requestCatalog = useCallback((fresh = false) => {
-    if (fresh) { catalogTries.current = 0; dispatch({ type: "catalog/requested" }); }
-    if (catalogTimer.current) clearTimeout(catalogTimer.current);
-    send("osf.animation.catalog.get");
-    if (standalone) return;
-    if (catalogTries.current++ < 20) catalogTimer.current = window.setTimeout(() => requestCatalog(false), 1200);
-    else if (!stateRef.current.catalogReceived) showNotice("err", "No response from OSF Animation. Load a save and make sure OSF UI is present.");
-  }, [send, standalone, showNotice]);
-
-  const requestLibrary = useCallback((fresh = false) => {
-    if (fresh) { libraryTries.current = 0; dispatch({ type: "library/requested" }); }
-    if (libraryTimer.current) clearTimeout(libraryTimer.current);
-    send("osf.animation.library.get");
-    if (standalone) return;
-    if (libraryTries.current++ < 5) libraryTimer.current = window.setTimeout(() => requestLibrary(false), 1500);
-    else if (!stateRef.current.libraryReceived) showNotice("err", "No response from OSF Animation. The animation library didn't load — make sure a save is loaded.");
-  }, [send, standalone, showNotice]);
+  const catalog = useMemo(() => new CatalogRequest(
+    (newDocument) => send("osf.animation.catalog.get", newDocument ? { newDocument } : {}),
+    () => dispatch({ type: "catalog/requested" }),
+    () => showNotice("err", "No response from OSF Animation. Load a save and make sure OSF UI is present."),
+    () => !!bridge.receiving?.("osf.animation.catalog.data"), 1200, standalone ? 0 : 20,
+  ), [bridge, send, standalone, showNotice]);
+  const library = useMemo(() => new CatalogRequest(
+    (newDocument) => send("osf.animation.library.get", newDocument ? { newDocument } : {}),
+    () => dispatch({ type: "library/requested" }),
+    () => showNotice("err", "No response from OSF Animation. The animation library didn't load — make sure a save is loaded."),
+    () => !!bridge.receiving?.("osf.animation.library.data"), 1500, standalone ? 0 : 5,
+  ), [bridge, send, standalone, showNotice]);
 
   const requestImports = useCallback((fresh = false) => {
     if (fresh) { importsTries.current = 0; dispatch({ type: "imports/requested" }); }
@@ -198,9 +188,8 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
         showNotice("ok", "Bridge online.");
         send("osfui.gamepadMode", { mode: "buttons" });
         send("osfui.handleBack", { handle: true });
-        // Re-request only what hasn't landed: each library.get rebuilds a ~MB payload natively.
-        if (!stateRef.current.catalogReceived) requestCatalog(true);
-        if (!stateRef.current.libraryReceived) requestLibrary(true);
+        catalog.ensure();
+        library.ensure();
         break;
       case "osf.animation.version": dispatch({ type: "plugin/received", plugin: record }); break;
       case "osf.animation.world":
@@ -209,8 +198,8 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
         }
         // Reopen replays the current publication. Only request documents the view missed.
         if (Number.isSafeInteger(record.catalogRevision) && record.catalogRevision > 0) {
-          if (stateRef.current.catalogReceived && catalogRevision.current !== record.catalogRevision && !catalogTimer.current) requestCatalog(true);
-          if (stateRef.current.libraryReceived && libraryRevision.current !== record.catalogRevision && !libraryTimer.current) requestLibrary(true);
+          catalog.expectRevision(record.catalogRevision);
+          library.expectRevision(record.catalogRevision);
         }
         break;
       case "settings.data": {
@@ -224,20 +213,16 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
         if (!current.wheel) {
           const mode = preferredOpenMode(current.lastBrowseMode, activeLaunches(current).length > 0);
           dispatch({ type: "browser/opened", mode });
-          if (!current.libraryReceived) requestLibrary(true);
+          library.ensure();
         }
         break;
       }
       case "osf.animation.catalog.data":
-        if (catalogTimer.current) clearTimeout(catalogTimer.current);
-        catalogTimer.current = undefined;
-        catalogRevision.current = Number(record.revision) || 0;
+        if (!catalog.receive(record.revision)) break;
         dispatch({ type: "catalog/received", scenes: normalizeCatalog(record.scenes ?? payload) });
         break;
       case "osf.animation.library.data":
-        if (libraryTimer.current) clearTimeout(libraryTimer.current);
-        libraryTimer.current = undefined;
-        libraryRevision.current = Number(record.revision) || 0;
+        if (!library.receive(record.revision)) break;
         dispatch({ type: "library/received", scenes: normalizeCatalog(record.scenes ?? payload, true) });
         break;
       case "osf.animation.imports.data": {
@@ -252,8 +237,14 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
           const report = normalizeImportReport(record.report);
           dispatch({ type: "imports/reloadSucceeded", files: report.files, totals: report.totals,
             durationMs, scenes: Number(record.scenes) || report.totals.nodes, completedAt: Date.now() });
-          requestCatalog(true);
-          requestLibrary(true);
+          if (Number.isSafeInteger(record.catalogRevision) && record.catalogRevision > 0) {
+            catalog.expectRevision(record.catalogRevision);
+            library.expectRevision(record.catalogRevision);
+          } else {
+            // Older hosts announce reload completion without a publication ID.
+            catalog.cancel(); library.cancel();
+            catalog.refresh(); library.refresh();
+          }
           showNotice("ok", `Packs reloaded in ${Math.max(1, Math.round(durationMs))} ms. Review the import changes.`);
         } else {
           const error = String(record.error || "Pack reload failed.");
@@ -359,15 +350,19 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
       }
       case "ui.visibility":
         if (!record.visible) {
+          const interrupted = Array.isArray(record.interrupted) ? record.interrupted : [];
+          catalog.hide(interrupted.includes("osf.animation.catalog.data"));
+          library.hide(interrupted.includes("osf.animation.library.data"));
           if (wheelTimer.current) clearTimeout(wheelTimer.current);
           wheelTimer.current = undefined;
           dispatch({ type: "visibility/hidden" });
         } else {
+          catalog.show();
+          library.show();
           dispatch({ type: "visibility/shown" });
           const current = stateRef.current;
           const mode = preferredOpenMode(current.lastBrowseMode, activeLaunches(current).length > 0);
           dispatch({ type: "browser/opened", mode });
-          if (!current.libraryReceived) requestLibrary(true);
         }
         if (record.visible) send("osf.animation.opened");
         break;
@@ -387,15 +382,12 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
       const nearby = standaloneNearby();
       dispatch({ type: "nearby/received", kind: "actor", targets: normalizeNearby(nearby.actors) });
       dispatch({ type: "nearby/received", kind: "furniture", targets: normalizeNearby(nearby.anchors) });
-      requestCatalog(true);
-      requestLibrary(true);
       showNotice("info", "Standalone mode. Snapshot catalog; pick/scan/launch are stubbed. W = animation wheel · B = backdrop.");
       installWheelHook(bridge);
-    } else {
-      requestCatalog(true);
-      requestLibrary(true);
     }
-    return () => { unsubscribe(); bridge.dispose(); if (catalogTimer.current) clearTimeout(catalogTimer.current); if (libraryTimer.current) clearTimeout(libraryTimer.current); if (importsTimer.current) clearTimeout(importsTimer.current); if (wheelTimer.current) clearTimeout(wheelTimer.current); if (noticeTimer.current) clearTimeout(noticeTimer.current); };
+    catalog.ensure();
+    library.ensure();
+    return () => { unsubscribe(); bridge.dispose(); catalog.cancel(); library.cancel(); if (importsTimer.current) clearTimeout(importsTimer.current); if (wheelTimer.current) clearTimeout(wheelTimer.current); if (noticeTimer.current) clearTimeout(noticeTimer.current); };
   }, []);
 
   useEffect(() => {
@@ -491,8 +483,8 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
   }, [send, showNotice]);
 
   const commands = useMemo<BrowserCommands>(() => ({
-    refresh: () => { requestCatalog(true); requestLibrary(true); },
-    setMode: (mode) => { dispatch({ type: "mode/changed", mode }); if (!stateRef.current.libraryReceived) requestLibrary(true); },
+    refresh: () => { catalog.refresh(); library.refresh(); },
+    setMode: (mode) => { dispatch({ type: "mode/changed", mode }); library.ensure(); },
     selectScene: (nodeId, stage = null) => dispatch({ type: "selection/changed", nodeId, stage }),
     setSearch: (search) => dispatch({ type: "filter/search", search: search.trim().toLowerCase() }),
     toggleSettings: (open) => dispatch({ type: "settings/open", open: open ?? !stateRef.current.settingsOpen }),
@@ -610,11 +602,11 @@ export function useBrowserController(): { state: BrowserState; commands: Browser
     beginOrbitCapture: () => send("osfui.relativePointer", { active: true }),
     endOrbitCapture: () => send("osfui.relativePointer", { active: false }),
     orbit: (dx, dy, wheel) => send("osf.animation.orbit", { dx, dy, wheel }),
-  }), [requestCatalog, requestLibrary, requestImports, send, showNotice, standalone, startPlayable]);
+  }), [catalog, library, requestImports, send, showNotice, standalone, startPlayable]);
 
   const debugCommands = useMemo<DevCommands>(
-    () => import.meta.env.DEV ? createDebugCommands({ dispatch, send, requestCatalog, stateRef }) : NO_DEV_COMMANDS,
-    [requestCatalog, send],
+    () => import.meta.env.DEV ? createDebugCommands({ dispatch, send, requestCatalog: () => catalog.refresh(), stateRef }) : NO_DEV_COMMANDS,
+    [catalog, send],
   );
 
   return { state, commands, debugCommands, standalone };

@@ -9,6 +9,7 @@ export const JSON_TRANSFER_LIMITS = {
   active: 8,
   bufferedBytes: 64 * 1024 * 1024,
   timeoutMs: 30_000,
+  stallMs: 3000,
 } as const;
 
 type Result = { kind: "message"; payload: unknown } | { kind: "pending" } | { kind: "error"; message: string };
@@ -18,6 +19,7 @@ interface Transfer {
   receivedBytes: number;
   receivedCount: number;
   started: number;
+  lastProgress: number;
   parts: Array<string | undefined>;
 }
 interface Receipt { id: string; transfer?: Transfer }
@@ -31,8 +33,20 @@ export class JsonTransferDecoder {
   constructor(private readonly now: () => number = Date.now) {}
 
   // Keep completed IDs when hidden, so late chunks cannot resurrect canceled data.
-  reset(): void {
-    for (const receipt of this.receipts.values()) receipt.transfer = undefined;
+  reset(): string[] {
+    const interrupted: string[] = [];
+    for (const [name, receipt] of this.receipts) {
+      if (receipt.transfer) interrupted.push(name);
+      receipt.transfer = undefined;
+    }
+    return interrupted;
+  }
+
+  receiving(name: string): boolean {
+    const transfer = this.receipts.get(name)?.transfer;
+    if (!transfer) return false;
+    const now = this.now();
+    return now - transfer.started < JSON_TRANSFER_LIMITS.timeoutMs && now - transfer.lastProgress < JSON_TRANSFER_LIMITS.stallMs;
   }
 
   consume(type: string, payload: unknown): Result {
@@ -71,7 +85,7 @@ export class JsonTransferDecoder {
       if (active.length >= JSON_TRANSFER_LIMITS.active || reserved + bytes > JSON_TRANSFER_LIMITS.bufferedBytes) {
         return fail("JSON transfer buffer limit exceeded");
       }
-      receipt.transfer = { count, bytes, receivedBytes: 0, receivedCount: 0, started: now, parts: new Array(count) };
+      receipt.transfer = { count, bytes, receivedBytes: 0, receivedCount: 0, started: now, lastProgress: now, parts: new Array(count) };
     }
     const transfer = receipt.transfer;
     if (!transfer) return pending; // Complete, timed out, canceled, or rejected ID.
@@ -82,6 +96,7 @@ export class JsonTransferDecoder {
     transfer.parts[index] = data;
     transfer.receivedBytes += chunkBytes;
     transfer.receivedCount++;
+    transfer.lastProgress = now;
     if (transfer.receivedCount !== count) return pending;
     receipt.transfer = undefined;
     if (transfer.receivedBytes !== bytes) return fail("JSON transfer size mismatch");

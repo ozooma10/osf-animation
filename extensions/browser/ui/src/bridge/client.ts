@@ -7,6 +7,7 @@ export type NativeMessageListener = (message: NativeMessage) => void;
 export interface AnimationBridge {
   readonly standalone: boolean;
   send(command: BridgeCommand, fields?: Record<string, unknown>): void;
+  receiving?(event: string): boolean;
   subscribe(listener: NativeMessageListener): () => void;
   dispose(): void;
 }
@@ -46,8 +47,11 @@ export class OsfUiBridge implements AnimationBridge {
       this.unsubscribers.push(bridge.on(name, (payload) => {
         const decoded = this.transfers.consume(name, payload);
         if (decoded.kind === "message") {
-          if (name === "ui.visibility" && (decoded.payload as { visible?: boolean } | null)?.visible === false) this.transfers.reset();
-          this.emit({ type: name === "osfui.debug.error" ? "ui.error" : name, payload: decoded.payload });
+          if (name === "ui.visibility" && (decoded.payload as { visible?: boolean } | null)?.visible === false) {
+            this.emit({ type: name, payload: { visible: false, interrupted: this.transfers.reset() } });
+          } else {
+            this.emit({ type: name === "osfui.debug.error" ? "ui.error" : name, payload: decoded.payload });
+          }
         } else if (decoded.kind === "error") {
           this.emit({ type: "ui.error", payload: { message: decoded.message } });
         }
@@ -56,6 +60,10 @@ export class OsfUiBridge implements AnimationBridge {
     this.unsubscribers.push(bridge.state.on("settings", (value) =>
       this.emit({ type: "settings.data", payload: value })));
     this.emit({ type: "runtime.ready", payload: {} });
+  }
+
+  receiving(event: string): boolean {
+    return this.transfers.receiving(event);
   }
 
   send(command: BridgeCommand, fields: Record<string, unknown> = {}): void {
