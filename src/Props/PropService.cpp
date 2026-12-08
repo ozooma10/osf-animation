@@ -22,12 +22,6 @@ namespace OSF::Props
 			}
 		}
 
-		::RE::NiPointer<::RE::NiAVObject> ResolveActorRoot(
-			::RE::Actor* a_actor, Animation::SkeletonTarget a_skeleton)
-		{
-			return OSF::Util::ResolveActor3D(a_actor, a_skeleton);
-		}
-
 		::RE::TESBoundObject* ResolveEquippedArmor(
 			::RE::Actor* a_actor, const std::vector<std::string>& a_keywords)
 		{
@@ -128,7 +122,7 @@ namespace OSF::Props
 		}
 
 		::RE::NiNode* ResolveAttachmentNode(
-			::RE::NiAVObject* a_root, std::string_view a_name)
+			::RE::NiAVObject* a_root, const std::string& a_name)
 		{
 			if (!a_root) {
 				return nullptr;
@@ -136,10 +130,77 @@ namespace OSF::Props
 			if (a_name == "$ActorRoot") {
 				return a_root->GetAsNiNode();
 			}
-			const std::string name{ a_name };
-			const ::RE::BSFixedString nodeName{ name.c_str() };
+			const ::RE::BSFixedString nodeName{ a_name.c_str() };
 			auto* target = a_root->GetObjectByName(nodeName);
 			return target ? target->GetAsNiNode() : nullptr;
+		}
+
+		bool ResolveTarget(
+			::RE::Actor*                       a_actor,
+			const Attachment&                  a_attachment,
+			Animation::SkeletonTarget          a_skeleton,
+			::RE::NiPointer<::RE::NiAVObject>& a_outRoot,
+			::RE::NiNode*&                     a_outTarget,
+			std::string*                       a_error)
+		{
+			a_outRoot = OSF::Util::ResolveActor3D(a_actor, a_skeleton);
+			if (!a_outRoot) {
+				Fail(a_error, a_skeleton == Animation::SkeletonTarget::kFirstPerson
+					? "actor first-person 3D root is unavailable"
+					: "actor 3D root is unavailable");
+				return false;
+			}
+			a_outTarget = ResolveAttachmentNode(a_outRoot.get(), a_attachment.targetNode);
+			if (!a_outTarget) {
+				Fail(a_error, "attachment node '" + a_attachment.targetNode +
+					"' was not found or is not an NiNode");
+				a_outRoot.reset();
+				return false;
+			}
+			return true;
+		}
+
+		bool AttachToResolvedTarget(
+			Instance&                         a_instance,
+			::RE::NiPointer<::RE::NiAVObject> a_actorRoot,
+			::RE::NiNode*                     a_target,
+			const Attachment&                 a_attachment,
+			std::string*                      a_error,
+			Animation::SkeletonTarget         a_skeleton)
+		{
+			const bool want1P = a_skeleton == Animation::SkeletonTarget::kFirstPerson;
+			auto* current = a_instance.object->parent;
+			if (current != a_target) {
+				const bool attached = current ?
+					OSF::RE::Reparent(a_instance.object.get(), a_target, a_error) :
+					OSF::RE::AttachChild(a_target, a_instance.object.get(), a_error);
+				if (!attached) {
+					return false;
+				}
+			}
+
+			ApplyTransform(*a_instance.object, a_attachment);
+			if (want1P != a_instance.firstPersonFlags) {
+				OSF::Util::ApplyFirstPersonRenderFlags(a_instance.object.get(), want1P);
+				a_instance.firstPersonFlags = want1P;
+			}
+			if (want1P) {
+				OSF::Util::UpdateSubtree(a_instance.object.get());
+				if (current != a_target) {
+					::RE::BSFadeNode* fadeRoot = nullptr;
+					for (::RE::NiAVObject* n = a_target; n; n = n->parent) {
+						if (auto* fade = OSF::Util::GetAsFadeNode(n)) {
+							fadeRoot = fade;
+							break;
+						}
+					}
+					if (fadeRoot) {
+						OSF::Util::RegisterFadeNodeModel(fadeRoot);
+					}
+				}
+			}
+			a_instance.actorRoot = std::move(a_actorRoot);
+			return true;
 		}
 	}
 
@@ -159,6 +220,11 @@ namespace OSF::Props
 			Fail(a_error, "role resolved no actor");
 			return result;
 		}
+		::RE::NiPointer<::RE::NiAVObject> actorRoot;
+		::RE::NiNode*                     target = nullptr;
+		if (!ResolveTarget(a_actor, a_attachment, a_skeleton, actorRoot, target, a_error)) {
+			return result;
+		}
 		auto* source = ResolveSource(a_actor, a_source);
 		if (!source) {
 			Fail(a_error, "prop source resolved no equipped or loaded form");
@@ -170,7 +236,7 @@ namespace OSF::Props
 		result.sourceForm = source->formID;
 		result.object->name = "OSF_SceneProp";
 
-		if (!Attach(result, a_actor, a_attachment, a_error, a_skeleton)) {
+		if (!AttachToResolvedTarget(result, std::move(actorRoot), target, a_attachment, a_error, a_skeleton)) {
 			result.object.reset();
 			result.actorRoot.reset();
 			result.sourceForm = 0;
@@ -189,53 +255,12 @@ namespace OSF::Props
 			Fail(a_error, "scene prop instance is empty");
 			return false;
 		}
-		auto actorRoot = ResolveActorRoot(a_actor, a_skeleton);
-		if (!actorRoot) {
-			Fail(a_error, a_skeleton == Animation::SkeletonTarget::kFirstPerson
-				? "actor first-person 3D root is unavailable"
-				: "actor 3D root is unavailable");
+		::RE::NiPointer<::RE::NiAVObject> actorRoot;
+		::RE::NiNode*                     target = nullptr;
+		if (!ResolveTarget(a_actor, a_attachment, a_skeleton, actorRoot, target, a_error)) {
 			return false;
 		}
-		auto* target = ResolveAttachmentNode(actorRoot.get(), a_attachment.targetNode);
-		if (!target) {
-			Fail(a_error, "attachment node '" + a_attachment.targetNode +
-				"' was not found or is not an NiNode");
-			return false;
-		}
-
-		const bool want1P = a_skeleton == Animation::SkeletonTarget::kFirstPerson;
-		auto* current = a_instance.object->parent;
-		if (current != target) {
-			const bool attached = current ?
-				OSF::RE::Reparent(a_instance.object.get(), target, a_error) :
-				OSF::RE::AttachChild(target, a_instance.object.get(), a_error);
-			if (!attached) {
-				return false;
-			}
-		}
-
-		ApplyTransform(*a_instance.object, a_attachment);
-		if (want1P != a_instance.firstPersonFlags) {
-			OSF::Util::ApplyFirstPersonRenderFlags(a_instance.object.get(), want1P);
-			a_instance.firstPersonFlags = want1P;
-		}
-		if (want1P) {
-			OSF::Util::UpdateSubtree(a_instance.object.get());
-			if (current != target) {
-				::RE::BSFadeNode* fadeRoot = nullptr;
-				for (::RE::NiAVObject* n = target; n; n = n->parent) {
-					if (auto* fade = OSF::Util::GetAsFadeNode(n)) {
-						fadeRoot = fade;
-						break;
-					}
-				}
-				if (fadeRoot) {
-					OSF::Util::RegisterFadeNodeModel(fadeRoot);
-				}
-			}
-		}
-		a_instance.actorRoot = std::move(actorRoot);
-		return true;
+		return AttachToResolvedTarget(a_instance, std::move(actorRoot), target, a_attachment, a_error, a_skeleton);
 	}
 
 	bool PropService::Destroy(Instance& a_instance, std::string* a_error)

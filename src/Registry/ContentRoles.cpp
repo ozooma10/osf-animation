@@ -49,7 +49,7 @@ namespace OSF::Registry::Detail
 			if (!git->is_string()) {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name + "': 'gender' must be a string");
 			}
-			shorthand = ParseRoleGender(git->get<std::string>());
+			shorthand = ParseRoleGender(git->get_ref<const std::string&>());
 		}
 		std::optional<RoleGender> fromFilter;
 
@@ -83,14 +83,15 @@ namespace OSF::Registry::Detail
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
 					"': 'poseMode' must be a string ('override' or 'additive')");
 			}
-			const auto mode = ToLower(pit->get<std::string>());
+			const auto& rawMode = pit->get_ref<const std::string&>();
+			const auto  mode = ToLower(rawMode);
 			if (mode == "override") {
 				r.poseMode = Animation::PoseMode::kOverride;
 			} else if (mode == "additive") {
 				r.poseMode = Animation::PoseMode::kAdditive;
 			} else {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-					"': unknown 'poseMode' value '" + pit->get<std::string>() +
+					"': unknown 'poseMode' value '" + rawMode +
 					"' (expected 'override' or 'additive')");
 			}
 		}
@@ -112,10 +113,11 @@ namespace OSF::Registry::Detail
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
 					"': 'mask' must be a string naming a bone mask (" + Animation::BoneMask::KnownList() + ")");
 			}
-			const auto* named = Animation::BoneMask::Find(mit->get<std::string>());
+			const auto& rawMask = mit->get_ref<const std::string&>();
+			const auto* named = Animation::BoneMask::Find(rawMask);
 			if (!named) {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-					"': unknown 'mask' value '" + mit->get<std::string>() +
+					"': unknown 'mask' value '" + rawMask +
 					"' (expected one of: " + Animation::BoneMask::KnownList() + ")");
 			}
 			r.mask = named->id;  // canonical casing
@@ -125,14 +127,15 @@ namespace OSF::Registry::Detail
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
 					"': 'skeleton' must be a string ('thirdPerson' or 'firstPerson')");
 			}
-			const auto skel = ToLower(sit->get<std::string>());
+			const auto& rawSkel = sit->get_ref<const std::string&>();
+			const auto  skel = ToLower(rawSkel);
 			if (skel == "thirdperson") {
 				r.skeleton = Animation::SkeletonTarget::kThirdPerson;
 			} else if (skel == "firstperson") {
 				r.skeleton = Animation::SkeletonTarget::kFirstPerson;
 			} else {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-					"': unknown 'skeleton' value '" + sit->get<std::string>() +
+					"': unknown 'skeleton' value '" + rawSkel +
 					"' (expected 'thirdPerson' or 'firstPerson')");
 			}
 		}
@@ -172,7 +175,7 @@ namespace OSF::Registry::Detail
 				return a_ref;
 			};
 			if (qit->is_string()) {
-				r.equip.any = checkRef(qit->get<std::string>(), "any");
+				r.equip.any = checkRef(qit->get_ref<const std::string&>(), "any");
 			} else if (qit->is_object()) {
 				r.equip.male = checkRef(qit->value("male", std::string{}), "male");
 				r.equip.female = checkRef(qit->value("female", std::string{}), "female");
@@ -218,14 +221,13 @@ namespace OSF::Registry::Detail
 				"' is not defined in this file's top-level 'roles' registry");
 		}
 		json merged = ref->second.raw;
-		json overrides = a_entry;
-		overrides.erase("id");
-		merged.merge_patch(overrides);
+		merged.merge_patch(a_entry);
+		merged.erase("id");
 		// `gender`/`filters.gender` are one constraint: an override on one path drops the inherited
 		// other, so ParseRole's disagreement check doesn't trip.
-		const bool topGender = overrides.contains("gender");
+		const bool topGender = a_entry.contains("gender");
 		bool nestedGender = false;
-		if (const auto fit = overrides.find("filters"); fit != overrides.end() && fit->is_object()) {
+		if (const auto fit = a_entry.find("filters"); fit != a_entry.end() && fit->is_object()) {
 			nestedGender = fit->contains("gender");
 		}
 		if (topGender && !nestedGender) {
@@ -237,7 +239,7 @@ namespace OSF::Registry::Detail
 		}
 		PendingRole out;
 		out.role = ParseRole(merged, a_sceneId);
-		if (const auto nit = overrides.find("name"); nit != overrides.end()) {
+		if (const auto nit = a_entry.find("name"); nit != a_entry.end()) {
 			out.nameKind = (nit->is_string() && !nit->get_ref<const std::string&>().empty()) ?
 				RoleNameKind::kExplicit : RoleNameKind::kAnonymous;
 		} else {

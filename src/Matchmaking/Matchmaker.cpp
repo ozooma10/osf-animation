@@ -45,16 +45,16 @@ namespace OSF::Matchmaking
 		}
 
 		// Actorbase or race keywords count.
-		bool ActorHasKeyword(RE::Actor* a_actor, RE::BGSKeyword* a_keyword)
+		bool ActorHasKeyword(RE::TESNPC* a_npc, RE::TESRace* a_race, RE::BGSKeyword* a_keyword)
 		{
-			if (!a_actor || !a_keyword) {
+			if (!a_keyword) {
 				return false;
 			}
 			// Qualified: TESNPC's HasKeyword(string_view) hides BGSKeywordForm::HasKeyword(BGSKeyword*).
-			if (auto* npc = NpcOf(a_actor); npc && npc->BGSKeywordForm::HasKeyword(a_keyword)) {
+			if (a_npc && a_npc->BGSKeywordForm::HasKeyword(a_keyword)) {
 				return true;
 			}
-			if (auto* race = a_actor->race; race && race->BGSKeywordForm::HasKeyword(a_keyword)) {
+			if (a_race && a_race->BGSKeywordForm::HasKeyword(a_keyword)) {
 				return true;
 			}
 			return false;
@@ -63,11 +63,12 @@ namespace OSF::Matchmaking
 		// What role filters read from one actor, resolved once per query instead of per role x permutation.
 		struct ActorFacts
 		{
-			explicit ActorFacts(RE::Actor* a_actor) :
+			explicit ActorFacts(RE::Actor* a_actor, const RE::Actor* a_player) :
 				actor(a_actor),
-				sex(SexOf(a_actor)),
+				npc(NpcOf(a_actor)),
+				sex(npc ? npc->GetSex() : RE::SEX::kNone),
 				race(a_actor ? a_actor->race : nullptr),
-				isPlayer(a_actor && a_actor == static_cast<const RE::Actor*>(RE::PlayerCharacter::GetSingleton()))
+				isPlayer(a_actor && a_actor == a_player)
 			{}
 
 			bool HasKeyword(RE::TESFormID a_keyword)
@@ -75,12 +76,13 @@ namespace OSF::Matchmaking
 				auto [it, fresh] = keywordHits.try_emplace(a_keyword, false);
 				if (fresh) {
 					// The registry stores FormIDs, not pointers.
-					it->second = ActorHasKeyword(actor, RE::TESForm::LookupByID<RE::BGSKeyword>(a_keyword));
+					it->second = ActorHasKeyword(npc, race, RE::TESForm::LookupByID<RE::BGSKeyword>(a_keyword));
 				}
 				return it->second;
 			}
 
 			RE::Actor*                                actor;
+			RE::TESNPC*                               npc;
 			RE::SEX                                   sex;
 			RE::TESRace*                              race;
 			bool                                      isPlayer;
@@ -161,14 +163,15 @@ namespace OSF::Matchmaking
 			// Vanilla packs share a handful of AnimFurn* keywords across thousands of defs.
 			AnchorMatchCache anchorCache(a_anchor);
 
+			const auto* player = static_cast<const RE::Actor*>(RE::PlayerCharacter::GetSingleton());
 			std::vector<ActorFacts> facts;
 			facts.reserve(a_actors.size());
 			for (auto* actor : a_actors) {
-				facts.emplace_back(actor);
+				facts.emplace_back(actor, player);
 			}
 			// compatible[role * count + actor]: evaluated once per def so permutations are table lookups.
 			const auto n = static_cast<std::size_t>(count);
-			std::vector<std::uint8_t> compatible;
+			std::vector<std::uint8_t> compatible(n * n, 0);
 
 			std::vector<Candidate> pool;
 
@@ -191,16 +194,17 @@ namespace OSF::Matchmaking
 				} else if (a_mode == AnchorMode::kRequire) {
 					return;
 				}
-				Candidate c;
-				c.id = a_def.id;
-				c.priority = a_def.priority;
-				c.weight = a_def.weight;
-				compatible.assign(n * n, 0);
 				for (std::size_t role = 0; role < n; ++role) {
+					bool anyForRole = false;
 					for (std::size_t actorIndex = 0; actorIndex < n; ++actorIndex) {
-						compatible[role * n + actorIndex] =
+						const bool ok =
 							(a_roles.empty() || RoleNameMatches(a_roles[actorIndex], a_def.roles[role].name)) &&
 							RoleAcceptsFacts(a_def.roles[role], facts[actorIndex]);
+						compatible[role * n + actorIndex] = ok ? 1u : 0u;
+						anyForRole = anyForRole || ok;
+					}
+					if (!anyForRole) {
+						return;
 					}
 				}
 				auto order = FindRoleOrder(n,
@@ -208,6 +212,10 @@ namespace OSF::Matchmaking
 				if (!order) {
 					return;
 				}
+				Candidate c;
+				c.id = a_def.id;
+				c.priority = a_def.priority;
+				c.weight = a_def.weight;
 				c.order = std::move(*order);
 				pool.push_back(std::move(c));
 			});
@@ -283,7 +291,7 @@ namespace OSF::Matchmaking
 		if (!a_actor) {
 			return false;
 		}
-		ActorFacts facts{ a_actor };
+		ActorFacts facts{ a_actor, static_cast<const RE::Actor*>(RE::PlayerCharacter::GetSingleton()) };
 		return RoleAcceptsFacts(a_role, facts);
 	}
 
