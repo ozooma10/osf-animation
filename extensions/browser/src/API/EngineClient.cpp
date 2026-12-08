@@ -27,6 +27,26 @@ namespace OSF::API::EngineClient
 		if (accepted) context.release();
 		return accepted;
 	}
+	bool RequestContentReload(std::function<void(std::int32_t)> completed)
+	{
+		if (!g_api || !completed) return false;
+		constexpr auto version = 0x00010003u;
+		if (!EngineTableSupported(version, g_api->version, g_api->size, EngineRequiredSize(version))) {
+			// Browser still supports the published services 1.0 minimum.
+			if (!g_api->ReloadContent) return false;
+			completed(g_api->ReloadContent());
+			return true;
+		}
+		if (!g_api->RequestContentReload) return false;
+		using Completion = std::function<void(std::int32_t)>;
+		auto owned = std::make_unique<Completion>(std::move(completed));
+		if (!g_api->RequestContentReload([](std::int32_t count, void* value) noexcept {
+			std::unique_ptr<Completion> finish(static_cast<Completion*>(value));
+			try { (*finish)(count); } catch (...) { REX::ERROR("[UI] Browser reload completion failed"); }
+		}, owned.get())) return false;
+		owned.release();
+		return true;
+	}
 	void ReadJson(const char* text, void* context) noexcept
 	{
 		try { *static_cast<nlohmann::json*>(context)=nlohmann::json::parse(text); }
@@ -56,39 +76,39 @@ namespace OSF::API::EngineClient
 				return std::unique_ptr<Catalog::Snapshot>{};
 			BrowserClipLibrary::Decorate(*snapshot);
 			return snapshot;
-		}, [this] { Post([this] { PublishPending(); }); });
+		}, [this] { Post([this] { PublishPending(); }); }, false);
+	}
+	void CatalogData::SetActive(bool active)
+	{
+		if (!m_refresh) return;
+		if (active && m_refreshFailed) {
+			m_refreshFailed = false;
+			m_refresh->Request();
+		}
+		m_refresh->SetActive(active);
+		if (active) PublishPending();
 	}
 	void CatalogData::PublishPending()
 	{
 		// Publish only in frame commands, never a nested metadata getter: references
 		// returned by Find/FileStats remain valid throughout the current command.
 		if (m_refresh) if (auto completed = m_refresh->Publish(m_snapshot)) {
+			m_refreshFailed = !completed->success;
 			if (completed->success) m_durationDirty.store(true, std::memory_order_release);
-			if (completed->scan) Browser::ClipDurationCache::Scan(m_snapshot->clips, m_onDurationsChanged);
-			Refresh();
+			if (completed->scan) Browser::ClipDurationCache::Scan(m_snapshot, m_onDurationsChanged);
 			if (!completed->success) REX::ERROR("[UI] Could not refresh catalog metadata; retaining the previous catalog");
 			if (m_onChanged) m_onChanged(completed->success);
 		}
 	}
-	void CatalogData::Refresh()
-	{
-		if (!m_durationDirty.exchange(false, std::memory_order_acq_rel)) return;
-		Browser::ClipDurationCache::RefreshDecoded();
-		for (auto& scene : m_snapshot->nodes) for (auto& stage : scene.stages) {
-			if (!stage.durationKey.empty()) {
-				stage.loopSec = Browser::ClipDurationCache::Lookup(stage.durationKey).value_or(-1.0f);
-			}
-		}
-	}
 	const Catalog::Node* CatalogData::Find(std::string_view id)
 	{
-		Refresh();
+		if (!m_snapshot) return nullptr;
 		const auto equal=[](char a,char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
 		const auto it=std::ranges::find_if(m_snapshot->nodes,[&](const auto& s) { return std::ranges::equal(s.id,id,equal); });
 		return it == m_snapshot->nodes.end() ? nullptr : &*it;
 	}
-	void CatalogData::ForEachDef(const std::function<void(const Catalog::Node&)>& fn) { Refresh(); for (const auto& scene:m_snapshot->nodes) fn(scene); }
-	const std::vector<Catalog::File>& CatalogData::FileStats() { Refresh(); return m_snapshot->files; }
-	const std::vector<std::string>& CatalogData::LoadErrors() { Refresh(); return m_snapshot->errors; }
-	std::size_t CatalogData::Size() { Refresh(); return m_snapshot->nodes.size(); }
+	void CatalogData::ForEachDef(const std::function<void(const Catalog::Node&)>& fn) { if (m_snapshot) for (const auto& scene:m_snapshot->nodes) fn(scene); }
+	const std::vector<Catalog::File>& CatalogData::FileStats() { static const std::vector<Catalog::File> empty; return m_snapshot ? m_snapshot->files : empty; }
+	const std::vector<std::string>& CatalogData::LoadErrors() { static const std::vector<std::string> empty; return m_snapshot ? m_snapshot->errors : empty; }
+	std::size_t CatalogData::Size() { return m_snapshot ? m_snapshot->nodes.size() : 0; }
 }

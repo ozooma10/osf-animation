@@ -6,6 +6,7 @@
 #include "API/BrowserSession.h"
 #include "API/BrowserLaunchSequence.h"
 #include "API/BrowserJsonTransport.h"
+#include "API/BrowserImportReload.h"
 #include "API/UIBridgeCatalog.h"
 #include "API/UIBridgeWorld.h"
 
@@ -43,7 +44,6 @@ namespace OSF::API
 	{
 		using json = nlohmann::json;
 		using UIBridgeCatalog::BuildImportTextReport;
-		using UIBridgeCatalog::BuildCatalog;
 		using UIBridgeCatalog::BuildFileReport;
 		using UIBridgeCatalog::BuildWheelData;
 		using UIBridgeCatalog::IsWheelEntryEligible;
@@ -95,6 +95,7 @@ namespace OSF::API
 			std::string  tagPrefix;
 			std::int32_t targetToken = 0;  // 0 = player-only
 			std::string  targetName;
+			std::optional<UIBridgeCatalog::WheelRequest> request;
 		};
 		PendingWheel g_wheel;
 
@@ -293,14 +294,38 @@ namespace OSF::API
 		}
 
 		// Command handlers run on the game main thread.
-		void SendCatalog(const char* view, bool library)
+		const char* CatalogMessageType(bool library)
 		{
-			json payload = { { "revision", g_catalogRevision } };
-			payload["scenes"] = BuildCatalog(library);
-			SendJson(view, library ? "osf.animation.library.data" : "osf.animation.catalog.data", payload);
+			return library ? "osf.animation.library.data" : "osf.animation.catalog.data";
 		}
 
-		void OnCatalogGet(const char*, const char*, const char* a_srcView, void*) noexcept
+		BrowserCatalogReplies& CatalogReplies()
+		{
+			static auto* replies = new BrowserCatalogReplies(
+				[] { return UIBridgeCatalog::PrepareCatalogReplies(g_catalogRevision); },
+				[] { EngineClient::Post([] { CatalogReplies().Publish(); }); },
+				[](const std::string& view, bool library, std::shared_ptr<const std::string> text) {
+					const char* type = CatalogMessageType(library);
+					if (!g_jsonTransport.Send(view, type, std::move(text)))
+						REX::ERROR("[UI] refused '{}' delivery to '{}'", type, view);
+				});
+			return *replies;
+		}
+
+		void SendCatalog(const char* view, bool library, const char* request = nullptr)
+		{
+			if (request && BoolOr(ParsePayload(request), "newDocument", false))
+				g_jsonTransport.Cancel(view, CatalogMessageType(library));
+			auto& data = EngineClient::CatalogData::GetSingleton();
+			data.SetActive(true);
+			if (data.TakeDurationChanges()) {
+				CatalogReplies().Refresh(view, g_viewVisible);
+				if (g_viewVisible) return;
+			}
+			CatalogReplies().Request(view, library);
+		}
+
+		void OnCatalogGet(const char*, const char* a_payload, const char* a_srcView, void*) noexcept
 		{
 			SendJson(a_srcView, "osf.animation.version", json{
 				{ "plugin", SFSE::GetPluginName() },
@@ -310,13 +335,13 @@ namespace OSF::API
 				// The view never scans the player; this is its only sex-badge channel.
 				{ "playerSex", RefSexTag(RE::PlayerCharacter::GetSingleton()) },
 			});
-			SendCatalog(a_srcView, false);
+			SendCatalog(a_srcView, false, a_payload);
 		}
 
 		// The view caches this; metadata publication also refreshes an already-visible library.
-		void OnLibraryGet(const char*, const char*, const char* a_srcView, void*) noexcept
+		void OnLibraryGet(const char*, const char* a_payload, const char* a_srcView, void*) noexcept
 		{
-			SendCatalog(a_srcView, true);
+			SendCatalog(a_srcView, true, a_payload);
 		}
 
 		void OnImportsGet(const char*, const char*, const char* a_srcView, void*) noexcept
@@ -366,43 +391,37 @@ namespace OSF::API
 			return true;
 		}
 
-		bool g_importReloading = false;
-		std::function<void(bool)> g_finishImportReload;
+		BrowserImportReload g_importReload;
 
 		void OnImportsReload(const char*, const char*, const char* a_srcView, void*) noexcept
 		{
-			if (g_importReloading) {
+			const auto begun = std::chrono::steady_clock::now();
+			const auto token = g_importReload.Begin([view = std::string(a_srcView), begun](std::int32_t count, bool ok) {
+				json reply{ { "ok", ok }, { "durationMs", std::chrono::duration<float, std::milli>(
+					std::chrono::steady_clock::now() - begun).count() } };
+				if (count >= 0) reply["scenes"] = count;
+				if (ok) {
+					reply["report"] = BuildFileReport();
+					reply["catalogRevision"] = g_catalogRevision;
+				} else reply["error"] = count < 0 ? "Pack reload failed or was canceled." :
+					"Packs reloaded, but catalog metadata could not be refreshed.";
+				SendJson(view.c_str(), "osf.animation.imports.reloadResult", reply);
+			});
+			if (!token) {
 				SendJson(a_srcView, "osf.animation.imports.reloadResult",
 					json{ { "ok", false }, { "error", "A pack reload is already running." } });
 				return;
 			}
-			g_importReloading = true;
-			const auto begun = std::chrono::steady_clock::now();
-			json reply;
 			try {
-				reply["scenes"] = EngineClient::Get().ReloadContent();
-				// ContentReloaded requests an asynchronous refresh. Reply only after its
-				// completed metadata has reached the frame owner, never with the old report.
-				g_finishImportReload = [view = std::string(a_srcView), begun, reply = std::move(reply)](bool ok) mutable {
-					reply["ok"] = ok;
-					if (ok) reply["report"] = BuildFileReport();
-					else reply["error"] = "Packs reloaded, but catalog metadata could not be refreshed.";
-					reply["durationMs"] = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begun).count();
-					g_importReloading = false;
-					SendJson(view.c_str(), "osf.animation.imports.reloadResult", reply);
-				};
-				return;
-			} catch (const std::exception& e) {
-				reply = { { "ok", false }, { "error", std::string{ "Reload failed: " } + e.what() } };
-				REX::ERROR("[UI] Imports pack reload failed: {}", e.what());
-			} catch (...) {
-				reply = { { "ok", false }, { "error", "Reload failed with an unknown exception." } };
-				REX::ERROR("[UI] Imports pack reload failed with an unknown exception");
-			}
-			reply["durationMs"] = std::chrono::duration<float, std::milli>(
-				std::chrono::steady_clock::now() - begun).count();
-			g_importReloading = false;
-			SendJson(a_srcView, "osf.animation.imports.reloadResult", reply);
+				if (EngineClient::RequestContentReload([token](std::int32_t count) {
+					if (!g_importReload.EngineCompleted(token, count)) return;
+					// ContentReloaded already requested this metadata. If it published first,
+					// consume it now; otherwise the metadata callback finishes the reply.
+					if (auto published = EngineClient::CatalogData::GetSingleton().LatestPublication())
+						g_importReload.MetadataPublished(*published);
+				})) return;
+			} catch (...) { REX::ERROR("[UI] Imports pack reload request failed"); }
+			g_importReload.EngineCompleted(token, -1);
 		}
 
 		void OnImportsCopy(const char*, const char* a_payload, const char* a_srcView, void*) noexcept
@@ -819,13 +838,22 @@ namespace OSF::API
 			SendJson(a_srcView, "osf.animation.activeLaunches", BuildActiveScenes());
 		}
 
+		bool ReplyToPendingWheel()
+		{
+			return UIBridgeCatalog::ReplyToWheelWhenReady(g_wheel.request, [](const std::string& view, const json& data) {
+				SendJson(view.c_str(), "osf.animation.wheel.data", data);
+			});
+		}
+
 		void OnWheelGet(const char*, const char* a_payload, const char* a_srcView, void*) noexcept
 		{
 			const json j = ParsePayload(a_payload);
 			const std::string prefix = j.is_object() && j.contains("tagPrefix") && j["tagPrefix"].is_string()
 			                             ? j["tagPrefix"].get<std::string>()
 			                             : std::string{ "player.emote." };
-			SendJson(a_srcView, "osf.animation.wheel.data", BuildWheelData(prefix));
+			g_wheel.request = UIBridgeCatalog::WheelRequest{ a_srcView, prefix };
+			EngineClient::CatalogData::GetSingleton().SetActive(true);
+			ReplyToPendingWheel();
 		}
 
 		// Payload is the complete ordered loadout; `reset:true` returns to derived defaults.
@@ -880,6 +908,7 @@ namespace OSF::API
 			}
 			// The view applied these pins optimistically; re-shipping the whole catalog would also drop its cast match.
 			if (Serialization::WheelPins::SetEntries(entries)) {
+				CatalogReplies().Invalidate();
 				REX::DEBUG("[UI] animation wheel customized with {} entr{}", entries.size(), entries.size() == 1 ? "y" : "ies");
 			}
 		}
@@ -979,6 +1008,10 @@ namespace OSF::API
 		void OnShown()
 		{
 			g_viewVisible = true;
+			auto& data = EngineClient::CatalogData::GetSingleton();
+			data.SetActive(true);
+			if (data.TakeDurationChanges()) CatalogReplies().Refresh(kViewId, true);
+			else CatalogReplies().Show(kViewId);
 			BrowserInput::SetVisible(EngineClient::Get(), true);
 			ReplayBrowser(nullptr, nullptr, kViewId, nullptr);
 			const auto* target = ResolveToken(g_openPickToken);
@@ -990,6 +1023,8 @@ namespace OSF::API
 		void OnHidden()
 		{
 			g_viewVisible = false;
+			EngineClient::CatalogData::GetSingleton().SetActive(false);
+			CatalogReplies().Hide();
 			g_launchRequests.SupersedeReplies();
 			g_jsonTransport.Clear();
 			g_relativePointerTraceActive = false;
@@ -1125,11 +1160,8 @@ namespace OSF::API
 
 	void PushCatalogUpdate()
 	{
-		if (!BrowserSession::Available() || !g_viewVisible) {
-			return;  // the next document fetches current data on init
-		}
-		REX::DEBUG("[UI] clip durations updated — re-pushing catalog to view '{}'", kViewId);
-		SendCatalog(kViewId, false);
+		EngineClient::CatalogData::GetSingleton().TakeDurationChanges();
+		CatalogReplies().Refresh(kViewId, BrowserSession::Available() && g_viewVisible);
 	}
 
 	bool BrowserVisible() { return g_viewVisible.load(); }
@@ -1166,6 +1198,7 @@ namespace OSF::API
 				}
 			}
 			const bool ok = g_ui.RequestMenu(kViewId, true);
+			if (ok) EngineClient::CatalogData::GetSingleton().SetActive(true);
 			REX::DEBUG("[UI] OpenBrowser: RequestMenu('{}', open) -> {}", kViewId, ok);
 		}, false);
 		return true;
@@ -1217,6 +1250,7 @@ namespace OSF::API
 			// Covers an already-open view; the osf.opened replay covers a fresh one.
 			SendWheelMode();
 			const bool ok = g_ui.RequestMenu(kViewId, true);
+			if (ok) EngineClient::CatalogData::GetSingleton().SetActive(true);
 			REX::DEBUG("[UI] OpenWheel: RequestMenu('{}', open) -> {} (prefix '{}', target: {})",
 				kViewId, ok, g_wheel.tagPrefix, g_wheel.targetToken != 0 ? g_wheel.targetName : "player-only");
 		}, false);
@@ -1254,16 +1288,21 @@ namespace OSF::API
 		BrowserSession::RegisterSend("osf.animation.requestClose", &OnRequestClose);
 
 		EngineClient::CatalogData::GetSingleton().Initialize([](bool ok) {
-			if (ok) ++g_catalogRevision;
-			if (auto finish = std::exchange(g_finishImportReload, {})) {
-				finish(ok);
+			if (ok) {
+				++g_catalogRevision;
+				EngineClient::CatalogData::GetSingleton().TakeDurationChanges();
+				CatalogReplies().Invalidate();
+				// A document can request its wheel before the host's first visible frame.
+				if (!ReplyToPendingWheel() && g_wheel.active)
+					SendJson(kViewId, "osf.animation.wheel.data", BuildWheelData(g_wheel.tagPrefix));
+			}
+			if (g_importReload.MetadataPublished(ok)) {
 				return; // reloadResult already makes the document request the fresh catalog/library.
 			}
 			if (!ok || !g_viewVisible) return;
-			PushCatalogUpdate();
+			SendCatalog(kViewId, false);
 			SendCatalog(kViewId, true);
 			SendJson(kViewId, "osf.animation.imports.data", BuildFileReport());
-			if (g_wheel.active) SendJson(kViewId, "osf.animation.wheel.data", BuildWheelData(g_wheel.tagPrefix));
 		}, &PushCatalogUpdate);
 		const auto subscription = EngineClient::Get().Subscribe([](EngineEvent event, void*) noexcept {
 			try {
@@ -1272,7 +1311,7 @@ namespace OSF::API
 						// The engine revoked mechanisms and scene handles; never restore the old world.
 						g_orbitHeld = false;
 						g_closeStops.clear(); g_resumeSpeeds.clear(); g_lastHandle = 0;
-						g_finishImportReload = {}; g_importReloading = false;
+						g_importReload.Reset();
 						OnHidden();
 						UIBridgeWorld::ClearWorldTokens();
 						++g_worldGeneration;
@@ -1292,6 +1331,7 @@ namespace OSF::API
 			SceneEventType::kSceneBegin | SceneEventType::kSceneEnd) : 0;
 		BrowserSession::FinishRegistration(subscription != 0 && admissionSubscription != 0);
 		if (!BrowserSession::Available()) return;
+		// Registration and reloads retain scan intent. Opening the browser or wheel wakes the worker.
 		EngineClient::CatalogData::GetSingleton().Invalidate(true);
 		REX::INFO("[Feature] OSF UI connected (API {}.{}); relative pointer {}",
 			g_ui.Version() >> 16, g_ui.Version() & 0xFFFF, g_relativePointerRegistered ? "REGISTERED" : "UNAVAILABLE");

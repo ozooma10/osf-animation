@@ -678,8 +678,10 @@ namespace OSF::Testing::AnimationSmoke
 				break;
 			case 14: {
 				const auto page=BrowserReport();
-				if (!WaitFeature("integration.browser-input",page.value("clickedTrusted",false) && page.value("importsOpen",false),15,"Real pointer input did not open the Imports panel")) break;
-				if (!Check("integration.browser-input",true,"Owned Windows pointer input reached the real page and opened Imports")) return;
+				if (!WaitFeature("integration.browser-input",page.value("clickedTrusted",false) && page.value("importsOpen",false) &&
+					page.value("reloadedScenes",0) > 0,20,"Imports did not open and display the completed pack reload")) break;
+				g.snapshot["browserReloadedScenes"] = page.at("reloadedScenes");
+				if (!Check("integration.browser-input",true,"Trusted click opened Imports; Reload Content returned a fresh catalog revision and rendered its scene count")) return;
 				ExternalAction(""); BrowserProbe::Views().RequestMenu(BrowserProbe::kViewId,false); Phase(11); break;
 			}
 			case 15: {

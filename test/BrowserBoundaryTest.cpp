@@ -10,6 +10,8 @@ void RunBrowserCatalogJsonBenchmark();
 #include "API/BrowserSessionQueue.h"
 #include "API/BrowserLaunchSequence.h"
 #include "API/BrowserJsonTransport.h"
+#include "API/BrowserClipLibrary.h"
+#include "API/BrowserImportReload.h"
 #include "API/EngineServiceState.h"
 #include "API/BrowserForwarder.h"
 #include "API/BrowserInput.h"
@@ -81,18 +83,125 @@ namespace
 		auto completed = queue.Publish(current);
 		Check(offThread && calls == 2 && completed && completed->success && completed->scan && current->errors[0] == "2",
 			"overlapping refreshes coalesce, discard stale result, and retain requested scan");
-		Check(!queue.Publish(current), "completed catalog publishes once");
+		Check(!queue.Publish(current) && queue.LatestPublished(), "a metadata result published before its reload completion is immediately available");
 		queue.Request(); wait(2); completed = queue.Publish(current);
 		Check(completed && !completed->success && current->errors[0] == "2", "failed refresh reports failure without clearing last good catalog");
 		queue.Request(); wait(3); completed = queue.Publish(current);
 		Check(completed && !completed->success && current->errors[0] == "2", "throwing loader remains retryable");
 		queue.Request(true); wait(4);
 		queue.Request();
-		Check(!queue.Publish(current), "already completed result is rejected after a newer invalidation");
+		Check(!queue.Publish(current) && !queue.LatestPublished(), "new reload waits for its metadata even when an earlier refresh completed");
 		releaseLatest.set_value();
 		wait(5); completed = queue.Publish(current);
 		Check(completed && completed->success && completed->scan && current->errors[0] == "6",
 			"replacement retains scan intent even when previous ready result was never adopted");
+	}
+
+	void RunCatalogReplyTests()
+	{
+		using OSF::Test::Check;
+		using Replies = OSF::API::BrowserCatalogReplies;
+		const auto owner = std::this_thread::get_id();
+		std::promise<void> entered, release;
+		auto gate = release.get_future();
+		std::atomic<int> finished{};
+		std::atomic<bool> offThread{};
+		int revision = 1, prepared = 0;
+		bool available = false;
+		std::vector<std::shared_ptr<const std::string>> sent;
+		Replies replies([&]() -> Replies::Queue::Work {
+			if (!available) return {};
+			++prepared;
+			return [&, revision] {
+				offThread = std::this_thread::get_id() != owner;
+				if (revision == 1) { entered.set_value(); gate.wait(); }
+				if (revision == 3) throw std::runtime_error("failed presentation");
+				auto result = std::make_unique<Replies::Documents>();
+				(*result)[0] = "catalog" + std::to_string(revision);
+				(*result)[1] = "library" + std::to_string(revision);
+				return result;
+			};
+		}, [&] { ++finished; }, [&](const std::string&, bool, std::shared_ptr<const std::string> text) {
+			sent.push_back(std::move(text));
+		});
+		const auto wait = [&](int count) {
+			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+			while (finished < count && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Check(finished >= count, "catalog presentation worker finishes");
+		};
+		replies.Request("view", false);
+		replies.Request("view", true);
+		Check(prepared == 0 && sent.empty(), "cold document requests wait for real metadata");
+		available = true;
+		replies.Invalidate();
+		Check(entered.get_future().wait_for(std::chrono::seconds(3)) == std::future_status::ready, "catalog presentation starts");
+		replies.Request("view", true);
+		Check(prepared == 1, "repeated bootstrap requests share a single build across lanes");
+		++revision; replies.Invalidate(); release.set_value(); wait(1); replies.Publish();
+		Check(offThread && prepared == 2 && sent.size() == 2 && *sent[0] == "catalog2" && *sent[1] == "library2",
+			"superseded or half-built catalog cannot publish; latest pair drains each waiting lane once");
+		replies.Request("fresh document", true);
+		Check(prepared == 2 && sent.size() == 3 && sent.back() == sent[1], "new document reuses immutable encoded library bytes");
+		++revision; replies.Invalidate(); replies.Request("old view", true); wait(2); replies.Publish();
+		Check(sent.size() == 3, "failed build never delivers a stale snapshot");
+		replies.Hide(); ++revision; replies.Request("new view", false); wait(3);
+		replies.Request("new view", false);
+		Check(sent.size() == 4 && *sent.back() == "catalog4" && prepared == 4,
+			"next request retries failed build; hidden view cannot receive completion; canceled notification recovers on demand");
+		replies.Hide();
+		++revision; replies.Refresh("old view", false);
+		Check(sent.size() == 4 && prepared == 4, "duration update in a hidden retained document avoids inactive presentation work");
+		replies.Show("reopened view"); wait(4); replies.Publish();
+		Check(sent.size() == 6 && *sent[4] == "catalog5" && *sent[5] == "library5",
+			"reopening a retained document publishes both changed duration lanes without another client request");
+	}
+
+	void RunBrowserReloadTests()
+	{
+		using namespace OSF::API;
+		using OSF::Test::Check;
+		BrowserImportReload reload;
+		std::vector<std::pair<std::int32_t, bool>> replies;
+		const auto finish = [&](std::int32_t count, bool ok) { replies.emplace_back(count, ok); };
+		const auto first = reload.Begin(finish);
+		Check(first && !reload.Begin(finish) && !reload.MetadataPublished(true), "busy reload refuses overlapping action; earlier metadata cannot complete it");
+		Check(reload.EngineCompleted(first, 0) && replies.empty(), "an empty new registry still waits for its own metadata");
+		Check(reload.MetadataPublished(true) && replies == decltype(replies){{0, true}}, "reload publishes count and matching metadata exactly once");
+		const auto second = reload.Begin(finish);
+		Check(!reload.EngineCompleted(first, 99) && reload.EngineCompleted(second, 81) && reload.MetadataPublished(false) &&
+			replies.back() == std::pair{81, false}, "metadata failure retains the real reload count without exposing a stale report");
+		const auto stale = reload.Begin(finish); reload.Reset();
+		const auto next = reload.Begin(finish);
+		Check(!reload.EngineCompleted(stale, 22) && !reload.MetadataPublished(true) && !reload.EngineCompleted(next, -1) &&
+			replies.size() == 3 && replies.back() == std::pair{-1, false}, "world reset invalidates old completions and failed reloads reply once");
+
+		OSFEngineAPI api{};
+		static int legacyCalls{}, workerRegistrations{}, legacyRegistrations{};
+		static ContentReloadCallback callback{};
+		static void* context{};
+		api.ReloadContent = [] { ++legacyCalls; return 91; };
+		api.RegisterClipSourceProvider = [](const char*, ClipSceneProvider, void*) { ++legacyRegistrations; return true; };
+		api.RegisterWorkerClipSourceProvider = [](const char*, ClipSceneProvider, void*) { ++workerRegistrations; return true; };
+		api.RequestContentReload = [](ContentReloadCallback fn, void* state) { callback = fn; context = state; return true; };
+		std::int32_t count{-2};
+		const auto receive = [&](std::int32_t value) { count = value; };
+		api.version = 0x00010002; api.size = static_cast<std::uint32_t>(offsetof(OSFEngineAPI, RequestContentReload));
+		Check(EngineRequiredSize(api.version) == api.size && EngineClient::Connect(&api) &&
+			EngineClient::RequestContentReload(receive) && count == 91 && !callback &&
+			BrowserClipLibrary::Install() && legacyRegistrations == 1 && !workerRegistrations,
+			"services 1.2 retains exact old prefix and Browser uses the original reload/provider slots");
+		api.version = kOSFEngineAPIVersion;
+		Check(!EngineTableSupported(0x00010003, api.version, api.size, EngineRequiredSize(0x00010003)),
+			"truncated services 1.3 does not expose async tail");
+		api.size = sizeof(api); count = -2;
+		Check(EngineClient::Connect(&api) && EngineClient::RequestContentReload(receive) && count == -2 && callback && legacyCalls == 1 &&
+			BrowserClipLibrary::Install() && workerRegistrations == 1 && legacyRegistrations == 1,
+			"current Browser requests async reload without executing the synchronous slot and opts only its own provider into worker execution");
+		callback(315, context);
+		Check(count == 315, "accepted async callback carries the eventual published scene count");
+		api.RequestContentReload = [](ContentReloadCallback, void*) { return false; };
+		Check(!EngineClient::RequestContentReload(receive) && count == 315, "refused request produces no completion");
+		EngineClient::Connect(nullptr);
 	}
 
 	void RunBrowserLaunchSequenceTests()
@@ -240,7 +349,9 @@ int main(int argc, char** argv)
 	RunBrowserCatalogJsonTests();
 	RunHostRequirementsTests();
 	RunBrowserClipLibraryTests();
+	RunBrowserReloadTests();
 	RunCatalogRefreshTests();
+	RunCatalogReplyTests();
 	RunBrowserLaunchSequenceTests();
 	{
 		using Transport = BrowserJsonTransport;
@@ -296,6 +407,18 @@ int main(int argc, char** argv)
 		frame();
 		Check(emitted.size() == 4 && emitted[0].type == "catalog" && emitted[1].type == "library" &&
 			emitted[2].type == "catalog" && emitted[3].type == "library", "overlapping JSON streams share one fair frame budget");
+		const auto catalogId = json::parse(emitted[0].text)["id"];
+		const auto libraryId = json::parse(emitted[1].text)["id"];
+		transport.Cancel("another view", "library");
+		transport.Cancel("osf.animation/browser", "catalog");
+		emitted.clear();
+		Check(send("catalog", large), "replacement document can restart its first catalog request using cached bytes");
+		frame();
+		const auto continued = json::parse(emitted.at(0).text);
+		const auto restarted = json::parse(emitted.at(1).text);
+		Check(emitted[0].type == "library" && continued["id"] == libraryId && continued["index"] == 2 &&
+			emitted[1].type == "catalog" && restarted["id"] != catalogId && restarted["index"] == 0,
+			"new document restarts only its own view and type at chunk zero under a fresh transfer ID");
 		transport.Clear(); emitted.clear();
 		Check(send("library", large), "new document can start immediately after hide/reset");
 		frame();
@@ -527,6 +650,14 @@ int main(int argc, char** argv)
 	bool lastCatalogSuccess{};
 	auto& catalogData = EngineClient::CatalogData::GetSingleton();
 	catalogData.Initialize([&](bool ok) { lastCatalogSuccess = ok; ++catalogUpdates; });
+	std::optional<UIBridgeCatalog::WheelRequest> pendingWheel{{"cold view", "player.emote."}};
+	int wheelReplies{};
+	const auto receiveWheel = [&](const std::string& view, const nlohmann::json& data) {
+		++wheelReplies;
+		Check(view == "cold view" && data["entries"].size() == 1, "first wheel reply uses real metadata and the requesting view");
+	};
+	Check(!UIBridgeCatalog::ReplyToWheelWhenReady(pendingWheel, receiveWheel) && pendingWheel && !wheelReplies,
+		"wheel request before metadata and host visibility remains pending without an authoritative empty reply");
 	const auto awaitCatalog = [&](int updates) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 		while (catalogUpdates < updates && std::chrono::steady_clock::now() < deadline) {
@@ -534,18 +665,31 @@ int main(int argc, char** argv)
 		}
 		Check(catalogUpdates == updates, "catalog completion returns to the frame queue");
 	};
-	catalogData.Invalidate(); awaitCatalog(1);
+	catalogData.Invalidate(); catalogData.Invalidate();
+	std::this_thread::sleep_for(std::chrono::milliseconds(30));
+	Check(reads == 0 && !catalogData.Snapshot(), "registration and invalidation leave private Browser metadata dormant");
+	catalogData.SetActive(true); awaitCatalog(1);
+	Check(UIBridgeCatalog::ReplyToWheelWhenReady(pendingWheel, receiveWheel) && !pendingWheel && wheelReplies == 1,
+		"worker completion before visibility answers the retained cold wheel request");
+	Check(!UIBridgeCatalog::ReplyToWheelWhenReady(pendingWheel, receiveWheel) && wheelReplies == 1,
+		"completed or cleared wheel requests cannot replay on a later publication");
 	Check(lastCatalogSuccess, "initial metadata refresh succeeded");
 
 	namespace Catalog=UIBridgeCatalog;
-	const auto cards=Catalog::BuildCatalog(false);
+	const auto getCards = [](bool library) {
+		const auto work = Catalog::PrepareCatalogReplies(7);
+		const auto payload = nlohmann::json::parse((*work())[library]);
+		OSF::Test::Check(payload["revision"] == 7, "serialized Browser payload includes its metadata revision");
+		return payload.at("scenes");
+	};
+	const auto cards=getCards(false);
 	Check(cards.size() == 1 && cards[0]["id"] == "custom.wave", "catalog uses public copied metadata and excludes missing/library entries");
 	Check(cards[0]["estSec"] == 6.0f && cards[0]["stages"][0]["loopSec"] == 3.0f, "authored loop durations retain presentation estimates");
 	Check(cards[0]["sourceKind"] == "authoredScene" && cards[0]["placement"] == "followActor" &&
 		!cards[0].contains("hideApparel") && cards[0]["playerInputLock"] == emote.playerInputLock &&
 		!cards[0].contains("stripActors") && !cards[0].contains("lockPlayer") && !cards[0].contains("inPlace") && !cards[0].contains("curated"),
 		"browser catalog publishes canonical policy and source fields only");
-	const auto clips=Catalog::BuildCatalog(true);
+	const auto clips=getCards(true);
 	Check(clips.size() == 1 && clips[0]["estSec"] == 4.0f && clips[0]["sourceKind"] == "curatedAnimation" && !clips[0].contains("curated") && !clips[0].contains("inPlace") && !clips[0].contains("lockPlayer") && !clips[0].contains("stripActors"), "library frozen-stage timing is preserved");
 	Check(Catalog::BuildWheelData("")["entries"].size() == 1, "wheel defaults preserve case-insensitive tag eligibility");
 	OSF::Serialization::WheelPins::customized=true;
@@ -559,29 +703,33 @@ int main(int argc, char** argv)
 	Check(!Catalog::BuildImportTextReport("unknown"), "unknown import path cannot read arbitrary files");
 	Check(reads == 1, "browser caches one owned metadata snapshot");
 	catalog.nodes.front().name="Updated";
-	EngineClient::CatalogData::GetSingleton().Invalidate();
+	catalogData.SetActive(false);
+	catalogData.Invalidate();
+	std::this_thread::sleep_for(std::chrono::milliseconds(30));
+	Check(reads == 1 && catalogData.Find("custom.wave")->name == "Wave", "hidden reload retains metadata without reading it");
+	catalogData.SetActive(true);
 	awaitCatalog(2);
-	Check(Catalog::BuildCatalog(false)[0]["title"] == "Updated" && reads == 2, "catalog invalidation refreshes copied metadata");
+	Check(getCards(false)[0]["title"] == "Updated" && reads == 2, "catalog invalidation refreshes copied metadata");
 	catalogData.InvalidateDurations();
-	Check(Catalog::BuildCatalog(false)[0]["title"] == "Updated" && reads == 2, "duration changes do not rebuild or reparse static metadata");
+	Check(catalogData.TakeDurationChanges() && getCards(false)[0]["title"] == "Updated" && reads == 2, "duration changes do not rebuild or reparse static metadata");
 	catalog.nodes.front().name="After reset";
 	cancelNextPost = true; catalogData.Invalidate();
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 	while (!canceledPosts && std::chrono::steady_clock::now() < deadline) {
 		OSF::Util::NativeMainThreadQueue::Drain(); std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	Check(canceledPosts == 1 && catalogUpdates == 2 && Catalog::BuildCatalog(false)[0]["title"] == "Updated",
+	Check(canceledPosts == 1 && catalogUpdates == 2 && getCards(false)[0]["title"] == "Updated",
 		"canceled frame completion does not publish from getters or clear previous metadata");
 	catalogData.PublishPending();
-	Check(catalogUpdates == 3 && Catalog::BuildCatalog(false)[0]["title"] == "After reset" && reads == 3,
+	Check(catalogUpdates == 3 && getCards(false)[0]["title"] == "After reset" && reads == 3,
 		"world-reset frame callback resumes retained metadata without another read");
 	catalogTextOverride = "{\"schema\":3,\"scenes\":[{\"id\":\"partial\"}]}";
 	catalogData.Invalidate(); awaitCatalog(4);
-	Check(!lastCatalogSuccess && Catalog::BuildCatalog(false)[0]["title"] == "After reset" && reads == 4,
+	Check(!lastCatalogSuccess && getCards(false)[0]["title"] == "After reset" && reads == 4,
 		"malformed catalog reports failure and retains the last good snapshot through the real Browser worker");
 	catalogTextOverride.reset(); catalog.nodes.front().name = "Recovered";
 	catalogData.Invalidate(); awaitCatalog(5);
-	Check(lastCatalogSuccess && Catalog::BuildCatalog(false)[0]["title"] == "Recovered" && reads == 5,
+	Check(lastCatalogSuccess && getCards(false)[0]["title"] == "Recovered" && reads == 5,
 		"catalog parsing recovers on the next request after a malformed response");
 	return OSF::Test::Finish("browser boundary");
 }

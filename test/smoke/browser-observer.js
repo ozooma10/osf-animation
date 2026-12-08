@@ -3,6 +3,7 @@
   const bridge = window.osfui;
   if (!bridge) return;
   let runId = "", clicked = false;
+  let catalogRevision = 0, reloadFrom = null, reloadCount = 0;
   const seen = new Set();
   const transfers = new Map();
   const counts = {};
@@ -34,6 +35,11 @@
       try { payload = JSON.parse(Array.from({ length: count }, (_, i) => transfer.chunks.get(i)).join("")); }
       catch { return; }
     }
+    if (name === "catalog" && Number.isSafeInteger(payload?.revision)) catalogRevision = payload.revision;
+    if (name === "reload" && reloadFrom !== null && payload?.ok === true &&
+        payload.catalogRevision > reloadFrom && Number.isSafeInteger(payload.scenes) && payload.scenes > 0) {
+      reloadCount = payload.scenes;
+    }
     if (name === "catalog" || name === "library") {
       if (Array.isArray(payload?.scenes)) payload = payload.scenes;
       if (!Array.isArray(payload)) return;
@@ -49,6 +55,12 @@
     if (!runId) return;
     const button = document.querySelector("button.imports-btn");
     const rect = button?.getBoundingClientRect();
+    const importsOpen = button?.getAttribute("aria-pressed") === "true";
+    const reload = document.querySelector(".imports-panel .imp-workflow button.primary");
+    if (clicked && importsOpen && visible(reload) && reloadFrom === null && catalogRevision > 0) {
+      reloadFrom = catalogRevision;
+      reload.click();
+    }
     bridge.send("osf.animation.smoke.observed", {
       runId,
       documentReady: visible(document.querySelector(".console")),
@@ -58,13 +70,16 @@
       imports: seen.has("imports"), wheel: seen.has("wheel"),
       wheelVisible: visible(document.querySelector(".wheel")),
       clickedTrusted: clicked,
-      importsOpen: button?.getAttribute("aria-pressed") === "true",
+      importsOpen,
+      reloadedScenes: reloadCount && document.querySelector(".imp-reload strong")?.textContent
+        ?.startsWith(reloadCount + " scenes loaded") ? reloadCount : 0,
       target: rect ? { x: (rect.x + rect.width / 2) / innerWidth, y: (rect.y + rect.height / 2) / innerHeight } : null
     });
   }
   for (const name of ["catalog", "library", "imports", "wheel"]) {
     bridge.on(`osf.animation.${name}.data`, payload => observe(name, payload));
   }
+  bridge.on("osf.animation.imports.reloadResult", payload => observe("reload", payload));
   document.addEventListener("click", event => {
     if (event.isTrusted && event.target.closest?.("button.imports-btn")) {
       clicked = true;
@@ -72,7 +87,10 @@
     }
   }, true);
   bridge.on("osf.animation.smoke.probe", payload => {
-    if (runId !== payload.runId) { clicked = false; seen.clear(); transfers.clear(); }
+    if (runId !== payload.runId) {
+      clicked = false; catalogRevision = 0; reloadFrom = null; reloadCount = 0;
+      seen.clear(); transfers.clear();
+    }
     runId = payload.runId;
     for (const name of ["catalog", "library", "imports", "wheel"]) bridge.send(`osf.animation.${name}.get`, {});
     requestAnimationFrame(report);

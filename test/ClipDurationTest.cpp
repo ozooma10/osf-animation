@@ -48,7 +48,7 @@ namespace
 
 	std::filesystem::path root;
 	std::atomic<int> diskCalls{}, archiveCalls{};
-	std::vector<OSF::Catalog::Clip> clips;
+	std::shared_ptr<const OSF::Catalog::Snapshot> catalog;
 	std::mutex queueMutex;
 	std::condition_variable queued;
 	std::vector<std::function<void()>> commands;
@@ -85,11 +85,12 @@ namespace
 		}.dump();
 	}
 	void SetClips(std::initializer_list<std::string> files)
-    {
-        clips.clear();
-        for (const auto& file : files) clips.push_back({Durations::KeyFor(file, ""), file, ""});
-    }
-    void Scan() { Cache::Scan(clips, &OnChanged); }
+	{
+		auto snapshot = std::make_shared<OSF::Catalog::Snapshot>();
+		for (const auto& file : files) snapshot->clips.push_back({Durations::KeyFor(file, ""), file, ""});
+		catalog = std::move(snapshot);
+	}
+	void Scan() { Cache::Scan(catalog, &OnChanged); }
     std::optional<float> Cached(const char* file) { return Cache::Lookup(Durations::KeyFor(file, "")); }
 
 	void RecordWhileBlocked(Gate& a_gate, const char* a_file, float a_seconds)
@@ -189,10 +190,15 @@ int main()
 	Check(ReadCache()["clips"]["naf\\decoded.glb|"]["sec"] == 99.0f, "recording leaves the disk cache unchanged");
 
 	SetClips({ "naf:cached.gltf" });
+	std::weak_ptr<const OSF::Catalog::Snapshot> original = catalog;
 	diskGate.Arm();
 	Scan();
+	Check(diskGate.Wait(), "duration scan owns the old snapshot while waiting for disk");
+	SetClips({ "naf:cached.gltf" });
+	Check(!original.expired(), "replacing the active catalog cannot free the snapshot currently scanned");
 	RecordWhileBlocked(diskGate, "naf:decoded.glb", 5.0f);
 	WaitScan();
+	Check(original.expired(), "worker releases the retired catalog after scanning it");
 	Check(notifications == 1 && callbackThread == std::this_thread::get_id(), "disk-only enrichment notifies through the frame queue");
 	Check(Durations::Lookup("naf:decoded.glb", "") == 5.0f, "disk merge preserves values decoded before and during loading");
 	Check(Cached("naf:cached.gltf") == 3.0f && Cached("naf:archive.glb") == 8.0f,

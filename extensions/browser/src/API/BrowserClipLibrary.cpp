@@ -93,7 +93,11 @@ namespace OSF::API::BrowserClipLibrary
 
 	bool Install()
 	{
-		return EngineClient::Get().RegisterClipSourceProvider(kOwner,
+		const auto& api = EngineClient::Get();
+		constexpr auto version = 0x00010003u;
+		const auto registerProvider = EngineTableSupported(version, api.version, api.size, EngineRequiredSize(version)) &&
+			api.RegisterWorkerClipSourceProvider ? api.RegisterWorkerClipSourceProvider : api.RegisterClipSourceProvider;
+		return registerProvider && registerProvider(kOwner,
 			[](const char* text, TextCallback emit, void* output, void*) noexcept {
 				try {
 					const auto result = nlohmann::json(BuildFromCatalogJson(text)).dump();

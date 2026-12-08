@@ -33,7 +33,7 @@ namespace OSF::Browser::ClipDurationCache
 		{
 			std::mutex                                lock;
 			bool                                      loaded{}, running{};
-			std::optional<std::vector<Catalog::Clip>> pending;
+			std::shared_ptr<const Catalog::Snapshot> pending;
 			std::map<std::string, std::uint64_t>      decodedRevisions;
 		};
 		// The provider and addon stay loaded for process lifetime, including detached worker teardown.
@@ -241,11 +241,11 @@ namespace OSF::Browser::ClipDurationCache
 		return it == state.entries.end() ? std::nullopt : std::optional{ it->second.sec };
 	}
 	void RefreshDecoded() { MergeDecoded(); }
-	void Scan(std::vector<Catalog::Clip> clips, std::function<void()> onChanged)
+	void Scan(std::shared_ptr<const Catalog::Snapshot> snapshot, std::function<void()> onChanged)
 	{
 		{
 			std::scoped_lock lock{ g_state.lock };
-			g_state.pending = std::move(clips);
+			g_state.pending = std::move(snapshot);
 			if (g_state.running)
 				return;
 			g_state.running = true;
@@ -253,14 +253,13 @@ namespace OSF::Browser::ClipDurationCache
 		try {
 			std::thread([onChanged = std::move(onChanged)] {
 				for (;;) {
-					std::vector<Catalog::Clip> clips;
+					std::shared_ptr<const Catalog::Snapshot> snapshot;
 					{
 						std::scoped_lock lock{ g_state.lock };
-						clips = std::move(*g_state.pending);
-						g_state.pending.reset();
+						snapshot = std::move(g_state.pending);
 					}
 					try {
-						ScanPass(clips);
+						ScanPass(snapshot->clips);
 					} catch (...) {
 						REX::ERROR("[UI] Clip-duration scan failed");
 					}

@@ -3,6 +3,7 @@
 #include "API/UIKeywordLabel.h"
 
 #include "Serialization/WheelPins.h"
+#include "Serialization/ClipDurationCache.h"
 #include "Util/StringUtil.h"
 
 #include <nlohmann/json.hpp>
@@ -14,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <unordered_map>
 
 namespace OSF::API::UIBridgeCatalog
 {
@@ -230,11 +232,19 @@ namespace OSF::API::UIBridgeCatalog
 		return { { "customized", customized }, { "entries", std::move(entries) } };
 	}
 
-	// osf.catalog.data (a_library=false) or osf.library.data (a_library=true).
-	json BuildCatalog(bool a_library)
+	bool ReplyToWheelWhenReady(std::optional<WheelRequest>& pending,
+		const std::function<void(const std::string&, const json&)>& send)
 	{
-		const bool wheelCustomized = Serialization::WheelPins::Customized();
-		const auto wheelEntries = Serialization::WheelPins::Entries();
+		if (!pending || !EngineClient::CatalogData::GetSingleton().Snapshot()) return false;
+		auto request = std::exchange(pending, std::nullopt);
+		send(request->view, BuildWheelData(request->prefix));
+		return true;
+	}
+
+	using Labels = std::unordered_map<std::uint32_t, std::string>;
+	static json BuildCatalog(const Catalog::Snapshot& snapshot, const Labels& keywordNames, const Labels& baseNames,
+		const std::vector<Serialization::WheelPins::Entry>& wheelEntries, bool wheelCustomized, bool a_library)
+	{
 		const auto wheelOrder = [&wheelEntries](std::string_view a_scene, std::int32_t a_stage) {
 			for (std::size_t i = 0; i < wheelEntries.size(); ++i) {
 				if (wheelEntries[i].scene == a_scene && wheelEntries[i].stage == a_stage) {
@@ -244,14 +254,8 @@ namespace OSF::API::UIBridgeCatalog
 			return 0;
 		};
 		std::vector<Card> cards;
-		EngineClient::CatalogData::GetSingleton().ForEachDef(
-			[&cards, &wheelOrder, a_library, wheelCustomized](const Catalog::Node& d) {
-			if (d.library != a_library) {
-				return;
-			}
-			if (!d.clipsAvailable) {
-				return;
-			}
+		for (const auto& d : snapshot.nodes) {
+			if (d.library != a_library || !d.clipsAvailable) continue;
 			Card c;
 			c.id = d.id;
 			c.title = d.name.empty() ? d.id : d.name;
@@ -275,14 +279,11 @@ namespace OSF::API::UIBridgeCatalog
 			c.worldPlacement = d.placement;
 			// Base forms rarely retain an edid at runtime; fall back to the form id.
 			for (const auto kwId : d.anchorKeywords) {
-				if (std::string lbl = KeywordLabel(RE::TESForm::LookupByID<RE::BGSKeyword>(kwId)); !lbl.empty()) {
-					c.anchorNames.push_back(std::move(lbl));
-				}
+				const auto& label = keywordNames.at(kwId);
+				if (!label.empty()) c.anchorNames.push_back(label);
 			}
 			for (const auto b : d.anchorBaseForms) {
-				const auto* form = RE::TESForm::LookupByID(b);
-				const char* edid = form ? form->GetFormEditorID() : nullptr;
-				c.anchorNames.push_back(edid && edid[0] ? std::string{ edid } : std::format("{:#010x}", b));
+				c.anchorNames.push_back(baseNames.at(b));
 			}
 			c.unlisted = d.unlisted;
 			c.wheelCustomized = wheelCustomized;
@@ -303,7 +304,8 @@ namespace OSF::API::UIBridgeCatalog
 				sc.clipCount = st.clipCount;
 				sc.pinned = wheelOrder(d.id, sc.index);
 
-				sc.loopSec = st.loopSec;
+				sc.loopSec = st.durationKey.empty() ? st.loopSec :
+					Browser::ClipDurationCache::Lookup(st.durationKey).value_or(-1.0f);
 
 				// A frozen stage never plays its clip: cost is its timer, or zero when open-ended.
 				if (st.hold >= 0.0f) {
@@ -359,7 +361,7 @@ namespace OSF::API::UIBridgeCatalog
 				c.stages.push_back(std::move(sc));
 			}
 			cards.push_back(std::move(c));
-		});
+		}
 
 		{
 			std::vector<std::string> titleKeys;
@@ -383,6 +385,40 @@ namespace OSF::API::UIBridgeCatalog
 		json arr = cards;
 		REX::DEBUG("[UI] {} built -> {} entr{}", a_library ? "library" : "catalog", cards.size(), cards.size() == 1 ? "y" : "ies");
 		return arr;
+	}
+
+	BrowserCatalogReplies::Queue::Work PrepareCatalogReplies(std::uint64_t revision)
+	{
+		auto snapshot = EngineClient::CatalogData::GetSingleton().Snapshot();
+		if (!snapshot) return {};
+		// Resolve game-owned forms on the frame owner, once per distinct ID. The job owns
+		// all inputs and can safely finish after a content reload or a world replacement.
+		Labels keywords, bases;
+		for (const auto& node : snapshot->nodes) {
+			if (!node.clipsAvailable) continue;
+			for (auto id : node.anchorKeywords) {
+				auto [it, inserted] = keywords.try_emplace(id);
+				if (inserted) it->second = KeywordLabel(RE::TESForm::LookupByID<RE::BGSKeyword>(id));
+			}
+			for (auto id : node.anchorBaseForms) {
+				auto [it, inserted] = bases.try_emplace(id);
+				if (!inserted) continue;
+				const auto* form = RE::TESForm::LookupByID(id);
+				const char* edid = form ? form->GetFormEditorID() : nullptr;
+				it->second = edid && *edid ? std::string(edid) : std::format("{:#010x}", id);
+			}
+		}
+		return [snapshot = std::move(snapshot), keywords = std::move(keywords), bases = std::move(bases),
+			pins = Serialization::WheelPins::Entries(), customized = Serialization::WheelPins::Customized(), revision] {
+			Browser::ClipDurationCache::RefreshDecoded();
+			auto docs = std::make_unique<BrowserCatalogReplies::Documents>();
+			for (std::size_t lane = 0; lane < docs->size(); ++lane) {
+				json payload{{ "revision", revision }};
+				payload["scenes"] = BuildCatalog(*snapshot, keywords, bases, pins, customized, lane != 0);
+				(*docs)[lane] = payload.dump(-1, ' ', false, json::error_handler_t::replace);
+			}
+			return docs;
+		};
 	}
 
 	// Caps reply size; the full set stays in the log and OSFAdvanced.GetSceneLoadErrors(). Counts stay exact.
