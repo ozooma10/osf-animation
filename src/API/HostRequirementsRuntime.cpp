@@ -40,7 +40,7 @@ namespace OSF::API::HostRequirements
 
 		REX::WARN("[Config] {} {}", notice.hud, notice.detail);
 		Health::Report("boot.host-requirements", "boot.host-requirements", Health::Severity::kWarning, notice.detail);
-		Util::NativeMainThreadQueue::Post([message = std::move(notice.hud)] { g_pendingHUD = message; });
+		Util::NativeMainThreadQueue::PostPersistent([message = std::move(notice.hud)] { g_pendingHUD = message; });
 	}
 
 	void Tick()

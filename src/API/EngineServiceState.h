@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace OSF::API
 {
@@ -40,11 +41,33 @@ namespace OSF::API
 		bool Post(void (*callback)(void*, bool), void* context)
 		{
 			if (!callback) return false;
+			struct PostedCallback
+			{
+				PostedCallback(void (*fn)(void*, bool), void* ctx) noexcept : callback(fn), context(ctx) {}
+				PostedCallback(const PostedCallback&) = delete;
+				PostedCallback& operator=(const PostedCallback&) = delete;
+				void (*callback)(void*, bool){};
+				void* context{};
+				void Invoke(bool execute) noexcept
+				{
+					if (const auto fn = std::exchange(callback, nullptr)) {
+						try { fn(context, execute); } catch (...) {}
+					}
+				}
+				~PostedCallback() { Invoke(false); }
+			};
+			std::shared_ptr<PostedCallback> posted;
 			try {
 				const auto epoch = Epoch();
-				Util::NativeMainThreadQueue::Post(OSF_PROFILE_TASK("API.FrameCallback", [=, this] { try { callback(context, epoch == Epoch()); } catch (...) {} }));
+				posted = std::make_shared<PostedCallback>(callback, context);
+				Util::NativeMainThreadQueue::Post(OSF_PROFILE_TASK("API.FrameCallback",
+					[posted, epoch, this] { posted->Invoke(epoch == Epoch()); }));
 				return true;
-			} catch (...) { return false; }
+			} catch (...) {
+				// Queue rejected/threw before taking ownership; caller keeps context.
+				if (posted) posted->callback = nullptr;
+				return false;
+			}
 		}
 		std::uint64_t Epoch() const { return m_epoch.load(std::memory_order_acquire); }
 		void ResetWorld() { m_epoch.fetch_add(1, std::memory_order_acq_rel); Notify(1); }

@@ -291,7 +291,7 @@ namespace OSF::Profiling::Host
 			if (g_dumpQueued.exchange(true)) {
 				return;
 			}
-			Util::NativeMainThreadQueue::Post([] {
+			Util::NativeMainThreadQueue::PostPersistent([] {
 				auto&       state = Get();
 				std::string label;
 				std::string reason;

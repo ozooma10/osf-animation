@@ -545,6 +545,15 @@ int main(int argc, char** argv)
 	engine.Post(callback,&result);
 	Queue::Drain();
 	Check(result.disposed == 3 && result.executed == 1, "reset during the current drain cancels later commands in that batch");
+	int persistentRuns = 0;
+	Queue::PostPersistent([&] { ++persistentRuns; });
+	engine.Post(callback, &result);
+	Queue::DiscardWorldTasks();
+	Check(result.disposed == 4 && result.executed == 1 && persistentRuns == 0,
+		"DiscardWorldTasks disposes old-world callbacks immediately without running them or dropping persistent tasks");
+	Queue::Drain();
+	Check(result.disposed == 4 && result.executed == 1 && persistentRuns == 1,
+		"persistent tasks still execute on the next drain after DiscardWorldTasks");
 
 	BrowserSessionQueue session([&](std::function<void()> task) {
 		auto* owned=new std::function<void()>(std::move(task));
