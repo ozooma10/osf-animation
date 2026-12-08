@@ -31,7 +31,8 @@ namespace OSF::Audio
 		// Independent, bounded capability handles. Close retires the handle permanently and
 		// serializes with submission: no queued job can post after Close returns.
 		std::uint64_t CreateChannel(bool a_latestPending = false, std::uint32_t a_maxAgeMs = 0);
-		bool PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs = 0);
+		bool PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs = 0,
+			std::uint64_t a_gameObject = 0);
 		bool CloseChannel(std::uint64_t a_channel);
 		bool BindSlot(std::uint64_t a_slot, std::uint64_t a_channel);
 #ifdef OSF_AUDIO_TEST

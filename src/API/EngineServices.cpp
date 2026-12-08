@@ -382,6 +382,17 @@ namespace OSF::API::EngineServices
 					if (reason) reason(detail.c_str(), ctx);
 					return true;
 				} catch (...) { return false; }
+			},
+			[](std::uint64_t channel, RE::Actor* actor, const char* spec, std::uint64_t detectedNs) {
+				if (!actor || !spec || !detectedNs || !Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					auto& audio = Audio::SoundService::GetSingleton();
+					const auto emitter = audio.PrepareRoleEmitter(actor);
+					if (!emitter || !audio.PlayChannel(channel, spec, detectedNs, emitter)) return false;
+					REX::DEBUG("[Sound] role channel={:#x} actor={:08X} emitter={:#x} spec='{}'",
+						channel, actor->GetFormID(), emitter, spec);
+					return true;
+				} catch (...) { return false; }
 			} };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }

@@ -8,7 +8,7 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010001;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010002;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -148,7 +148,7 @@ namespace OSF::API
 		std::uint64_t (*CreateAudioChannel)();
 		// Literal Data-relative audio file or event: spec; copied before return. No pool queries.
 		// Files queue without IO on the caller. true means accepted, not audible/decoded.
-		// Event specs submit inline. Listener-relative until actor emitters are supported.
+		// Event specs submit inline. This verb uses the listener.
 		// Latest published request replaces this channel's voice; older completions cannot post.
 		bool (*PlayAudioChannel)(std::uint64_t, const char* spec);
 		// Permanently retires the handle, cancels queued work and stops its submitted voice.
@@ -210,12 +210,18 @@ namespace OSF::API
 		// Verified frame. Pending includes cover-only transitions. Ended handles retain their reason.
 		// Pass a null reason callback for scalar-only polling. Outputs are written on success.
 		bool (*ReadPreparationState)(std::int32_t, bool* pending, std::uint64_t* cover, TextCallback reason, void*);
+		// Services 1.2. Verified frame, including native timed scene callbacks. Submit a literal
+		// on the actor's moving emitter, using this channel's lifetime, replacement and deadline.
+		// The channel may be independent of authored actor sounds. Missing emitters return false.
+		bool (*PlayRoleAudioChannelAt)(std::uint64_t channel, RE::Actor* actor, const char* spec, std::uint64_t detectedNs);
 	};
 
 	// 1.0 consumers only require the prefix ending at ReadActorInventory.
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
 	{
-		return version == 0x00010000 ? offsetof(OSFEngineAPI, ReadControlState) : sizeof(OSFEngineAPI);
+		if (version == 0x00010000) return offsetof(OSFEngineAPI, ReadControlState);
+		if (version == 0x00010001) return offsetof(OSFEngineAPI, PlayRoleAudioChannelAt);
+		return sizeof(OSFEngineAPI);
 	}
 
 	inline const OSFEngineAPI* RequestEngineAPI(std::uint32_t version = kOSFEngineAPIVersion) noexcept

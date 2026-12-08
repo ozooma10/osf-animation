@@ -3,6 +3,7 @@
 
 #include "Registry/ContentRegistry.h"
 #include "Registry/ContentRegistryClips.h"
+#include "Registry/ContentTracks.h"
 #include "Scene/SceneNavigation.h"
 
 #include "Animation/Scene.h"
@@ -537,6 +538,29 @@ int main(int argc, char** argv)
 	if (argc != 1) {
 		std::cerr << "Usage: osf-scene-registry-test [--inspect <root containing Data/OSF>]\n";
 		return 2;
+	}
+	{
+		using namespace OSF::Registry;
+		NodeDef node;
+		node.id = "test.performance";
+		node.stages.resize(2);
+		Detail::ParseCueTrack(nlohmann::json::parse(R"([
+			{"request":"voice.effort","role":"climber","stage":0,"atFrame":43},
+			{"request":"mod.glance","role":"observer","at":0.5,"delivery":"both"}
+		])"), node);
+		Check(node.cues.size() == 2 && node.cues[0].id == "osf.performance.voice.effort" &&
+			node.cues[0].role == "climber" && node.cues[0].stage == 0 && node.cues[0].frame == 43 &&
+			node.cues[0].nativeOnly && !node.cues[1].nativeOnly && node.cues[1].id == "osf.performance.mod.glance",
+			"performance requests share cue timing and bind a role, with opt-in Papyrus delivery");
+		for (const auto* invalid : {
+			R"([{"id":"other","request":"voice.effort","role":"climber","atFrame":43}])",
+			R"([{"request":"voice.effort","atFrame":43}])",
+			R"([{"request":"","role":"climber","atFrame":43}])" }) {
+			bool rejected = false;
+			try { Detail::ParseCueTrack(nlohmann::json::parse(invalid), node); }
+			catch (const std::exception&) { rejected = true; }
+			Check(rejected, "ambiguous, unbound or unnamed performance request refused");
+		}
 	}
 	CheckClipAvailability();
 	CheckCatalogBuilder();

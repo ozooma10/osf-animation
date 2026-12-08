@@ -458,21 +458,33 @@ namespace OSF::Registry::Detail
 		}
 		for (const auto& c : a_entries) {
 			CueEntry ce;
+			const auto request = c.find("request");
+			if (request != c.end()) {
+				if (c.contains("id") || !request->is_string() || request->get_ref<const std::string&>().empty()) {
+					throw std::runtime_error("node '" + a_node.id + "': a performance cue needs a nonempty 'request' in place of 'id'");
+				}
+				ce.id = "osf.performance." + request->get_ref<const std::string&>();
+				ce.nativeOnly = true;
+			} else {
+				ce.id = c.value("id", std::string{});
+				if (ce.id.empty()) {
+					throw std::runtime_error("node '" + a_node.id + "': a cue track entry is missing 'id' or 'request'");
+				}
+			}
 			if (const auto delivery = c.find("delivery"); delivery != c.end()) {
 				if (!delivery->is_string() || (*delivery != "both" && *delivery != "native")) {
 					throw std::runtime_error("node '" + a_node.id + "': cue 'delivery' must be 'both' or 'native'");
 				}
 				ce.nativeOnly = *delivery == "native";
 			}
-			ce.id = c.value("id", std::string{});
-			if (ce.id.empty()) {
-				throw std::runtime_error("node '" + a_node.id + "': a cue track entry is missing 'id'");
-			}
 			if (const auto role = c.find("role"); role != c.end()) {
 				if (!role->is_string()) {
 					throw std::runtime_error("node '" + a_node.id + "': cue '" + ce.id + "' role must be a string");
 				}
 				ce.role = role->get<std::string>();
+			}
+			if (request != c.end() && ce.role.empty()) {
+				throw std::runtime_error("node '" + a_node.id + "': performance cue '" + ce.id + "' requires a bound role");
 			}
 			ParseTrackTiming(c, ce, a_node.id, "cue '" + ce.id + "'", /*a_atRequired*/ true);
 			ce.stage = ReadTrackStage(c, a_node, ce.pos);

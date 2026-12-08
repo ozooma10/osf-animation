@@ -1,5 +1,6 @@
 #include "Audio/SoundService.h"
 #include "Audio/WwiseBackend.h"
+#include "API/OSFEngineAPI.h"
 #include "Check.h"
 #include "Testing/D3QualificationState.h"
 #include "Util/MonotonicClock.h"
@@ -100,6 +101,12 @@ namespace OSF::Audio::Wwise
 
 void TestSoundService()
 {
+    using namespace OSF::API;
+    Check(EngineTableSupported(0x00010001u, kOSFEngineAPIVersion,
+        offsetof(OSFEngineAPI, PlayRoleAudioChannelAt), EngineRequiredSize(0x00010001u)) &&
+        !EngineTableSupported(0x00010002u, kOSFEngineAPIVersion,
+        offsetof(OSFEngineAPI, PlayRoleAudioChannelAt), EngineRequiredSize(0x00010002u)),
+        "services 1.1 and 1.2 validate their own table boundaries");
     {
         OSF::Testing::D3QualificationState::CpuWindow window;
         Check(!window.Started() && !window.Snapshot(), "D3 CPU baseline is unavailable until the render thread is known");
@@ -344,13 +351,19 @@ void TestSoundService()
         "D3 allocation failure closes partial replacements and leaves no owned handles behind");
 
     const auto emitter = service.PrepareRoleEmitter(nullptr); // deterministic fake actor
+    const auto performance = service.CreateChannel();
+    Check(service.PlayChannel(performance, "event:test", OSF::Util::MonotonicNs(), emitter),
+        "an independently owned channel can submit to an actor emitter");
+    const auto actorVoice = Last();
     service.Play(42,"event:test",emitter); const auto positionedVoice = Last();
+    Check(!Stopped(actorVoice), "authored role sounds leave an independent performance channel playing");
     Arm(); service.Play(43,"held.wav",emitter); Await(); before = Posts();
     retiredEmitters.push_back(emitter);
     service.TickRoleEmitters(); Release();
-    Check(service.WaitIdleForTest() && Posts() == before && Stopped(positionedVoice),
+    Check(service.WaitIdleForTest() && Posts() == before && Stopped(positionedVoice) && Stopped(actorVoice),
         "actor unload stops published spatial voices and rejects pending spatial submissions");
     service.PrepareRoleEmitter(nullptr);
+    service.CloseChannel(performance);
     service.Play(42,"event:test",emitter); const auto resetSpatialVoice = Last();
     service.StopAll(); before = Posts(); service.Play(42,"event:test",emitter);
     Check(Stopped(resetSpatialVoice) && Posts() == before && emitterIds.empty(),

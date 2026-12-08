@@ -229,7 +229,8 @@ namespace OSF::Audio
 		return true;
 	}
 
-	bool SoundService::PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs)
+	bool SoundService::PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs,
+		std::uint64_t a_gameObject)
 	{
 		if (!a_detectedNs) a_detectedNs = Util::MonotonicNs();
 		if (!a_channel || a_spec.empty() || a_spec.size() > 4096 || a_spec.front() == '$') return false;
@@ -238,7 +239,7 @@ namespace OSF::Audio
 			if (path.has_root_path()) return false;
 			for (const auto& part : path) if (part == "..") return false;
 		}
-		return PlayImpl(0, a_channel, a_spec, 0, a_detectedNs);
+		return PlayImpl(0, a_channel, a_spec, a_gameObject, a_detectedNs);
 	}
 
 	SoundService::PlayTicket SoundService::BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs)
