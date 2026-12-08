@@ -259,7 +259,8 @@ namespace OSF::Animation
 
 	void GraphManager::InstallHooks()
 	{
-		Hooks::Install(&Hook_AnimGraphUpdate, &Hook_ModelNodeUpdate, &Hook_FadeNodeUpdate);
+		Hooks::Install(&Hook_AnimGraphUpdate, &Hook_ModelNodeUpdate,
+			Util::FirstPersonSceneGraphAvailable() ? &Hook_FadeNodeUpdate : nullptr);
 	}
 
 	void GraphManager::RefreshGraphCountsLocked()
@@ -1387,7 +1388,9 @@ namespace OSF::Animation
 
 	void GraphManager::MaintenanceTick()
 	{
-		if (graphCount.load(std::memory_order_relaxed) == 0) {
+		const auto activeActors = graphCount.load(std::memory_order_relaxed);
+		OSF_PROFILE_GAUGE("Anim.Maint.ActiveActors", activeActors);
+		if (activeActors == 0) {
 			return;
 		}
 		// Menus/console freeze animation reports but not this beat; don't read that as a stall.
@@ -1569,6 +1572,10 @@ namespace OSF::Animation
 				const auto* updateRoot = static_cast<const RE::NiAVObject*>(animMgr->rootNode);
 				if (targetSkeleton == SkeletonTarget::kFirstPerson) {
 					if (!expectedRoot || updateRoot != expectedRoot.get()) {
+						OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.MissingViewmodel", !expectedRoot);
+						OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.MissingManagerRoot", !updateRoot);
+						OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.BodyManager",
+							updateRoot && updateRoot == Util::ResolveActor3D(refr, SkeletonTarget::kThirdPerson).get());
 						return;
 					}
 				} else if (expectedRoot && updateRoot && updateRoot != expectedRoot.get()) {
@@ -1607,14 +1614,14 @@ namespace OSF::Animation
 		{
 			// Stamp right before the engine's compose+commit; managed graph counts are small, so scan linearly.
 			auto& gm = GetSingleton();
-			// Runs per skeleton per frame game-wide; lock-free when idle or when only a 1P graph is active.
-			if (gm.graphCount.load(std::memory_order_relaxed) > gm.firstPersonGraphCount.load(std::memory_order_relaxed)) {
+			if (Hooks::NeedsModelNodeCompose(gm.graphCount.load(std::memory_order_relaxed),
+					gm.activeFirstPersonFadeNode.load(std::memory_order_relaxed) != nullptr)) {
 				// Every skeleton composed in the loaded area pays this while any graph exists.
 				OSF_PROFILE_SCOPE("Anim.Compose");
 				OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", gm.stateLock);
 				if (!gm.graphs.empty()) {
 					for (auto& [refr, g] : gm.graphs) {
-						if (g->IsFirstPerson() && g->StampTarget() != a_this) {
+						if (g->FadeStampTarget() != nullptr) {
 							continue;  // 1P NiNode skeletons are stamped by Hook_FadeNodeUpdate
 						}
 						// Atomic compare, then verify under the graph lock. With no published target, ResolveAndBind accepts
@@ -1637,7 +1644,13 @@ namespace OSF::Animation
 							bool stamped = false;
 							{
 								OSF_PROFILE_SCOPE("Anim.Compose.StampPose");
-								stamped = g->StampPose(a_this);
+								if (g->IsFirstPerson()) {
+									OSF_PROFILE_SCOPE("Anim.Stamp.FirstPerson");
+									stamped = g->StampPose(a_this);
+									OSF_PROFILE_COUNTER("Anim.FirstPersonPoseApplied", stamped ? 1 : 0);
+								} else {
+									stamped = g->StampPose(a_this);
+								}
 							}
 							if (g->participant.playbackSession && spdlog::should_log(spdlog::level::trace)) {
 								g->participant.playbackSession->lastStampMs.store(

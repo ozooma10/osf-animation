@@ -1,4 +1,5 @@
 #include "Animation/WornSurface.h"
+#include "Profiling/Profile.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "Util/StringUtil.h"
 
@@ -328,6 +329,7 @@ namespace OSF::Animation
 		SurfaceFit fallback{ spec.fallbackDepth, "authored fallback" };
 		if (!actor || !Util::NativeMainThreadQueue::IsDraining())
 			return fallback;
+		OSF_PROFILE_SCOPE("Contact.MeasureWorn");
 		const auto base = actor->GetBaseObject();
 		auto*      npc = base ? base->As<RE::TESNPC>() : nullptr;
 		if (!npc)

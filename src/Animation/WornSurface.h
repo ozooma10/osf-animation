@@ -195,6 +195,15 @@ namespace OSF::Animation
 			const int  cx1 = PosedSurface::CellIndex(p.x + reach, surface.minX, surface.invCellX);
 			const int  cy0 = PosedSurface::CellIndex(p.y - reach, surface.minY, surface.invCellY);
 			const int  cy1 = PosedSurface::CellIndex(p.y + reach, surface.minY, surface.invCellY);
+			// A wide probe can visit the same triangle in many neighboring cells.
+			// One prefix subtraction per row bounds the work before testing any triangles.
+			std::size_t candidates = 0;
+			for (int cy = cy0; cy <= cy1; ++cy) {
+				const int row = cy * PosedSurface::kGridDim;
+				candidates += surface.cellOffsets[row + cx1 + 1] - surface.cellOffsets[row + cx0];
+			}
+			if (candidates >= triangles.size())
+				return Distance(surface.posed, p, reach);
 			const bool pInXY = p.x >= surface.minX && p.x <= surface.maxX && p.y >= surface.minY && p.y <= surface.maxY;
 			const int  pCx = pInXY ? PosedSurface::CellIndex(p.x, surface.minX, surface.invCellX) : -1;
 			const int  pCy = pInXY ? PosedSurface::CellIndex(p.y, surface.minY, surface.invCellY) : -1;
@@ -259,12 +268,19 @@ namespace OSF::Animation
 		invCellY = static_cast<float>(kGridDim) / spanY;
 
 		std::array<std::uint32_t, kCellCount> counts{};
+		// Large overlapping faces can each cover all 256 cells. Fall back before
+		// filling them; reserve at most 16 cell references per triangle on average.
+		const std::size_t maxReferences = 16 * a_patch.triangles.size();
+		std::size_t references = 0;
 		for (const auto& tri : a_patch.triangles) {
 			const auto& a = posed[tri[0]], &b = posed[tri[1]], &c = posed[tri[2]];
 			const int   cx0 = CellIndex(std::min({ a.x, b.x, c.x }), minX, invCellX);
 			const int   cx1 = CellIndex(std::max({ a.x, b.x, c.x }), minX, invCellX);
 			const int   cy0 = CellIndex(std::min({ a.y, b.y, c.y }), minY, invCellY);
 			const int   cy1 = CellIndex(std::max({ a.y, b.y, c.y }), minY, invCellY);
+			references += (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
+			if (references > maxReferences)
+				return;
 			for (int cy = cy0; cy <= cy1; ++cy) {
 				const int row = cy * kGridDim;
 				for (int cx = cx0; cx <= cx1; ++cx) {

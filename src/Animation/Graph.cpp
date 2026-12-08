@@ -283,7 +283,8 @@ namespace OSF::Animation
 				continue;  // never bind bones inside attached scene props
 			}
 			if (name && name[0] != '\0') {
-				const auto lowerName = ToLower(name);
+				auto& lowerName = rig.lowerNameScratch;
+				ToLower(name, lowerName);
 				if (layer.preserveBones.contains(lowerName)) {
 					skippedPreserved++;
 				} else if (layer.skeleton->IsNonBodyRigNode(lowerName)) {
@@ -442,7 +443,8 @@ namespace OSF::Animation
 			if (!name) {
 				continue;
 			}
-			const auto lowerName = ToLower(name);
+			auto& lowerName = rig.lowerNameScratch;
+			ToLower(name, lowerName);
 			const auto iter = jointMap.find(lowerName);
 			if (iter != jointMap.end() && entry.rigIndex < rig.cachedRigBoneCount) {
 				rig.rigIndexByJoint[iter->second] = entry.rigIndex;
@@ -630,6 +632,7 @@ namespace OSF::Animation
 		if (!layer.skeleton || layer.skeleton->twistDrivers.empty()) {
 			return;
 		}
+		OSF_PROFILE_SCOPE("Anim.Stamp.Twist");
 		const auto& referencePose = layer.skeleton->referencePose;
 		const std::size_t jointCount = a_pose.size();
 		if (jointCount != referencePose.size()) {
@@ -874,6 +877,7 @@ namespace OSF::Animation
 			}
 		}
 		// Rebind if any bound non-root child bone was detached by an in-place 1P mesh/weapon rebuild.
+		OSF_PROFILE_SCOPE("Anim.Stamp.FirstPerson");
 		for (const auto& bound : rig.nodeBinding) {
 			if (!bound.node || (bound.node.get() != static_cast<const RE::NiAVObject*>(a_fadeNode) && !bound.node->parent)) {
 				InvalidateBinding();
@@ -933,6 +937,7 @@ namespace OSF::Animation
 			rig.loggedFirstApply = true;
 			REX::TRACE("[Anim] first pose stamped pre-compose (1P NiNode, {} bones)", rig.nodeBinding.size());
 		}
+		OSF_PROFILE_COUNTER("Anim.FirstPersonPoseApplied", layer.hasPose ? 1 : 0);
 		return layer.hasPose;
 	}
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace RE
@@ -14,6 +15,13 @@ namespace RE
 
 namespace OSF::Animation::Hooks
 {
+	// Only the player can own a 1P graph. A published fade target means its
+	// bones use the NiNode path; a 1P flat rig still needs model-node composes.
+	constexpr bool NeedsModelNodeCompose(std::size_t a_graphCount, bool a_hasFirstPersonFadeTarget) noexcept
+	{
+		return a_graphCount > 1 || (a_graphCount == 1 && !a_hasFirstPersonFadeTarget);
+	}
+
 	using AnimUpdateHandler = void (*)(void* a_animManager, RE::BSAnimationUpdateData* a_updateData);
 	using ModelNodeUpdateHandler = std::uint64_t (*)(
 		RE::BGSModelNode* a_modelNode, void* a_parentTransform, void* a_updateData, void* a_outputTransform);

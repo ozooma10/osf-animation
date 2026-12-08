@@ -6,12 +6,18 @@
 
 namespace OSF::Util
 {
-	inline std::string ToLower(std::string_view a_str)
+	inline void ToLower(std::string_view a_str, std::string& a_result)
 	{
-		std::string result(a_str);
-		for (auto& c : result) {
+		a_result.assign(a_str);
+		for (auto& c : a_result) {
 			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 		}
+	}
+
+	inline std::string ToLower(std::string_view a_str)
+	{
+		std::string result;
+		ToLower(a_str, result);
 		return result;
 	}
 

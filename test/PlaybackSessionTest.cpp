@@ -1,5 +1,6 @@
 // Exercise the production shared-clock transport without actors, hooks or a running game.
 #include "API/ContactLandmarkResolver.h"
+#include "Animation/AnimationHooks.h"
 #include "Animation/ClipContact.h"
 #include "Animation/FootPlant.h"
 #include "Animation/HandDigit.h"
@@ -1249,6 +1250,14 @@ int main()
 				Near(*gridDist, *bruteDist, "grid Distance matches brute-force value");
 			}
 		}
+		// With a wide reach, triangles occur in several visited cells. Preserve
+		// the closest distance when falling back to a single pass over the patch.
+		const RE::NiPoint3 wide{ 0.02f, 0.03f, 0.4f };
+		const auto wideGrid = patch.Distance(surface, wide, 1.0f);
+		const auto wideBrute = patch.Distance(surface.posed, wide, 1.0f);
+		Check(wideGrid && wideBrute, "wide probe reaches the garment");
+		if (wideGrid && wideBrute)
+			Near(*wideGrid, *wideBrute, "wide probe returns nearest triangle");
 	});
 	Run("primary vtable checks bound both RTTI reads and the last slot", [] {
 		alignas(std::uintptr_t) std::array<std::byte, 96> section{};
@@ -1279,6 +1288,28 @@ int main()
 		locator[5] += 4;
 		std::memcpy(section.data(), locator.data(), sizeof(locator));
 		Check(!check(table, 0), "mismatched locator image offset rejected");
+	});
+	Run("model-node compose routes both first-person rig shapes", [] {
+		Check(!Hooks::NeedsModelNodeCompose(0, false), "idle compose bypasses OSF");
+		Check(Hooks::NeedsModelNodeCompose(1, false), "solo flat rig receives model-node composes");
+		Check(!Hooks::NeedsModelNodeCompose(1, true), "solo NiNode rig composes through its fade hook");
+		Check(Hooks::NeedsModelNodeCompose(2, true), "a 3P participant still composes alongside the 1P fade target");
+	});
+	Run("overlapping full-width garment folds bound the grid build cost", [] {
+		PosedSurface surface;
+		SurfacePatch patch;
+		surface.posed = { { 0.f, 0.f, .1f }, { 1.f, 0.f, .1f }, { 0.f, 1.f, .1f } };
+		patch.vertices.resize(3);
+		patch.triangles.assign(8192, { 0, 1, 2 });
+		surface.BuildGrid(patch);
+		Check(!surface.hasGrid && surface.cellTriangles.empty(), "dense folds skip the duplicated triangle index");
+		const auto depth = patch.OuterDepth(surface, .25f, .25f);
+		const auto distance = patch.Distance(surface, { .25f, .25f, -.1f }, .05f);
+		Check(depth && distance, "dense folds retain depth and deep penetration queries");
+		if (depth && distance) {
+			Near(*depth, .1f, "dense fold depth");
+			Near(*distance, -.2f, "dense fold signed distance");
+		}
 	});
 	return OSF::Test::Finish("Playback session");
 }

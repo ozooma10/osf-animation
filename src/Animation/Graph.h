@@ -125,6 +125,7 @@ namespace OSF::Animation
 			uint16_t                             cachedRigBoneCount{ 0 };     // modelNode->rigBoneCount at bind time
 			std::vector<BoundBone>               binding;
 			std::vector<BoundNode>               nodeBinding;
+			std::string                          lowerNameScratch;  // reused across nodes and rebinds under stateLock
 			std::vector<std::uint16_t>           rigIndexByJoint;
 			// Sized at clip setup and rig bind. Ordinary captures and stamps never allocate.
 			LiveBasePose::Cache                  liveBaseCache;
