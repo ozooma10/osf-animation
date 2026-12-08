@@ -14,7 +14,6 @@
 #include "Serialization/PersistenceHost.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
-#include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 #include "REL/THook.h"
 #ifdef OSF_ANIMATION_SMOKE
@@ -74,18 +73,12 @@ namespace OSF::Serialization::SaveSafety
 
 		bool InstallRequestedSaveHook()
 		{
-			// 1.16.244: 98691+0x5E2 -> 98622. Gate the argument setup and destination;
-			// the following call reloads its arguments and consumes no volatile result.
+			// 1.16.244: 98691+0x5E2 -> 98622. Gate the CALL5 destination before patching.
 			// Canonical evidence: OSF RE engine.save_load, Haters save-timeout run.
 			constexpr REL::ID pump{ 98691 }, save{ 98622 };
 			constexpr std::ptrdiff_t offset = 0x5E2;
-			constexpr std::array<std::uint8_t, 13> arguments{
-				0x45, 0x33, 0xC9, 0x45, 0x8D, 0x41, 0xFF,
-				0x48, 0x8B, 0xD0, 0x49, 0x8B, 0xCE
-			};
 			const auto site = pump.address() + offset;
-			if (!Util::Hooking::PrologueMatches(site - arguments.size(), arguments) ||
-				*reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
+			if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
 				REL::ASM::CALL5::TARGET(site) != save.address()) {
 				REX::ERROR("[Save] requested-save hook rejected: native dispatch differs from verified 1.16.244");
 				return false;

@@ -11,9 +11,6 @@ namespace OSF::UI
 	public:
 		static FadeService& GetSingleton();
 
-		// Computed once; a poster byte mismatch disables fades.
-		bool Available();
-
 		// The hold is capped: Tick() fades in at a_fadeSecs + a_holdMaxSecs regardless.
 		bool FadeToBlack(float a_fadeSecs, float a_holdMaxSecs);
 

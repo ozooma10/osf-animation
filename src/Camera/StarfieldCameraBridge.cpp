@@ -1,6 +1,5 @@
 #include "Camera/StarfieldCameraBridge.h"
 
-#include "Util/Hooking.h"
 #include "REL/THook.h"
 #include "RE/P/ThirdPersonState.h"
 
@@ -59,14 +58,6 @@ namespace OSF::Camera::Bridge
 		constexpr std::size_t kFreeFlyGetRotationSlot = 13;
 		constexpr std::size_t kFreeFlyGetTranslationSlot = 14;
 
-		// Verified 1.16.244 prologues on RE::VTABLE::FreeFlyCameraState[0] (ID 459741) and ThirdPersonState::Begin.
-		constexpr std::array<std::uint8_t, 7>  kFreeFlyUpdatePrologue{ 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 };
-		constexpr std::array<std::uint8_t, 10> kFreeFlyGetRotPrologue{ 0xC5, 0xF8, 0x10, 0x41, 0x7C, 0xC5, 0xF8, 0x11, 0x02, 0xC3 };
-		constexpr std::array<std::uint8_t, 9>  kFreeFlyGetTransPrologue{ 0xC5, 0xFB, 0x10, 0x41, 0x70, 0xC5, 0xFB, 0x11, 0x02 };
-		constexpr std::array<std::uint8_t, 11> kThirdPersonBeginPrologue{
-			0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57
-		};
-
 		// Verified 1.16.244 PlayerCamera::CheckCameraCollision (RVA 0x1e8dc20, AddressLib ID 113412).
 		using CheckCameraCollision_t = bool (*)(
 			RE::PlayerCamera*   a_camera,
@@ -76,11 +67,8 @@ namespace OSF::Camera::Bridge
 			void**              a_outHitRef,
 			const RE::NiPoint3* a_midPoint,
 			float               a_minDist);
-		constexpr REL::ID                      kCheckCameraCollisionId{ 113412 };
-		constexpr std::array<std::uint8_t, 11> kCheckCameraCollisionPrologue{
-			0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x70, 0x18
-		};
-		std::atomic<CheckCameraCollision_t>    g_checkCameraCollision{ nullptr };
+		constexpr REL::ID                   kCheckCameraCollisionId{ 113412 };
+		std::atomic<CheckCameraCollision_t> g_checkCameraCollision{ nullptr };
 
 		FreeFlyHookCallbacks                                  g_callbacks{};
 		std::optional<REL::THookVFT<FreeFlyUpdate_t>>         g_freeFlyUpdateHook;
@@ -362,16 +350,6 @@ namespace OSF::Camera::Bridge
 			return false;
 		}
 
-		const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(liveVptr);
-		const bool  okUpdate = Util::Hooking::PrologueMatches(vtbl[kFreeFlyUpdateSlot], kFreeFlyUpdatePrologue);
-		const bool  okRot = Util::Hooking::PrologueMatches(vtbl[kFreeFlyGetRotationSlot], kFreeFlyGetRotPrologue);
-		const bool  okTrans = Util::Hooking::PrologueMatches(vtbl[kFreeFlyGetTranslationSlot], kFreeFlyGetTransPrologue);
-		if (!okUpdate || !okRot || !okTrans) {
-			REX::WARN("[Camera] FreeFlyCameraState prologue mismatch (update={}, rot={}, trans={}); refusing orbit vfunc hooks",
-				okUpdate, okRot, okTrans);
-			return false;
-		}
-
 		g_callbacks = a_callbacks;
 		g_freeFlyUpdateHook.emplace("[Camera] FreeFlyCameraState::Update", kFreeFlyVtbl, kFreeFlyUpdateSlot, &FreeFlyUpdateThunk);
 		g_freeFlyGetRotHook.emplace("[Camera] FreeFlyCameraState::GetRotation", kFreeFlyVtbl, kFreeFlyGetRotationSlot, &FreeFlyGetRotationThunk);
@@ -393,14 +371,11 @@ namespace OSF::Camera::Bridge
 		REX::DEBUG("[Camera] installed FreeFlyCameraState vfunc hooks (Update/GetRotation/GetTranslation, vtable ID {})", kFreeFlyVtbl.id());
 
 		if (!g_checkCameraCollision.load(std::memory_order_acquire)) {
-			if (Util::Hooking::PrologueMatches(kCheckCameraCollisionId, kCheckCameraCollisionPrologue)) {
+			if (const auto addr = kCheckCameraCollisionId.address()) {
 				g_checkCameraCollision.store(
-					reinterpret_cast<CheckCameraCollision_t>(kCheckCameraCollisionId.address()),
+					reinterpret_cast<CheckCameraCollision_t>(addr),
 					std::memory_order_release);
-				REX::DEBUG("[Camera] verified PlayerCamera::CheckCameraCollision (ID {}) for orbit wall/ceiling collision",
-					kCheckCameraCollisionId.id());
-			} else {
-				REX::WARN("[Camera] PlayerCamera::CheckCameraCollision (ID {}) prologue mismatch; orbit wall collision disabled",
+				REX::DEBUG("[Camera] resolved PlayerCamera::CheckCameraCollision (ID {}) for orbit wall/ceiling collision",
 					kCheckCameraCollisionId.id());
 			}
 		}
@@ -660,7 +635,7 @@ namespace OSF::Camera::Bridge
 		}
 
 		const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(thirdPerson);
-		if (!Util::Hooking::PrologueMatches(tpVtbl[kCameraStateBeginSlot], kThirdPersonBeginPrologue)) {
+		if (!tpVtbl || !tpVtbl[kCameraStateBeginSlot]) {
 			return false;
 		}
 

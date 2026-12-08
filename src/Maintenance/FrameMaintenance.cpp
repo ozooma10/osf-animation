@@ -10,7 +10,6 @@
 #include "Serialization/SaveSafety.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
-#include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "REL/THook.h"
@@ -29,7 +28,6 @@ namespace OSF::Maintenance
 		// Verified Main::Update (99488) -> Main::UpdateSub (99406) call sites on 1.16.244:
 		// +0x2D6 on Steam, +0x213 on PC Game Pass (no Steamworks prologue block).
 		constexpr std::array<std::ptrdiff_t, 2> kMainUpdateCallOffsets{ 0x2D6, 0x213 };
-		constexpr std::array<std::uint8_t, 7>   kMainUpdatePreCallBytes{ 0x44, 0x89, 0xBB, 0x54, 0x04, 0x00, 0x00 };
 		std::optional<REL::THook<void()>> g_frameHook;
 
 		std::optional<std::ptrdiff_t> ResolveMainUpdateCallOffset(const REL::ID a_mainLoop, const REL::ID a_target)
@@ -38,8 +36,7 @@ namespace OSF::Maintenance
 			const auto expectedTarget = a_target.address();
 			for (const auto offset : kMainUpdateCallOffsets) {
 				const auto site = base + offset;
-				if (Util::Hooking::PrologueMatches(site - kMainUpdatePreCallBytes.size(), kMainUpdatePreCallBytes) &&
-					*reinterpret_cast<const std::uint8_t*>(site) == 0xE8 &&
+				if (*reinterpret_cast<const std::uint8_t*>(site) == 0xE8 &&
 					REL::ASM::CALL5::TARGET(site) == expectedTarget) {
 					return offset;
 				}

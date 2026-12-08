@@ -38,9 +38,7 @@ namespace OSF::Serialization::PersistenceHost
 		// Vanilla SaveFileHandleReaderWriter::Read uses this compact-reference decoder.
 		// Verified on 1.16.244.0; see docs/PERSISTENCE_API.md for cold-load evidence.
 		constexpr REL::ID kDecodeSaveReference{ 98804 };
-		constexpr std::array<std::uint8_t, 9> kDecodePrologue{
-			0x40, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x20
-		};
+		// Raw-byte MakeGateway entry hooks require exact prologue verification until replaced with a disassembling detour.
 		constexpr std::array<std::uint8_t, 15> kSavePrologue{
 			0x4C, 0x89, 0x4C, 0x24, 0x20,
 			0x4C, 0x89, 0x44, 0x24, 0x18,
@@ -161,9 +159,10 @@ namespace OSF::Serialization::PersistenceHost
 					return false;
 				}
 
-				_generatedResolverReady = Util::Hooking::PrologueMatches(kDecodeSaveReference, kDecodePrologue);
+				_generatedResolverReady = kDecodeSaveReference.address() != 0;
 				if (!_generatedResolverReady) {
-					REX::WARN("[Save] generated FormID resolution unavailable: save-reference decoder failed validation");
+					REX::WARN("[Save] generated FormID resolution unavailable: save-reference decoder ID {} unresolved",
+						kDecodeSaveReference.id());
 				}
 				const bool hooks = InstallHooks();
 				_ready.store(hooks, std::memory_order_release);

@@ -1,13 +1,8 @@
 #include "UI/FadeService.h"
 
-#include "API/Health.h"
-#include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
-#include <array>
 
 namespace OSF::UI
 {
@@ -15,14 +10,6 @@ namespace OSF::UI
 	{
 		// Engine function behind Papyrus Game.FadeOutGame: posts kShow to "FaderMenu" via UIMessageQueue.
 		constexpr REL::ID kFadeScreenPoster{ 114430 };
-
-		// Poster prologue (1.16.242/1.16.244); a mismatch on a future patch disables fades.
-		constexpr std::array<std::uint8_t, 32> kFadePosterPrologue{
-			0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18,
-			0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41, 0x56, 0x41, 0x57,
-			0x48, 0x83, 0xEC, 0x50, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x40,
-			0x41, 0x0F
-		};
 
 		// Args after stayFaded mirror the Papyrus thunk: callback=null, setGlobalFadedFlag=1, flags=1.
 		using FadeScreenFn = void (*)(bool a_fadingOut, bool a_blackFade, float a_fadeDuration,
@@ -40,31 +27,12 @@ namespace OSF::UI
 		return instance;
 	}
 
-	bool FadeService::Available()
-	{
-		static const bool available = []() {
-			if (!Util::Hooking::PrologueMatches(kFadeScreenPoster, kFadePosterPrologue)) {
-				REX::WARN("[UI] screen fades disabled: fade poster (ID {}) prologue mismatch on this runtime "
-				          "— osf.fade.* actions are no-ops",
-					kFadeScreenPoster.id());
-				// Tell the player once: a patch moving the anchor is otherwise invisible.
-				const nlohmann::json context{
-					{ "feature", "screen fades" },
-					{ "reason", "engine function signature changed on this game version" },
-				};
-				API::Health::Report("fade.poster", "fade.disabled",
-					API::Health::Severity::kWarning, "screen fades", &context);
-				return false;
-			}
-			REX::DEBUG("[UI] screen fades available: fade poster prologue verified");
-			return true;
-		}();
-		return available;
-	}
-
 	void FadeService::PostFade(bool a_fadingOut, float a_fadeSecs, bool a_stayFaded)
 	{
-		const auto post = reinterpret_cast<FadeScreenFn>(kFadeScreenPoster.address());
+		static const REL::Relocation<FadeScreenFn> post{ kFadeScreenPoster };
+		if (!post.address()) {
+			return;
+		}
 		post(a_fadingOut, /*blackFade*/ true, a_fadeSecs, a_stayFaded,
 			/*secsBeforeFade*/ 0.0f, /*doneCallback*/ nullptr,
 			/*setGlobalFadedFlag*/ true, /*flags*/ 1);
@@ -81,9 +49,6 @@ namespace OSF::UI
 
 	bool FadeService::FadeToBlack(float a_fadeSecs, float a_holdMaxSecs)
 	{
-		if (!Available()) {
-			return false;
-		}
 		const float fadeSecs = std::clamp(a_fadeSecs, 0.05f, 5.0f);
 		std::lock_guard guard{transitionLock};
 		if (transitionOwner) return false;
@@ -96,9 +61,6 @@ namespace OSF::UI
 
 	bool FadeService::FadeFromBlack(float a_fadeSecs)
 	{
-		if (!Available()) {
-			return false;
-		}
 		std::lock_guard guard{transitionLock};
 		if (transitionOwner) return false;
 		releaseAtMs.store(0, std::memory_order_relaxed);
@@ -112,7 +74,7 @@ namespace OSF::UI
 		std::lock_guard guard{transitionLock};
 		const bool owned = std::exchange(transitionOwner, 0) != 0;
 		// The load path crashes on a held stay-faded latch; posting only enqueues, so it's safe pre-load.
-		if ((releaseAtMs.exchange(0, std::memory_order_relaxed) != 0 || owned) && Available()) {
+		if (releaseAtMs.exchange(0, std::memory_order_relaxed) != 0 || owned) {
 			PostFade(/*fadingOut*/ false, 0.3f, /*stayFaded*/ false);
 			REX::DEBUG("[UI] held screen fade released for save-load teardown");
 		}
@@ -135,7 +97,6 @@ namespace OSF::UI
 	}
 	std::uint64_t FadeService::BeginTransition()
 	{
-		if (!Available()) return 0;
 		std::lock_guard guard{transitionLock};
 		if (transitionOwner || releaseAtMs.load() || nextTransition == UINT64_MAX) return 0;
 		transitionOwner = ++nextTransition;
