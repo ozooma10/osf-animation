@@ -9,7 +9,7 @@ function Invoke-AnimationContractChecks([string]$Repository, [string]$Harness, [
         Get-WorkflowFingerprint -Paths @((Get-Command git).Source) -Values $identities
     } -Outputs { @($cacheLog) } -Action {
         if (Test-Path -LiteralPath $cacheLog) { Remove-Item -LiteralPath $cacheLog -Force }
-        $tests = @("$Repository/test/SmokeBenchTest.ps1", "$Repository/test/ReleaseValidationTest.ps1", "$Repository/test/BrowserDependencyCacheTest.ps1")
+        $tests = @("$Repository/test/SmokeBenchTest.ps1", "$Repository/test/ReleaseValidationTest.ps1", "$Repository/test/BrowserDependencyCacheTest.ps1", "$Repository/test/ProfileBudgetTest.ps1")
         if ($IncludeHarness) { $tests += Join-Path $Harness 'tests/AnimationSmoke.Tests.ps1' }
         foreach ($test in $tests) {
             & pwsh -NoProfile -File $test 2>&1 | Tee-Object -FilePath $cacheLog -Append | Out-Host

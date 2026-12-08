@@ -62,6 +62,133 @@ The SFSE log confirms the override:
 
 The override starts in `stats` at plugin load, so the first dump includes boot and registry loading.
 
+## Run the performance budgets
+
+For a reproducible run on the configured Starfield test machine, close the game and MO2, build the profiling
+override, then run the following command from this checkout. A fresh menu launch isolates pre-load
+startup. A second launch loads the pinned save for a cold import, synchronized eight-actor playback,
+a suited contact target, first-person arms, and camera input sent to the handshaken game window.
+
+    .\tools\profiling\Test-ProfileWorkloads.ps1 -Interactive
+
+On a shared test machine, let the sibling desktop watcher serialize launches with other tests.
+
+    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script -ScriptPath 'OSF Animation/tools/profiling/Test-ProfileWorkloads.ps1' -ScriptArgs @('-Interactive') -TimeoutSeconds 1800
+
+The runner uses the sibling **OSF Test Harness**, its built native plugin and input helper, its
+initialized pinned save and Settings fixture, and its configured MO2 installation and source profile.
+It requires OSF UI, OSF Animation Browser, the game-version Address Library, the private Settings
+host, Auto Load, the Creation Kit Papyrus compiler, and sibling PapyrusSource imports. Set
+`-HarnessRoot`, `-PapyrusImports`, or `-ProfileDll` to override local paths.
+`-BrowserModRoot` stages a complete Browser candidate in the disposable profile. The run records
+the staged native DLL and Browser view asset hashes for matching a capture to its build. Use `-ExpectedHash`
+to require a particular profiling DLL SHA-256. The runner compiles its own test script, generates
+the GLB and WAV fixtures, and reads the AF clips and prop model from the installed base game.
+It stages a temporary MO2 profile, output mod and copy of the pinned save. The camera workload
+briefly takes foreground for mouse movement, actor focus and recenter controls. Other workloads
+can run in the background, for example `-Workload idle,paired,eight-actors`.
+The first-person fixture readies a vanilla Cutter to keep the player arm rig active. Use
+`-Workload first-person -FirstPersonState Sheathed` for a separate diagnostic run on the same
+save. The runner checks the scene handle, player playback and weapon state after the measurement.
+The camera case records both its steady orbit window and a separate `camera-release` capture
+for the return to first person.
+
+Use `-FaceRefusal` for the separate refused-load facial-performance diagnostic.
+It issues the engine's `qload` command in a fresh private save directory with no quicksave, then checks the debug log for face restoration and the refusal. If `-Workload` is also supplied, the
+selected budget windows finish before the diagnostic game starts. Its outcome is in
+`diagnostic-result.json` alongside the retained logs.
+
+Results are in `build/profiles/<run>-AnimationProfiling/`. The directory contains the loaded
+binary and workload hashes, machine information, source profile mod list, plugin logs, raw `captures/<scenario>.stats.json` files,
+and `gates.json` with each budget result. A failed workload or threshold gives a nonzero exit. After an operational failure the runner retains its partial capture and logs, then starts the next selected case from the pinned save in a fresh game.
+Compare matched windows across runs with `Test-ProfileBudget.ps1 -BaselineDirectory`.
+
+To investigate a catalog hitch in the frame queue, capture the same reload, matchmaking and
+Browser-open sequence with the trace recorder.
+
+    .\tools\profiling\Test-ProfileWorkloads.ps1 -CatalogTrace
+
+The catalog workload adds a playable, uniquely tagged solo node to its already mounted private
+fixture. It verifies that matchmaking first returns no match, reloads, checks the returned authored
+node count against the startup count plus one, then checks the exact new scene ID and opens Browser.
+`reload-publication.json` retains both matches, counts and fixture hashes. The runner restores the
+original fixture bytes after the check. Its stats gate measures the **longest real game frame
+that intersects the reload**, from request through terminal completion across threads. The limit
+is **33.33 ms**, alongside the **16.67 ms** maximum main-thread drain. The frame measurement uses
+the full interval between frame boundaries, including gaps over 250 ms. A frame that starts
+before the request or ends after completion still counts if it overlaps. The gate requires one
+marker pair and continuous finalized frame coverage from the start of the request through completion.
+`gates.json` includes the worst frame number, wall time, overlapping frame count and reload duration.
+
+The standalone trace run retains `captures/catalog.trace.json.gz`, matching trace-mode stats and
+`reload-frames.json`. It independently checks marker overlap on the trace timeline. In Perfetto,
+inspect that frame on the **Frames** track and its work on **Game Main** and the worker threads.
+For older captures taken while `Registry.ReloadAll` was fully synchronous, the following command
+uses the historical scope as the interval. Contemporary captures use the explicit markers.
+
+    .\tools\profiling\Measure-ReloadFrames.ps1 -TracePath <catalog.trace.json.gz> -LegacySynchronousScope -MaxFrameMs 33.33
+
+Use a dedicated profiling game session. Choose the same save, cell, visible actors, content packs,
+camera, resolution, frame cap and log level for each revision. Record the game version, installed
+override DLL SHA-256, machine and workload with the results. Start a fresh output directory for
+each repetition. The capture script uses the running override and accepts a PowerShell workload
+from a game harness or time for the operator to perform the actions.
+
+    $run = 'build/profiles/candidate-1'
+    $cases = (Get-Content tools/profiling/budgets.json -Raw | ConvertFrom-Json -AsHashtable).scenarios
+    $cases.GetEnumerator() | ForEach-Object { "{0}: {1}" -f $_.Key,$_.Value.workload }
+
+    # First, while the initial profiling window is still open at the main menu.
+    .\tools\profiling\Measure-ProfileScenario.ps1 -Scenario startup -Directory $run -Focus
+    # Load the desired save and settle the camera before capturing idle.
+    .\tools\profiling\Measure-ProfileScenario.ps1 -Scenario idle -Directory $run -Focus
+    # Warm the two-person scene and keep both actors in view throughout this window.
+    .\tools\profiling\Measure-ProfileScenario.ps1 -Scenario paired -Directory $run -Seconds 30 -Focus
+
+Repeat with the workload specified for each remaining scenario. For **contact**, start the scene
+or change the contact target's worn equipment during the window so the capture includes surface
+measurement and sustained hand solves. For **scene**, exercise cue, audio, equipment, prop and
+navigation actions during the same window. For **cold-import**, restart the game or clear clip
+caches before the capture and play a previously uncached GLB and AF. `-Workload { ... }` runs
+after the window opens. The duration includes the supplied actions and extends until they finish.
+The wrapper restores the prior auto-dump setting and recording mode. Starting a scenario opens
+a new recording window; save any earlier measurements first.
+
+    # A full run requires every configured case. Print a JSON report for archiving.
+    .\tools\profiling\Test-ProfileBudget.ps1 -Directory $run -ReportPath "$run/budget-report.json"
+    # Compare against a previous matched run, or explicitly select a subset.
+    .\tools\profiling\Test-ProfileBudget.ps1 -Directory $run -BaselineDirectory build/profiles/baseline-1 -Scenario paired,eight-actors
+    pwsh -NoProfile -File test/ProfileBudgetTest.ps1
+
+The first failing capture is retained and the command exits with an error. The full evaluator
+reports all selected cases, including missing samples. A harness using `Invoke-Profiler` directly
+can copy the acknowledged dump to `<run>/<scenario>.stats.json` with the exact scenario label.
+Use `Show-ProfileStats.ps1` on the raw dump to inspect individual scopes and allocation sites.
+
+The checked-in policy sets **initial engineering targets** for aggregate time inside instrumented engine code.
+These numbers can be adjusted for a supported machine or content size with `-PolicyPath` on both
+scripts. At 60 Hz, the 0.5 ms paired-scene p95 target amounts to about 3% of a 16.67 ms frame
+in aggregate OSF work across threads. The eight-actor target is 1 ms. Named event maxima catch
+infrequent work such as catalog reads and imports that frame percentiles can hide. Catalog refresh
+also limits each game-main-thread queue drain to 16.67 ms, one complete frame at 60 Hz. The gate
+requires the named scopes, the sustained pose-stamp rate, and actor graph counts where specified.
+It also requires completed first-person pose writes, attached props, applied hand solves and skinned
+vertices in their respective scenarios. A function that exits early cannot satisfy those counters.
+It checks lock waits and allocations on the warmed paired path. Steady windows reject any gap
+over 250 ms. Load and startup cases retain gaps in the report. Each case requires at least
+120 or 300 finalized non-gap OSF samples and 95% finalization of the timed frames.
+
+Each run must use a single game version and profiling DLL build. The report records the
+loaded DLL's CodeView GUID and PDB age for each sample. This distinguishes rebuilds that
+share the same plugin version. A baseline can carry a different build ID on the same game version.
+Baseline comparisons flag each budgeted timing metric that exceeds its previous value by both
+30% and 0.05 ms. These allowances are configurable. Compare several independent matched windows
+to establish repeatability; a single pass covers the selected scenes, hardware and content.
+Historical dumps that predate `buildId` or `frames.osfSamples` can be explored with
+`Show-ProfileStats.ps1`. The budget gate needs both fields to qualify a comparison. The Browser scenario
+measures the engine API, provider and frame-queue cost. Use a Chromium performance trace for the
+Browser document and WPR/WPA for engine calls, scheduling and end-to-end frame stalls.
+
 ### Measure Browser rendering offline
 
 Run from the repository root with an installed Edge or Chrome and the UI's npm dependencies.
@@ -157,8 +284,10 @@ optimization.
 Open `https://ui.perfetto.dev`, choose **Open trace file**, and pick the `.trace.json.gz` (it reads
 gzip directly; `chrome://tracing` also works). Tracks:
 
-- **Frames**: one slice per game frame with `osfUs` (OSF time that began in the frame, all threads),
-  `calls`, `spill` (a root scope ran past the frame end) and `gap`.
+- **Frames** show `osfUs`, the aggregate time spent inside top-level OSF work across threads during
+  the frame, using the same samples as the stats file. `calls` counts recorded root events beginning
+  in the frame. `spill` flags a recorded root event that continued past the frame end.
+  `gap` identifies intervals longer than 250 ms.
 - **Game Main (...)**: the frame-maintenance thread: `Frame.*`, `MainQueue.Task` and everything the
   frame drain runs (`Scene.*`, `Prep.*`, `API.*`, Browser addon work posted through the engine).
 - Job threads (named by the engine, or `thread-<id>`): `Anim.GraphUpdate`, `Anim.Compose` and their
@@ -168,10 +297,13 @@ gzip directly; `chrome://tracing` also works). Tracks:
 
 ## What the numbers mean
 
-- A **frame** is the interval between two passes of OSF's frame hook (after Main's update). **OSF
-  ms/frame** sums every top-level OSF scope, on any thread, that began in that interval. Job-thread
-  work runs in parallel with the game, so this is OSF's total CPU cost per frame, not its share of
-  the critical path. `osfShareOfFrame` is that sum over the frame time.
+- A **frame** is the interval between two passes of OSF's frame hook after Main's update. At each
+  boundary the profiler samples cumulative top-level OSF elapsed time on every registered thread,
+  including ongoing scopes. **OSF ms/frame** sums the differences since the previous boundary.
+  A scope spanning several frames contributes to each interval it overlaps. A standalone lock
+  wait reports its elapsed time at acquisition and is charged to the frame in which it completes.
+  The total includes waits and simultaneous work on multiple threads. `osfShareOfFrame` divides
+  that aggregate by frame time. Use the trace and WPR/WPA to identify scheduling and critical-path stalls.
 - Frames longer than 250 ms (loading screens, pauses, focus loss) are **gaps**: counted, but excluded
   from the percentiles.
 - `callsPerFrame` is count divided by frames in the window. `Anim.GraphUpdate` runs for every
@@ -216,6 +348,21 @@ Names are `Category.Sub.Leaf`; the category is the text before the first dot.
 | `Save`, `Persist` | Save begin/end, equipment save window, sidecar save/load, form-delete sink, form-ID resolution |
 | `Papyrus` | Every native in `OSF.psc`/`OSFAdvanced.psc` (`Papyrus.<NativeName>`) |
 | `Audio`, `Input` | Sound play, worker job prepare/commit, queue depth; engaged input processing and verb dispatch |
+| `Camera`, `Contact`, `Prop` | Orbit stepping, worn mesh measurement, surface publication and hand solving, prop attachment |
+
+The `Anim` scopes include procedural twist and first-person stamping. The
+`Anim.Maint.ActiveActors` gauge samples graph count during frame maintenance.
+
+Registry file preparation runs on the loader and up to three workers in batches with at most
+1 MiB of discovered input. Larger files run individually. `Registry.File.Prepare` includes the
+mounted file open, handle size, bulk read and parse. `Registry.File.Wait` measures how long the
+loader waits for an ordered result. `Registry.File.Visit` and `Registry.File.DestroyJson` measure
+serial conversion and document destruction. The loader's elapsed time includes waits that can
+overlap worker scopes. Use the per-thread totals and trace timestamps to attribute that overlap.
+These scope names aggregate all four registry types. `Registry.LoadAll.ResolveLegacyUses`,
+`BucketProblems` and `RetainAvailability` cover the motion registry's remaining validation and
+clip availability work. Loader scope durations include time waiting for I/O or scheduling.
+Use WPA's CPU and file I/O views to distinguish them.
 
 The Browser addon DLL is not instrumented; its work that runs through the engine's frame queue is
 measured as `MainQueue.Task` and `API.*`.

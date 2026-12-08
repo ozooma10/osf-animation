@@ -1,4 +1,5 @@
 #include "Props/PropService.h"
+#include "Profiling/Profile.h"
 
 #include "Util/Actor3D.h"
 #include "Util/FormRef.h"
@@ -216,6 +217,7 @@ namespace OSF::Props
 		Animation::SkeletonTarget a_skeleton)
 	{
 		Instance result;
+		OSF_PROFILE_SCOPE("Prop.CreateAttached");
 		if (!a_actor) {
 			Fail(a_error, "role resolved no actor");
 			return result;
@@ -242,6 +244,7 @@ namespace OSF::Props
 			result.sourceForm = 0;
 			return {};
 		}
+		OSF_PROFILE_COUNTER("Prop.Attached", 1);
 		return result;
 	}
 
