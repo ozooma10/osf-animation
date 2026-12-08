@@ -61,7 +61,13 @@ namespace OSF::Animation
 		}
 		float Dot(P a, P b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 		P     Cross(P a, P b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
-		P     Unit(P a) { return a * (1.0f / std::sqrt(Dot(a, a))); }
+		P     Unit(P a)
+		{
+			const float lenSq = Dot(a, a);
+			if (!std::isfinite(lenSq) || lenSq <= 1e-20f)
+				throw InvalidAsset{};
+			return a * (1.0f / std::sqrt(lenSq));
+		}
 
 		// Intersect a small patch of parallel rays with the triangles in bone bind space.
 		// The furthest positive intersection is the outer fabric, including overlapping pieces.
@@ -87,6 +93,7 @@ namespace OSF::Animation
 			const P        bitangent = Cross(s.normal, tangent);
 			std::vector<P> vertices, raw;
 			vertices.reserve(nv);
+			raw.reserve(nv);
 			for (unsigned i = 0; i < nv; ++i) {
 				auto coord = [&] {
 					auto x = r.Read<std::int16_t>();
@@ -107,11 +114,12 @@ namespace OSF::Animation
 				throw InvalidAsset{};
 			const auto                 weights = r.Take(4ull * wpv * nv);
 			std::vector<std::uint32_t> mapped(nv, UINT32_MAX);
+			std::vector<std::uint16_t> boneMap(names.size(), UINT16_MAX);
 			auto                       vertex = [&](unsigned idx) {
 				auto& id = mapped[idx];
 				if (id != UINT32_MAX)
 					return id;
-				SurfacePatch::Vertex v{ BonePoint(binds[joint], raw[idx]), {} };
+				SurfacePatch::Vertex v{ BonePoint(binds[joint], raw[idx]), static_cast<std::uint32_t>(patch.influences.size()), 0 };
 				Reader               influences{ weights.subspan(4ull * wpv * idx) };
 				for (unsigned j = 0; j < wpv; ++j) {
 					const auto k = influences.Read<std::uint16_t>(), w = influences.Read<std::uint16_t>();
@@ -119,14 +127,17 @@ namespace OSF::Animation
 						continue;
 					if (k >= binds.size())
 						throw InvalidAsset{};
-					auto       iter = std::find(patch.bones.begin(), patch.bones.end(), names[k]);
-					const auto index = static_cast<std::uint16_t>(iter - patch.bones.begin());
-					if (iter == patch.bones.end())
+					auto index = boneMap[k];
+					if (index == UINT16_MAX) {
+						index = static_cast<std::uint16_t>(patch.bones.size());
+						boneMap[k] = index;
 						patch.bones.push_back(names[k]);
-					v.weights.push_back({ index, w / 65535.f, BonePoint(binds[k], raw[idx]) });
+					}
+					patch.influences.push_back({ index, w / 65535.f, BonePoint(binds[k], raw[idx]) });
+					++v.weightCount;
 				}
 				id = static_cast<std::uint32_t>(patch.vertices.size());
-				patch.vertices.push_back(std::move(v));
+				patch.vertices.push_back(v);
 				return id;
 			};
 			const float            d = s.patchRadius;
@@ -194,6 +205,7 @@ namespace OSF::Animation
 			r.String<std::uint8_t>();
 			std::vector<std::string> types;
 			auto                     nt = r.Read<std::uint16_t>();
+			types.reserve(nt);
 			for (unsigned i = 0; i < nt; ++i) types.push_back(r.String());
 			Reader     typeIds{ r.Take(2ull * count) }, sizes{ r.Take(4ull * count) };
 			const auto ns = r.Read<unsigned>();
@@ -201,86 +213,112 @@ namespace OSF::Animation
 				return;
 			r.Take(4);
 			std::vector<std::string> strings;
+			strings.reserve(ns);
 			for (unsigned i = 0; i < ns; ++i) strings.push_back(r.String());
 			r.Take(4ull * r.Read<unsigned>());
 			std::vector<Block> blocks;
+			blocks.reserve(count);
 			for (unsigned i = 0; i < count; ++i) {
 				const auto index = typeIds.Read<std::uint16_t>();
 				if (index >= types.size())
 					throw InvalidAsset{};
 				blocks.push_back({ types[index], r.Take(sizes.Read<unsigned>()) });
 			}
+			SurfacePatch candidate;
 			for (const auto& block : blocks) {
 				if (block.type != "BSGeometry")
 					continue;
-				Reader     geo{ block.bytes };
-				const auto name = geo.Read<unsigned>(), nex = geo.Read<unsigned>();
-				if (name >= strings.size())
-					continue;
-				std::optional<unsigned>  joint;
-				std::vector<std::string> names;
-				for (unsigned i = 0; i < nex; ++i) {
-					const auto idx = geo.Read<unsigned>();
-					if (idx >= count || blocks[idx].type != "SkinAttach")
+				try {
+					Reader     geo{ block.bytes };
+					const auto name = geo.Read<unsigned>(), nex = geo.Read<unsigned>();
+					if (name >= strings.size())
 						continue;
-					Reader skin{ blocks[idx].bytes };
-					skin.Take(4);
-					const auto n = skin.Read<unsigned>();
-					if (n > 1024 || !names.empty())
-						throw InvalidAsset{};
-					for (unsigned j = 0; j < n; ++j) {
-						names.push_back(skin.String());
-						if (_stricmp(names.back().c_str(), spec.surfaceBone.c_str()) == 0)
-							joint = j;
+					const auto& nameStr = strings[name];
+					auto*       node = root ? root->GetObjectByName(RE::BSFixedString(nameStr.c_str())) : nullptr;
+					bool        shown = node != nullptr;
+					for (auto* obj = node; obj && shown; obj = obj->parent) shown = (obj->flags & 1) == 0;
+					// Skip hidden/occluded scene nodes before parsing skin blocks or reading .mesh resources.
+					if (node && !shown)
+						continue;
+					std::optional<unsigned>  joint;
+					std::vector<std::string> names;
+					for (unsigned i = 0; i < nex; ++i) {
+						const auto idx = geo.Read<unsigned>();
+						if (idx >= count || blocks[idx].type != "SkinAttach")
+							continue;
+						Reader skin{ blocks[idx].bytes };
+						skin.Take(4);
+						const auto n = skin.Read<unsigned>();
+						if (n > 1024 || !names.empty())
+							throw InvalidAsset{};
+						names.reserve(n);
+						for (unsigned j = 0; j < n; ++j) {
+							names.push_back(skin.String());
+							if (_stricmp(names.back().c_str(), spec.surfaceBone.c_str()) == 0)
+								joint = j;
+						}
 					}
-				}
-				if (!joint)
-					continue;
-				geo.Take(4);
-				const auto flags = geo.Read<unsigned>();
-				geo.Take(52 + 4 + 40);  // AV transform, collision reference, geometry bounds
-				const auto skin = geo.Read<unsigned>();
-				if (skin >= count || blocks[skin].type != "BSSkin::Instance")
-					continue;
-				Reader inst{ blocks[skin].bytes };
-				inst.Take(4);
-				const auto data = inst.Read<unsigned>();
-				if (data >= count || blocks[data].type != "BSSkin::BoneData")
-					continue;
-				Reader bones{ blocks[data].bytes };
-				if (names.size() != bones.Read<unsigned>())
-					continue;
-				std::vector<std::array<float, 13>> binds;
-				for (size_t i = 0; i < names.size(); ++i) {
-					bones.Take(16);
-					binds.push_back(bones.Read<std::array<float, 13>>());
-				}
-				geo.Take(8);
-				if (geo.Read<std::uint8_t>() != 1)
-					continue;
-				geo.Take(12);
-				auto  patch = std::make_shared<SurfacePatch>();
-				float depth = 0;
-				if (flags & 512)
-					depth = MeasureMesh(geo, *joint, binds, names, spec, *patch);
-				else {
-					auto geometry = Path(geo.String(), "geometries/");
-					if (geometry.empty())
+					if (!joint)
 						continue;
-					auto mesh = Resource(geometry + ".mesh");
-					if (!mesh.empty())
-						depth = MeasureMesh({ mesh }, *joint, binds, names, spec, *patch);
-				}
-				if (depth <= 0)
+					geo.Take(4);
+					const auto flags = geo.Read<unsigned>();
+					geo.Take(52 + 4 + 40);  // AV transform, collision reference, geometry bounds
+					const auto skin = geo.Read<unsigned>();
+					if (skin >= count || blocks[skin].type != "BSSkin::Instance")
+						continue;
+					Reader inst{ blocks[skin].bytes };
+					inst.Take(4);
+					const auto data = inst.Read<unsigned>();
+					if (data >= count || blocks[data].type != "BSSkin::BoneData")
+						continue;
+					Reader bones{ blocks[data].bytes };
+					if (names.size() != bones.Read<unsigned>())
+						continue;
+					std::vector<std::array<float, 13>> binds;
+					binds.reserve(names.size());
+					for (size_t i = 0; i < names.size(); ++i) {
+						bones.Take(16);
+						const auto bind = bones.Read<std::array<float, 13>>();
+						for (const float v : bind) {
+							if (!std::isfinite(v))
+								throw InvalidAsset{};
+						}
+						binds.push_back(bind);
+					}
+					geo.Take(8);
+					if (geo.Read<std::uint8_t>() != 1)
+						continue;
+					geo.Take(12);
+					candidate.bones.clear();
+					candidate.vertices.clear();
+					candidate.influences.clear();
+					candidate.triangles.clear();
+					float depth = 0;
+					if (flags & 512)
+						depth = MeasureMesh(geo, *joint, binds, names, spec, candidate);
+					else {
+						auto geometry = Path(geo.String(), "geometries/");
+						if (geometry.empty())
+							continue;
+						auto mesh = Resource(geometry + ".mesh");
+						if (!mesh.empty())
+							depth = MeasureMesh({ mesh }, *joint, binds, names, spec, candidate);
+					}
+					if (depth <= 0)
+						continue;
+					const bool betterVisible = shown && depth > visible.depth;
+					const bool betterEquipped = !node && depth > equipped.depth;
+					if (betterVisible || betterEquipped) {
+						auto patch = std::make_shared<SurfacePatch>(std::move(candidate));
+						candidate = {};
+						if (betterVisible)
+							visible = { depth, path, patch };
+						if (betterEquipped)
+							equipped = { depth, path, std::move(patch) };
+					}
+				} catch (InvalidAsset&) {
 					continue;
-				const auto& nameStr = strings[name];
-				auto*       node = root ? root->GetObjectByName(RE::BSFixedString(nameStr.c_str())) : nullptr;
-				bool        shown = node != nullptr;
-				for (auto* obj = node; obj && shown; obj = obj->parent) shown = (obj->flags & 1) == 0;
-				if (shown && depth > visible.depth)
-					visible = { depth, path, patch };
-				if (!node && depth > equipped.depth)
-					equipped = { depth, path, patch };
+				}
 			}
 		}
 	}

@@ -1153,5 +1153,67 @@ int main()
 		});
 		Check(next < closure, "HandDigit::Advance opens digit out of deep penetration beyond reach");
 	});
+	Run("PosedSurface 2D grid matches brute-force OuterDepth and Distance", [] {
+		// Build a curved multi-triangle mesh with overlapping folds.
+		SurfacePatch patch;
+		PosedSurface surface;
+		constexpr int N = 10;
+		for (int iy = 0; iy <= N; ++iy) {
+			for (int ix = 0; ix <= N; ++ix) {
+				const float x = -0.15f + 0.30f * (static_cast<float>(ix) / N);
+				const float y = -0.12f + 0.24f * (static_cast<float>(iy) / N);
+				const float z = 0.02f * std::cos(x * 10.0f) + 0.015f * std::sin(y * 12.0f);
+				surface.posed.push_back({ x, y, z });
+			}
+		}
+		// Add an overlapping upper fold covering part of the patch.
+		const auto foldBase = static_cast<std::uint32_t>(surface.posed.size());
+		surface.posed.push_back({ -0.05f, -0.05f, 0.04f });
+		surface.posed.push_back({  0.08f, -0.04f, 0.05f });
+		surface.posed.push_back({  0.02f,  0.06f, 0.06f });
+		patch.vertices.resize(surface.posed.size());
+		for (int iy = 0; iy < N; ++iy) {
+			for (int ix = 0; ix < N; ++ix) {
+				const auto i0 = static_cast<std::uint32_t>(iy * (N + 1) + ix);
+				const auto i1 = i0 + 1;
+				const auto i2 = i0 + (N + 1);
+				const auto i3 = i2 + 1;
+				patch.triangles.push_back({ i0, i1, i3 });
+				patch.triangles.push_back({ i0, i3, i2 });
+			}
+		}
+		patch.triangles.push_back({ foldBase, foldBase + 1, foldBase + 2 });
+		surface.BuildGrid(patch);
+		Check(surface.hasGrid, "PosedSurface builds 2D spatial grid for valid triangles");
+
+		// Compare grid-accelerated queries against brute-force across interior, fold, boundary,
+		// outside-within-reach, outside-beyond-reach, and deep-penetration points.
+		const std::array<RE::NiPoint3, 10> probes{ {
+			{  0.00f,  0.00f,  0.08f },  // above overlapping fold
+			{  0.00f,  0.00f, -0.08f },  // deep penetration past reach
+			{  0.00f,  0.00f,  0.01f },  // between lower sheet and upper fold
+			{ -0.15f, -0.12f,  0.02f },  // exact min corner
+			{  0.15f,  0.12f,  0.02f },  // exact max corner
+			{  0.17f,  0.00f,  0.01f },  // outside XY but within 0.05m reach
+			{  0.25f,  0.25f,  0.01f },  // outside XY and beyond reach
+			{ -0.09f,  0.07f,  0.03f },  // general interior
+			{  0.12f, -0.10f, -0.02f },  // shallow penetration
+			{  0.03f,  0.02f,  0.055f }  // near fold surface
+		} };
+		for (const auto& p : probes) {
+			const auto bruteD = patch.OuterDepth(surface.posed, p.x, p.y);
+			const auto gridD = patch.OuterDepth(surface, p.x, p.y);
+			Check(bruteD.has_value() == gridD.has_value(), "grid OuterDepth matches brute-force presence");
+			if (bruteD && gridD) {
+				Near(*gridD, *bruteD, "grid OuterDepth matches brute-force value");
+			}
+			const auto bruteDist = patch.Distance(surface.posed, p, 0.05f);
+			const auto gridDist = patch.Distance(surface, p, 0.05f);
+			Check(bruteDist.has_value() == gridDist.has_value(), "grid Distance matches brute-force presence");
+			if (bruteDist && gridDist) {
+				Near(*gridDist, *bruteDist, "grid Distance matches brute-force value");
+			}
+		}
+	});
 	return OSF::Test::Finish("Playback session");
 }

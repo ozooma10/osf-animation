@@ -35,22 +35,65 @@ namespace OSF::Animation
 			return Smooth(std::min(phase - spec.start, spec.end - phase) / ramp);
 		}
 
-		std::array<std::uint16_t, 3> FindBones(const RE::BGSModelNode& model, const std::array<const std::string*, 3>& names)
+		bool EqualsIgnoreCase(std::string_view a_lhs, std::string_view a_rhs) noexcept
+		{
+			return a_lhs.size() == a_rhs.size() &&
+				_strnicmp(a_lhs.data(), a_rhs.data(), a_lhs.size()) == 0;
+		}
+
+		std::uint16_t FindBone(const RE::BGSModelNode& model, std::string_view name)
+		{
+			if (name.empty()) return missing;
+			std::uint16_t slot = missing;
+			for (const auto& entry : model.nodes) {
+				if (!entry.node || entry.rigIndex >= model.rigBoneCount) continue;
+				const char* nodeName = entry.node->name.c_str();
+				if (!nodeName || !EqualsIgnoreCase(nodeName, name)) continue;
+				if (slot != missing && slot != entry.rigIndex) return missing;
+				slot = entry.rigIndex;
+			}
+			return slot;
+		}
+
+		std::array<std::uint16_t, 3> FindBones(const RE::BGSModelNode& model, const std::array<std::string_view, 3>& names)
 		{
 			std::array<std::uint16_t, 3> slots{missing, missing, missing};
 			std::array<bool, 3> ambiguous{};
 			for (const auto& entry : model.nodes) {
 				if (!entry.node || entry.rigIndex >= model.rigBoneCount) continue;
-				const char* name = entry.node->name.c_str();
-				if (!name) continue;
+				const char* nodeName = entry.node->name.c_str();
+				if (!nodeName) continue;
+				const std::string_view sv(nodeName);
 				for (std::size_t i = 0; i < names.size(); ++i) {
-					if (names[i]->empty() || _stricmp(name, names[i]->c_str()) != 0) continue;
+					if (names[i].empty() || !EqualsIgnoreCase(sv, names[i])) continue;
 					if (slots[i] != missing && slots[i] != entry.rigIndex) ambiguous[i] = true;
 					slots[i] = entry.rigIndex;
 				}
 			}
 			for (std::size_t i = 0; i < slots.size(); ++i) if (ambiguous[i]) slots[i] = missing;
 			return slots;
+		}
+
+		void FindBonesSpan(const RE::BGSModelNode& model, std::span<const std::string> names, std::span<std::uint16_t> out)
+		{
+			const std::size_t count = std::min(names.size(), out.size());
+			std::fill(out.begin(), out.begin() + count, missing);
+			if (count == 0) return;
+			std::vector<std::uint8_t> ambiguous(count, 0);
+			for (const auto& entry : model.nodes) {
+				if (!entry.node || entry.rigIndex >= model.rigBoneCount) continue;
+				const char* nodeName = entry.node->name.c_str();
+				if (!nodeName) continue;
+				const std::string_view sv(nodeName);
+				for (std::size_t i = 0; i < count; ++i) {
+					if (names[i].empty() || !EqualsIgnoreCase(sv, names[i])) continue;
+					if (out[i] != missing && out[i] != entry.rigIndex) ambiguous[i] = 1;
+					out[i] = entry.rigIndex;
+				}
+			}
+			for (std::size_t i = 0; i < count; ++i) {
+				if (ambiguous[i]) out[i] = missing;
+			}
 		}
 
 		int SourceJoint(const OzzSkeleton& rig, const std::string& name)
@@ -186,11 +229,10 @@ namespace OSF::Animation
 		const auto root = FootPlant::Read(rootSlot);
 		if (!root)
 			return;
-		auto& handBinding = participant.handBinding;
+		auto&      handBinding = participant.handBinding;
 		const bool fresh = handBinding.playback != participant.playbackSession->playbackId ||
 			handBinding.stage != participant.appliedStage || handBinding.revision != rig.bindingRevision;
 		if (fresh) {
-			const std::string empty;
 			const auto resolveJoints = [&](const std::array<std::string, 3>& names) {
 				std::array<std::uint16_t, 3> out{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
 				const auto& jointMap = layer.skeleton->jointMap;
@@ -204,12 +246,13 @@ namespace OSF::Animation
 			handBinding.stage = participant.appliedStage;
 			handBinding.playback = participant.playbackSession->playbackId;
 			handBinding.bones = surface
-				? FindBones(model, { &spec.surfaceBone, &empty, &empty })
-				: FindBones(model, { &spec.chain[0], &spec.chain[1], &spec.chain[2] });
+				? std::array<std::uint16_t, 3>{ FindBone(model, spec.surfaceBone), missing, missing }
+				: FindBones(model, { spec.chain[0], spec.chain[1], spec.chain[2] });
 			handBinding.joints = surface
 				? std::array<std::uint16_t, 3>{ UINT16_MAX, UINT16_MAX, UINT16_MAX }
 				: resolveJoints(spec.chain);
 			handBinding.patchRevision = 0;
+			handBinding.logBin = -1;
 			handBinding.digitCount = 0;
 			if (!surface) {
 				const size_t n = std::min(spec.digits.size(), handBinding.digits.size());
@@ -217,84 +260,212 @@ namespace OSF::Animation
 				for (size_t d = 0; d < n; ++d) {
 					const auto& digit = spec.digits[d];
 					handBinding.digits[d] = {
-						FindBones(model, { &digit.chain[0], &digit.chain[1], &digit.chain[2] }),
+						FindBones(model, { digit.chain[0], digit.chain[1], digit.chain[2] }),
 						resolveJoints(digit.chain),
 						0.0f
 					};
 				}
 			}
 		}
-		const auto [upper, lower, wrist] = handBinding.bones;
-		auto&            tracking = participant.playbackSession->contactTracking;
-		std::scoped_lock lock(tracking.lock);
-		auto&            hand = tracking.hand;
-		if (hand.stage != participant.appliedStage)
-			return;
-		if (surface && fresh)
-			hand.sample.reset();
+		if (surface) {
+			PublishHandSurface(model, *root, stage, spec, fresh);
+		} else {
+			SolveHandContact(model, *root, stage, spec, edits);
+		}
+	}
+
+	void Graph::PublishHandSurface(const RE::BGSModelNode& model, const FootPlant::Transform& root,
+		const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, bool fresh)
+	{
+		using namespace FootPlant;
+		auto&      handBinding = participant.handBinding;
+		const auto upper = handBinding.bones[0];
+		auto&      tracking = participant.playbackSession->contactTracking;
+
+		// Snapshot stage/patch metadata under tracking.lock, then perform all bone walks,
+		// vertex skinning, and 2D spatial-grid construction lock-free in handBinding scratch.
+		std::uint64_t                       patchRevision = 0;
+		float                               depth = 0.0f;
+		std::shared_ptr<const SurfacePatch> patch;
+		{
+			std::scoped_lock lock(tracking.lock);
+			auto&            hand = tracking.hand;
+			if (hand.stage != participant.appliedStage)
+				return;
+			if (fresh)
+				hand.sample.reset();
+			patchRevision = hand.patchRevision;
+			depth = hand.depth;
+			patch = hand.patch;
+		}
 		if (upper >= model.rigBoneCount)
 			return;
-		const auto parent = ParentWorld(model, upper, *root);
 		auto*      locals = model.rig->local->data;
-		const auto first = FootPlant::Read(locals[upper]);
+		const auto parent = ParentWorld(model, upper, root);
+		const auto first = Read(locals[upper]);
 		if (!parent || !first)
 			return;
+
+		const auto  vec = [](const RE::NiPoint3& p) { return Float3{ p.x, p.y, p.z }; };
+		const auto  point = [](Float3 p) { return RE::NiPoint3{ p.x, p.y, p.z }; };
 		const float phase = std::clamp(layer.lastSessionTick.time / stage.duration, 0.f, 1.f);
 		const auto  now = Clock::now();
-		using namespace FootPlant;
-		auto vec = [](const RE::NiPoint3& p) { return Float3{ p.x, p.y, p.z }; };
-		auto point = [](Float3 p) { return RE::NiPoint3{ p.x, p.y, p.z }; };
-		if (surface) {
-			const auto bone = Compose(*parent, *first);
-			const auto contactPoint = bone.Point(vec(spec.center) + vec(spec.normal) * (hand.depth + spec.clearance));
-			const auto normal = TransformVector(bone.rotation, vec(spec.normal));
-			const auto tangent = Normalize(Cross(vec(spec.normal), std::abs(spec.normal.x) < .8f ? Float3::x_axis() : Float3::y_axis()));
-			const auto bitangent = Cross(vec(spec.normal), tangent);
-			hand.tangent = point(TransformVector(bone.rotation, tangent));
-			hand.bitangent = point(TransformVector(bone.rotation, bitangent));
-			hand.scale = bone.scale;
-			if (const auto& patch = hand.patch; patch && !spec.handProbes.empty()) {
-				if (fresh || handBinding.patchRevision != hand.patchRevision) {
-					handBinding.patchRevision = hand.patchRevision;
-					handBinding.skinBones.clear();
-					for (const auto& name : patch->bones) {
-						const std::string empty;
-						handBinding.skinBones.push_back(FindBones(model, { &name, &empty, &empty })[0]);
+		const auto  bone = Compose(*parent, *first);
+		const auto  contactPoint = bone.Point(vec(spec.center) + vec(spec.normal) * (depth + spec.clearance));
+		const auto  normal = TransformVector(bone.rotation, vec(spec.normal));
+		const auto  tangent = Normalize(Cross(vec(spec.normal), std::abs(spec.normal.x) < .8f ? Float3::x_axis() : Float3::y_axis()));
+		const auto  bitangent = Cross(vec(spec.normal), tangent);
+		const auto  worldTangent = point(TransformVector(bone.rotation, tangent));
+		const auto  worldBitangent = point(TransformVector(bone.rotation, bitangent));
+
+		std::shared_ptr<const PosedSurface> publishedPosed;
+		if (patch && !spec.handProbes.empty()) {
+			if (fresh || handBinding.patchRevision != patchRevision) {
+				handBinding.patchRevision = patchRevision;
+				handBinding.skinBones.resize(patch->bones.size());
+				FindBonesSpan(model, patch->bones, handBinding.skinBones);
+				handBinding.skinPose.resize(patch->bones.size());
+			}
+
+			// Memoize rig bone world transforms across shared ancestors for this frame.
+			const auto&    liveRig = *model.rig;
+			const unsigned roots = unsigned(model.rootGroupA) + model.rootGroupB;
+			const bool     validRigRoots = roots > 0 && roots <= model.rigBoneCount && liveRig.parents != nullptr;
+			const auto     isRoot = [&](std::uint16_t slot) {
+				if (!liveRig.order) return slot < roots;
+				return std::find(liveRig.order, liveRig.order + roots, slot) != liveRig.order + roots;
+			};
+			if (handBinding.worldCache.size() != model.rigBoneCount || handBinding.worldStampSeq >= UINT32_MAX - 2u) {
+				handBinding.worldCache.resize(model.rigBoneCount);
+				handBinding.worldCacheStamp.assign(model.rigBoneCount, 0);
+				handBinding.worldStampSeq = 0;
+			}
+			handBinding.worldStampSeq += 2u;
+			const std::uint32_t validStamp = handBinding.worldStampSeq;
+			const std::uint32_t invalidStamp = validStamp + 1u;
+
+			const auto resolveWorld = [&](std::uint16_t boneIdx) -> std::optional<Transform> {
+				if (!validRigRoots || boneIdx >= model.rigBoneCount)
+					return {};
+				if (handBinding.worldCacheStamp[boneIdx] == validStamp)
+					return handBinding.worldCache[boneIdx];
+				if (handBinding.worldCacheStamp[boneIdx] == invalidStamp)
+					return {};
+				std::array<std::uint16_t, 64> chain{};
+				std::size_t                   chainLen = 0;
+				std::uint16_t                 cur = boneIdx;
+				Transform                     baseWorld = root;
+				bool                          ok = false;
+				while (chainLen < chain.size()) {
+					if (handBinding.worldCacheStamp[cur] == validStamp) {
+						baseWorld = handBinding.worldCache[cur];
+						ok = true;
+						break;
 					}
-					handBinding.skinPose.resize(patch->bones.size());
+					if (handBinding.worldCacheStamp[cur] == invalidStamp) {
+						break;
+					}
+					handBinding.worldCacheStamp[cur] = invalidStamp;
+					chain[chainLen++] = cur;
+					if (isRoot(cur)) {
+						ok = true;
+						break;
+					}
+					const auto p = liveRig.parents[cur];
+					if (p >= model.rigBoneCount || p == cur)
+						break;
+					cur = p;
 				}
-				for (size_t i = 0; i < patch->bones.size(); ++i) {
-					const auto idx = handBinding.skinBones[i];
-					auto&      pose = handBinding.skinPose[i];
-					pose.reset();
-					if (idx >= model.rigBoneCount)
-						continue;
-					const auto base = ParentWorld(model, idx, *root), local = Read(locals[idx]);
-					if (base && local)
-						pose = Compose(*base, *local);
-				}
-				hand.posed.resize(patch->vertices.size());
-				for (size_t i = 0; i < patch->vertices.size(); ++i) {
-					const auto& v = patch->vertices[i];
-					Float3      position = Float3::zero();
-					float       sum = 0;
-					for (const auto& w : v.weights) {
-						const auto& pose = handBinding.skinPose[w.joint];
-						if (pose) {
-							position = position + pose->Point(vec(w.local)) * w.weight;
-							sum += w.weight;
+				if (!ok) {
+					if (chainLen == chain.size()) {
+						// Unusually deep chain fallback: clear temporary marks and use ParentWorld.
+						for (std::size_t k = 0; k < chainLen; ++k) handBinding.worldCacheStamp[chain[k]] = 0;
+						const auto base = ParentWorld(model, boneIdx, root), local = Read(locals[boneIdx]);
+						if (base && local) {
+							handBinding.worldCache[boneIdx] = Compose(*base, *local);
+							handBinding.worldCacheStamp[boneIdx] = validStamp;
+							return handBinding.worldCache[boneIdx];
 						}
 					}
-					position = position + bone.Point(vec(v.bind)) * std::max(0.f, 1.f - sum);
-					const auto relative = bone.InverseDirection(position - contactPoint);
-					hand.posed[i] = { Dot(relative, tangent), Dot(relative, bitangent), Dot(relative, vec(spec.normal)) };
+					return {};
 				}
-			} else
-				hand.posed.clear();
-			hand.sample = ContactTracking::SurfaceSample{ point(contactPoint), point(normal), phase, now };
-			return;
+				Transform acc = baseWorld;
+				for (std::size_t k = chainLen; k-- > 0;) {
+					const auto b = chain[k];
+					const auto local = Read(locals[b]);
+					if (!local)
+						return {};
+					acc = Compose(acc, *local);
+					handBinding.worldCache[b] = acc;
+					handBinding.worldCacheStamp[b] = validStamp;
+				}
+				return handBinding.worldCache[boneIdx];
+			};
+
+			for (size_t i = 0; i < patch->bones.size(); ++i) {
+				handBinding.skinPose[i] = resolveWorld(handBinding.skinBones[i]);
+			}
+
+			// Acquire an unshared PosedSurface buffer from the 3-slot pool (zero steady-state allocations).
+			std::shared_ptr<PosedSurface> buf;
+			for (auto& slot : handBinding.posedPool) {
+				if (!slot) {
+					slot = std::make_shared<PosedSurface>();
+					buf = slot;
+					break;
+				}
+				if (slot.use_count() == 1) {
+					buf = slot;
+					break;
+				}
+			}
+			if (!buf) {
+				buf = std::make_shared<PosedSurface>();
+			}
+			buf->posed.resize(patch->vertices.size());
+			const auto& influences = patch->influences;
+			for (size_t i = 0; i < patch->vertices.size(); ++i) {
+				const auto&   v = patch->vertices[i];
+				Float3        position = Float3::zero();
+				float         sum = 0;
+				const auto    begin = v.weightStart;
+				const auto    end = begin + v.weightCount;
+				for (std::uint32_t wi = begin; wi < end; ++wi) {
+					const auto& w = influences[wi];
+					const auto& pose = handBinding.skinPose[w.joint];
+					if (pose) {
+						position = position + pose->Point(vec(w.local)) * w.weight;
+						sum += w.weight;
+					}
+				}
+				position = position + bone.Point(vec(v.bind)) * std::max(0.f, 1.f - sum);
+				const auto relative = bone.InverseDirection(position - contactPoint);
+				buf->posed[i] = { Dot(relative, tangent), Dot(relative, bitangent), Dot(relative, vec(spec.normal)) };
+			}
+			buf->BuildGrid(*patch);
+			publishedPosed = std::move(buf);
 		}
-		if (!hand.sample || now - hand.sample->measured > std::chrono::milliseconds(150) || std::abs(hand.sample->phase - phase) * stage.duration > .12f || phase < spec.start || phase > spec.end || lower >= model.rigBoneCount || wrist >= model.rigBoneCount ||
+
+		std::scoped_lock lock(tracking.lock);
+		auto&            hand = tracking.hand;
+		if (hand.stage != participant.appliedStage || hand.patchRevision != patchRevision)
+			return;
+		hand.tangent = worldTangent;
+		hand.bitangent = worldBitangent;
+		hand.scale = bone.scale;
+		hand.posed = std::move(publishedPosed);
+		hand.sample = ContactTracking::SurfaceSample{ point(contactPoint), point(normal), phase, now };
+	}
+
+	void Graph::SolveHandContact(const RE::BGSModelNode& model, const FootPlant::Transform& root,
+		const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, HandEdits& edits)
+	{
+		using namespace FootPlant;
+		auto&      handBinding = participant.handBinding;
+		const auto [upper, lower, wrist] = handBinding.bones;
+		const float phase = std::clamp(layer.lastSessionTick.time / stage.duration, 0.f, 1.f);
+		if (phase < spec.start || phase > spec.end ||
+			upper >= model.rigBoneCount || lower >= model.rigBoneCount || wrist >= model.rigBoneCount ||
 			model.rig->parents[lower] != upper || model.rig->parents[wrist] != lower)
 			return;
 		// A partial or additive clip can leave a joint under vanilla control.
@@ -308,18 +479,49 @@ namespace OSF::Animation
 		};
 		if (!driven(handBinding.joints, handBinding.bones))
 			return;
-		const auto second = Read(locals[lower]), tip = Read(locals[wrist]);
-		if (!second || !tip)
+		auto*      locals = model.rig->local->data;
+		const auto parent = ParentWorld(model, upper, root);
+		const auto first = Read(locals[upper]), second = Read(locals[lower]), tip = Read(locals[wrist]);
+		if (!parent || !first || !second || !tip)
 			return;
-		if (!std::isfinite(parent->scale) || parent->scale <= 1e-5f ||
-			!std::isfinite(hand.scale) || hand.scale <= 1e-5f)
+		if (!std::isfinite(parent->scale) || parent->scale <= 1e-5f)
 			return;
+
+		// Copy immutable surface snapshot under tracking.lock, then solve arm & digits lock-free.
+		ContactTracking::SurfaceSample      sample{};
+		RE::NiPoint3                        surfaceTangent{}, surfaceBitangent{};
+		float                               surfaceScale = 1.0f;
+		float                               surfaceDepth = 0.0f;
+		std::shared_ptr<const SurfacePatch> patch;
+		std::shared_ptr<const PosedSurface> posed;
+		{
+			auto&            tracking = participant.playbackSession->contactTracking;
+			std::scoped_lock lock(tracking.lock);
+			const auto&      hand = tracking.hand;
+			if (hand.stage != participant.appliedStage || !hand.sample)
+				return;
+			sample = *hand.sample;
+			surfaceTangent = hand.tangent;
+			surfaceBitangent = hand.bitangent;
+			surfaceScale = hand.scale;
+			surfaceDepth = hand.depth;
+			patch = hand.patch;
+			posed = hand.posed;
+		}
+		const auto now = Clock::now();
+		if (now - sample.measured > std::chrono::milliseconds(150) ||
+			std::abs(sample.phase - phase) * stage.duration > .12f ||
+			!std::isfinite(surfaceScale) || surfaceScale <= 1e-5f)
+			return;
+
+		const auto vec = [](const RE::NiPoint3& p) { return Float3{ p.x, p.y, p.z }; };
+		const auto point = [](Float3 p) { return RE::NiPoint3{ p.x, p.y, p.z }; };
 		const auto elbow = Compose(*first, *second), end = Compose(elbow, *tip);
-		const auto contactPoint = parent->InverseDirection(vec(hand.sample->point) - parent->position);
-		const auto normal = Normalize(parent->InverseDirection(vec(hand.sample->normal)));
+		const auto contactPoint = parent->InverseDirection(vec(sample.point) - parent->position);
+		const auto normal = Normalize(parent->InverseDirection(vec(sample.normal)));
 		if (!Finite(contactPoint) || !Finite(normal))
 			return;
-		float      weight = 1.f;
+		float weight = 1.f;
 		if (layer.blendPhase == BlendPhase::kIn && layer.blendDuration > 0)
 			weight = Smooth(layer.blendClock.time / layer.blendDuration);
 		if (spec.start > 0)
@@ -331,36 +533,38 @@ namespace OSF::Animation
 		const auto palm = end.position + TransformVector(rotation, vec(spec.palm) * end.scale);
 		auto       delta = contactPoint - palm;
 		float      seating = 0;
+		const auto worldRot = parent->rotation * rotation;
+		const float skinScale = end.scale * parent->scale / surfaceScale;
 		// A wrist-local skin point as tangent, bitangent and height over the surface origin.
 		const auto overSurface = [&](Float3 skin) {
-			const auto relative = TransformVector(parent->rotation * rotation, (skin - vec(spec.palm)) * (end.scale * parent->scale / hand.scale));
-			return Float3{ Dot(relative, vec(hand.tangent)), Dot(relative, vec(hand.bitangent)), Dot(relative, vec(hand.sample->normal)) };
+			const auto relative = TransformVector(worldRot, (skin - vec(spec.palm)) * skinScale);
+			return Float3{ Dot(relative, vec(surfaceTangent)), Dot(relative, vec(surfaceBitangent)), Dot(relative, vec(sample.normal)) };
 		};
 		// How far a point still floats above the shell once the hand is seated.
 		const auto floats = [&](Float3 skin) -> std::optional<float> {
 			const auto p = overSurface(skin);
-			if (const auto depth = hand.patch->OuterDepth(hand.posed, p.x, p.y))
-				return p.z + seating / hand.scale - *depth - spec.clearance;
+			if (const auto depth = patch->OuterDepth(*posed, p.x, p.y))
+				return p.z + seating / surfaceScale - *depth - spec.clearance;
 			return {};
 		};
 		// The same as true distance, for a digit that closes around the side of the surface.
 		const auto apart = [&](Float3 skin) -> std::optional<float> {
 			auto p = overSurface(skin);
-			p.z += seating / hand.scale;
-			if (const auto distance = hand.patch->Distance(hand.posed, point(p), .05f))
+			p.z += seating / surfaceScale;
+			if (const auto distance = patch->Distance(*posed, point(p), .05f))
 				return *distance - spec.clearance;
 			return {};
 		};
 		// Seat the nearest skin pad against the deformed outer shell. All probes
 		// move together along the normal; the authored surface patch cannot slide.
 		bool seated = false;
-		if (hand.patch && hand.posed.size() == hand.patch->vertices.size() && !hand.posed.empty()) {
+		if (patch && posed && posed->posed.size() == patch->vertices.size() && !posed->posed.empty()) {
 			float required = -std::numeric_limits<float>::infinity();
 			for (const auto& probe : spec.handProbes)
 				if (const auto gap = floats(vec(probe)))
 					required = std::max(required, -*gap);
 			if (std::isfinite(required)) {
-				seating = std::clamp(required, -spec.maxDistance, spec.maxDistance) * hand.scale;
+				seating = std::clamp(required, -spec.maxDistance, spec.maxDistance) * surfaceScale;
 				delta = delta + normal * (seating / parent->scale);
 				seated = true;
 			}
@@ -370,7 +574,7 @@ namespace OSF::Animation
 		const auto  shift = delta * (weight * std::min(1.f, limit / std::max(distance, 1e-6f)));
 		if (!Finite(shift))
 			return;
-		const auto  solution = Solve(*first, *second, *tip, shift, parent->InverseDirection(Float3::z_axis()));
+		const auto solution = Solve(*first, *second, *tip, shift, parent->InverseDirection(Float3::z_axis()));
 		if (!solution && !(LengthSqr(shift) < 1e-12f))
 			return;
 		const auto q = solution ? solution->rotations : std::array{ first->rotation, second->rotation, tip->rotation };
@@ -430,14 +634,14 @@ namespace OSF::Animation
 				edits[3 + 3 * d + i].Apply(locals, joints[i], Normalize(Conjugate((i ? bent[i - 1] : base).rotation) * bent[i].rotation));
 		}
 		const int bin = static_cast<int>(phase * 8);
-		if (hand.logBin != bin && spdlog::should_log(spdlog::level::debug)) {
-			hand.logBin = bin;
+		if (handBinding.logBin != bin && spdlog::should_log(spdlog::level::debug)) {
+			handBinding.logBin = bin;
 			auto a = *first, b = *second, c = *tip;
 			a.rotation = q[0];
 			b.rotation = q[1];
 			c.rotation = wristLocal;
 			const auto solved = parent->Point(Compose(Compose(a, b), c).Point(vec(spec.palm)));
-			REX::DEBUG("[Anim] hand contact role={} phase={:.3f} depth={:.4f} correction={:.4f} seating={:.4f} triangles={} palmError={:.4f} closure={:.2f}", participant.participantIndex, phase, hand.depth, distance * parent->scale, seating, hand.patch ? hand.patch->triangles.size() : 0,
+			REX::DEBUG("[Anim] hand contact role={} phase={:.3f} depth={:.4f} correction={:.4f} seating={:.4f} triangles={} palmError={:.4f} closure={:.2f}", participant.participantIndex, phase, surfaceDepth, distance * parent->scale, seating, patch ? patch->triangles.size() : 0,
 				Length(solved - parent->Point(palm + delta)), handBinding.digitCount == 0 ? 0.f : handBinding.digits[0].closure);
 		}
 	}
@@ -477,11 +681,14 @@ namespace OSF::Animation
 			const auto p = FootPlant::Compose(j.parent, j.local).Point({offset.x, offset.y, offset.z});
 			return RE::NiPoint3{p.x, p.y, p.z};
 		};
-		for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j) {
-			const auto index = contactBones.supportIndices[j];
-			const auto support = joint(index);
-			if (!support) { f.aimStatus = "invalid-support"; return; }
-			f.supports[j] = {index, point(*support, {})};
+		if (spdlog::should_log(spdlog::level::debug)) {
+			const std::size_t supportCount = std::min(spec.movingSupportBones.size(), contactBones.supportIndices.size());
+			for (std::size_t j = 0; j < supportCount; ++j) {
+				const auto index = contactBones.supportIndices[j];
+				const auto support = joint(index);
+				if (!support) { f.aimStatus = "invalid-support"; return; }
+				f.supports[j] = {index, point(*support, {})};
+			}
 		}
 		const auto baseJoint = joint(base), tipJoint = joint(tip);
 		if (!baseJoint || !tipJoint || !f.aimAt) return;
@@ -566,21 +773,22 @@ namespace OSF::Animation
 		auto& contactBones = participant.contactBones;
 		auto& contactLegs = participant.contactLegs;
 		if (contactBones.binding != rig.bindingRevision || contactBones.stage != participant.appliedStage || contactBones.landmarkRevision != track.landmarkRevision) {
-			contactBones = {rig.bindingRevision, participant.appliedStage, FindBones(model, {&marker.bone, &marker.midpointBones[0], &marker.midpointBones[1]})};
+			contactBones = {rig.bindingRevision, participant.appliedStage, FindBones(model, {marker.bone, marker.midpointBones[0], marker.midpointBones[1]})};
 			contactBones.landmarkRevision = track.landmarkRevision;
 			if (paired) contactBones.sourceJoint = SourceJoint(*layer.skeleton, source.bone);
 			if (moving && spec.movingAxisBase) {
 				const auto& base = (*track.liveMarkers)[2];
 				contactBones.axisSourceJoint = SourceJoint(*layer.skeleton, spec.movingAxisBase->bone);
-				contactBones.axisLiveIndex = FindBones(model, {&base.bone, &base.midpointBones[0], &base.midpointBones[1]})[0];
-				for (std::size_t j = 0; j < spec.movingSupportBones.size(); ++j)
-					contactBones.supportIndices[j] = FindBones(model, {&spec.movingSupportBones[j], &base.midpointBones[0], &base.midpointBones[1]})[0];
+				contactBones.axisLiveIndex = FindBone(model, base.bone);
+				const std::size_t supportCount = std::min(spec.movingSupportBones.size(), contactBones.supportIndices.size());
+				FindBonesSpan(model, std::span(spec.movingSupportBones).first(supportCount),
+					std::span(contactBones.supportIndices).first(supportCount));
 				// Rig parents are fixed for this binding, so the per-frame aim need not re-walk them.
 				const auto axis = contactBones.axisLiveIndex, tip = contactBones.indices[0];
 				contactBones.segmentTopology = model.rig && model.rig->parents && axis < model.rigBoneCount &&
 					tip < model.rigBoneCount && axis != tip && DescendsFrom(model, tip, axis);
 				contactBones.supportTopology = contactBones.segmentTopology && std::none_of(contactBones.supportIndices.begin(),
-					contactBones.supportIndices.begin() + spec.movingSupportBones.size(), [&](std::uint16_t support) {
+					contactBones.supportIndices.begin() + supportCount, [&](std::uint16_t support) {
 						return support >= model.rigBoneCount || DescendsFrom(model, support, axis);
 					});
 			}
@@ -588,12 +796,12 @@ namespace OSF::Animation
 			if (moving && spec.maxDistance > 0) {
 				for (std::size_t i = 0; i < std::min(spec.plantedFeet.size(), contactLegs.size()); ++i) {
 					const auto& chain = spec.plantedFeet[i];
-					const std::array names{&chain.thigh, &chain.calf, &chain.foot};
+					const std::array<std::string_view, 3> names{chain.thigh, chain.calf, chain.foot};
 					auto& leg = contactLegs[i];
 					leg.rig = FindBones(model, names);
 					const auto& jointMap = layer.skeleton->jointMap;
 					for (std::size_t k = 0; k < names.size(); ++k) {
-						const auto joint = jointMap.find(Util::ToLower(*names[k]));
+						const auto joint = jointMap.find(Util::ToLower(names[k]));
 						if (joint != jointMap.end() && rig.rigIndexByJoint[joint->second] == leg.rig[k]) leg.joints[k] = joint->second;
 					}
 				}

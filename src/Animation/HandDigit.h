@@ -16,10 +16,13 @@ namespace OSF::Animation::HandDigit
 		std::array<Transform, 3> joint;
 		for (std::size_t i = 0; i < 3; ++i) {
 			joint[i] = FootPlant::Compose(i ? joint[i - 1] : base, local[i]);
-			const auto along = i < 2 ? joint[i].Point(local[i + 1].position) - joint[i].position : joint[i].position - joint[i - 1].position;
-			const auto axis = Cross(along, palmNormal);
-			if (LengthSqr(axis) > 1e-12f)
-				joint[i].rotation = Normalize(Quaternion::FromAxisAngle(Normalize(axis), curl[i] * closure) * joint[i].rotation);
+			const float angle = curl[i] * closure;
+			if (std::abs(angle) > 1e-7f) {
+				const auto along = i < 2 ? joint[i].Point(local[i + 1].position) - joint[i].position : joint[i].position - joint[i - 1].position;
+				const auto axis = Cross(along, palmNormal);
+				if (LengthSqr(axis) > 1e-12f)
+					joint[i].rotation = Normalize(Quaternion::FromAxisAngle(Normalize(axis), angle) * joint[i].rotation);
+			}
 		}
 		return joint;
 	}

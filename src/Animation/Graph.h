@@ -66,7 +66,12 @@ namespace OSF::Animation
 			std::array<std::uint16_t, 3>                     joints{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
 			std::vector<std::uint16_t>                       skinBones;
 			std::vector<std::optional<FootPlant::Transform>> skinPose;
+			std::vector<FootPlant::Transform>                worldCache;
+			std::vector<std::uint32_t>                       worldCacheStamp;
+			std::uint32_t                                    worldStampSeq{ 0 };
+			std::array<std::shared_ptr<PosedSurface>, 3>     posedPool;
 			std::uint64_t                                    patchRevision{};
+			int                                              logBin{ -1 };
 			struct Digit
 			{
 				std::array<std::uint16_t, 3> bones{};
@@ -325,6 +330,10 @@ namespace OSF::Animation
 			const ComposeContactState& a_state);
 
 		void         ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& root, HandEdits& edits);
+		void         PublishHandSurface(const RE::BGSModelNode& model, const FootPlant::Transform& root,
+			const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, bool fresh);
+		void         SolveHandContact(const RE::BGSModelNode& model, const FootPlant::Transform& root,
+			const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, HandEdits& edits);
 		ContactFrame PrepareContact(const RE::BGSModelNode& model);
 		void         AimContactSegment(const RE::BGSModelNode& model, const RE::NiTransform& root, ContactFrame& frame);
 		static void  RestoreContactAim(const RE::BGSModelNode& model, const ContactFrame& frame);

@@ -44,11 +44,10 @@ namespace OSF::Animation
 			std::uint64_t                       patchRevision{};
 			float                               depth{};
 			std::shared_ptr<const SurfacePatch> patch;
-			std::vector<RE::NiPoint3>           posed;  // tangent, bitangent and depth in surface-bone space
+			std::shared_ptr<const PosedSurface> posed;  // immutable tangent-space vertices + 2D grid
 			RE::NiPoint3                        tangent{}, bitangent{};
 			float                               scale{ 1 };
 			std::optional<SurfaceSample>        sample;
-			int                                 logBin = -1;
 		} hand;
 		int reportedPhaseBin = -1;
 		std::uint32_t stage = UINT32_MAX;
