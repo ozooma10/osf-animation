@@ -401,6 +401,32 @@ int main()
 			"reload clears both caches and fetches rig again");
 		VerifyMotion(first);  // pinned playback references survive invalidation
 	});
+	Run("deferred retirement of rigs and clips", [] {
+		auto provider = []() -> std::optional<Bytes> { return ReorderedRig(); };
+		auto clip = AFImport::LoadAnimation("retired.af", Clip(), "retired.rig", provider);
+		if (!Success(clip)) return;
+		std::weak_ptr oldClip = clip.anim;
+		std::weak_ptr oldRig = clip.skeleton;
+		clip = {};
+		const auto generation = AFImport::CacheGeneration();
+		auto clear = AFImport::PrepareCacheClear();
+		Check(AFImport::RigCached("retired.rig"), "preparation leaves rig cache live");
+		clear();
+		Check(!AFImport::RigCached("retired.rig") && !AFImport::TryCached("retired.af", "retired.rig") &&
+			!oldClip.expired() && !oldRig.expired(), "publication detaches both maps without destroying clip or rig");
+		VerifyMotion(AFImport::LoadAnimation("retired.af", Clip(), "retired.rig", provider));
+		clear();
+		Check(AFImport::CacheGeneration() == generation + 1 && AFImport::TryCached("retired.af", "retired.rig"),
+			"duplicate retirement leaves the replacement generation intact");
+		clear = {};
+		Check(oldClip.expired() && oldRig.expired(), "retirement owner releases the old rig and clip");
+		VerifyMotion(AFImport::LoadAnimation("in-flight.af", Clip(), "in-flight.rig", []() -> std::optional<Bytes> {
+			AFImport::ClearCache();
+			return ReorderedRig();
+		}));
+		Check(!AFImport::RigCached("in-flight.rig") && !AFImport::TryCached("in-flight.af", "in-flight.rig"),
+			"a reload inside implicit-generation decode cannot restore its obsolete rig or clip");
+	});
 	Run("failed reads are retryable and do not invoke unnecessary providers", [] {
 		int reads = 0;
 		auto unavailable = [&]() -> std::optional<Bytes> { ++reads; return std::nullopt; };
@@ -442,6 +468,18 @@ int main()
 		bad = rig;
 		Put(bad, 80 + 48, rig.size() + 20, 8);
 		rejects(bad, AFError::kRigParseFailed);
+		bad = rig;
+		Float(bad, 52, std::numeric_limits<float>::quiet_NaN());
+		rejects(bad, AFError::kRigParseFailed);
+		bad = rig;
+		Float(bad, 80, std::numeric_limits<float>::infinity());
+		rejects(bad, AFError::kRigParseFailed);
+		bad = rig;
+		Float(bad, 80 + 32, 70000.0f);
+		rejects(bad, AFError::kRigParseFailed);
+		bad = rig;
+		Float(bad, 48, 1.0e10f);
+		rejects(bad, AFError::kFailedToMakeClip);
 		rejects(Rig({ { "bad-parent", 2 } }), AFError::kFailedToBuildSkeleton);
 		rejects(Rig({ { "self-cycle", 0 } }), AFError::kFailedToBuildSkeleton);
 		rejects(Rig({ { "root", -1 }, { "cycle-a", 2 }, { "cycle-b", 1 } }), AFError::kFailedToBuildSkeleton);

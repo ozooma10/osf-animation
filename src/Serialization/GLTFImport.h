@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -51,6 +52,9 @@ namespace OSF::Serialization
 		// Advanced by every ClearCache.
 		static std::uint64_t CacheGeneration();
 		static void ClearCache();
+		// Prepare on the worker and invoke once at publication. The last callable owner
+		// releases the detached entries, so keep it on the worker through completion.
+		static std::function<void()> PrepareCacheClear();
 
 	private:
 		static LoadResult LoadAnimationUncached(const std::filesystem::path& a_file, std::string_view a_animId);

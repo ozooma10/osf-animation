@@ -64,5 +64,8 @@ namespace OSF::Serialization
 		// Advanced by every ClearCache.
 		static std::uint64_t CacheGeneration();
 		static void ClearCache();
+		// Swap both maps atomically at publication. Destroy the callable on the worker
+		// to release its detached clips, rigs and skeletons there.
+		static std::function<void()> PrepareCacheClear();
 	};
 }

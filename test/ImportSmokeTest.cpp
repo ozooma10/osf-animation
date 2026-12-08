@@ -355,6 +355,26 @@ int main()
 			Write(temp.path / "created-later.glb", glb);
 			VerifyPrimary(GLTFImport::LoadAnimation(temp.path / "created-later.glb", ""));
 		});
+		Run("deferred cache retirement", [&] {
+			auto clip = GLTFImport::LoadAnimation("retired", glb, temp.path, "");
+			if (!Success(clip)) return;
+			std::weak_ptr old = clip.anim;
+			clip = {};
+			const auto generation = GLTFImport::CacheGeneration();
+			auto clear = GLTFImport::PrepareCacheClear();
+			Check(GLTFImport::TryCached("retired", "").has_value(), "preparing a reload leaves the live cache available");
+			clear();
+			Check(!old.expired() && !GLTFImport::TryCached("retired", "") && GLTFImport::CacheGeneration() == generation + 1,
+				"publication invalidates the generation while retaining old animations for worker destruction");
+			VerifyPrimary(GLTFImport::LoadAnimation("stale", glb, temp.path, "", generation));
+			Check(!GLTFImport::TryCached("stale", ""), "pre-reload bytes cannot publish after cache replacement");
+			VerifyPrimary(GLTFImport::LoadAnimation("retired", glb, temp.path, ""));
+			clear();
+			Check(GLTFImport::TryCached("retired", "") && GLTFImport::CacheGeneration() == generation + 1,
+				"repeating the same retirement preserves replacement entries");
+			clear = {};
+			Check(old.expired(), "releasing the retirement drops its last old animation reference");
+		});
 		Run("export metadata sanitization and COM-less normalization", [&] {
 			auto authored = fixture;
 			// NAF's mismatched accessor extrema must not prevent otherwise valid imports.

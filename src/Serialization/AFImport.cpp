@@ -38,6 +38,13 @@ namespace OSF::Serialization
 	{
 		constexpr double kSqrt1_2 = 0.70710678118654752440;
 
+		// Ozz stores runtime translation keys as half floats, including rest-pose keys.
+		bool FitsTranslationKey(float x, float y, float z) noexcept
+		{
+			constexpr float maxHalf = 65504.0f;
+			return std::abs(x) <= maxHalf && std::abs(y) <= maxHalf && std::abs(z) <= maxHalf;
+		}
+
 		// Alignment is buffer-relative, matching CALUMI AlignBufferAndRead.
 		struct Cur
 		{
@@ -174,7 +181,8 @@ namespace OSF::Serialization
 			a_out.boneCountAnimated = c.readPod<uint16_t>(1);  // @58
 			c.readPod<uint32_t>(1);                      // empty03
 			c.i += 16;                                    // end-of-header padding
-			if (!c.ok || c.i != 80 || a_out.boneCount == 0 || a_out.boneCount > 4096) {
+			if (!c.ok || c.i != 80 || a_out.boneCount == 0 || a_out.boneCount > 4096 ||
+				!std::isfinite(a_out.lowPrecision) || !std::isfinite(a_out.highPrecision)) {
 				a_detail = "rig header invalid";
 				return false;
 			}
@@ -200,6 +208,11 @@ namespace OSF::Serialization
 				c.readPod<int32_t>(1);                              // pad02
 				c.readPod<float>(1);                                // unkScalar
 				c.readPod<int32_t>(1);                              // pad03
+				const float quatLengthSq = lrw * lrw + lrx * lrx + lry * lry + lrz * lrz;
+				if (!std::isfinite(quatLengthSq) || quatLengthSq <= 0.0f || !FitsTranslationKey(px, py, pz)) {
+					a_detail = "rig bone has an invalid rest transform";
+					return false;
+				}
 				auto& bone = a_out.bones[idx];
 				bone.parent = parent;
 				bone.boneType = boneType;
@@ -636,6 +649,9 @@ namespace OSF::Serialization
 						bone.bindTrans.y + rotated.y,
 						bone.bindTrans.z + rotated.z
 					};
+					if (!FitsTranslationKey(absTr.x, absTr.y, absTr.z)) {
+						return nullptr;
+					}
 					const float t = blk.transKeys[i] / AFImport::kAfFps;
 					track.translations.push_back({ t, absTr });
 					maxTime = std::max(maxTime, t);
@@ -674,23 +690,22 @@ namespace OSF::Serialization
 		std::mutex    g_cacheLock;
 		std::uint64_t g_cacheGeneration{};  // guarded by g_cacheLock; ClearCache advances it
 
-		// Whether a decode of bytes read in `a_generation` may still be cached. Caller holds g_cacheLock.
-		bool Current(const std::optional<std::uint64_t>& a_generation) { return !a_generation || *a_generation == g_cacheGeneration; }
-
 		struct RigEntry
 		{
 			std::shared_ptr<RigData>                       rig;
 			std::shared_ptr<const Animation::OzzSkeleton>  skeleton;
 		};
+		using RigMap = std::unordered_map<std::string, RigEntry>;
+		using ClipMap = std::unordered_map<std::string, AFLoadResult>;
 		// Leaked to avoid an ozz static-destruction-order crash.
 		auto& RigCache()
 		{
-			static auto* cache = new std::unordered_map<std::string, RigEntry>();
+			static auto* cache = new RigMap();
 			return *cache;
 		}
 		auto& ClipCache()
 		{
-			static auto* cache = new std::unordered_map<std::string, AFLoadResult>();
+			static auto* cache = new ClipMap();
 			return *cache;
 		}
 
@@ -723,6 +738,7 @@ namespace OSF::Serialization
 	AFLoadResult AFImport::LoadAnimation(const std::filesystem::path& a_afFile, std::string_view a_rigKey,
 		const RigBytesProvider& a_rigProvider)
 	{
+		const auto generation = CacheGeneration();
 		auto afBytes = ReadFile(a_afFile);
 		if (!afBytes) {
 			AFLoadResult result;
@@ -730,7 +746,7 @@ namespace OSF::Serialization
 			result.detail = ".af missing or unreadable";
 			return result;
 		}
-		return LoadAnimation(NormKey(a_afFile), *afBytes, a_rigKey, a_rigProvider);
+		return LoadAnimation(NormKey(a_afFile), *afBytes, a_rigKey, a_rigProvider, generation);
 	}
 
 	AFLoadResult AFImport::LoadAnimation(std::string_view a_clipKey, const std::vector<std::uint8_t>& a_afBytes,
@@ -739,8 +755,10 @@ namespace OSF::Serialization
 		const std::string rigKey{ a_rigKey };
 		const std::string cacheKey = LowerKey(a_clipKey) + '|' + rigKey;
 
+		std::uint64_t generation;
 		{
 			std::scoped_lock l{ g_cacheLock };
+			generation = a_generation.value_or(g_cacheGeneration);
 			auto& cc = ClipCache();
 			if (auto it = cc.find(cacheKey); it != cc.end()) {
 				return it->second;
@@ -782,7 +800,7 @@ namespace OSF::Serialization
 			rig = parsed;
 			skeleton = skel;
 			std::scoped_lock l{ g_cacheLock };
-			if (Current(a_generation))
+			if (generation == g_cacheGeneration)
 				RigCache().emplace(rigKey, RigEntry{ rig, skeleton });
 		}
 
@@ -803,7 +821,7 @@ namespace OSF::Serialization
 		result.error = AFError::kSuccess;
 
 		std::scoped_lock l{ g_cacheLock };
-		if (Current(a_generation))
+		if (generation == g_cacheGeneration)
 			ClipCache().emplace(cacheKey, result);
 		return result;
 	}
@@ -833,9 +851,19 @@ namespace OSF::Serialization
 
 	void AFImport::ClearCache()
 	{
-		std::scoped_lock l{ g_cacheLock };
-		ClipCache().clear();
-		RigCache().clear();
-		++g_cacheGeneration;
+		PrepareCacheClear()();
+	}
+
+	std::function<void()> AFImport::PrepareCacheClear()
+	{
+		struct Retired { ClipMap clips; RigMap rigs; bool committed = false; };
+		return [retired = std::make_shared<Retired>(), &clips = ClipCache(), &rigs = RigCache()] {
+			std::scoped_lock lock{ g_cacheLock };
+			if (retired->committed) return;
+			clips.swap(retired->clips);
+			rigs.swap(retired->rigs);
+			++g_cacheGeneration;
+			retired->committed = true;
+		};
 	}
 }

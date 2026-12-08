@@ -559,9 +559,10 @@ namespace OSF::Serialization
 		// Cache is leaked: freeing ozz objects after ozz's statics die crashed at exit.
 		std::mutex    g_clipCacheLock;
 		std::uint64_t g_clipCacheGeneration{};  // guarded by g_clipCacheLock; ClearCache advances it
+		using ClipMap = std::unordered_map<std::string, LoadResult>;
 		auto& ClipCache()
 		{
-			static auto* cache = new std::unordered_map<std::string, LoadResult>();
+			static auto* cache = new ClipMap();
 			return *cache;
 		}
 
@@ -586,8 +587,10 @@ namespace OSF::Serialization
 	LoadResult GLTFImport::LoadAnimation(const std::filesystem::path& a_file, std::string_view a_animId)
 	{
 		const auto key = ClipCacheKey(a_file, a_animId);
+		std::uint64_t generation;
 		{
 			std::scoped_lock l{ g_clipCacheLock };
+			generation = g_clipCacheGeneration;
 			auto& cache = ClipCache();
 			if (auto it = cache.find(key); it != cache.end()) {
 				return it->second;
@@ -598,7 +601,7 @@ namespace OSF::Serialization
 		if (result.error == GLTFError::kSuccess) {
 			// Concurrent duplicate imports are benign; one insert wins.
 			std::scoped_lock l{ g_clipCacheLock };
-			ClipCache().emplace(key, result);
+			if (generation == g_clipCacheGeneration) ClipCache().emplace(key, result);
 		}
 		return result;
 	}
@@ -607,8 +610,10 @@ namespace OSF::Serialization
 		const std::filesystem::path& a_parentPath, std::string_view a_animId, std::optional<std::uint64_t> a_generation)
 	{
 		const auto key = ClipCacheKey(a_cacheKey, a_animId);
+		std::uint64_t generation;
 		{
 			std::scoped_lock l{ g_clipCacheLock };
+			generation = a_generation.value_or(g_clipCacheGeneration);
 			auto& cache = ClipCache();
 			if (auto it = cache.find(key); it != cache.end()) {
 				return it->second;
@@ -618,7 +623,7 @@ namespace OSF::Serialization
 		auto result = LoadAnimationUncached(std::move(a_bytes), a_parentPath, a_animId);
 		if (result.error == GLTFError::kSuccess) {
 			std::scoped_lock l{ g_clipCacheLock };
-			if (!a_generation || *a_generation == g_clipCacheGeneration)
+			if (generation == g_clipCacheGeneration)
 				ClipCache().emplace(key, result);
 		}
 		return result;
@@ -643,9 +648,19 @@ namespace OSF::Serialization
 
 	void GLTFImport::ClearCache()
 	{
-		std::scoped_lock l{ g_clipCacheLock };
-		ClipCache().clear();
-		++g_clipCacheGeneration;
+		PrepareCacheClear()();
+	}
+
+	std::function<void()> GLTFImport::PrepareCacheClear()
+	{
+		struct Retired { ClipMap clips; bool committed = false; };
+		return [retired = std::make_shared<Retired>(), &clips = ClipCache()] {
+			std::scoped_lock lock{ g_clipCacheLock };
+			if (retired->committed) return;
+			clips.swap(retired->clips);
+			++g_clipCacheGeneration;
+			retired->committed = true;
+		};
 	}
 
 	LoadResult GLTFImport::LoadAnimationUncached(const std::filesystem::path& a_file, std::string_view a_animId)

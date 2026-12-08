@@ -6,6 +6,7 @@
 #include "Serialization/ClipDurations.h"
 #include "Serialization/GLTFImport.h"
 #include "Util/ClipPath.h"
+#include "Util/Gzip.h"
 #include "Util/Species.h"
 #include "Util/StringUtil.h"
 
@@ -53,7 +54,12 @@ namespace OSF::Animation
 				return std::nullopt;
 			}
 
-			std::vector<std::uint8_t> bytes(stream.GetSize());
+			const auto size = stream.GetSize();
+			if (size > Util::kMaxClipBytes) {
+				REX::ERROR("[Anim] resource '{}' exceeds the {}-byte clip size limit", relPath, Util::kMaxClipBytes);
+				return std::nullopt;
+			}
+			std::vector<std::uint8_t> bytes(size);
 			if (!bytes.empty()) {
 				const auto read = stream.DoRead(bytes.data(), bytes.size());
 				if (read != bytes.size()) {
@@ -283,6 +289,8 @@ namespace OSF::Animation
 					OSF_PROFILE_COUNTER("Load.Clip.CacheMiss", 1);
 				}
 				if (!cached) {
+					const auto generation = isAf ? Serialization::AFImport::CacheGeneration() :
+						Serialization::GLTFImport::CacheGeneration();
 					auto bytes = ReadResourceFile(cand.resourcePath);
 					if (!bytes) {
 						continue;
@@ -290,7 +298,7 @@ namespace OSF::Animation
 					OSF_PROFILE_GAUGE("Load.Clip.Bytes", bytes->size());
 
 					if (isAf) {
-						auto r = Serialization::AFImport::LoadAnimation(cand.resourcePath, *bytes, rigKey, rigProvider);
+						auto r = Serialization::AFImport::LoadAnimation(cand.resourcePath, *bytes, rigKey, rigProvider, generation);
 						if (r.error != Serialization::AFError::kSuccess) {
 							out.detail = std::format("af error {}: {}", static_cast<int>(r.error), r.detail);
 							out.source = cand.resourcePath;
@@ -299,7 +307,7 @@ namespace OSF::Animation
 						out.skeleton = std::move(r.skeleton);
 						out.anim = std::move(r.anim);
 					} else {
-						auto r = Serialization::GLTFImport::LoadAnimation(cand.resourcePath, ToByteVector(*bytes), cand.filePath.parent_path(), a_animId);
+						auto r = Serialization::GLTFImport::LoadAnimation(cand.resourcePath, ToByteVector(*bytes), cand.filePath.parent_path(), a_animId, generation);
 						if (r.error != Serialization::GLTFError::kSuccess) {
 							out.detail = std::format("gltf error {}: {}", static_cast<int>(r.error), r.detail);
 							out.source = cand.resourcePath;
