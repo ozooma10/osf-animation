@@ -3,6 +3,7 @@
 #include "Util/ClipPath.h"
 #include "Util/StringUtil.h"
 
+#include <algorithm>
 #include <atomic>
 #include <emmintrin.h>
 #include <filesystem>
@@ -25,7 +26,9 @@ namespace
 	// The duration cache's clip identity: one spelling per spec whatever its case, slashes or Data prefix.
 	std::string ClipKey(std::string_view a_spec)
 	{
-		return OSF::Util::ToLower(OSF::Util::ClipSpecDisplay(std::filesystem::path{ a_spec }));
+		std::string key = OSF::Util::ToLower(OSF::Util::ClipSpecDisplay(std::filesystem::path{ a_spec }));
+		std::replace(key.begin(), key.end(), '/', '\\');
+		return key;
 	}
 }
 
@@ -45,6 +48,9 @@ extern "C" __declspec(dllexport) bool __cdecl OSF_RegisterClipPoseV1(const char*
 			registration.joints.push_back(OSF::Util::ToLower(a_joints[i]));
 		}
 		auto key = ClipKey(a_resource);
+		if (key.empty()) {
+			return false;
+		}
 		std::unique_lock guard{ lock };
 		// try_emplace leaves `registration` intact when the clip already has an owner.
 		const auto [entry, inserted] = registrations.try_emplace(std::move(key), std::move(registration));
@@ -65,6 +71,7 @@ namespace OSF::Animation
 		callback = nullptr;
 		count = 0;
 		base = nullptr;  // new indices: rebuild the slot table even if the pose buffer kept its address
+		slots.fill(nullptr);
 		if (a_file.empty() || !anyRegistered.load(std::memory_order_acquire)) {
 			return;
 		}
@@ -85,6 +92,9 @@ namespace OSF::Animation
 
 	bool ClipPoseFilter::Apply(std::uint32_t a_actor, float a_seconds, float* a_matrices) noexcept
 	{
+		if (!callback || !a_matrices) {
+			return false;
+		}
 		// The pose buffer only moves when the clip changes, so the slot table is built once per bind.
 		if (a_matrices != base) {
 			base = a_matrices;

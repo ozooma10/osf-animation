@@ -13,7 +13,7 @@ namespace OSF::Camera
 	namespace
 	{
 		constexpr float         kExitFirstPersonGlideSecs = 0.32f;
-		constexpr std::uint64_t kPendingSyncTimeoutNs = 1'500'000'000ULL;
+		constexpr std::uint64_t kPendingSyncTimeoutMs = 1500ULL;
 		constexpr float         kOrbitCenterFwd = 0.5f;  // fallback meters toward partner when no subjects exist
 		constexpr float         kOrbitCenterUp = 1.0f;   // fallback torso height (meters)
 
@@ -177,15 +177,13 @@ namespace OSF::Camera
 
 	void CameraService::ArmPendingThirdPersonSync(float a_yaw, bool a_restoreZoom, float a_curZoom, float a_tgtZoom)
 	{
-		{
-			std::scoped_lock l{ lock };
-			pendingThirdPersonSync.active = true;
-			pendingThirdPersonSync.yaw = a_yaw;
-			pendingThirdPersonSync.restoreZoom = a_restoreZoom;
-			pendingThirdPersonSync.currentZoom = a_curZoom;
-			pendingThirdPersonSync.targetZoom = a_tgtZoom;
-			pendingThirdPersonSync.armedNs = Util::MonotonicNs();
-		}
+		std::scoped_lock l{ lock };
+		pendingThirdPersonSync.active = true;
+		pendingThirdPersonSync.yaw = a_yaw;
+		pendingThirdPersonSync.restoreZoom = a_restoreZoom;
+		pendingThirdPersonSync.currentZoom = a_curZoom;
+		pendingThirdPersonSync.targetZoom = a_tgtZoom;
+		pendingThirdPersonSync.armedMs = Util::FrameTime::Get().ActiveNow();
 		pendingSyncArmed.store(true, std::memory_order_release);
 	}
 
@@ -260,6 +258,8 @@ namespace OSF::Camera
 				}
 				baseline = ownership.baseline;
 				ownership.baseline = {};
+				pendingThirdPersonSync = {};
+				pendingSyncArmed.store(false, std::memory_order_release);
 			}
 			if (auto* camera = RE::PlayerCamera::GetSingleton()) {
 				Bridge::RestoreBaselineToEngine(*camera, baseline);
@@ -332,8 +332,8 @@ namespace OSF::Camera
 				return;
 			}
 			camera->ForceThirdPerson();
-			// ForceThirdPerson resets zoom to 0, which re-trips ForceFirstPerson; snap the pull-back.
-			SeedThirdPersonZoom(0.0f, /*a_snapCurrent*/ true);
+			// ForceThirdPerson resets zoom to 0, which re-trips ForceFirstPerson; snap the pull-back inline.
+			Bridge::ApplyThirdPersonZoom(*camera, Bridge::kThirdPersonZoomMax, Bridge::kThirdPersonZoomMax, /*a_snapCurrent*/ true);
 			REX::DEBUG("[Camera] kicked out of first person (external request)");
 		});
 	}
@@ -390,11 +390,11 @@ namespace OSF::Camera
 			}
 			a_mode = CameraMode::kVanityOrbit;
 		}
+		ReconcilePlayerFreeCamOnSceneRetarget();
 		if (a_mode == CameraMode::kFreeFly) {
 			NativeFreeCamEnter(/*a_gamepadPassthrough*/ true);  // engine owns camera + input
 			return;
 		}
-		ReconcilePlayerFreeCamOnSceneRetarget();
 		if (a_mode == CameraMode::kSceneOrbit) {
 			// Bootstrap through native TFC to keep its close-actor rendering policy; FIFO tasks set the flags before the FreeFly handoff.
 			NativeFreeCamEnter(/*a_gamepadPassthrough*/ false);
@@ -561,15 +561,15 @@ namespace OSF::Camera
 			std::scoped_lock dl{ driveLock };
 			exitHandback = {};
 			if (wasGliding) {
-				exitGlide.Cancel();
-				exitGlideLastNs = 0;
-				exitGlideFinishing = false;
+				exitGlide.Reset();
 				ClearLastOrbitPoseLocked();
 			}
 		}
-		if (pendingSyncArmed.exchange(false, std::memory_order_acq_rel)) {
+		{
 			std::scoped_lock l{ lock };
-			pendingThirdPersonSync = {};
+			if (pendingSyncArmed.exchange(false, std::memory_order_acq_rel)) {
+				pendingThirdPersonSync = {};
+			}
 		}
 	}
 
@@ -581,9 +581,7 @@ namespace OSF::Camera
 		}
 		{
 			std::scoped_lock dl{ driveLock };
-			exitGlide.Cancel();
-			exitGlideLastNs = 0;
-			exitGlideFinishing = false;
+			exitGlide.Reset();
 			ClearLastOrbitPoseLocked();
 		}
 		ExitNativeFreeCamHardware();
@@ -614,8 +612,8 @@ namespace OSF::Camera
 		}
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!RawLayoutSupport() || !camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
-			if (!exitGlideFinishing) {
-				exitGlideFinishing = true;
+			if (!exitGlide.finishing) {
+				exitGlide.finishing = true;
 				QueueTask([this]() { FinishFirstPersonExitGlide(); });
 			}
 			return;
@@ -626,20 +624,20 @@ namespace OSF::Camera
 		}
 
 		Bridge::ZeroFreeFlyIntegration(state);
-		const float dt = ClampStepDt(Util::MonotonicNs(), exitGlideLastNs);
+		const float dt = ClampStepDt(Util::MonotonicNs(), exitGlide.lastNs);
 
-		Vec3  targetPos = exitGlide.startPos;
-		Quat4 targetQuat = exitGlide.startQuat;
+		Vec3  targetPos = exitGlide.glide.startPos;
+		Quat4 targetQuat = exitGlide.glide.startQuat;
 		const bool hasTarget = Bridge::SamplePlayerEyeTarget(RE::PlayerCharacter::GetSingleton(), targetPos, targetQuat);
 
 		Vec3  curPos{};
 		Quat4 curQuat{};
-		const bool done = !hasTarget || exitGlide.Step(dt, targetPos, targetQuat, curPos, curQuat);
+		const bool done = !hasTarget || exitGlide.glide.Step(dt, targetPos, targetQuat, curPos, curQuat);
 		if (hasTarget) {
 			PublishFreeFlyPoseLocked(state, curPos, {}, curQuat, 0.0f, 0.0f);
 		}
-		if (done && !exitGlideFinishing) {
-			exitGlideFinishing = true;
+		if (done && !exitGlide.finishing) {
+			exitGlide.finishing = true;
 			QueueTask([this]() { FinishFirstPersonExitGlide(); });
 		}
 	}
@@ -698,7 +696,7 @@ namespace OSF::Camera
 						camera->ForceThirdPerson();
 						REX::DEBUG("[Camera] handed back to third-person hold after native free cam exit");
 					}
-					SeedThirdPersonZoom(0.0f, /*a_snapCurrent*/ true);
+					Bridge::ApplyThirdPersonZoom(*camera, Bridge::kThirdPersonZoomMax, Bridge::kThirdPersonZoomMax, /*a_snapCurrent*/ true);
 				}
 				REX::DEBUG("[Camera] native free camera exited");
 				return;
@@ -715,16 +713,15 @@ namespace OSF::Camera
 			// First-person baseline: swoop smoothly into live C_Head eye position inside FreeFly hooks
 			// BEFORE calling ForceFirstPerson() (avoids instant body-to-arms swap mid-air).
 			if (baseline.captured && baseline.wasFirstPerson && !Bridge::PlayerIsPilot() &&
-				snap.valid && RawLayoutSupport() && Bridge::FreeFlyHooksInstalled() && inFreeCam) {
+				snap.valid && RawLayoutSupport() && inFreeCam && InstallHooks()) {
 				if (inFreeWalk) {
 					camera->SetCameraState(RE::CameraState::kFreeFly);
 				}
 				if (void* freeFlyState = camera->cameraStates[RE::CameraState::kFreeFly]) {
 					{
 						std::scoped_lock dl{ driveLock };
-						exitGlide.Start(snap.pos, snap.quat, kExitFirstPersonGlideSecs);
-						exitGlideLastNs = 0;
-						exitGlideFinishing = false;
+						exitGlide.Reset();
+						exitGlide.glide.Start(snap.pos, snap.quat, kExitFirstPersonGlideSecs);
 						Bridge::ZeroFreeFlyIntegration(freeFlyState);
 						PublishFreeFlyPoseLocked(freeFlyState, snap.pos, snap.fwd, snap.quat, snap.yaw, snap.pitch);
 					}
@@ -1050,7 +1047,9 @@ namespace OSF::Camera
 					camera->SetCameraState(RE::CameraState::kFreeWalk);
 				});
 			} else {
-				SetLiveCameraState(CameraMode::kFreeFly);
+				CancelExitHandback();
+				modeEpoch.fetch_add(1, std::memory_order_acq_rel);
+				NativeFreeCamEnter(/*a_gamepadPassthrough*/ true);
 			}
 			REX::DEBUG("[Camera] player free camera toggled ON (MMB/R3)");
 			return;
@@ -1160,9 +1159,7 @@ namespace OSF::Camera
 			exitHandback = {};
 			prevKeyA = false;
 			prevKeyD = false;
-			exitGlide.Cancel();
-			exitGlideLastNs = 0;
-			exitGlideFinishing = false;
+			exitGlide.Reset();
 			orbitCamera.Reset();
 		}
 		if (nativeFreeCamActive.exchange(false, std::memory_order_relaxed)) {
@@ -1198,7 +1195,10 @@ namespace OSF::Camera
 				// A saved free-camera pose survives a direct third-person handback. Re-enter
 				// first person for one game update to reset the native camera, then pull back.
 				camera->ForceFirstPerson();
-				QueueTask([]() {
+				QueueTask([this]() {
+					if (suppressBounce.load(std::memory_order_relaxed)) {
+						return;
+					}
 					if (auto* cam = RE::PlayerCamera::GetSingleton()) {
 						cam->ForceThirdPerson();
 						Bridge::ApplyThirdPersonZoom(*cam, Bridge::kThirdPersonZoomMax, Bridge::kThirdPersonZoomMax, /*a_snapCurrent*/ true);
@@ -1228,10 +1228,10 @@ namespace OSF::Camera
 				std::scoped_lock l{ lock };
 				pendingThirdPersonSync = {};
 			} else if (camera->QCameraEquals(RE::CameraState::kPCTransition)) {
-				const std::uint64_t nowNs = Util::MonotonicNs();
+				const std::uint64_t nowMs = Util::FrameTime::Get().ActiveNow();
 				std::scoped_lock l{ lock };
 				if (!pendingThirdPersonSync.active ||
-					(nowNs > pendingThirdPersonSync.armedNs && nowNs - pendingThirdPersonSync.armedNs > kPendingSyncTimeoutNs)) {
+					(nowMs > pendingThirdPersonSync.armedMs && nowMs - pendingThirdPersonSync.armedMs > kPendingSyncTimeoutMs)) {
 					pendingThirdPersonSync = {};
 					pendingSyncArmed.store(false, std::memory_order_release);
 				} else {

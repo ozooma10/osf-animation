@@ -176,7 +176,21 @@ namespace OSF::Camera
 			bool          restoreZoom{ false };
 			float         currentZoom{ 0.0f };
 			float         targetZoom{ 0.0f };
-			std::uint64_t armedNs{ 0 };
+			std::uint64_t armedMs{ 0 };
+		};
+
+		struct ExitGlideState
+		{
+			OrbitExitGlide glide;
+			std::uint64_t  lastNs{ 0 };
+			bool           finishing{ false };
+
+			void Reset() noexcept
+			{
+				glide.Cancel();
+				lastNs = 0;
+				finishing = false;
+			}
 		};
 
 		// Generation-gated; OnStopAll advances the epoch so tasks queued for the discarded world are no-ops.
@@ -247,8 +261,6 @@ namespace OSF::Camera
 		Bridge::CastBoneCache       castBoneCache;                   // guarded by driveLock
 		bool                        prevKeyA{ false };               // guarded by driveLock
 		bool                        prevKeyD{ false };               // guarded by driveLock
-		OrbitExitGlide              exitGlide;                       // guarded by driveLock
-		std::uint64_t               exitGlideLastNs{ 0 };            // guarded by driveLock
-		bool                        exitGlideFinishing{ false };     // guarded by driveLock
+		ExitGlideState              exitGlide;                       // guarded by driveLock
 	};
 }

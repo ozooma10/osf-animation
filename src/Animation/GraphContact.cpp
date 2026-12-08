@@ -750,6 +750,7 @@ namespace OSF::Animation
 
 	Graph::ContactFrame Graph::PrepareContact(const RE::BGSModelNode& model)
 	{
+		if (participant.appliedStage != participant.playbackSession->CurrentSegment()) return {};
 		const auto& stage = participant.playbackSession->stages[participant.appliedStage];
 		const auto& spec = *stage.contactAlignment;
 		const auto role = static_cast<std::size_t>(participant.participantIndex);
