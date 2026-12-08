@@ -212,8 +212,6 @@ namespace OSF::Animation
 			std::vector<std::uint8_t>                   stagedWrite;
 			// Per skeleton joint, surviving rig-slot rebinds; reset at each clip replacement.
 			std::vector<PoseMath::OverrideBlendState>   overrideBlendStates;
-			std::vector<ozz::math::Float4x4>            referencePose;  // local rest pose
-			std::unordered_map<std::string, uint16_t>   jointMap;
 			ClipPoseFilter                              clipPoseFilter;
 			std::unordered_set<std::string>             preserveBones;
 			const BoneMask::Mask*                       boneMask{ nullptr };  // static storage; null = every body bone binds
@@ -291,17 +289,20 @@ namespace OSF::Animation
 		// When a_requireDriven is true, only updates twist joints where both twist and driver are driven.
 		void ApplyTwistDrivers(std::vector<ozz::math::Float4x4>& a_pose, bool a_requireDriven = false) noexcept;
 
+		// Shared L0 composition pass used by both 3P StampPose and 1P StampNodePose.
+		template <class Binding, class ValidFn>
+		bool ComposeDisplayedPose(const Binding& a_binding, float a_weight, ValidFn&& a_isValid);
+
 		// BGSModelNode::Update (vfunc 2) pre-hook: composes into displayedPose and flushes driven joints
 		// into the rig local buffer in one pass. No-op until a_modelNode matches the cached binding.
 		bool StampPose(const RE::BGSModelNode* a_modelNode);
 
 		// BSFadeNode::Update / UpdateSelected pre-hook (1P skeletons without a BGSModelNode): flushes
 		// driven joints directly into each bound bone's NiAVObject::local before NiNode::Update composes worlds.
-		bool StampNodePose(const RE::BSFadeNode* a_fadeNode);
+		bool StampNodePose(const RE::BSFadeNode* a_fadeNode, bool a_rootVerified = false);
 
 		// Non-null a_expectedModelNode: bind only if it is the actor's current node (compose-time recovery).
 		bool ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode = nullptr);
-		bool ResolveAndBindNode(const RE::BSFadeNode* a_expectedFadeNode);
 		bool BindFadeNode(RE::BSFadeNode* a_root);
 		void InvalidateBinding();
 

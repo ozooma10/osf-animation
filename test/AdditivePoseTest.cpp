@@ -563,6 +563,27 @@ int main()
 				Check(out == sentinel, "zero or non-finite twist weight leaves slot untouched");
 			}
 		}
+
+		// Precomputed-quaternion overload matches the matrix overload across arbitrary bind/driver poses.
+		{
+			const Quat twistRefQ = Normalize({ 0.92f, -0.15f, 0.25f, 0.26f });
+			const Quat driverBindQ = Normalize({ 0.855f, -0.126f, 0.499f, 0.055f });
+			const Matrix twistRefM = Transform(twistRefQ, 0.02f, -0.01f, 0.005f);
+			const Matrix driverRefM = Transform(driverBindQ, 0.194f, 0.0f, 0.0f);
+			const Quat swing = AxisAngle(0.0f, 0.6f, 0.8f, 110.0f * kDeg);
+			const Quat track = Multiply(swing, AxisAngle(1.0f, 0.0f, 0.0f, -85.0f * kDeg));
+			const Matrix driverPose = Transform(Multiply(driverBindQ, track), 0.194f, 0.0f, 0.0f);
+
+			Matrix fromMatrices = twistRefM;
+			Matrix fromQuats = twistRefM;
+			ApplyTwistBone(fromMatrices.data(), twistRefM.data(), driverRefM.data(), driverPose.data(), -0.80f);
+			ApplyTwistBone(fromQuats.data(), twistRefQ, InverseUnit(driverBindQ), driverPose.data(), -0.80f);
+			bool allMatch = true;
+			for (std::size_t i = 0; i < 16; ++i) {
+				if (!Near(fromMatrices[i], fromQuats[i], 1e-5f)) allMatch = false;
+			}
+			Check(allMatch, "precomputed-quat ApplyTwistBone matches matrix overload");
+		}
 	}
 
 	// Teardown head-release policy and exit-blend shortest-arc reseeding.

@@ -337,6 +337,7 @@ namespace OSF::Serialization
 			auto result = std::make_shared<Animation::OzzSkeleton>();
 			result->data = std::move(skeleton);
 			result->flatHumanExport = raw.roots.size() == nodes.size() && HasNodeNamed(a_asset, "humanexportroot");
+			result->BuildCaches();
 			return result;
 		}
 

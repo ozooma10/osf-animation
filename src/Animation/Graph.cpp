@@ -11,7 +11,6 @@
 
 #include <cmath>
 #include <cstring>
-#include <deque>
 
 namespace OSF::Animation
 {
@@ -117,20 +116,8 @@ namespace OSF::Animation
 		}
 		layer.stagedWrite.assign(numJoints, 0);
 		rig.rigIndexByJoint.assign(numJoints, UINT16_MAX);
-		if (!sameSkeleton || layer.referencePose.size() != nextJointCount) {
-			layer.referencePose.assign(numJoints, ozz::math::Float4x4::identity());
-			const auto restPose = layer.skeleton->data->joint_rest_poses();
-			UnpackSoaTransforms({ restPose.data(), restPose.size() },
-				{ layer.referencePose.data(), layer.referencePose.size() }, layer.skeleton->data.get());
 
-			layer.jointMap.clear();
-			auto jointNames = layer.skeleton->data->joint_names();
-			for (size_t i = 0; i < jointNames.size(); ++i) {
-				layer.jointMap[ToLower(jointNames[i])] = static_cast<uint16_t>(i);
-			}
-		}
-
-		layer.clipPoseFilter.Bind(layer.currentFile, layer.jointMap);
+		layer.clipPoseFilter.Bind(layer.currentFile, layer.skeleton->jointMap);
 		InvalidateBinding();
 	}
 
@@ -266,15 +253,17 @@ namespace OSF::Animation
 		rig.nodeBinding.clear();
 		std::fill(rig.rigIndexByJoint.begin(), rig.rigIndexByJoint.end(), UINT16_MAX);
 
-		std::vector<std::uint8_t> seenJoint(layer.referencePose.size(), 0);
-		std::deque<RE::NiAVObject*> queue;
+		const auto& referencePose = layer.skeleton->referencePose;
+		const auto& jointMap = layer.skeleton->jointMap;
+		std::vector<std::uint8_t> seenJoint(referencePose.size(), 0);
+		std::vector<RE::NiAVObject*> queue;
+		queue.reserve(128);
 		queue.push_back(a_root);
 		uint32_t skippedNonBody = 0;
 		uint32_t skippedPreserved = 0;
 		uint32_t skippedMasked = 0;
-		while (!queue.empty()) {
-			auto* obj = queue.front();
-			queue.pop_front();
+		for (std::size_t head = 0; head < queue.size(); ++head) {
+			auto* obj = queue[head];
 			if (!obj) {
 				continue;
 			}
@@ -288,8 +277,8 @@ namespace OSF::Animation
 					skippedPreserved++;
 				} else if (layer.skeleton->IsNonBodyRigNode(lowerName)) {
 					skippedNonBody++;
-				} else if (auto iter = layer.jointMap.find(lowerName);
-					iter != layer.jointMap.end() && iter->second < seenJoint.size() && !seenJoint[iter->second]) {
+				} else if (auto iter = jointMap.find(lowerName);
+					iter != jointMap.end() && iter->second < seenJoint.size() && !seenJoint[iter->second]) {
 					seenJoint[iter->second] = 1;
 					float boneWeight = 1.0f;
 					if (layer.boneMask) {
@@ -308,7 +297,7 @@ namespace OSF::Animation
 					}
 				}
 			}
-			if (auto* node = obj->GetAsNiNode()) {
+			if (auto* node = obj->GetAsNiNode(); node && node->children) {
 				for (std::uint16_t i = 0; i < node->childrenSize; ++i) {
 					if (auto* child = node->children[i]) {
 						queue.push_back(child);
@@ -318,7 +307,7 @@ namespace OSF::Animation
 		}
 
 		rig.cachedFadeNode.store(a_root, std::memory_order_relaxed);
-		rig.liveBaseCache.BindRig(reinterpret_cast<const float*>(a_root), layer.referencePose.size());
+		rig.liveBaseCache.BindRig(reinterpret_cast<const float*>(a_root), referencePose.size());
 		if (++rig.bindingRevision == 0) {
 			++rig.bindingRevision;
 		}
@@ -331,7 +320,7 @@ namespace OSF::Animation
 		if (!rig.loggedBind) {
 			rig.loggedBind = true;
 			REX::DEBUG("[Anim] rig bind (1P NiNode) — {}/{} skeleton joints bound ({} preserved, {} face/eye/morph nodes skipped)",
-				rig.nodeBinding.size(), layer.jointMap.size(), skippedPreserved, skippedNonBody);
+				rig.nodeBinding.size(), jointMap.size(), skippedPreserved, skippedNonBody);
 		}
 		if (layer.poseMode == PoseMode::kAdditive && !rig.loggedAdditivePlayback) {
 			rig.loggedAdditivePlayback = true;
@@ -346,24 +335,6 @@ namespace OSF::Animation
 				rig.nodeBinding.size(), layer.boneMask->feathered ? " (feathered seam)" : "", skippedMasked);
 		}
 		return !rig.nodeBinding.empty();
-	}
-
-	bool Graph::ResolveAndBindNode(const RE::BSFadeNode* a_expectedFadeNode)
-	{
-		if (!a_expectedFadeNode || !IsFirstPerson()) {
-			return false;
-		}
-		auto* refr = target.get();
-		if (!refr || !layer.skeleton) {
-			InvalidateBinding();
-			return false;
-		}
-		const auto rawRoot = Util::ResolveActor3D(refr, SkeletonTarget::kFirstPerson);
-		auto* root = Util::GetAsFadeNode(rawRoot.get());
-		if (!root || root != a_expectedFadeNode || root->bgsModelNode) {
-			return false;
-		}
-		return BindFadeNode(root);
 	}
 
 	bool Graph::ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode)
@@ -436,15 +407,18 @@ namespace OSF::Animation
 		}
 
 		rig.cachedModelNode.store(modelNode, std::memory_order_relaxed);
+		rig.cachedFadeNode.store(nullptr, std::memory_order_relaxed);
 		rig.cachedRig = liveRig;
 		rig.cachedBoneCount = modelNode->nodes.size();
 		rig.cachedLocalData = liveRig->local->data;
 		rig.cachedRigBoneCount = modelNode->rigBoneCount;
 		rig.liveBaseCache.BindRig(reinterpret_cast<const float*>(rig.cachedLocalData), rig.cachedRigBoneCount);
 		rig.binding.clear();
+		rig.nodeBinding.clear();
 		rig.binding.reserve(rig.cachedBoneCount);
 		std::fill(rig.rigIndexByJoint.begin(), rig.rigIndexByJoint.end(), UINT16_MAX);
 
+		const auto& jointMap = layer.skeleton->jointMap;
 		uint32_t skippedNonBody = 0;
 		uint32_t skippedPreserved = 0;
 		uint32_t skippedMasked = 0;
@@ -458,7 +432,8 @@ namespace OSF::Animation
 				continue;
 			}
 			const auto lowerName = ToLower(name);
-			if (auto iter = layer.jointMap.find(lowerName); iter != layer.jointMap.end() && entry.rigIndex < rig.cachedRigBoneCount) {
+			const auto iter = jointMap.find(lowerName);
+			if (iter != jointMap.end() && entry.rigIndex < rig.cachedRigBoneCount) {
 				rig.rigIndexByJoint[iter->second] = entry.rigIndex;
 			}
 			if (layer.preserveBones.contains(lowerName)) {
@@ -469,7 +444,7 @@ namespace OSF::Animation
 				skippedNonBody++;
 				continue;
 			}
-			if (auto iter = layer.jointMap.find(lowerName); iter != layer.jointMap.end()) {
+			if (iter != jointMap.end()) {
 				if (entry.rigIndex >= rig.cachedRigBoneCount) {
 					continue;  // node maps to a rig slot outside the live buffer; never stamp it
 				}
@@ -644,8 +619,9 @@ namespace OSF::Animation
 		if (!layer.skeleton || layer.skeleton->twistDrivers.empty()) {
 			return;
 		}
+		const auto& referencePose = layer.skeleton->referencePose;
 		const std::size_t jointCount = a_pose.size();
-		if (jointCount != layer.referencePose.size()) {
+		if (jointCount != referencePose.size()) {
 			return;
 		}
 		if (a_requireDriven && layer.displayedDriven.size() != jointCount) {
@@ -658,12 +634,21 @@ namespace OSF::Animation
 			if (a_requireDriven && (!layer.displayedDriven[td.twistJoint] || !layer.displayedDriven[td.driverJoint])) {
 				continue;
 			}
-			PoseMath::ApplyTwistBone(
-				reinterpret_cast<float*>(&a_pose[td.twistJoint]),
-				reinterpret_cast<const float*>(&layer.referencePose[td.twistJoint]),
-				reinterpret_cast<const float*>(&layer.referencePose[td.driverJoint]),
-				reinterpret_cast<const float*>(&a_pose[td.driverJoint]),
-				td.weight);
+			if (td.hasPrecomputedRefs) {
+				PoseMath::ApplyTwistBone(
+					reinterpret_cast<float*>(&a_pose[td.twistJoint]),
+					td.twistRef,
+					td.driverRefInv,
+					reinterpret_cast<const float*>(&a_pose[td.driverJoint]),
+					td.weight);
+			} else {
+				PoseMath::ApplyTwistBone(
+					reinterpret_cast<float*>(&a_pose[td.twistJoint]),
+					reinterpret_cast<const float*>(&referencePose[td.twistJoint]),
+					reinterpret_cast<const float*>(&referencePose[td.driverJoint]),
+					reinterpret_cast<const float*>(&a_pose[td.driverJoint]),
+					td.weight);
+			}
 		}
 	}
 
@@ -710,16 +695,80 @@ namespace OSF::Animation
 					{ layer.outputPose.data(), layer.outputPose.size() }, layer.skeleton->data.get());
 			}
 		}
-		ApplyTwistDrivers(layer.outputPose);
+		// Full-body clips overwrite every driven twist bone in ComposeDisplayedPose; only pre-evaluate on
+		// outputPose when a bone mask or preserveBones could leave a twist bone driven without its driver.
+		if (layer.boneMask != nullptr || !layer.preserveBones.empty()) {
+			ApplyTwistDrivers(layer.outputPose);
+		}
 		a_outWeight = weight;
 		return true;
+	}
+
+	template <class Binding, class ValidFn>
+	bool Graph::ComposeDisplayedPose(const Binding& a_binding, float a_weight, ValidFn&& a_isValid)
+	{
+		std::fill(layer.displayedDriven.begin(), layer.displayedDriven.end(), 0);
+		std::fill(layer.stagedWrite.begin(), layer.stagedWrite.end(), 0);
+		layer.hasPose = false;
+#ifdef OSF_ANIMATION_SMOKE
+		rig.stampProbeValid = false;
+#endif
+
+		// L0 Pass 1: compose the displayed pose entirely in OSF-owned memory (no engine rig writes yet).
+		OSF_PROFILE_SCOPE("Anim.Stamp.Write");
+		bool allHaveBase = true;
+		const auto& referencePose = layer.skeleton->referencePose;
+		const float effectiveWeight = PoseMath::EffectiveWeight(a_weight, layer.poseWeight);
+		const bool hasSnapshot = layer.blendPhase == BlendPhase::kIn && layer.blendFromValid;
+		for (const auto& bound : a_binding) {
+			if (!a_isValid(bound)) {
+				allHaveBase = false;
+				continue;
+			}
+			const float* base = rig.liveBaseCache.Base(bound.jointIndex);
+			if (!base) {
+				allHaveBase = false;
+			}
+			float*       dst = reinterpret_cast<float*>(&layer.displayedPose[bound.jointIndex]);
+			const float* sample = reinterpret_cast<const float*>(&layer.outputPose[bound.jointIndex]);
+			if (layer.poseMode == PoseMode::kAdditive) {
+				if (!base) {
+					continue;
+				}
+				const float strength = effectiveWeight * bound.weight;
+				PoseMath::WriteAdditive(dst, base,
+					reinterpret_cast<const float*>(&referencePose[bound.jointIndex]), sample, strength);
+				layer.stagedWrite[bound.jointIndex] = 1;
+				if (strength > 0.0f) {
+					layer.displayedDriven[bound.jointIndex] = 1;
+					layer.hasPose = true;
+				}
+			} else {
+				// A snapshot can hold an outgoing joint before the new binding is evaluated.
+				const bool  fromSnapshot = hasSnapshot && layer.blendFromDriven[bound.jointIndex];
+				const float strength = layer.poseWeight * bound.weight;
+				if (PoseMath::WriteOverrideTransition(dst, base, sample,
+					fromSnapshot ? reinterpret_cast<const float*>(&layer.blendFromPose[bound.jointIndex]) : nullptr,
+					a_weight, strength, &layer.overrideBlendStates[bound.jointIndex])) {
+					layer.stagedWrite[bound.jointIndex] = 1;
+					if (strength > 0.0f || (fromSnapshot && (a_weight < 1.0f || !base))) {
+						layer.displayedDriven[bound.jointIndex] = 1;
+						layer.hasPose = true;
+					}
+				}
+			}
+		}
+
+		// Keep procedural twist bones locked to the final blended/additive driver pose before flushing.
+		ApplyTwistDrivers(layer.displayedPose, /*a_requireDriven*/ true);
+		return allHaveBase;
 	}
 
 	bool Graph::StampPose(const RE::BGSModelNode* a_modelNode)
 	{
 		if (a_modelNode != rig.cachedModelNode.load(std::memory_order_relaxed) ||
 			rig.binding.empty() || !layer.anim || !layer.skeleton ||
-			layer.outputPose.size() != layer.referencePose.size()) {
+			layer.outputPose.size() != layer.skeleton->referencePose.size()) {
 			return false;
 		}
 		// Helmet/prop patches mutate the node table (and may remap rig slots) at the same address before
@@ -767,59 +816,8 @@ namespace OSF::Animation
 			rig.basePoseRevision = rig.enginePoseRevision;
 		}
 
-		std::fill(layer.displayedDriven.begin(), layer.displayedDriven.end(), 0);
-		std::fill(layer.stagedWrite.begin(), layer.stagedWrite.end(), 0);
-		layer.hasPose = false;
-#ifdef OSF_ANIMATION_SMOKE
-		rig.stampProbeValid = false;
-#endif
-
-		// L0 Pass 1: compose the displayed pose entirely in OSF-owned memory (no engine rig writes yet).
-		OSF_PROFILE_SCOPE("Anim.Stamp.Write");
-		bool allHaveBase = true;
-		const float effectiveWeight = PoseMath::EffectiveWeight(weight, layer.poseWeight);
-		const bool hasSnapshot = layer.blendPhase == BlendPhase::kIn && layer.blendFromValid;
-		for (const auto& bound : rig.binding) {
-			if (bound.rigIndex >= rigBoneCount) {
-				allHaveBase = false;
-				continue;
-			}
-			const float* base = rig.liveBaseCache.Base(bound.jointIndex);
-			if (!base) {
-				allHaveBase = false;
-			}
-			float*       dst = reinterpret_cast<float*>(&layer.displayedPose[bound.jointIndex]);
-			const float* sample = reinterpret_cast<const float*>(&layer.outputPose[bound.jointIndex]);
-			if (layer.poseMode == PoseMode::kAdditive) {
-				if (!base) {
-					continue;
-				}
-				const float strength = effectiveWeight * bound.weight;
-				PoseMath::WriteAdditive(dst, base,
-					reinterpret_cast<const float*>(&layer.referencePose[bound.jointIndex]), sample, strength);
-				layer.stagedWrite[bound.jointIndex] = 1;
-				if (strength > 0.0f) {
-					layer.displayedDriven[bound.jointIndex] = 1;
-					layer.hasPose = true;
-				}
-			} else {
-				// A snapshot can hold an outgoing joint before the new binding is evaluated.
-				const bool  fromSnapshot = hasSnapshot && layer.blendFromDriven[bound.jointIndex];
-				const float strength = layer.poseWeight * bound.weight;
-				if (PoseMath::WriteOverrideTransition(dst, base, sample,
-					fromSnapshot ? reinterpret_cast<const float*>(&layer.blendFromPose[bound.jointIndex]) : nullptr,
-					weight, strength, &layer.overrideBlendStates[bound.jointIndex])) {
-					layer.stagedWrite[bound.jointIndex] = 1;
-					if (strength > 0.0f || (fromSnapshot && (weight < 1.0f || !base))) {
-						layer.displayedDriven[bound.jointIndex] = 1;
-						layer.hasPose = true;
-					}
-				}
-			}
-		}
-
-		// Keep procedural twist bones locked to the final blended/additive driver pose before flushing.
-		ApplyTwistDrivers(layer.displayedPose, /*a_requireDriven*/ true);
+		const bool allHaveBase = ComposeDisplayedPose(rig.binding, weight,
+			[rigBoneCount](const BoundBone& a_bound) { return a_bound.rigIndex < rigBoneCount; });
 
 		// L0 Pass 2: flush composed joints to the engine rig buffer in a single contiguous pass.
 		for (const auto& bound : rig.binding) {
@@ -849,18 +847,30 @@ namespace OSF::Animation
 		return layer.hasPose;
 	}
 
-	bool Graph::StampNodePose(const RE::BSFadeNode* a_fadeNode)
+	bool Graph::StampNodePose(const RE::BSFadeNode* a_fadeNode, bool a_rootVerified)
 	{
 		static_assert(sizeof(RE::NiTransform) == 16 * sizeof(float));
 		if (a_fadeNode != rig.cachedFadeNode.load(std::memory_order_relaxed) ||
 			rig.nodeBinding.empty() || !layer.anim || !layer.skeleton ||
-			layer.outputPose.size() != layer.referencePose.size()) {
+			layer.outputPose.size() != layer.skeleton->referencePose.size()) {
 			return false;
 		}
-		const auto liveRoot = Util::ResolveActor3D(target.get(), SkeletonTarget::kFirstPerson);
-		if (liveRoot.get() != static_cast<const RE::NiAVObject*>(a_fadeNode)) {
-			InvalidateBinding();
-			return false;
+		if (!a_rootVerified) {
+			const auto liveRoot = Util::ResolveActor3D(target.get(), SkeletonTarget::kFirstPerson);
+			if (liveRoot.get() != static_cast<const RE::NiAVObject*>(a_fadeNode)) {
+				InvalidateBinding();
+				return false;
+			}
+		}
+		// Rebind if any bound non-root child bone was detached by an in-place 1P mesh/weapon rebuild.
+		for (const auto& bound : rig.nodeBinding) {
+			if (!bound.node || (bound.node.get() != static_cast<const RE::NiAVObject*>(a_fadeNode) && !bound.node->parent)) {
+				InvalidateBinding();
+				if (!BindFadeNode(const_cast<RE::BSFadeNode*>(a_fadeNode))) {
+					return false;
+				}
+				break;
+			}
 		}
 
 		OSF_PROFILE_GAUGE("Anim.Stamp.BoundBones", rig.nodeBinding.size());
@@ -885,59 +895,12 @@ namespace OSF::Animation
 			rig.basePoseRevision = rig.enginePoseRevision;
 		}
 
-		std::fill(layer.displayedDriven.begin(), layer.displayedDriven.end(), 0);
-		std::fill(layer.stagedWrite.begin(), layer.stagedWrite.end(), 0);
-		layer.hasPose = false;
-#ifdef OSF_ANIMATION_SMOKE
-		rig.stampProbeValid = false;
-#endif
+		const bool allHaveBase = ComposeDisplayedPose(rig.nodeBinding, weight,
+			[](const BoundNode& a_bound) { return static_cast<bool>(a_bound.node); });
 
-		OSF_PROFILE_SCOPE("Anim.Stamp.Write");
-		bool allHaveBase = true;
-		const float effectiveWeight = PoseMath::EffectiveWeight(weight, layer.poseWeight);
-		const bool hasSnapshot = layer.blendPhase == BlendPhase::kIn && layer.blendFromValid;
+		const std::size_t jointCount = layer.skeleton->referencePose.size();
 		for (const auto& bound : rig.nodeBinding) {
-			if (!bound.node) {
-				allHaveBase = false;
-				continue;
-			}
-			const float* base = rig.liveBaseCache.Base(bound.jointIndex);
-			if (!base) {
-				allHaveBase = false;
-			}
-			float*       dst = reinterpret_cast<float*>(&layer.displayedPose[bound.jointIndex]);
-			const float* sample = reinterpret_cast<const float*>(&layer.outputPose[bound.jointIndex]);
-			if (layer.poseMode == PoseMode::kAdditive) {
-				if (!base) {
-					continue;
-				}
-				const float strength = effectiveWeight * bound.weight;
-				PoseMath::WriteAdditive(dst, base,
-					reinterpret_cast<const float*>(&layer.referencePose[bound.jointIndex]), sample, strength);
-				layer.stagedWrite[bound.jointIndex] = 1;
-				if (strength > 0.0f) {
-					layer.displayedDriven[bound.jointIndex] = 1;
-					layer.hasPose = true;
-				}
-			} else {
-				const bool  fromSnapshot = hasSnapshot && layer.blendFromDriven[bound.jointIndex];
-				const float strength = layer.poseWeight * bound.weight;
-				if (PoseMath::WriteOverrideTransition(dst, base, sample,
-					fromSnapshot ? reinterpret_cast<const float*>(&layer.blendFromPose[bound.jointIndex]) : nullptr,
-					weight, strength, &layer.overrideBlendStates[bound.jointIndex])) {
-					layer.stagedWrite[bound.jointIndex] = 1;
-					if (strength > 0.0f || (fromSnapshot && (weight < 1.0f || !base))) {
-						layer.displayedDriven[bound.jointIndex] = 1;
-						layer.hasPose = true;
-					}
-				}
-			}
-		}
-
-		ApplyTwistDrivers(layer.displayedPose, /*a_requireDriven*/ true);
-
-		for (const auto& bound : rig.nodeBinding) {
-			if (!bound.node || !layer.stagedWrite[bound.jointIndex] || bound.jointIndex >= layer.referencePose.size()) {
+			if (!bound.node || !layer.stagedWrite[bound.jointIndex] || bound.jointIndex >= jointCount) {
 				continue;
 			}
 			const float* src = reinterpret_cast<const float*>(&layer.displayedPose[bound.jointIndex]);

@@ -626,6 +626,12 @@ int main()
 			std::string_view(names[drivers[0].driverJoint]) == "R_Biceps",
 			"biceps twist remaps to post-builder ozz joint indices");
 		Near(drivers[0].weight, -0.80f, "biceps twist keeps signed negative weight");
+		Check(drivers[0].hasPrecomputedRefs && drivers[1].hasPrecomputedRefs,
+			"twist drivers precompute reference quaternions at rig import");
+		Check(res.skeleton->referencePose.size() == static_cast<std::size_t>(skel.num_joints()) &&
+			res.skeleton->jointMap.size() == static_cast<std::size_t>(skel.num_joints()) &&
+			res.skeleton->jointMap.contains("r_biceps_twist"),
+			"OzzSkeleton caches shared referencePose and lowercased jointMap");
 		Check(std::string_view(names[drivers[1].twistJoint]) == "R_Wrist_Twist" &&
 			std::string_view(names[drivers[1].driverJoint]) == "R_Wrist",
 			"wrist twist remaps to post-builder ozz joint indices");

@@ -333,15 +333,14 @@ namespace OSF::Animation::PoseMath
 	// Derives a procedural twist bone's local rotation from its driver's rest-relative axial twist
 	// around local +X (Starfield's longitudinal bone axis): q_twist = q_ref_twist * rotX(weight * theta).
 	// Preserves the twist slot's existing translation, padding, and scale.
-	inline void ApplyTwistBone(float* a_twistSlot, const float* a_twistReference,
-		const float* a_driverReference, const float* a_driverPose, float a_weight)
+	inline void ApplyTwistBone(float* a_twistSlot, const Quat& a_twistRef,
+		const Quat& a_driverRefInv, const float* a_driverPose, float a_weight)
 	{
 		if (!std::isfinite(a_weight) || a_weight == 0.0f) {
 			return;
 		}
-		const Quat driverRef = MatrixToUnitQuat(a_driverReference);
 		const Quat driverPose = MatrixToUnitQuat(a_driverPose);
-		Quat rel = Multiply(InverseUnit(driverRef), driverPose);
+		Quat rel = Multiply(a_driverRefInv, driverPose);
 		// Canonicalize hemisphere so the extracted twist stays in [-pi, +pi] before scaling by weight.
 		if (rel.w < 0.0f) {
 			rel = { -rel.w, -rel.x, -rel.y, -rel.z };
@@ -352,9 +351,22 @@ namespace OSF::Animation::PoseMath
 		}
 		const float half = 0.5f * a_weight * twistAngle;
 		const Quat twistDelta{ std::cos(half), std::sin(half), 0.0f, 0.0f };
-		const Quat twistRef = MatrixToUnitQuat(a_twistReference);
-		const Quat finalRot = Multiply(twistRef, twistDelta);
+		const Quat finalRot = Multiply(a_twistRef, twistDelta);
 		QuatToMatrix3x3(finalRot, a_twistSlot);
+	}
+
+	inline void ApplyTwistBone(float* a_twistSlot, const float* a_twistReference,
+		const float* a_driverReference, const float* a_driverPose, float a_weight)
+	{
+		if (!std::isfinite(a_weight) || a_weight == 0.0f) {
+			return;
+		}
+		ApplyTwistBone(
+			a_twistSlot,
+			MatrixToUnitQuat(a_twistReference),
+			InverseUnit(MatrixToUnitQuat(a_driverReference)),
+			a_driverPose,
+			a_weight);
 	}
 
 	// Anchored NPC teardowns release C_Head immediately so scene-end facial/equipment rebuilds do

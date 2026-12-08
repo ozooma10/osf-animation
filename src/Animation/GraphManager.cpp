@@ -263,11 +263,14 @@ namespace OSF::Animation
 	void GraphManager::RefreshGraphCountsLocked()
 	{
 		size_t fpCount = 0;
+		const RE::BSFadeNode* fpNode = nullptr;
 		for (const auto& [refr, graph] : graphs) {
 			if (graph && graph->IsFirstPerson()) {
 				++fpCount;
+				fpNode = graph->FadeStampTarget();
 			}
 		}
+		activeFirstPersonFadeNode.store(fpNode, std::memory_order_relaxed);
 		firstPersonGraphCount.store(fpCount, std::memory_order_relaxed);
 		graphCount.store(graphs.size(), std::memory_order_relaxed);
 	}
@@ -533,7 +536,7 @@ namespace OSF::Animation
 			}
 			for (auto* replacement : replacements) {
 				REX::DEBUG("[Anim] replacing expected playback {}", replacement->playbackId);
-				StopPlaybackLocked(replacement, deferred);
+				StopPlaybackLocked(replacement, deferred, &a_actors);
 			}
 
 			for (size_t i = 0; i < a_actors.size(); i++) {
@@ -829,6 +832,7 @@ namespace OSF::Animation
 		// No fade/revert: the loaded save already reset every actor, and our graphs belong to the discarded world.
 		playbackSessions.clear();
 		graphs.clear();
+		activeFirstPersonFadeNode.store(nullptr, std::memory_order_relaxed);
 		graphCount.store(0, std::memory_order_relaxed);
 		firstPersonGraphCount.store(0, std::memory_order_relaxed);
 	}
@@ -1193,7 +1197,8 @@ namespace OSF::Animation
 		return PlaySynchronized(actors, plan, 0);
 	}
 
-	void GraphManager::StopPlaybackLocked(PlaybackSession* a_session, std::vector<std::function<void()>>& a_deferred)
+	void GraphManager::StopPlaybackLocked(PlaybackSession* a_session, std::vector<std::function<void()>>& a_deferred,
+		const std::vector<RE::Actor*>* a_incomingCast)
 	{
 		auto sceneIter = std::find_if(playbackSessions.begin(), playbackSessions.end(),
 			[&](const std::shared_ptr<PlaybackSession>& s) { return s.get() == a_session; });
@@ -1209,17 +1214,22 @@ namespace OSF::Animation
 		for (std::size_t participantIndex = 0; participantIndex < participants.size(); participantIndex++) {
 			auto& p = participants[participantIndex];
 			std::uint64_t stoppedRevision = 0;
+			float blendDuration = 0.0f;
 			{
 				// Graph stays mapped and fades; the update hook queues removal once the ramp elapses.
 				std::scoped_lock gl{ p->stateLock };
 				p->DetachAndFadeOut();
 				stoppedRevision = p->layer.playbackRevision;
+				blendDuration = p->layer.blendDuration;
 			}
 			REX::DEBUG("[Anim] session-end detach: actor {:X} — playback session cleared, fade-out begun (blendDur {:.2f}s)",
-				p->target ? p->target->formID : 0, p->layer.blendDuration);
+				p->target ? p->target->formID : 0, blendDuration);
+			// Skip guaranteed-no-op teardown tasks for participants immediately claimed by a replacement session.
+			const bool replacedNow = a_incomingCast && p->target &&
+				std::ranges::find(*a_incomingCast, static_cast<RE::Actor*>(p->target.get())) != a_incomingCast->end();
 			// Revert kAnimationDriven via the direct bit reset (game thread). MovementControllerNPC::SetMotionDriven
 			// (REL 135315) is mis-bound on this build; don't call it.
-			if (anchored && p->target && !p->IsFirstPerson()) {
+			if (anchored && p->target && !p->IsFirstPerson() && !replacedNow) {
 				RE::NiPointer<RE::Actor> keepAlive{ static_cast<RE::Actor*>(p->target.get()) };
 				const auto stoppedGraph = p;
 				const PlaybackId stoppedPlayback = (*sceneIter)->playbackId;
@@ -1546,6 +1556,9 @@ namespace OSF::Animation
 			{
 				OSF_PROFILE_SCOPE("Anim.GraphUpdate.Sample");
 				g->Sample(Hooks::PlaybackDelta(*a_updateData), a_this);
+				if (g->IsFirstPerson()) {
+					gm.activeFirstPersonFadeNode.store(g->FadeStampTarget(), std::memory_order_relaxed);
+				}
 			}
 
 			// Marks before auto-end: the queue is FIFO and final at:"end" marks must precede the stop task.
@@ -1572,8 +1585,8 @@ namespace OSF::Animation
 		{
 			// Stamp right before the engine's compose+commit; managed graph counts are small, so scan linearly.
 			auto& gm = GetSingleton();
-			// Runs per skeleton per frame game-wide; lock-free when idle. A racing insert stamps next frame.
-			if (gm.graphCount.load(std::memory_order_relaxed) > 0) {
+			// Runs per skeleton per frame game-wide; lock-free when idle or when only a 1P graph is active.
+			if (gm.graphCount.load(std::memory_order_relaxed) > gm.firstPersonGraphCount.load(std::memory_order_relaxed)) {
 				// Every skeleton composed in the loaded area pays this while any graph exists.
 				OSF_PROFILE_SCOPE("Anim.Compose");
 				OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", gm.stateLock);
@@ -1674,22 +1687,27 @@ namespace OSF::Animation
 	{
 		auto& gm = GetSingleton();
 		if (gm.firstPersonGraphCount.load(std::memory_order_relaxed) > 0 && a_this && !a_this->bgsModelNode) {
-			// Fast reject world/prop BSFadeNodes before touching stateLock: 1P is strictly player-only.
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			const auto fpRoot = player
-				? Util::ResolveActor3D(player, SkeletonTarget::kFirstPerson)
-				: RE::NiPointer<RE::NiAVObject>{};
-			if (fpRoot.get() == static_cast<const RE::NiAVObject*>(a_this)) {
-				OSF_PROFILE_SCOPE("Anim.Compose1P");
-				OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", gm.stateLock);
-				if (auto iter = gm.graphs.find(static_cast<RE::TESObjectREFR*>(player));
-					iter != gm.graphs.end() && iter->second && iter->second->IsFirstPerson()) {
-					auto& g = iter->second;
-					OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
-					if (g->FadeStampTarget() == a_this || g->ResolveAndBindNode(a_this)) {
-						if (g->StampNodePose(a_this) && g->participant.playbackSession && spdlog::should_log(spdlog::level::trace)) {
-							g->participant.playbackSession->lastStampMs.store(
-								static_cast<std::int64_t>(Util::MonotonicMs()), std::memory_order_relaxed);
+			// Fast reject foreign world/prop BSFadeNodes in one pointer compare before calling Get3D(true).
+			const auto* published = gm.activeFirstPersonFadeNode.load(std::memory_order_relaxed);
+			if (published == a_this || published == nullptr) {
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				const auto fpRoot = player
+					? Util::ResolveActor3D(player, SkeletonTarget::kFirstPerson)
+					: RE::NiPointer<RE::NiAVObject>{};
+				if (fpRoot.get() == static_cast<const RE::NiAVObject*>(a_this)) {
+					OSF_PROFILE_SCOPE("Anim.Compose1P");
+					OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", gm.stateLock);
+					if (auto iter = gm.graphs.find(static_cast<RE::TESObjectREFR*>(player));
+						iter != gm.graphs.end() && iter->second && iter->second->IsFirstPerson()) {
+						auto& g = iter->second;
+						OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
+						if (g->FadeStampTarget() == a_this || g->BindFadeNode(a_this)) {
+							gm.activeFirstPersonFadeNode.store(a_this, std::memory_order_relaxed);
+							if (g->StampNodePose(a_this, /*a_rootVerified*/ true) &&
+								g->participant.playbackSession && spdlog::should_log(spdlog::level::trace)) {
+								g->participant.playbackSession->lastStampMs.store(
+									static_cast<std::int64_t>(Util::MonotonicMs()), std::memory_order_relaxed);
+							}
 						}
 					}
 				}

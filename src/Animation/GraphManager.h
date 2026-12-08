@@ -193,7 +193,9 @@ namespace OSF::Animation
 			std::string a_source);
 
 		// Caller holds stateLock unique. Game-thread follow-ups go to a_deferred; flush after unlocking.
-		void StopPlaybackLocked(PlaybackSession* a_session, std::vector<std::function<void()>>& a_deferred);
+		// Non-null a_incomingCast skips redundant teardown tasks for actors immediately claimed by a replacement.
+		void StopPlaybackLocked(PlaybackSession* a_session, std::vector<std::function<void()>>& a_deferred,
+			const std::vector<RE::Actor*>* a_incomingCast = nullptr);
 
 		// Game thread; returns the number of anchored NPCs updated.
 		std::size_t SetAnchoredNpcAnimationDriven(bool a_enabled);
@@ -238,6 +240,8 @@ namespace OSF::Animation
 		// early-out when idle without touching stateLock.
 		std::atomic<size_t> graphCount{ 0 };
 		std::atomic<size_t> firstPersonGraphCount{ 0 };
+		// Cached player 1P BSFadeNode* so Hook_FadeNodeUpdate rejects foreign world nodes with one pointer compare.
+		std::atomic<const RE::BSFadeNode*> activeFirstPersonFadeNode{ nullptr };
 
 		// playbackId prevents actor-reuse ABA; worldEpoch invalidates every pre-load task at once.
 		std::atomic<PlaybackId> _nextPlaybackId{ 1 };

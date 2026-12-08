@@ -313,12 +313,20 @@ namespace OSF::Serialization
 					!std::isfinite(bone.twistWeight) || bone.twistWeight == 0.0f) {
 					continue;
 				}
+				const auto& driverBone = a_rig.bones[static_cast<std::size_t>(bone.twistDriver)];
 				const auto twistIt = ozzByName.find(bone.name);
-				const auto driverIt = ozzByName.find(a_rig.bones[static_cast<std::size_t>(bone.twistDriver)].name);
+				const auto driverIt = ozzByName.find(driverBone.name);
 				if (twistIt != ozzByName.end() && driverIt != ozzByName.end() && twistIt->second != driverIt->second) {
-					result->twistDrivers.push_back({ twistIt->second, driverIt->second, bone.twistWeight });
+					const auto twistRef = Animation::PoseMath::Normalize(
+						{ bone.bindRot.w, bone.bindRot.x, bone.bindRot.y, bone.bindRot.z });
+					const auto driverRefInv = Animation::PoseMath::InverseUnit(
+						{ driverBone.bindRot.w, driverBone.bindRot.x, driverBone.bindRot.y, driverBone.bindRot.z });
+					result->twistDrivers.push_back({
+						twistIt->second, driverIt->second, bone.twistWeight, twistRef, driverRefInv, true
+					});
 				}
 			}
+			result->BuildCaches();
 			return result;
 		}
 

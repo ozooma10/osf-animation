@@ -193,8 +193,9 @@ namespace OSF::Animation
 			const std::string empty;
 			const auto resolveJoints = [&](const std::array<std::string, 3>& names) {
 				std::array<std::uint16_t, 3> out{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
+				const auto& jointMap = layer.skeleton->jointMap;
 				for (size_t i = 0; i < names.size(); ++i) {
-					if (const auto it = layer.jointMap.find(Util::ToLower(names[i])); it != layer.jointMap.end())
+					if (const auto it = jointMap.find(Util::ToLower(names[i])); it != jointMap.end())
 						out[i] = it->second;
 				}
 				return out;
@@ -590,9 +591,10 @@ namespace OSF::Animation
 					const std::array names{&chain.thigh, &chain.calf, &chain.foot};
 					auto& leg = contactLegs[i];
 					leg.rig = FindBones(model, names);
+					const auto& jointMap = layer.skeleton->jointMap;
 					for (std::size_t k = 0; k < names.size(); ++k) {
-						const auto joint = layer.jointMap.find(Util::ToLower(*names[k]));
-						if (joint != layer.jointMap.end() && rig.rigIndexByJoint[joint->second] == leg.rig[k]) leg.joints[k] = joint->second;
+						const auto joint = jointMap.find(Util::ToLower(*names[k]));
+						if (joint != jointMap.end() && rig.rigIndexByJoint[joint->second] == leg.rig[k]) leg.joints[k] = joint->second;
 					}
 				}
 			}
