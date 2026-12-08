@@ -169,24 +169,37 @@ namespace OSF::Scene
 			p->pins.emplace_back(actor);
 			p->context.actors.push_back(actor->GetFormID());
 		}
+		std::uint64_t acquiredCoverToken = 0;
+		if (p->covered && p->failureReason.empty()) {
+			acquiredCoverToken = UI::FadeService::GetSingleton().BeginTransition();
+		}
+		bool queued = false;
 		{
 			std::lock_guard l{ _lock };
 			auto*           s = Resolve(p->context.scene);
-			if (!s || s->preparation || s->cover || s->playbackId != p->old.playbackId || s->node != p->old.node)
-				return false;
-			if (p->covered && p->failureReason.empty()) {
-				p->coverToken = UI::FadeService::GetSingleton().BeginTransition();
-				if (!p->coverToken) {
-					p->failureReason = "transition-cover-unavailable";
-				} else {
-					p->coverState.started = PreparationNow();
-					s->cover = p;
+			if (s && !s->preparation && !s->cover && s->playbackId == p->old.playbackId && s->node == p->old.node) {
+				if (p->covered && p->failureReason.empty()) {
+					if (!acquiredCoverToken) {
+						p->failureReason = "transition-cover-unavailable";
+					} else {
+						p->coverToken = acquiredCoverToken;
+						acquiredCoverToken = 0;
+						p->coverState.started = PreparationNow();
+						s->cover = p;
+					}
 				}
+				s->transitioning = true;
+				s->preparation = p;
+				s->preparationResult = "pending";
+				s->preparationError.clear();
+				queued = true;
 			}
-			s->transitioning = true;
-			s->preparation = p;
-			s->preparationResult = "pending";
-			s->preparationError.clear();
+		}
+		if (!queued) {
+			if (acquiredCoverToken) {
+				UI::FadeService::GetSingleton().EndTransition(acquiredCoverToken);
+			}
+			return false;
 		}
 		// Even an unavailable cover finishes through the shared refusal policy: untouched
 		// manual sources resume, consumed automatic boundaries terminate without stranding.
@@ -358,15 +371,8 @@ namespace OSF::Scene
 			for (const auto& action : node->actions) {
 				if (action.pos != position || !PreparedEquipmentAction(action.kind))
 					continue;
-				RE::Actor* actor = nullptr;
-				if (action.role.empty() && !cast.empty())
-					actor = cast.front();
-				else
-					for (std::size_t i = 0; i < def->roles.size() && i < cast.size(); ++i)
-						if (Util::ToLower(def->roles[i].name) == Util::ToLower(action.role)) {
-							actor = cast[i];
-							break;
-						}
+				const auto roleIndex = FindRoleIndex(node, action.role);
+				RE::Actor* actor = (roleIndex && *roleIndex < cast.size()) ? cast[*roleIndex] : nullptr;
 				using K = Registry::ActionKind;
 				if (action.kind == K::kEquipmentEquip) {
 					if (!addEquip(actor, Util::ResolveBoundObject(action.item)))
@@ -586,8 +592,13 @@ namespace OSF::Scene
 					EngageDefaultSceneControls(p->context.scene, p->context.toNode, p->overrides.sceneControls, p->playerInputLock, p->cast);
 					Fire(p->context.scene, Event::kNodeTransition, p->context.toNode, "", p->old.node);
 				}
-				SlotView view;
-				if (LifecycleValid(p->context.scene, p->context.toNode, true) && SnapshotSlot(p->context.scene, view) && view.playbackId == p->published && view.node == p->context.toNode)
+				bool shouldFireEnter = false;
+				{
+					std::lock_guard l{ _lock };
+					const Slot*     s = Resolve(p->context.scene);
+					shouldFireEnter = LifecycleValidLocked(s, p->context.toNode, true) && s->playbackId == p->published;
+				}
+				if (shouldFireEnter)
 					Fire(p->context.scene, Event::kNodeEnter, p->context.toNode, "enter");
 			}
 			return;

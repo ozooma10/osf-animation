@@ -20,24 +20,11 @@ namespace OSF::Scene
 			if (!slot || slot->participants.empty()) {
 				return;
 			}
-			std::size_t roleIndex = 0;
-			bool foundRole = false;
-			if (a_action.role.empty()) {
-				roleIndex = 0;
-				foundRole = true;
-			} else if (slot->definition) {
-				for (std::size_t i = 0; i < slot->definition->roles.size(); ++i) {
-					if (Util::IEquals(slot->definition->roles[i].name, a_action.role)) {
-						roleIndex = i;
-						foundRole = true;
-						break;
-					}
-				}
-			}
-			if (foundRole && roleIndex < slot->participants.size()) {
-				actor = slot->participants[roleIndex];
-				if (slot->definition && roleIndex < slot->definition->roles.size()) {
-					skeleton = slot->definition->roles[roleIndex].skeleton;
+			const auto roleIndex = FindRoleIndex(slot->definition.get(), a_action.role);
+			if (roleIndex && *roleIndex < slot->participants.size()) {
+				actor = slot->participants[*roleIndex];
+				if (slot->definition && *roleIndex < slot->definition->roles.size()) {
+					skeleton = slot->definition->roles[*roleIndex].skeleton;
 				}
 			}
 			if (actor) {

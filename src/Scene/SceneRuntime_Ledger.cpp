@@ -163,12 +163,32 @@ namespace OSF::Scene
 
 	ActorState::Handle SceneRuntime::EquipmentScope(std::int32_t a_handle)
 	{
-		std::lock_guard l{ _lock };
-		auto* slot = Resolve(a_handle);
-		if (!slot) return 0;
-		if (!ActorState::Get().HasScope(slot->equipmentScope))
-			slot->equipmentScope = ActorState::Get().CreateScope(static_cast<std::uint32_t>(a_handle));
-		return slot->equipmentScope;
+		ActorState::Handle existing = 0;
+		{
+			std::lock_guard l{ _lock };
+			const auto*     slot = Resolve(a_handle);
+			if (!slot) return 0;
+			existing = slot->equipmentScope;
+		}
+		auto& actorState = ActorState::Get();
+		if (existing && actorState.HasScope(existing)) {
+			return existing;
+		}
+		const auto created = actorState.CreateScope(static_cast<std::uint32_t>(a_handle));
+		ActorState::Handle result = 0;
+		{
+			std::lock_guard l{ _lock };
+			auto*           slot = Resolve(a_handle);
+			if (slot) {
+				if (slot->equipmentScope == existing) {
+					slot->equipmentScope = created;
+					return created;
+				}
+				result = slot->equipmentScope;
+			}
+		}
+		actorState.CloseScope(created);
+		return result;
 	}
 
 	std::size_t SceneRuntime::ApplyHiddenEquipment(std::int32_t a_handle, RE::Actor* actor,

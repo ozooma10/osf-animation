@@ -1,3 +1,4 @@
+#include <limits>
 #include "Check.h"
 #include "API/SceneQuery.h"
 #include "Scene/SceneLauncher.h"
@@ -265,9 +266,9 @@ int main()
 		std::string error;
 		const char* all[] = { "adult", "", nullptr, "mf" };
 		const char* none[] = { "noncon" };
-		const char* roles[] = { nullptr, "top" };
+		const char* queryRoles[] = { nullptr, "top" };
 		OSFSceneQuery q;
-		q.allOf = all; q.allOfCount = 4; q.noneOf = none; q.noneOfCount = 1; q.roles = roles; q.roleCount = 2;
+		q.allOf = all; q.allOfCount = 4; q.noneOf = none; q.noneOfCount = 1; q.roles = queryRoles; q.roleCount = 2;
 		auto in = ReadSceneQuery(q, 2, error);
 		Check(in && in->tags.allOf == std::vector<std::string>{ "adult", "mf" } && in->tags.anyOf.empty() &&
 			in->tags.noneOf == std::vector<std::string>{ "noncon" } && in->roles == std::vector<std::string>{ "", "top" } &&
@@ -322,5 +323,12 @@ int main()
 	legacy.legacyStages.reset();
 	old.stage = 99;
 	Check(LaunchDef("demo", cast, old, tag) == 42 && calls.stage == 0, "legacy graphs without linearStages ignore the starting index");
+	{
+		LaunchOpts badHeading;
+		badHeading.headingDeg = std::numeric_limits<float>::quiet_NaN();
+		Check(!OptHeadingRad(badHeading).has_value(), "NaN headingDeg is rejected as unset");
+		badHeading.headingDeg = std::numeric_limits<float>::infinity();
+		Check(!OptHeadingRad(badHeading).has_value(), "Inf headingDeg is rejected as unset");
+	}
 	return OSF::Test::Finish("scene launcher");
 }

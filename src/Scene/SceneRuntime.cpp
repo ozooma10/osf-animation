@@ -319,13 +319,29 @@ namespace OSF::Scene
 
 	bool SceneRuntime::SetSpeed(std::int32_t a_scene, float a_speed)
 	{
+		if (!std::isfinite(a_speed)) return false;
+		RE::Actor*            first = nullptr;
+		Animation::PlaybackId playbackId = 0;
+		SceneSpeed            next{};
+		{
+			std::lock_guard l{ _lock };
+			auto* s = Resolve(a_scene);
+			if (!s || s->participants.empty()) return false;
+			next = s->speed;
+			next.Set(a_speed);
+			if (!s->playbackId) {
+				s->speed = next;
+				return true;
+			}
+			first = s->participants.front();
+			playbackId = s->playbackId;
+		}
+		if (!Animation::GraphManager::GetSingleton().SetPlaybackSpeed(first, playbackId, next.value)) {
+			return false;
+		}
 		std::lock_guard l{ _lock };
 		auto* s = Resolve(a_scene);
-		if (!s || s->participants.empty() || !std::isfinite(a_speed)) return false;
-		auto next = s->speed;
-		next.Set(a_speed);
-		if (s->playbackId && !Animation::GraphManager::GetSingleton().SetPlaybackSpeed(s->participants.front(), s->playbackId, next.value))
-			return false;
+		if (!s || s->playbackId != playbackId) return false;
 		s->speed = next;
 		return true;
 	}
@@ -398,37 +414,97 @@ namespace OSF::Scene
 		return s ? s->participants : std::vector<RE::Actor*>{};
 	}
 
+	std::optional<std::size_t> SceneRuntime::FindRoleIndex(const Registry::NodeDef* a_def, std::string_view a_role) noexcept
+	{
+		if (a_role.empty()) {
+			return 0;
+		}
+		if (!a_def) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < a_def->roles.size(); ++i) {
+			if (Util::IEquals(a_def->roles[i].name, a_role)) {
+				return i;
+			}
+		}
+		return std::nullopt;
+	}
+
+	bool SceneRuntime::IsNamedAdvanceEdge(const Registry::SceneEdge& a_edge) noexcept
+	{
+		return a_edge.when == Registry::EdgeWhen::kAdvance && !a_edge.id.empty();
+	}
+
+	std::string SceneRuntime::EdgeDisplayLabel(const Registry::SceneEdge& a_edge)
+	{
+		return a_edge.labelKey.empty() ? a_edge.label : a_edge.labelKey;
+	}
+
+	const Registry::SceneEdge* SceneRuntime::FindNamedAdvanceEdge(const Registry::NodeDef& a_node, std::int32_t a_index) noexcept
+	{
+		if (a_index < 0) {
+			return nullptr;
+		}
+		std::int32_t idx = 0;
+		for (const auto& e : a_node.edges) {
+			if (IsNamedAdvanceEdge(e)) {
+				if (idx++ == a_index) {
+					return &e;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	std::int32_t SceneRuntime::FindLegacyStageIndex(const Registry::NodeDef* a_def, std::string_view a_node) noexcept
+	{
+		if (!a_def || a_def->legacyScene.empty() || !a_def->legacyStages) {
+			return -1;
+		}
+		const auto& stages = *a_def->legacyStages;
+		for (std::size_t i = 0; i < stages.size(); ++i) {
+			if (Util::IEquals(stages[i], a_node)) {
+				return static_cast<std::int32_t>(i);
+			}
+		}
+		return -1;
+	}
+
 	std::string SceneRuntime::LegacyEventNode(std::int32_t handle, std::string_view node)
 	{
-		std::lock_guard l{ _lock };
-		const auto*     slot = Resolve(handle, true);
-		if (!slot || !slot->definition || slot->definition->legacyScene.empty())
-			return std::string(node);
-		const auto def = Registry::ContentRegistry::GetSingleton().Find(node, slot->definition);
-		return def && def->legacyScene == slot->definition->legacyScene ? def->legacyNode : std::string(node);
+		Registry::NodeRef slotDef;
+		{
+			std::lock_guard l{ _lock };
+			const auto*     slot = Resolve(handle, true);
+			if (!slot || !slot->definition || slot->definition->legacyScene.empty())
+				return std::string(node);
+			slotDef = slot->definition;
+		}
+		const auto def = Registry::ContentRegistry::GetSingleton().Find(node, slotDef);
+		return def && def->legacyScene == slotDef->legacyScene ? def->legacyNode : std::string(node);
 	}
 
 	std::int32_t SceneRuntime::GetStage(std::int32_t a_scene)
 	{
-		SlotView view;
-		if (!SnapshotSlot(a_scene, view)) {
-			return -1;
+		RE::Actor* first = nullptr;
+		{
+			std::lock_guard l{ _lock };
+			const Slot*     s = Resolve(a_scene);
+			if (!s) {
+				return -1;
+			}
+			if (s->definition && !s->definition->legacyScene.empty() && s->definition->legacyStages) {
+				return FindLegacyStageIndex(s->definition.get(), s->node);
+			}
+			first = s->participants.empty() ? nullptr : s->participants.front();
 		}
-		if (view.definition && !view.definition->legacyScene.empty() && view.definition->legacyStages) {
-			const auto& stages = *view.definition->legacyStages;
-			for (std::size_t i = 0; i < stages.size(); ++i)
-				if (Util::IEquals(stages[i], view.node))
-					return static_cast<std::int32_t>(i);
-			return -1;
-		}
-		RE::Actor* first = view.participants.empty() ? nullptr : view.participants.front();
 		return Animation::GraphManager::GetSingleton().GetSceneStage(first);
 	}
 
 	bool SceneRuntime::ReadControlState(std::int32_t a_scene, ControlStateSnapshot& a_out)
 	{
 		RE::Actor* first = nullptr;
-		Registry::NodeRef def;
+		bool       isLegacy = false;
 		{
 			std::lock_guard l{ _lock };
 			const Slot* s = Resolve(a_scene);
@@ -439,26 +515,21 @@ namespace OSF::Scene
 			a_out.automatic = s->autoAdvance;
 			a_out.speed = s->speed.value;
 			a_out.edges.clear();
-			def = s->definition;
-			if (const auto* node = def.get()) {
+			const auto* node = s->definition.get();
+			if (node) {
 				for (const auto& e : node->edges) {
-					if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
-						a_out.edges.push_back({ e.id, e.labelKey.empty() ? e.label : e.labelKey, e.to, e.isDefault });
+					if (IsNamedAdvanceEdge(e)) {
+						a_out.edges.push_back({ e.id, EdgeDisplayLabel(e), e.to, e.isDefault });
 					}
+				}
+				if (!node->legacyScene.empty() && node->legacyStages) {
+					isLegacy = true;
+					a_out.stage = FindLegacyStageIndex(node, a_out.node);
 				}
 			}
 			first = s->participants.empty() ? nullptr : s->participants.front();
 		}
-		if (def && !def->legacyScene.empty() && def->legacyStages) {
-			a_out.stage = -1;
-			const auto& stages = *def->legacyStages;
-			for (std::size_t i = 0; i < stages.size(); ++i) {
-				if (Util::IEquals(stages[i], a_out.node)) {
-					a_out.stage = static_cast<std::int32_t>(i);
-					break;
-				}
-			}
-		} else {
+		if (!isLegacy) {
 			a_out.stage = Animation::GraphManager::GetSingleton().GetSceneStage(first);
 		}
 		return true;

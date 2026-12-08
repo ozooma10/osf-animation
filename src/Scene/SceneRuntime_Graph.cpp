@@ -317,9 +317,10 @@ namespace OSF::Scene
 			return;
 		}
 		// An authored entry-node enter camera wins; DispatchLifecycleTracks engages it.
-		SlotView view;
-		if (SnapshotSlot(a_handle, view); const auto def = view.definition) {
-			if (const auto* node = def.get()) {
+		{
+			std::lock_guard l{ _lock };
+			const Slot*     s = Resolve(a_handle);
+			if (const auto* node = s ? s->definition.get() : nullptr) {
 				for (const auto& cam : node->cameras) {
 					if (cam.pos == Registry::CameraPos::kEnter) {
 						return;
@@ -367,9 +368,9 @@ namespace OSF::Scene
 	{
 		Registry::SceneControls controls;  // default: enabled, all capabilities, unlocked
 		if (!a_defId.empty()) {
-			SlotView view;
-			if (SnapshotSlot(a_handle, view); const auto def = view.definition) {
-				controls = def->sceneControls;
+			std::lock_guard l{ _lock };
+			if (const Slot* s = Resolve(a_handle); s && s->definition) {
+				controls = s->definition->sceneControls;
 			}
 		}
 		if (a_controlOverride.has_value()) {
@@ -507,33 +508,35 @@ namespace OSF::Scene
 		if (!a_definition) {
 			return 0;
 		}
-		std::vector<RE::Actor*>        boundCast;
-		const std::vector<RE::Actor*>* cast = &a_participants;
-		if (a_roles) {
-			if (a_participants.size() != a_roles->size()) {
-				REX::ERROR("[Scene] StartSceneRoles '{}': {} actor(s) vs {} role name(s)",
-					a_definition->id, a_participants.size(), a_roles->size());
-				return 0;
-			}
-			std::string bindingError;
-			if (!Matchmaking::BindSceneRoles(*a_definition, a_participants, *a_roles, boundCast, bindingError)) {
-				REX::ERROR("[Scene] StartSceneRoles '{}': {}", a_definition->id, bindingError);
-				return 0;
-			}
-			cast = &boundCast;
-		}
-
 		auto& registry = Registry::ContentRegistry::GetSingleton();
 		auto  selected = a_definition;
 		if (selected->legacyStages && !selected->legacyStages->empty() && a_startStage > 0) {
-			if (a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= selected->legacyStages->size()) {
+			if (static_cast<std::size_t>(a_startStage) >= selected->legacyStages->size()) {
 				return 0;
 			}
 			selected = registry.Find((*selected->legacyStages)[a_startStage], selected);
 			a_startStage = 0;
 		}
 		const auto definition = registry.ResolveLoopGlobals(selected);
-		if (!definition || cast->empty() || cast->size() != definition->roles.size() ||
+		if (!definition) {
+			return 0;
+		}
+		std::vector<RE::Actor*>        boundCast;
+		const std::vector<RE::Actor*>* cast = &a_participants;
+		if (a_roles) {
+			if (a_participants.size() != a_roles->size()) {
+				REX::ERROR("[Scene] StartSceneRoles '{}': {} actor(s) vs {} role name(s)",
+					definition->id, a_participants.size(), a_roles->size());
+				return 0;
+			}
+			std::string bindingError;
+			if (!Matchmaking::BindSceneRoles(*definition, a_participants, *a_roles, boundCast, bindingError)) {
+				REX::ERROR("[Scene] StartSceneRoles '{}': {}", definition->id, bindingError);
+				return 0;
+			}
+			cast = &boundCast;
+		}
+		if (cast->empty() || cast->size() != definition->roles.size() ||
 			a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= definition->stages.size()) {
 			return 0;
 		}
@@ -733,10 +736,9 @@ namespace OSF::Scene
 	bool SceneRuntime::Navigate(std::int32_t a_scene, std::string_view a_edgeId)
 	{
 		OSF_PROFILE_SCOPE("Scene.Navigate");
-		const auto wantId = Util::ToLower(std::string(a_edgeId));
-		return TakeEdge(a_scene, [&wantId](const Registry::NodeDef& a_node) -> const Registry::SceneEdge* {
+		return TakeEdge(a_scene, [a_edgeId](const Registry::NodeDef& a_node) -> const Registry::SceneEdge* {
 			for (const auto& e : a_node.edges) {
-				if (e.when == Registry::EdgeWhen::kAdvance && Util::ToLower(e.id) == wantId) {
+				if (e.when == Registry::EdgeWhen::kAdvance && Util::IEquals(e.id, a_edgeId)) {
 					return &e;
 				}
 			}
@@ -819,19 +821,15 @@ namespace OSF::Scene
 	{
 		std::vector<AdvanceEdgeInfo> out;
 		std::lock_guard l{ _lock };
-		Slot* s = Resolve(a_scene);
-		if (!s) {
-			return out;
-		}
-		const auto def = s->definition;
-		const auto* node = def.get();
+		const Slot* s = Resolve(a_scene);
+		const auto* node = s ? s->definition.get() : nullptr;
 		if (!node) {
 			return out;
 		}
 		for (const auto& e : node->edges) {
 			// Only explicitly named advance edges can be navigated by ID.
-			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
-				out.push_back({ e.id, e.labelKey.empty() ? e.label : e.labelKey, e.to, e.isDefault });
+			if (IsNamedAdvanceEdge(e)) {
+				out.push_back({ e.id, EdgeDisplayLabel(e), e.to, e.isDefault });
 			}
 		}
 		return out;
@@ -847,7 +845,7 @@ namespace OSF::Scene
 		}
 		std::int32_t count = 0;
 		for (const auto& e : node->edges) {
-			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
+			if (IsNamedAdvanceEdge(e)) {
 				++count;
 			}
 		}
@@ -856,45 +854,19 @@ namespace OSF::Scene
 
 	std::string SceneRuntime::EdgeId(std::int32_t a_scene, std::int32_t a_index)
 	{
-		if (a_index < 0) {
-			return {};
-		}
 		std::lock_guard l{ _lock };
 		const Slot* s = Resolve(a_scene);
 		const auto* node = s ? s->definition.get() : nullptr;
-		if (!node) {
-			return {};
-		}
-		std::int32_t idx = 0;
-		for (const auto& e : node->edges) {
-			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
-				if (idx++ == a_index) {
-					return e.id;
-				}
-			}
-		}
-		return {};
+		const auto* edge = node ? FindNamedAdvanceEdge(*node, a_index) : nullptr;
+		return edge ? edge->id : std::string{};
 	}
 
 	std::string SceneRuntime::EdgeLabel(std::int32_t a_scene, std::int32_t a_index)
 	{
-		if (a_index < 0) {
-			return {};
-		}
 		std::lock_guard l{ _lock };
 		const Slot* s = Resolve(a_scene);
 		const auto* node = s ? s->definition.get() : nullptr;
-		if (!node) {
-			return {};
-		}
-		std::int32_t idx = 0;
-		for (const auto& e : node->edges) {
-			if (e.when == Registry::EdgeWhen::kAdvance && !e.id.empty()) {
-				if (idx++ == a_index) {
-					return e.labelKey.empty() ? e.label : e.labelKey;
-				}
-			}
-		}
-		return {};
+		const auto* edge = node ? FindNamedAdvanceEdge(*node, a_index) : nullptr;
+		return edge ? EdgeDisplayLabel(*edge) : std::string{};
 	}
 }

@@ -238,28 +238,16 @@ namespace OSF::Scene
 
 	RE::Actor* SceneRuntime::ResolveRoleActor(std::int32_t a_handle, std::string_view a_role)
 	{
-		SlotView view;
-		if (!SnapshotSlot(a_handle, view)) {
+		std::lock_guard l{ _lock };
+		const Slot*     s = Resolve(a_handle);
+		if (!s || s->participants.empty()) {
 			return nullptr;
 		}
-		const auto& participants = view.participants;
-		if (participants.empty()) {
+		const auto roleIndex = FindRoleIndex(s->definition.get(), a_role);
+		if (!roleIndex || *roleIndex >= s->participants.size()) {
 			return nullptr;
 		}
-		if (a_role.empty()) {
-			return participants.front();
-		}
-		// roles[i] <-> participants[i].
-		const auto def = view.definition;
-		if (!def) {
-			return nullptr;
-		}
-		for (std::size_t i = 0; i < def->roles.size(); ++i) {
-			if (Util::IEquals(def->roles[i].name, a_role)) {
-				return i < participants.size() ? participants[i] : nullptr;
-			}
-		}
-		return nullptr;
+		return s->participants[*roleIndex];
 	}
 
 	void SceneRuntime::RunAction(std::int32_t a_handle, std::string_view a_node, const Registry::ActionEntry& a_action,

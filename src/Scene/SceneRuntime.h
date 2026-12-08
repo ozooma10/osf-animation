@@ -346,6 +346,11 @@ namespace OSF::Scene
 		void                                                              ResetPreparation();
 		static bool                                                       PreparedEquipmentAction(Registry::ActionKind);
 		static bool                                                       HasPlayer(const std::vector<RE::Actor*>& a_participants);
+		static std::optional<std::size_t>                                 FindRoleIndex(const Registry::NodeDef* a_def, std::string_view a_role) noexcept;
+		static bool                                                       IsNamedAdvanceEdge(const Registry::SceneEdge& a_edge) noexcept;
+		static std::string                                                EdgeDisplayLabel(const Registry::SceneEdge& a_edge);
+		static const Registry::SceneEdge*                                 FindNamedAdvanceEdge(const Registry::NodeDef& a_node, std::int32_t a_index) noexcept;
+		static std::int32_t                                               FindLegacyStageIndex(const Registry::NodeDef* a_def, std::string_view a_node) noexcept;
 		static bool                                                       LifecycleValidLocked(const Slot* a_slot, std::string_view a_node, bool a_enter);
 		bool                                                              LifecycleValid(std::int32_t a_handle, std::string_view a_node, bool a_enter);
 		// Attempt and cover deadlines run on active frame time, which stands still for a save window.

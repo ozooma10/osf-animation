@@ -9,6 +9,7 @@
 #include "Util/ClipPath.h"
 #include "Util/Math.h"
 
+#include <cmath>
 #include <format>
 
 namespace OSF::Scene
@@ -53,7 +54,9 @@ namespace OSF::Scene
 
 	std::optional<float> OptHeadingRad(const LaunchOpts& a_opts)
 	{
-		return (a_opts.headingDeg < 0.0f) ? std::nullopt : std::optional<float>(a_opts.headingDeg * Util::kDegToRadF);
+		return (!std::isfinite(a_opts.headingDeg) || a_opts.headingDeg < 0.0f)
+			? std::nullopt
+			: std::optional<float>(a_opts.headingDeg * Util::kDegToRadF);
 	}
 
 	SceneRuntime::AnchorOverride MakeAnchor(const LaunchOpts& a_opts)
@@ -107,7 +110,10 @@ namespace OSF::Scene
 	DefLaunchOptions MakeDefLaunchOptions(const LaunchOpts& a_opts)
 	{
 		DefLaunchOptions launch;
-		launch.overrides = MakeOverrides(a_opts);
+		launch.overrides = MakeOverrides(a_opts.playerInputLockMode, a_opts.sceneControlsMode,
+			a_opts.fadeMode, a_opts.followActorMode, a_opts.camera, a_opts.loopScale);
+		launch.overrides.legacyStripMode = a_opts.legacyStripMode;
+		launch.overrides.anchorRef = a_opts.anchor;
 		launch.anchorRef = a_opts.anchor;
 		launch.headingRad = OptHeadingRad(a_opts);
 		launch.stage = a_opts.stage;
