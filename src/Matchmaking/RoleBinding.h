@@ -26,19 +26,46 @@ namespace OSF::Matchmaking
 		return a_roles.empty() || a_roles.size() == a_actorCount;
 	}
 
-	// order[role] = actor index: the lexicographically first assignment where every pair is compatible, so cast
-	// order breaks ties. Brute force is fine at party size.
+	// order[role] = actor index. Prefer the lexicographically first complete assignment.
 	template <class Compatible>
 	std::optional<std::vector<std::size_t>> FindRoleOrder(std::size_t a_count, Compatible a_compatible)
 	{
 		std::vector<std::size_t> order(a_count);
-		for (std::size_t i = 0; i < a_count; ++i) order[i] = i;
-		do {
-			bool ok = true;
-			for (std::size_t role = 0; role < a_count && ok; ++role) ok = a_compatible(role, order[role]);
-			if (ok) return order;
-		} while (std::next_permutation(order.begin(), order.end()));
-		return std::nullopt;
+		bool inCastOrder = true;
+		for (std::size_t i = 0; i < a_count; ++i) {
+			order[i] = i;
+			inCastOrder = inCastOrder && a_compatible(i, i);
+		}
+		if (inCastOrder) return order;
+
+		// Match each role by moving already-bound actors along an augmenting path.
+		// One search visits each actor at most once, including for an impossible cast.
+		std::vector<std::size_t> owner(a_count, a_count);
+		std::vector<bool> visited(a_count);
+		const auto assign = [&](auto&& self, std::size_t role, std::size_t firstMovable) -> bool {
+			for (std::size_t actor = 0; actor < a_count; ++actor) {
+				if (visited[actor] || owner[actor] < firstMovable || !a_compatible(role, actor)) continue;
+				visited[actor] = true;
+				if (owner[actor] == a_count || self(self, owner[actor], firstMovable)) {
+					owner[actor] = role;
+					order[role] = actor;
+					return true;
+				}
+			}
+			return false;
+		};
+		for (std::size_t role = 0; role < a_count; ++role) {
+			std::fill(visited.begin(), visited.end(), false);
+			if (!assign(assign, role, 0)) return std::nullopt;
+		}
+		// Lock one prefix role at a time. Its old actor guarantees a solution, while
+		// searching in cast order selects the lowest actor compatible with the remaining roles.
+		for (std::size_t role = 0; role + 1 < a_count; ++role) {
+			owner[order[role]] = a_count;
+			std::fill(visited.begin(), visited.end(), false);
+			assign(assign, role, role);
+		}
+		return order;
 	}
 
 	// Name binding is unambiguous only when no two declared roles share a name (case-insensitive; "" counts as a name).

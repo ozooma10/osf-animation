@@ -336,6 +336,29 @@ int main()
 		Check(RoleNamesUnique({ "top", "bottom", "" }) && !RoleNamesUnique({ "", "" }) && !RoleNamesUnique({ "Top", "top" }),
 			"one anonymous role binds by name; repeated names are ambiguous");
 	});
+	Run("role matching preserves cast order without factorial searches", [] {
+		using OSF::Matchmaking::FindRoleOrder;
+		for (unsigned mask = 0; mask < (1u << 9); ++mask) {
+			const auto compatible = [mask](std::size_t role, std::size_t actor) {
+				return (mask & (1u << (role * 3 + actor))) != 0;
+			};
+			std::vector<std::size_t> order{ 0, 1, 2 };
+			std::optional<std::vector<std::size_t>> expected;
+			do {
+				if (compatible(0, order[0]) && compatible(1, order[1]) && compatible(2, order[2])) {
+					expected = order;
+					break;
+				}
+			} while (std::next_permutation(order.begin(), order.end()));
+			Check(FindRoleOrder(3, compatible) == expected, "all three-role matrices match the permutation oracle");
+		}
+		std::size_t probes = 0;
+		const auto impossible = FindRoleOrder(8, [&](std::size_t role, std::size_t actor) {
+			++probes;
+			return role < 6 || actor == 7;  // Both final roles require the same actor.
+		});
+		Check(!impossible && probes <= 8 * 8 * 8 + 8, "conflicting eight-role cast is rejected within cubic work");
+	});
 	Run("handoff anchor offsets compose from the original base", [] {
 		const OSF::Scene::WorldAnchor base{ true, { 100, 200, 300 }, 0 };
 		const auto first = OSF::Scene::ComposeSceneAnchor(base, { 50, 0, 0, 0.5f });

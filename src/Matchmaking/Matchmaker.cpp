@@ -157,7 +157,7 @@ namespace OSF::Matchmaking
 			std::optional<Animation::WorldPlacementMode> a_placement, const RoleConstraints& a_roles)
 		{
 			OSF_PROFILE_SCOPE("Match.BuildPool");
-			const auto count = static_cast<std::int32_t>(a_actors.size());
+			const auto n = a_actors.size();
 			const TagQuery q{ Lower(a_query.allOf), Lower(a_query.anyOf), Lower(a_query.noneOf) };
 
 			// Vanilla packs share a handful of AnimFurn* keywords across thousands of defs.
@@ -169,9 +169,8 @@ namespace OSF::Matchmaking
 			for (auto* actor : a_actors) {
 				facts.emplace_back(actor, player);
 			}
-			// compatible[role * count + actor]: evaluated once per def so permutations are table lookups.
-			const auto n = static_cast<std::size_t>(count);
-			std::vector<std::uint8_t> compatible(n * n, 0);
+			// Allocate the role matrix only when a registry candidate has this many roles.
+			std::vector<std::uint8_t> compatible;
 
 			std::vector<Candidate> pool;
 
@@ -180,7 +179,7 @@ namespace OSF::Matchmaking
 				if (a_def.unlisted || !a_def.clipsAvailable) {
 					return;
 				}
-				if (static_cast<std::int32_t>(a_def.roles.size()) != count) {
+				if (a_def.roles.size() != n) {
 					return;
 				}
 				if (!TagsMatch(a_def.tagSet, q)) {
@@ -194,6 +193,7 @@ namespace OSF::Matchmaking
 				} else if (a_mode == AnchorMode::kRequire) {
 					return;
 				}
+				if (compatible.empty()) compatible.resize(n * n);
 				for (std::size_t role = 0; role < n; ++role) {
 					bool anyForRole = false;
 					for (std::size_t actorIndex = 0; actorIndex < n; ++actorIndex) {
