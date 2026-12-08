@@ -9,6 +9,7 @@
 #include "Input/SceneKeymap.h"
 #include "Input/PlaybackSpeedStep.h"
 #include "Packs/ReloadRequests.h"
+#include "Papyrus/ReloadTickets.h"
 
 #include <algorithm>
 #include <array>
@@ -50,6 +51,25 @@ int main()
 		requests.Finish(started[2], 18);
 		Check(results.back() == 18, "the notification subscriber receives the next publication's count");
 		Check(!requests.Admit({}, start), "empty completion is refused without callback ownership");
+	}
+	{
+		using Tickets = OSF::Papyrus::ReloadTickets;
+		Tickets first("first-process"), restarted("second-process");
+		const auto old = first.Open(1);
+		Check(first.Poll(1, old) == Tickets::pending, "Papyrus saves the ticket while its reload is in progress");
+		const auto other = restarted.Open(1);
+		Check(restarted.Poll(1, old) == Tickets::missing && restarted.Poll(1, other) == Tickets::pending,
+			"a saved ticket cannot consume a different request after a full game restart");
+		const auto fresh = first.Open(2);
+		first.Finish(1, old, 90);
+		Check(first.Poll(2, old) == Tickets::missing && first.Poll(2, fresh) == Tickets::pending,
+			"world replacement discards old tickets and ignores late callbacks");
+		first.Finish(2, fresh, 0);
+		Check(first.Poll(2, fresh) == 0 && first.Poll(2, fresh) == Tickets::missing,
+			"a valid empty registry is distinct from pending, failure and cancellation");
+		const auto failed = first.Open(2);
+		first.Finish(2, failed, -1);
+		Check(first.Poll(2, failed) == -1, "failed reload reaches the original caller");
 	}
 	{
 		using namespace OSF::Input;

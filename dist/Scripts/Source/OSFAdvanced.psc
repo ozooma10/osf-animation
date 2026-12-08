@@ -2,6 +2,10 @@ ScriptName OSFAdvanced Native Hidden
 
 ; Advanced OSF Animation API. Common consumers should prefer OSF.psc.
 
+; Internal wait state for the save-safe OSF.ReloadPacks wrapper.
+string Function BeginPackReload() Global Native
+int Function PollPackReload(string asTicket) Global Native
+
 ; Start a one-stage synced scene from actor-aligned clip files. asFiles[i] plays on akActors[i].
 ; Returns a normal scene handle (0 = failed). Supports "naf:Path.glb" and "File.glb:AnimName" specs.
 int Function StartSceneFiles(Actor[] akActors, string[] asFiles, OSFTypes:SceneOptions akOpts = None) Global Native
