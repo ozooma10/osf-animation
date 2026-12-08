@@ -78,6 +78,7 @@ namespace OSF::Camera::Bridge
 	// Gates features that touch version-verified PlayerCamera / FreeFly / ThirdPerson raw offsets.
 	void SetRawLayoutSupport(bool a_enabled);
 	[[nodiscard]] bool RawLayoutSupport();
+	[[nodiscard]] void* VerifiedFreeFlyState(const RE::PlayerCamera& a_camera);
 
 	// Installs verified vfunc hooks on FreeFlyCameraState and probes CheckCameraCollision. Idempotent.
 	bool InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks);

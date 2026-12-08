@@ -1,4 +1,6 @@
 #include "Camera/StarfieldCameraBridge.h"
+#include "Util/OptionalRelocation.h"
+#include "Profiling/Profile.h"
 
 #include "REL/THook.h"
 #include "RE/P/ThirdPersonState.h"
@@ -83,8 +85,8 @@ namespace OSF::Camera::Bridge
 			if (!a_obj) {
 				return false;
 			}
-			static const std::uintptr_t expected = REL::ID(VtblId).address();
-			return *reinterpret_cast<const std::uintptr_t*>(a_obj) == expected;
+			static const auto expected = Util::MappedAddress(REL::ID(VtblId), REX::FModule::GetExecutingModule().GetSection(".rdata"));
+			return expected && *reinterpret_cast<const std::uintptr_t*>(a_obj) == expected;
 		}
 
 		void WriteThirdPersonYawRaw(void* a_tpRaw, float a_sfYaw)
@@ -326,6 +328,12 @@ namespace OSF::Camera::Bridge
 		return g_freeFlyHooksInstalled.load(std::memory_order_acquire);
 	}
 
+	void* VerifiedFreeFlyState(const RE::PlayerCamera& a_camera)
+	{
+		void* state = a_camera.cameraStates[RE::CameraState::kFreeFly];
+		return RawLayoutSupport() && VptrMatches<RE::VTABLE::FreeFlyCameraState[0].id()>(state) ? state : nullptr;
+	}
+
 	bool InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks)
 	{
 		if (g_freeFlyHooksInstalled.load(std::memory_order_acquire)) {
@@ -343,8 +351,9 @@ namespace OSF::Camera::Bridge
 
 		constexpr REL::ID kFreeFlyVtbl = RE::VTABLE::FreeFlyCameraState[0];
 		const auto        liveVptr = *reinterpret_cast<const std::uintptr_t*>(state);
-		const auto        expectedVptr = kFreeFlyVtbl.address();
-		if (liveVptr != expectedVptr) {
+		const auto expectedVptr = Util::MappedAddress(kFreeFlyVtbl, REX::FModule::GetExecutingModule().GetSection(".rdata"),
+			(kFreeFlyGetTranslationSlot + 1) * sizeof(std::uintptr_t));
+		if (!expectedVptr || liveVptr != expectedVptr) {
 			REX::WARN("[Camera] FreeFlyCameraState vptr {:#x} != AddressLib ID {} ({:#x}); refusing orbit vfunc hooks",
 				liveVptr, kFreeFlyVtbl.id(), expectedVptr);
 			return false;
@@ -371,7 +380,7 @@ namespace OSF::Camera::Bridge
 		REX::DEBUG("[Camera] installed FreeFlyCameraState vfunc hooks (Update/GetRotation/GetTranslation, vtable ID {})", kFreeFlyVtbl.id());
 
 		if (!g_checkCameraCollision.load(std::memory_order_acquire)) {
-			if (const auto addr = kCheckCameraCollisionId.address()) {
+			if (const auto addr = Util::CodeAddress(kCheckCameraCollisionId)) {
 				g_checkCameraCollision.store(
 					reinterpret_cast<CheckCameraCollision_t>(addr),
 					std::memory_order_release);
@@ -403,6 +412,7 @@ namespace OSF::Camera::Bridge
 			return desiredDist;
 		}
 
+		OSF_PROFILE_SCOPE("Camera.Orbit.Collision");
 		const RE::NiPoint3 start{ a_pivot.x, a_pivot.y, a_pivot.z };
 		RE::NiPoint3       end{ a_desiredPos.x, a_desiredPos.y, a_desiredPos.z };
 		void*              hitRef = nullptr;

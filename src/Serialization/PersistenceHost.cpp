@@ -159,8 +159,8 @@ namespace OSF::Serialization::PersistenceHost
 					return false;
 				}
 
-				_generatedResolverReady = kDecodeSaveReference.address() != 0;
-				if (!_generatedResolverReady) {
+				_decodeSaveReference = reinterpret_cast<DecodeFn>(Util::CodeAddress(kDecodeSaveReference));
+				if (!_decodeSaveReference) {
 					REX::WARN("[Save] generated FormID resolution unavailable: save-reference decoder ID {} unresolved",
 						kDecodeSaveReference.id());
 				}
@@ -318,17 +318,15 @@ namespace OSF::Serialization::PersistenceHost
 				}
 				if ((oldID >> 24) == 0xFF) {
 					std::array<std::uint8_t, 3> reference{};
-					if (!_generatedResolverReady || !EncodeGeneratedSaveReference(oldID, reference)) {
+					if (!_decodeSaveReference || !EncodeGeneratedSaveReference(oldID, reference)) {
 						return false;
 					}
 					// Cold loads remap generated references without TESFormIDRemapEvent.
 					// Use only inside this keyed load callback, while the engine's map is
 					// valid. This helper may allocate pending IDs during an engine load;
 					// it is not a general-purpose runtime lookup or an actor mutation API.
-					using DecodeFn = std::uint32_t* (*)(const void*, std::uint32_t*, bool);
-					REL::Relocation<DecodeFn> decode{ kDecodeSaveReference };
 					std::uint32_t translated{};
-					decode(reference.data(), &translated, false);
+					_decodeSaveReference(reference.data(), &translated, false);
 					if (!translated || !RE::TESForm::LookupByID(translated)) {
 						return false;
 					}
@@ -385,12 +383,12 @@ namespace OSF::Serialization::PersistenceHost
 
 			bool InstallHooks()
 			{
-				const auto saveTarget = RE::ID::BGSSaveLoadGame::SaveGame.address();
-				const auto loadTarget = RE::ID::BGSSaveLoadGame::LoadGame.address();
-				const auto deleteTarget = kDeleteSave.address();
-				const bool saveOK = Util::Hooking::PrologueMatches(RE::ID::BGSSaveLoadGame::SaveGame, kSavePrologue);
-				const bool loadOK = Util::Hooking::PrologueMatches(RE::ID::BGSSaveLoadGame::LoadGame, kLoadPrologue);
-				const bool deleteOK = Util::Hooking::PrologueMatches(kDeleteSave, kDeletePrologue);
+				const auto saveTarget = Util::CodeAddress(RE::ID::BGSSaveLoadGame::SaveGame, kSavePrologue.size());
+				const auto loadTarget = Util::CodeAddress(RE::ID::BGSSaveLoadGame::LoadGame, kLoadPrologue.size());
+				const auto deleteTarget = Util::CodeAddress(kDeleteSave, kDeletePrologue.size());
+				const bool saveOK = Util::Hooking::PrologueMatches(saveTarget, kSavePrologue);
+				const bool loadOK = Util::Hooking::PrologueMatches(loadTarget, kLoadPrologue);
+				const bool deleteOK = Util::Hooking::PrologueMatches(deleteTarget, kDeletePrologue);
 				if (!saveOK || !loadOK || !deleteOK) {
 					REX::ERROR("[Save] persistence hook validation failed: save={} load={} delete={}", saveOK, loadOK, deleteOK);
 					return false;
@@ -439,7 +437,8 @@ namespace OSF::Serialization::PersistenceHost
 			PersistenceBroker _broker;
 			std::atomic<bool> _initialized{};
 			std::atomic<bool> _ready{};
-			bool _generatedResolverReady{};  // initialized before publishing _ready
+			using DecodeFn = std::uint32_t* (*)(const void*, std::uint32_t*, bool);
+			DecodeFn _decodeSaveReference{};  // initialized before publishing _ready
 			std::mutex _lifecycleMutex;
 			std::atomic<bool> _loadInProgress{};
 			bool _loadDispatched{};  // guarded by _lifecycleMutex

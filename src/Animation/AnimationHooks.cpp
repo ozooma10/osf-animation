@@ -1,4 +1,5 @@
 #include "Animation/AnimationHooks.h"
+#include "Util/PrimaryVtable.h"
 
 #include "REL/THook.h"
 
@@ -46,14 +47,6 @@ namespace OSF::Animation::Hooks
 		constexpr float kPinCullCenterUp = 1.0f;
 		// BSFadeNode near-camera fade (+0x1B4, float: 1.0 = drawn, 0.0 = faded); held at 1.0 for pinned actors.
 		constexpr std::ptrdiff_t kFadeNodeVisFlagOff = 0x1B4;
-
-		// MSVC RTTI: vtable[-1] is the complete-object locator, whose second dword is the subobject offset.
-		bool IsPrimaryVtable(REL::ID a_id)
-		{
-			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
-			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
-			return locator && locator[1] == 0;
-		}
 
 		bool IsGameMenuPaused()
 		{
@@ -128,13 +121,13 @@ namespace OSF::Animation::Hooks
 		if (Installed()) {
 			return;
 		}
-		if (!IsPrimaryVtable(kAnimationManagerVtbl)) {
+		if (!Util::PrimaryVtableAddress(kAnimationManagerVtbl, kUpdateVFuncIdx)) {
 			REX::ERROR("[Anim] AddressLib ID {} is not AnimationManager's primary vtable — refusing to hook "
 					   "AnimationManager::Update (address library stale for this game version)",
 				kAnimationManagerVtbl.id());
 			return;
 		}
-		if (!IsPrimaryVtable(kBGSModelNodeVtbl)) {
+		if (!Util::PrimaryVtableAddress(kBGSModelNodeVtbl, kModelNodeUpdateVFuncIdx)) {
 			REX::ERROR("[Anim] AddressLib ID {} is not BGSModelNode's primary vtable — refusing to hook "
 					   "BGSModelNode::Update (address library stale for this game version)",
 				kBGSModelNodeVtbl.id());
@@ -150,7 +143,7 @@ namespace OSF::Animation::Hooks
 		g_animUpdateHook->Enable();
 		g_modelNodeUpdateHook->Enable();
 		if (g_onFadeNodeUpdate) {
-			if (IsPrimaryVtable(kBSFadeNodeVtbl)) {
+			if (Util::PrimaryVtableAddress(kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx)) {
 				g_fadeNodeUpdateHook.emplace("[Anim] BSFadeNode::Update", kBSFadeNodeVtbl, kFadeNodeUpdateVFuncIdx, &FadeNodeUpdateThunk);
 				g_fadeNodeUpdateSelectedHook.emplace("[Anim] BSFadeNode::UpdateSelected", kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx, &FadeNodeUpdateSelectedThunk);
 				g_fadeNodeUpdateHook->Enable();

@@ -11,6 +11,8 @@
 #include "Scene/ContactAlignment.h"
 #include "Scene/ContactSegment.h"
 #include "Scene/SceneFoundation.h"
+#include "Util/PrimaryVtable.h"
+#include "Util/OptionalRelocation.h"
 
 extern "C" bool __cdecl OSF_RegisterContactLandmarkResolverV1(OSF::API::ContactLandmarkResolverV1);
 #include "Animation/ClipPoseFilter.h"
@@ -87,6 +89,16 @@ namespace
 
 int main()
 {
+	{
+		const std::array<std::uint32_t, 4> dense{ 0, 0x10, 0, 0x30 };
+		const std::array<REL::IDDB::MAPPING, 2> sorted{{ { 1, 0x10 }, { 3, 0x30 } }};
+		Check(OSF::Util::FindMappedOffset(3, dense, {}) == 0x30 && OSF::Util::FindMappedOffset(3, {}, sorted) == 0x30,
+			"optional relocation accepts an exact ID in each supported table format");
+		for (auto missing : { 0u, 2u, 4u, UINT32_MAX }) {
+			Check(!OSF::Util::FindMappedOffset(missing, dense, {}) && !OSF::Util::FindMappedOffset(missing, {}, sorted),
+				"missing optional relocation neither aliases a neighbor nor reads past the table");
+		}
+	}
 	Run("foot planting retains ankle position, limb lengths and foot orientation under a scaled, rotated parent", [] {
 		namespace F = OSF::Animation::FootPlant;
 		using F::Float3;
@@ -1214,6 +1226,36 @@ int main()
 				Near(*gridDist, *bruteDist, "grid Distance matches brute-force value");
 			}
 		}
+	});
+	Run("primary vtable checks bound both RTTI reads and the last slot", [] {
+		alignas(std::uintptr_t) std::array<std::byte, 96> section{};
+		const auto start = reinterpret_cast<std::uintptr_t>(section.data());
+		const auto image = start - 0x100;
+		const auto table = start + 64;
+		std::array<std::uint32_t, 6> locator{ 1, 0, 0, 0, 0, 0x100 };
+		const auto storeLocator = [&](std::uintptr_t address) {
+			std::memcpy(section.data() + 64 - sizeof(address), &address, sizeof(address));
+		};
+		const auto check = [&](std::uintptr_t address, std::size_t lastSlot) {
+			return OSF::Util::HasPrimaryVtable(section, image, address, lastSlot);
+		};
+		std::memcpy(section.data(), locator.data(), sizeof(locator));
+		storeLocator(start);
+		Check(check(table, 3), "primary vtable and final complete slot in section");
+		Check(!check(table, 4) && !check(start, 0), "table range covers prefix and final slot");
+		Check(!check(table + 1, 0) && !check(0, 0), "unaligned and null mappings rejected");
+		storeLocator(start - 1);
+		Check(!check(table, 0), "locator below the section rejected");
+		storeLocator(start + section.size() - 4);
+		Check(!check(table, 0), "truncated locator rejected");
+		storeLocator(start);
+		locator[1] = 8;
+		std::memcpy(section.data(), locator.data(), sizeof(locator));
+		Check(!check(table, 0), "secondary subobject vtable rejected");
+		locator[1] = 0;
+		locator[5] += 4;
+		std::memcpy(section.data(), locator.data(), sizeof(locator));
+		Check(!check(table, 0), "mismatched locator image offset rejected");
 	});
 	return OSF::Test::Finish("Playback session");
 }

@@ -1,6 +1,8 @@
 #include "pch.h"
 
 #include "Util/Actor3D.h"
+#include "Util/OptionalRelocation.h"
+#include "Util/PrimaryVtable.h"
 #include "Util/SceneGraph.h"
 
 #include "RE/B/BSFadeNode.h"
@@ -23,6 +25,7 @@ namespace OSF::Util
         constexpr std::size_t kPlayerGet3DVFuncSlot = 0xAB;
 
         constexpr REL::ID kBSFadeNodeVtbl{ 472039 };
+        constexpr REL::ID kPlayerPrimaryVtbl{ 452447 };
         constexpr REL::ID kBSFadeNodeGetAsFadeNodeId{ 37610 };
         constexpr REL::ID kSetGeometry1PFlagId{ 147296 };
         constexpr REL::ID kSetModel1PFlagId{ 126965 };
@@ -32,28 +35,25 @@ namespace OSF::Util
         std::atomic<bool>           g_firstPersonSceneGraphAvailable{ false };
         std::atomic<std::uintptr_t> g_playerPrimaryVtbl{ 0 };
 
-        // MSVC RTTI: vtable[-1] is the complete-object locator, whose second dword is the subobject offset.
-        bool IsPrimaryVtable(REL::ID a_id) noexcept
-        {
-            if (a_id.id() == 0) {
-                return false;
-            }
-            const auto vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
-            if (!vtbl) {
-                return false;
-            }
-            const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
-            return locator && locator[1] == 0;
-        }
+    }
+
+    std::uintptr_t PrimaryVtableAddress(REL::ID a_id, std::size_t a_lastSlot)
+    {
+        if (!a_id.id()) return 0;
+        const auto module = REX::FModule::GetExecutingModule();
+        const auto rdata = module.GetSection(".rdata");
+        const auto address = MappedAddress(a_id, rdata);
+        return HasPrimaryVtable({ rdata.GetPointer<const std::byte>(), rdata.GetSize() },
+            module.GetBaseAddress(), address, a_lastSlot) ? address : 0;
     }
 
     void InitializeSceneGraphSupport(bool a_verifiedGameVersion)
     {
         bool fadeCastOk = false;
-        if (IsPrimaryVtable(kBSFadeNodeVtbl)) {
-            const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(kBSFadeNodeVtbl.address());
-            const auto  expected = REL::Relocation<std::uintptr_t>{ kBSFadeNodeGetAsFadeNodeId }.address();
-            if (vtbl && expected && vtbl[kGetAsFadeNodeVFuncSlot] == expected) {
+        if (const auto address = PrimaryVtableAddress(kBSFadeNodeVtbl, kGetAsFadeNodeVFuncSlot)) {
+            const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(address);
+            const auto expected = CodeAddress(kBSFadeNodeGetAsFadeNodeId);
+            if (expected && vtbl[kGetAsFadeNodeVFuncSlot] == expected) {
                 fadeCastOk = true;
             } else {
                 REX::ERROR("[Scene] BSFadeNode vtable slot {} mismatch (vtbl ID {}, expected ID {}) — GetAsFadeNode disabled",
@@ -68,21 +68,15 @@ namespace OSF::Util
         bool firstPersonOk = false;
         std::uintptr_t playerPrimaryVtbl = 0;
         if (a_verifiedGameVersion && fadeCastOk) {
-            for (const auto& vtblId : ::RE::VTABLE::PlayerCharacter) {
-                if (IsPrimaryVtable(vtblId)) {
-                    const auto addr = REL::Relocation<std::uintptr_t>{ vtblId }.address();
-                    const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(addr);
-                    if (vtbl && vtbl[kPlayerGet3DVFuncSlot] != 0) {
-                        playerPrimaryVtbl = addr;
-                    }
-                    break;
+            if (const auto addr = PrimaryVtableAddress(kPlayerPrimaryVtbl, kPlayerGet3DVFuncSlot)) {
+                const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(addr);
+                if (vtbl[kPlayerGet3DVFuncSlot] != 0) {
+                    playerPrimaryVtbl = addr;
                 }
             }
-            const bool rendererIdsOk =
-                REL::Relocation<std::uintptr_t>{ kSetGeometry1PFlagId }.address() != 0 &&
-                REL::Relocation<std::uintptr_t>{ kSetModel1PFlagId }.address() != 0 &&
-                REL::Relocation<std::uintptr_t>{ kRegisterFadeNodeModelId }.address() != 0;
-            firstPersonOk = playerPrimaryVtbl != 0 && rendererIdsOk;
+            const bool rendererIdsOk = playerPrimaryVtbl &&
+                CodeAddress(kSetGeometry1PFlagId) && CodeAddress(kSetModel1PFlagId) && CodeAddress(kRegisterFadeNodeModelId);
+            firstPersonOk = rendererIdsOk;
             if (!firstPersonOk) {
                 REX::WARN("[Scene] first-person scene graph compatibility check failed (playerVtbl={:#x}, rendererIds={})",
                     playerPrimaryVtbl, rendererIdsOk);

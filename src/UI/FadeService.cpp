@@ -1,6 +1,7 @@
 #include "UI/FadeService.h"
 
 #include "Util/MonotonicClock.h"
+#include "Util/OptionalRelocation.h"
 
 #include <algorithm>
 
@@ -27,15 +28,18 @@ namespace OSF::UI
 		return instance;
 	}
 
-	void FadeService::PostFade(bool a_fadingOut, float a_fadeSecs, bool a_stayFaded)
+	bool FadeService::PostFade(bool a_fadingOut, float a_fadeSecs, bool a_stayFaded)
 	{
-		static const REL::Relocation<FadeScreenFn> post{ kFadeScreenPoster };
-		if (!post.address()) {
-			return;
-		}
+		static const auto post = [] {
+			const auto address = Util::CodeAddress(kFadeScreenPoster);
+			if (!address) REX::WARN("[UI] fade poster ID {} unavailable; screen fades disabled", kFadeScreenPoster.id());
+			return reinterpret_cast<FadeScreenFn>(address);
+		}();
+		if (!post) return false;
 		post(a_fadingOut, /*blackFade*/ true, a_fadeSecs, a_stayFaded,
 			/*secsBeforeFade*/ 0.0f, /*doneCallback*/ nullptr,
 			/*setGlobalFadedFlag*/ true, /*flags*/ 1);
+		return true;
 	}
 
 	void FadeService::ScheduleRelease(float a_fadeSecs, float a_holdSecs)
@@ -49,12 +53,13 @@ namespace OSF::UI
 
 	bool FadeService::FadeToBlack(float a_fadeSecs, float a_holdMaxSecs)
 	{
+		if (!std::isfinite(a_fadeSecs) || !std::isfinite(a_holdMaxSecs)) return false;
 		const float fadeSecs = std::clamp(a_fadeSecs, 0.05f, 5.0f);
 		std::lock_guard guard{transitionLock};
 		if (transitionOwner) return false;
 		// The cap keeps a missed fade.in from leaving the screen black or carrying the latch into a save-load (crash).
 		const float holdSecs = std::clamp(a_holdMaxSecs, 0.0f, 10.0f);
-		PostFade(/*fadingOut*/ true, fadeSecs, /*stayFaded*/ true);
+		if (!PostFade(/*fadingOut*/ true, fadeSecs, /*stayFaded*/ true)) return false;
 		ScheduleRelease(fadeSecs, holdSecs);
 		return true;
 	}
@@ -62,11 +67,10 @@ namespace OSF::UI
 	bool FadeService::FadeFromBlack(float a_fadeSecs)
 	{
 		std::lock_guard guard{transitionLock};
-		if (transitionOwner) return false;
+		if (transitionOwner || !std::isfinite(a_fadeSecs)) return false;
 		releaseAtMs.store(0, std::memory_order_relaxed);
 		// The engine never refuses a fade-in, even mid-fade-out.
-		PostFade(/*fadingOut*/ false, std::clamp(a_fadeSecs, 0.05f, 5.0f), /*stayFaded*/ false);
-		return true;
+		return PostFade(/*fadingOut*/ false, std::clamp(a_fadeSecs, 0.05f, 5.0f), /*stayFaded*/ false);
 	}
 
 	void FadeService::OnStopAll()
@@ -99,8 +103,8 @@ namespace OSF::UI
 	{
 		std::lock_guard guard{transitionLock};
 		if (transitionOwner || releaseAtMs.load() || nextTransition == UINT64_MAX) return 0;
+		if (!PostFade(true, 0.25f, true)) return 0;
 		transitionOwner = ++nextTransition;
-		PostFade(true, 0.25f, true);
 		// Independent safety net; the handoff cancels at five seconds before this six-second cap.
 		releaseAtMs.store(NowMs() + 6000);
 		return transitionOwner;

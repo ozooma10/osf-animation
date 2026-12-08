@@ -2,6 +2,7 @@
 
 #include "Input/InputService.h"
 #include "Player/PlayerInputLockService.h"
+#include "Profiling/Profile.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 
@@ -220,7 +221,7 @@ namespace OSF::Camera
 
 	void CameraService::SeedFreeFlyFrame0Locked(RE::PlayerCamera& a_camera)
 	{
-		if (void* state = a_camera.cameraStates[RE::CameraState::kFreeFly]) {
+		if (void* state = Bridge::VerifiedFreeFlyState(a_camera)) {
 			Bridge::ZeroFreeFlyIntegration(state);
 			PublishFreeFlyPoseLocked(state, orbitCamera.Step(0.0f, {}));
 		}
@@ -414,6 +415,10 @@ namespace OSF::Camera
 				Vec3 liveCamFwd{};
 				const bool liveCamValid = !wasDriving && Bridge::ReadLiveCameraRay(*camera, liveCamPos, liveCamFwd);
 
+				if (!Bridge::VerifiedFreeFlyState(*camera)) {
+					SetLiveCameraState(CameraMode::kVanityOrbit);
+					return;
+				}
 				InstallHooks();
 				camera->SetCameraState(RE::CameraState::kFreeFly);
 				auto* player = RE::PlayerCharacter::GetSingleton();
@@ -616,11 +621,12 @@ namespace OSF::Camera
 			}
 			return;
 		}
-		void* state = a_state ? a_state : camera->cameraStates[RE::CameraState::kFreeFly];
-		if (!state || state != camera->cameraStates[RE::CameraState::kFreeFly]) {
+		void* state = Bridge::VerifiedFreeFlyState(*camera);
+		if (!state || (a_state && state != a_state)) {
 			return;
 		}
 
+		OSF_PROFILE_SCOPE("Camera.ExitGlide");
 		Bridge::ZeroFreeFlyIntegration(state);
 		const float dt = ClampStepDt(Util::MonotonicNs(), exitGlide.lastNs);
 
@@ -715,7 +721,7 @@ namespace OSF::Camera
 				if (inFreeWalk) {
 					camera->SetCameraState(RE::CameraState::kFreeFly);
 				}
-				if (void* freeFlyState = camera->cameraStates[RE::CameraState::kFreeFly]) {
+				if (void* freeFlyState = Bridge::VerifiedFreeFlyState(*camera)) {
 					{
 						std::scoped_lock dl{ driveLock };
 						exitGlide.Reset();
@@ -790,6 +796,10 @@ namespace OSF::Camera
 				}
 				Vec3 livePos{}, liveFwd{};
 				const bool hasLive = Bridge::ReadLiveCameraRay(*camera, livePos, liveFwd);
+				if (!Bridge::VerifiedFreeFlyState(*camera)) {
+					SetLiveCameraState(CameraMode::kVanityOrbit);
+					return;
+				}
 				camera->SetCameraState(RE::CameraState::kFreeFly);
 				{
 					std::scoped_lock dl{ driveLock };
@@ -838,11 +848,12 @@ namespace OSF::Camera
 		if (!camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
 			return;
 		}
-		void* state = a_state ? a_state : camera->cameraStates[RE::CameraState::kFreeFly];
-		if (!state || state != camera->cameraStates[RE::CameraState::kFreeFly]) {
+		void* state = Bridge::VerifiedFreeFlyState(*camera);
+		if (!state || (a_state && state != a_state)) {
 			return;
 		}
 
+		OSF_PROFILE_SCOPE("Camera.Orbit.Step");
 		const std::uint64_t nowNs = Util::MonotonicNs();
 		Bridge::ZeroFreeFlyIntegration(state);
 		const float dt = ClampStepDt(nowNs, lastDriveNs);

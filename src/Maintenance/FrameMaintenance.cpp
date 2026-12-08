@@ -11,6 +11,7 @@
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
 #include "Util/MonotonicClock.h"
+#include "Util/OptionalRelocation.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "REL/THook.h"
 #ifdef OSF_ANIMATION_SMOKE
@@ -32,8 +33,9 @@ namespace OSF::Maintenance
 
 		std::optional<std::ptrdiff_t> ResolveMainUpdateCallOffset(const REL::ID a_mainLoop, const REL::ID a_target)
 		{
-			const auto base = a_mainLoop.address();
-			const auto expectedTarget = a_target.address();
+			const auto base = Util::CodeAddress(a_mainLoop, std::ranges::max(kMainUpdateCallOffsets) + 5);
+			const auto expectedTarget = Util::CodeAddress(a_target);
+			if (!base || !expectedTarget) return std::nullopt;
 			for (const auto offset : kMainUpdateCallOffsets) {
 				const auto site = base + offset;
 				if (*reinterpret_cast<const std::uint8_t*>(site) == 0xE8 &&

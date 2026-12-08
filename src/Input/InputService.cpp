@@ -1,5 +1,6 @@
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
+#include "Util/OptionalRelocation.h"
 #include "Profiling/Profile.h"
 #include "Input/InputRouting.h"
 #include "Input/InputService.h"
@@ -435,17 +436,18 @@ namespace OSF::Input
 		// The live receiver vptr must equal AddressLib's vtable before anything writes to the UI object.
 		auto*      receiver = static_cast<RE::BSInputEventReceiver*>(ui);
 		const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(receiver);
-		const REL::Relocation<std::uintptr_t> vtbl{ kReceiverVtbl };
-		if (liveVptr != vtbl.address()) {
+		const auto rdata = REX::FModule::GetExecutingModule().GetSection(".rdata");
+		const auto vtbl = Util::MappedAddress(kReceiverVtbl, rdata, 2 * sizeof(void*));
+		if (!vtbl || liveVptr != vtbl) {
 			REX::ERROR("[Input] UI layout guard FAILED — live BSInputEventReceiver vptr {:#x} != "
 					   "AddressLib ID {} {:#x} (CommonLibSF layout or address library stale for "
 					   "this game version); dumping all entries:",
-				liveVptr, kReceiverVtbl.id(), vtbl.address());
+				liveVptr, kReceiverVtbl.id(), vtbl);
 			for (std::size_t i = 0; i < RE::UI::VTABLE.size(); ++i) {
-				const REL::Relocation<std::uintptr_t> entry{ RE::UI::VTABLE[i] };
+				const auto entry = Util::MappedAddress(RE::UI::VTABLE[i], rdata);
 				REX::ERROR("[Input]   UI::VTABLE[{:2}] (ID {}) = {:#x}{}",
-					i, RE::UI::VTABLE[i].id(), entry.address(),
-					entry.address() == liveVptr ? "  <-- matches live vptr" : "");
+					i, RE::UI::VTABLE[i].id(), entry,
+					entry == liveVptr ? "  <-- matches live vptr" : "");
 			}
 			return false;
 		}

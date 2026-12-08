@@ -15,6 +15,7 @@
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
 #include "Util/MonotonicClock.h"
+#include "Util/OptionalRelocation.h"
 #include "REL/THook.h"
 #ifdef OSF_ANIMATION_SMOKE
 #include "Testing/AnimationSmoke.h"
@@ -77,9 +78,11 @@ namespace OSF::Serialization::SaveSafety
 			// Canonical evidence: OSF RE engine.save_load, Haters save-timeout run.
 			constexpr REL::ID pump{ 98691 }, save{ 98622 };
 			constexpr std::ptrdiff_t offset = 0x5E2;
-			const auto site = pump.address() + offset;
-			if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
-				REL::ASM::CALL5::TARGET(site) != save.address()) {
+			const auto base = Util::CodeAddress(pump, offset + 5);
+			const auto expected = Util::CodeAddress(save);
+			const auto site = base + offset;
+			if (!base || !expected || *reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
+				REL::ASM::CALL5::TARGET(site) != expected) {
 				REX::ERROR("[Save] requested-save hook rejected: native dispatch differs from verified 1.16.244");
 				return false;
 			}

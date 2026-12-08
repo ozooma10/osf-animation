@@ -32,7 +32,7 @@ namespace OSF::UI
 #endif
 
 	private:
-		void PostFade(bool a_fadingOut, float a_fadeSecs, bool a_stayFaded);
+		bool PostFade(bool a_fadingOut, float a_fadeSecs, bool a_stayFaded);
 		void ScheduleRelease(float a_fadeSecs, float a_holdSecs);
 
 		// Steady-clock ms; 0 = nothing held.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Util/OptionalRelocation.h"
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +28,6 @@ namespace OSF::Util::Hooking
 		if (a_id.id() == 0) {
 			return false;
 		}
-		return PrologueMatches(a_id.address(), a_expected);
+		return PrologueMatches(CodeAddress(a_id, N), a_expected);
 	}
 }

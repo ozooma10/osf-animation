@@ -1,6 +1,7 @@
 #include "UI/Subtitle.h"
 
 #include "UI/HudMessage.h"
+#include "Util/OptionalRelocation.h"
 
 #include <atomic>
 #include <chrono>
@@ -50,17 +51,13 @@ namespace OSF::UI::Subtitle
 		// Unresolved (off-version) leaves the native box disabled; Show() falls back to the HUD channel.
 		RE::BSTEventSource<ShowEvent>* ShowSource()
 		{
-			static const GetShowSourceFn get = (kShowSubtitleSource.id() != 0)
-			                                       ? reinterpret_cast<GetShowSourceFn>(kShowSubtitleSource.address())
-			                                       : nullptr;
+			static const auto get = reinterpret_cast<GetShowSourceFn>(Util::CodeAddress(kShowSubtitleSource));
 			return get ? get() : nullptr;
 		}
 
 		RE::BSTEventSource<HideEvent>* HideSource()
 		{
-			static const GetHideSourceFn get = (kHideSubtitleSource.id() != 0)
-			                                       ? reinterpret_cast<GetHideSourceFn>(kHideSubtitleSource.address())
-			                                       : nullptr;
+			static const auto get = reinterpret_cast<GetHideSourceFn>(Util::CodeAddress(kHideSubtitleSource));
 			return get ? get() : nullptr;
 		}
 

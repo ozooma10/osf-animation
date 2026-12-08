@@ -121,7 +121,10 @@ namespace OSF::Camera
 			void Store(const OrbitPoseSnapshot& a_snap) noexcept
 			{
 				const std::uint32_t s = seq.load(std::memory_order_relaxed);
-				seq.store(s + 1, std::memory_order_release);
+				seq.store(s + 1, std::memory_order_relaxed);
+				// A reader observing any new field must also observe the opening odd
+				// sequence on its final check (paired with the reader's acquire fence).
+				std::atomic_thread_fence(std::memory_order_release);
 				valid.store(a_snap.valid, std::memory_order_relaxed);
 				state.store(a_snap.state, std::memory_order_relaxed);
 				px.store(a_snap.pos.x, std::memory_order_relaxed);
