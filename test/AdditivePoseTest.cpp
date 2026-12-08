@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -448,6 +449,120 @@ int main()
 		}
 		Check(BoneMask::KnownList().find("upperBody") != std::string::npos,
 			"the diagnostic known-mask list names the canonical ids");
+	}
+
+	// Procedural twist-bone derivation (Starfield skeleton.rig boneType=1).
+	{
+		constexpr float kDeg = std::numbers::pi_v<float> / 180.0f;
+		const auto checkXRotation = [](const Matrix& a_matrix, float a_radians, const char* a_message) {
+			const float c = std::cos(a_radians);
+			const float s = std::sin(a_radians);
+			Check(Near(a_matrix[0], 1.0f) && Near(a_matrix[1], 0.0f) && Near(a_matrix[2], 0.0f) &&
+				Near(a_matrix[5], c) && Near(a_matrix[6], s) && Near(a_matrix[9], -s) && Near(a_matrix[10], c),
+				a_message);
+		};
+
+		// Rest-pose driver leaves the twist bone at its reference rotation and preserves translation/padding/scale.
+		{
+			const Matrix driverRef = Transform(Normalize({ 0.855f, -0.126f, 0.499f, 0.055f }), 0.194f, 0.0f, 0.0f);
+			const Matrix twistRef = Transform({}, 0.020f, 0.0f, 0.0f);
+			Matrix twistSlot = Transform(AxisAngle(1.0f, 0.0f, 0.0f, 0.7f), 0.020f, 0.003f, -0.004f, 1.35f);
+			twistSlot[3] = 5.0f;
+			twistSlot[7] = 6.0f;
+			twistSlot[11] = 7.0f;
+			ApplyTwistBone(twistSlot.data(), twistRef.data(), driverRef.data(), driverRef.data(), -0.80f);
+			checkXRotation(twistSlot, 0.0f, "rest driver keeps twist bone at reference rotation");
+			Check(Near(twistSlot[12], 0.020f) && Near(twistSlot[13], 0.003f) && Near(twistSlot[14], -0.004f) &&
+				Near(twistSlot[15], 1.35f) && twistSlot[3] == 5.0f && twistSlot[7] == 6.0f && twistSlot[11] == 7.0f,
+				"twist derivation preserves translation, padding, and scale");
+		}
+
+		// Child counter-twist (R_Biceps_Twist -0.80 / R_Biceps_Twist1 -0.50) under real Starfield bind pose,
+		// large swing (> 90 deg) and large axial twist (+105 deg and -96 deg).
+		{
+			const Quat bind = Normalize({ 0.855f, -0.126f, 0.499f, 0.055f });
+			const Matrix driverRef = Transform(bind, 0.194f, 0.0f, 0.0f);
+			const Matrix twistRef = Transform({}, 0.020f, 0.0f, 0.0f);
+			const Quat swing = AxisAngle(0.0f, 0.6f, 0.8f, 115.0f * kDeg);
+			for (const float twistDeg : { 105.0f, -96.0f, 170.0f, -170.0f }) {
+				const Quat track = Multiply(swing, AxisAngle(1.0f, 0.0f, 0.0f, twistDeg * kDeg));
+				const Matrix driverPose = Transform(Multiply(bind, track), 0.194f, 0.0f, 0.0f);
+
+				Matrix upperTwist = twistRef;
+				ApplyTwistBone(upperTwist.data(), twistRef.data(), driverRef.data(), driverPose.data(), -0.80f);
+				checkXRotation(upperTwist, -0.80f * twistDeg * kDeg,
+					"biceps counter-twist (-0.80) matches exact -80% of axial roll under large swing");
+
+				Matrix midTwist = twistRef;
+				ApplyTwistBone(midTwist.data(), twistRef.data(), driverRef.data(), driverPose.data(), -0.50f);
+				checkXRotation(midTwist, -0.50f * twistDeg * kDeg,
+					"mid-biceps counter-twist (-0.50) matches exact -50% of axial roll under large swing");
+
+				// Verify composed local rotation in clavicle space has only 20% residual twist vs pure swing.
+				const Quat composed = Multiply(track, MatrixToUnitQuat(upperTwist.data()));
+				Quat residual = Multiply(InverseUnit(swing), composed);
+				if (residual.w < 0.0f) {
+					residual = { -residual.w, -residual.x, -residual.y, -residual.z };
+				}
+				const float residualAngle = 2.0f * std::atan2(residual.x, residual.w);
+				Check(Near(residualAngle, 0.20f * twistDeg * kDeg, 1e-3f),
+					"R_Biceps * R_Biceps_Twist leaves exactly 20% residual roll relative to pure swing");
+			}
+		}
+
+		// Sibling co-twist (R_Wrist_Twist* +0.30 / +0.50 / +0.90) follows driver twist positively.
+		{
+			const Quat bind = Normalize({ 0.997f, 0.061f, 0.012f, 0.042f });
+			const Matrix driverRef = Transform(bind, 0.240f, 0.0f, 0.0f);
+			const Matrix twistRef = Transform({}, 0.125f, -0.006f, 0.004f);
+			const Quat swing = AxisAngle(0.0f, 0.0f, 1.0f, 40.0f * kDeg);
+			const Quat track = Multiply(swing, AxisAngle(1.0f, 0.0f, 0.0f, 60.0f * kDeg));
+			const Matrix driverPose = Transform(Multiply(bind, track), 0.240f, 0.0f, 0.0f);
+			for (const float w : { 0.30f, 0.50f, 0.90f }) {
+				Matrix out = twistRef;
+				ApplyTwistBone(out.data(), twistRef.data(), driverRef.data(), driverPose.data(), w);
+				checkXRotation(out, w * 60.0f * kDeg, "wrist sibling twist scales driver roll positively");
+			}
+		}
+
+		// Non-identity twist reference composes twistRef * rotX(weight * theta).
+		{
+			const Quat twistRefQ = AxisAngle(0.0f, 0.0f, 1.0f, 30.0f * kDeg);
+			const Matrix twistRef = Transform(twistRefQ);
+			const Matrix driverRef = Transform();
+			const Matrix driverPose = Transform(AxisAngle(1.0f, 0.0f, 0.0f, 80.0f * kDeg));
+			Matrix out = twistRef;
+			ApplyTwistBone(out.data(), twistRef.data(), driverRef.data(), driverPose.data(), -0.50f);
+			const Quat expected = Multiply(twistRefQ, AxisAngle(1.0f, 0.0f, 0.0f, -40.0f * kDeg));
+			const Quat actual = MatrixToUnitQuat(out.data());
+			const float dot = std::abs(expected.w * actual.w + expected.x * actual.x +
+				expected.y * actual.y + expected.z * actual.z);
+			Check(Near(dot, 1.0f, 1e-4f), "non-identity twist reference composes as twistRef * twistDelta");
+		}
+
+		// Pure 180-degree swing singularity (w=0, x=0) produces finite zero-twist output without NaN.
+		{
+			const Matrix ref = Transform();
+			const Matrix flipped = Transform(AxisAngle(0.0f, 1.0f, 0.0f, std::numbers::pi_v<float>));
+			Matrix out = Transform(AxisAngle(1.0f, 0.0f, 0.0f, 0.4f));
+			ApplyTwistBone(out.data(), ref.data(), ref.data(), flipped.data(), -0.80f);
+			bool allFinite = true;
+			for (float v : out) allFinite = allFinite && std::isfinite(v);
+			Check(allFinite, "180-degree pure swing produces finite twist output");
+			checkXRotation(out, 0.0f, "180-degree pure swing falls back to zero twist");
+		}
+
+		// Zero or non-finite weight leaves the twist slot untouched.
+		{
+			const Matrix ref = Transform();
+			const Matrix posed = Transform(AxisAngle(1.0f, 0.0f, 0.0f, 90.0f * kDeg));
+			const Matrix sentinel = Transform(AxisAngle(0.0f, 1.0f, 0.0f, 0.35f), 1.0f, 2.0f, 3.0f);
+			for (const float w : { 0.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+				Matrix out = sentinel;
+				ApplyTwistBone(out.data(), ref.data(), ref.data(), posed.data(), w);
+				Check(out == sentinel, "zero or non-finite twist weight leaves slot untouched");
+			}
+		}
 	}
 
 	return Finish("Additive pose");

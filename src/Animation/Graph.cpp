@@ -633,6 +633,34 @@ namespace OSF::Animation
 		// the binding warm.
 	}
 
+	void Graph::ApplyTwistDrivers(std::vector<ozz::math::Float4x4>& a_pose, bool a_requireDriven) noexcept
+	{
+		if (!layer.skeleton || layer.skeleton->twistDrivers.empty()) {
+			return;
+		}
+		const std::size_t jointCount = a_pose.size();
+		if (jointCount != layer.referencePose.size()) {
+			return;
+		}
+		if (a_requireDriven && layer.displayedDriven.size() != jointCount) {
+			return;
+		}
+		for (const auto& td : layer.skeleton->twistDrivers) {
+			if (td.twistJoint >= jointCount || td.driverJoint >= jointCount) {
+				continue;
+			}
+			if (a_requireDriven && (!layer.displayedDriven[td.twistJoint] || !layer.displayedDriven[td.driverJoint])) {
+				continue;
+			}
+			PoseMath::ApplyTwistBone(
+				reinterpret_cast<float*>(&a_pose[td.twistJoint]),
+				reinterpret_cast<const float*>(&layer.referencePose[td.twistJoint]),
+				reinterpret_cast<const float*>(&layer.referencePose[td.driverJoint]),
+				reinterpret_cast<const float*>(&a_pose[td.driverJoint]),
+				td.weight);
+		}
+	}
+
 	bool Graph::SampleOutputPose(float& a_outWeight)
 	{
 		float weight = 1.0f;
@@ -676,6 +704,7 @@ namespace OSF::Animation
 					{ layer.outputPose.data(), layer.outputPose.size() }, layer.skeleton->data.get());
 			}
 		}
+		ApplyTwistDrivers(layer.outputPose);
 		a_outWeight = weight;
 		return true;
 	}
@@ -782,6 +811,9 @@ namespace OSF::Animation
 				}
 			}
 		}
+
+		// Keep procedural twist bones locked to the final blended/additive driver pose before flushing.
+		ApplyTwistDrivers(layer.displayedPose, /*a_requireDriven*/ true);
 
 		// L0 Pass 2: flush composed joints to the engine rig buffer in a single contiguous pass.
 		for (const auto& bound : rig.binding) {
@@ -895,6 +927,8 @@ namespace OSF::Animation
 				}
 			}
 		}
+
+		ApplyTwistDrivers(layer.displayedPose, /*a_requireDriven*/ true);
 
 		for (const auto& bound : rig.nodeBinding) {
 			if (!bound.node || !layer.stagedWrite[bound.jointIndex] || bound.jointIndex >= layer.referencePose.size()) {

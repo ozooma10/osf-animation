@@ -284,8 +284,12 @@ namespace OSF::Animation
 		// a pose write here would be clobbered by the engine's snapshot applier.
 		void Sample(float a_deltaTime, const void* a_token);
 
-		// Shared ozz sampling + unpack + clip pose callback step for both rig-buffer and 1P NiNode stamping.
+		// Shared ozz sampling + unpack + clip pose callback + twist derivation step for 3P and 1P.
 		bool SampleOutputPose(float& a_outWeight);
+
+		// Evaluates skeleton.rig procedural twist drivers on a local pose buffer.
+		// When a_requireDriven is true, only updates twist joints where both twist and driver are driven.
+		void ApplyTwistDrivers(std::vector<ozz::math::Float4x4>& a_pose, bool a_requireDriven = false) noexcept;
 
 		// BGSModelNode::Update (vfunc 2) pre-hook: composes into displayedPose and flushes driven joints
 		// into the rig local buffer in one pass. No-op until a_modelNode matches the cached binding.
