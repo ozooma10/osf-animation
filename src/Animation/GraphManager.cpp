@@ -1,5 +1,6 @@
 #include "GraphManager.h"
 #include "API/ContactLandmarkResolver.h"
+#include "API/OSFPlaybackQuery.h"
 #include "Animation/AnimationHooks.h"
 #include "Animation/PlaybackAdmission.h"
 #include "Animation/WornSurface.h"
@@ -892,6 +893,33 @@ namespace OSF::Animation
 	bool GraphManager::IsPlaying(RE::Actor* a_actor)
 	{
 		return WithGraphLocked(a_actor, [](Graph& g) { return !g.IsFadedOut(); });
+	}
+
+	std::uint32_t GraphManager::GetActorPlaybackFlags(RE::Actor* a_actor)
+	{
+		return WithGraphLocked(a_actor, [](Graph& g) -> std::uint32_t {
+			if (g.IsFadedOut()) {
+				return API::ActorPlaybackFlags::kNone;
+			}
+			std::uint32_t flags = API::ActorPlaybackFlags::kPlaying;
+			if (g.IsFirstPerson()) {
+				flags |= API::ActorPlaybackFlags::kFirstPerson;
+			}
+			const bool anchored =
+				(g.participant.playbackSession && g.participant.playbackSession->anchored) ||
+				(!g.participant.playbackSession && g.participant.hasAnchor && g.participant.rootMode != RootMode::kFollow);
+			if (anchored) {
+				flags |= API::ActorPlaybackFlags::kAnchored;
+			}
+			const bool retiringLowerBody =
+				g.layer.blendPhase == BlendPhase::kIn &&
+				g.layer.blendFromValid &&
+				g.layer.blendFromDrivesLowerBody;
+			if (BoneMask::DrivesLowerBody(g.layer.boneMask) || retiringLowerBody) {
+				flags |= API::ActorPlaybackFlags::kDrivesLowerBody;
+			}
+			return flags;
+		});
 	}
 
 	std::string GraphManager::GetCurrentAnimation(RE::Actor* a_actor)

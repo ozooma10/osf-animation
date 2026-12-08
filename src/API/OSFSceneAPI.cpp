@@ -1,4 +1,5 @@
 #include "API/OSFSceneAPI.h"
+#include "API/OSFPlaybackQuery.h"
 #include "API/LegacySceneAdapter14.h"
 
 #include "API/NativeSceneEventRegistry.h"
@@ -7,6 +8,7 @@
 #include "API/SceneEventPayload.h"
 #include "Animation/GraphManager.h"
 #include "Animation/Scene.h"
+#include "Player/PlayerInputLockService.h"
 #include "Scene/SceneLauncher.h"
 #include "Scene/AnchorResolve.h"
 #include "Scene/SceneRuntime.h"
@@ -427,4 +429,21 @@ extern "C" __declspec(dllexport) OSF::API::IOSFSceneAPI* OSF_RequestSceneAPI(std
 		return nullptr;
 	}
 	return OSF::API::SceneAPIImpl::GetSingleton().IfReady();
+}
+
+extern "C" __declspec(dllexport) std::uint32_t __cdecl OSF_GetActorPlaybackFlagsV1(RE::Actor* a_actor) noexcept
+{
+	if (!a_actor || !OSF::API::SceneAPIImpl::GetSingleton().IfReady()) {
+		return OSF::API::ActorPlaybackFlags::kNone;
+	}
+	try {
+		std::uint32_t flags = OSF::Animation::GraphManager::GetSingleton().GetActorPlaybackFlags(a_actor);
+		if (a_actor == RE::PlayerCharacter::GetSingleton() &&
+			OSF::Player::PlayerInputLockService::GetSingleton().IsPlayerInputLocked()) {
+			flags |= OSF::API::ActorPlaybackFlags::kLocksPlayerInput;
+		}
+		return flags;
+	} catch (...) {
+		return OSF::API::ActorPlaybackFlags::kNone;
+	}
 }

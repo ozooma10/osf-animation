@@ -24,6 +24,12 @@ namespace OSF::Player
 
 		void SetStandaloneLock(bool a_enable) { SetPlayerInputLock(a_enable); }
 
+		// Lock-free, any-thread snapshot of whether the OSF player input lock is engaged.
+		[[nodiscard]] bool IsPlayerInputLocked() const noexcept
+		{
+			return inputLocked.load(std::memory_order_acquire);
+		}
+
 		// Needed after a load and after tfc, which can leave it set.
 		void ClearAIDriven();
 
@@ -36,6 +42,7 @@ namespace OSF::Player
 
 		std::mutex lock;
 		std::atomic<std::uint64_t> taskEpoch{ 1 };
+		std::atomic<bool> inputLocked{ false };
 		RE::BSInputEnableLayer* inputLayer = nullptr;
 		bool playerInputLockActive = false;
 		bool saveSuspended = false;

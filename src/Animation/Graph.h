@@ -229,6 +229,7 @@ namespace OSF::Animation
 			std::vector<std::uint8_t>                   blendFromDriven;
 			BlendSource::Prepared<ozz::math::Float4x4>  preparedBlendSource;
 			bool                                        blendFromValid{ false };
+			bool                                        blendFromDrivesLowerBody{ false };
 		};
 
 		std::mutex                        stateLock;

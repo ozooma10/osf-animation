@@ -16,8 +16,31 @@ namespace OSF::Animation::BoneMask
 		std::string id;  // lookups are case-insensitive
 		// lowercased rig bone name -> weight in (0, 1]
 		std::unordered_map<std::string, float> weights;
-		bool feathered = false;  // any weight < 1 (needs the live-base blend path)
+		bool feathered = false;       // any weight < 1 (needs the live-base blend path)
+		bool drivesLowerBody = false; // touches locomotion root, pelvis/waist, or leg bones
 	};
+
+	// True for any lower-body or locomotion-root bone (lowercased name).
+	inline bool IsLowerBodyBone(std::string_view a_lowerName) noexcept
+	{
+		static constexpr std::string_view kLowerBodyBones[] = {
+			"root", "com", "c_hips", "c_waist",
+			"l_thigh", "l_thigh_twist", "l_thigh_twist1", "l_calf", "l_foot", "l_toe",
+			"r_thigh", "r_thigh_twist", "r_thigh_twist1", "r_calf", "r_foot", "r_toe",
+		};
+		for (const auto bone : kLowerBodyBones) {
+			if (a_lowerName == bone) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Null mask means unmasked (full-body), which drives the lower body.
+	inline bool DrivesLowerBody(const Mask* a_mask) noexcept
+	{
+		return !a_mask || a_mask->drivesLowerBody;
+	}
 
 	namespace detail
 	{
@@ -34,7 +57,11 @@ namespace OSF::Animation::BoneMask
 
 		inline void Add(Mask& a_mask, std::string_view a_bone, float a_weight = 1.0f)
 		{
-			a_mask.weights.emplace(Lower(a_bone), a_weight);
+			auto lower = Lower(a_bone);
+			if (IsLowerBodyBone(lower)) {
+				a_mask.drivesLowerBody = true;
+			}
+			a_mask.weights.emplace(std::move(lower), a_weight);
 			if (a_weight < 1.0f) {
 				a_mask.feathered = true;
 			}

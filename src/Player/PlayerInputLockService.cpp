@@ -59,6 +59,7 @@ namespace OSF::Player
 	void PlayerInputLockService::OnStopAll()
 	{
 		const auto epoch = taskEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+		inputLocked.store(false, std::memory_order_release);
 		// OnStopAll runs only on a load; clear a persisted AI-driven flag.
 		SetPlayerAIDriven(false);
 
@@ -99,6 +100,7 @@ namespace OSF::Player
 
 	void PlayerInputLockService::SetPlayerInputLock(bool a_enable)
 	{
+		inputLocked.store(a_enable, std::memory_order_release);
 		const auto epoch = taskEpoch.load(std::memory_order_acquire);
 		Util::NativeMainThreadQueue::Post([this, a_enable, epoch]() {
 			if (taskEpoch.load(std::memory_order_acquire) != epoch) {
@@ -110,6 +112,7 @@ namespace OSF::Player
 					return;
 				}
 				if (!EnsureLayer()) {
+					inputLocked.store(false, std::memory_order_release);
 					REX::WARN("[Player] input lock: failed to allocate input-disable layer");
 					return;
 				}

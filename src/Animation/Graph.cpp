@@ -85,6 +85,16 @@ namespace OSF::Animation
 			layer.blendFromDriven.clear();
 			layer.blendFromValid = false;
 		}
+		layer.blendFromDrivesLowerBody = false;
+		if (layer.blendFromValid) {
+			for (const auto& [jointName, jointIdx] : a_skeleton->jointMap) {
+				if (jointIdx < layer.blendFromDriven.size() && layer.blendFromDriven[jointIdx] &&
+					BoneMask::IsLowerBodyBone(jointName)) {
+					layer.blendFromDrivesLowerBody = true;
+					break;
+				}
+			}
+		}
 		layer.blendPhase = BlendPhase::kIn;
 		layer.blendClock.Reset();
 		layer.removalQueued = false;
@@ -225,6 +235,7 @@ namespace OSF::Animation
 		layer.blendFromPose.clear();
 		layer.blendFromDriven.clear();
 		layer.blendFromValid = false;
+		layer.blendFromDrivesLowerBody = false;
 		layer.hasPose = false;
 		rig.liveBaseCache.BindRig(nullptr, 0);
 		rig.liveBaseCache.ResetJoints(0);

@@ -119,6 +119,9 @@ namespace OSF::Animation
 
 		bool IsPlaying(RE::Actor* a_actor);
 
+		// Bitmask of OSF::API::ActorPlaybackFlags describing live playback on a_actor (excluding input-lock bit).
+		std::uint32_t GetActorPlaybackFlags(RE::Actor* a_actor);
+
 		// Source path as the caller gave it; "" if no live graph.
 		std::string GetCurrentAnimation(RE::Actor* a_actor);
 

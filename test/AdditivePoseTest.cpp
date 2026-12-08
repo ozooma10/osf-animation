@@ -1,6 +1,7 @@
 #include "Check.h"
 #include "RotationSnapFixture.h"
 
+#include "API/OSFPlaybackQuery.h"
 #include "Animation/BlendSource.h"
 #include "Animation/BoneMask.h"
 #include "Animation/LiveBasePose.h"
@@ -619,6 +620,41 @@ int main()
 		// Shortest arc between +100 deg and -100 deg crosses 180 deg (cos(90 deg)=0), not 0 deg.
 		Check(std::abs(mid.w) < 0.05f && std::abs(std::abs(mid.z) - 1.0f) < 0.05f,
 			"fade-out after full-weight playback takes the shortest arc rather than a stale blend-in hemisphere");
+	}
+
+	// Lower-body mask classification and actor playback flags for sibling locomotion coexistence.
+	{
+		using namespace OSF::Animation::BoneMask;
+		using namespace OSF::API::ActorPlaybackFlags;
+
+		Check(DrivesLowerBody(nullptr), "unmasked (full-body) playback drives the lower body");
+		Check(DrivesLowerBody(Find("lowerBody")), "lowerBody mask drives the lower body");
+		Check(!DrivesLowerBody(Find("upperBody")), "upperBody mask leaves the lower body free");
+		Check(!DrivesLowerBody(Find("arms")), "arms mask leaves the lower body free");
+		Check(!DrivesLowerBody(Find("leftArm")), "leftArm mask leaves the lower body free");
+		Check(!DrivesLowerBody(Find("rightArm")), "rightArm mask leaves the lower body free");
+		Check(!DrivesLowerBody(Find("hands")), "hands mask leaves the lower body free");
+
+		Check(IsLowerBodyBone("root") && IsLowerBodyBone("com") && IsLowerBodyBone("c_hips") &&
+			IsLowerBodyBone("c_waist") && IsLowerBodyBone("l_thigh") && IsLowerBodyBone("r_foot"),
+			"lower-body bone classifier catches root, pelvis, and leg joints");
+		Check(!IsLowerBodyBone("c_spine") && !IsLowerBodyBone("c_chest") &&
+			!IsLowerBodyBone("c_head") && !IsLowerBodyBone("r_biceps") && !IsLowerBodyBone("r_wrist"),
+			"lower-body bone classifier excludes upper-body and arm joints");
+
+		Check(!OSF::API::BlocksThirdPersonLocomotion(kNone), "idle playback does not block locomotion");
+		Check(!OSF::API::BlocksThirdPersonLocomotion(kPlaying),
+			"unanchored unlocked 3P upper-body overlay does not block locomotion");
+		Check(!OSF::API::BlocksThirdPersonLocomotion(kPlaying | kFirstPerson),
+			"unanchored unlocked 1P overlay does not set third-person locomotion block flags");
+		Check(OSF::API::BlocksThirdPersonLocomotion(kPlaying | kDrivesLowerBody),
+			"full-body or lowerBody playback blocks third-person locomotion");
+		Check(OSF::API::BlocksThirdPersonLocomotion(kPlaying | kAnchored),
+			"anchored playback blocks third-person locomotion even with an upper-body mask");
+		Check(OSF::API::BlocksThirdPersonLocomotion(kPlaying | kLocksPlayerInput),
+			"input-locked playback blocks third-person locomotion");
+		Check(OSF::API::BlocksThirdPersonLocomotion(kLocksPlayerInput),
+			"standalone player input lock blocks third-person locomotion");
 	}
 
 	return Finish("Additive pose");
