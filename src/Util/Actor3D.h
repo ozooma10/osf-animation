@@ -14,6 +14,12 @@ namespace RE
 
 namespace OSF::Util
 {
+	// Verifies vtable/AddressLib compatibility for GetAsFadeNode and first-person scene graph helpers.
+	// Call once at SFSE_PLUGIN_LOAD.
+	void InitializeSceneGraphSupport(bool a_verifiedGameVersion);
+	[[nodiscard]] bool FadeNodeCastAvailable() noexcept;
+	[[nodiscard]] bool FirstPersonSceneGraphAvailable() noexcept;
+
 	// Resolves loadedData->data3D for 3P, or PlayerCharacter::Get3D(true) for 1P (player only).
 	[[nodiscard]] ::RE::NiPointer<::RE::NiAVObject> ResolveActor3D(
 		::RE::TESObjectREFR* a_refr,

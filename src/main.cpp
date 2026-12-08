@@ -20,6 +20,7 @@
 #include "Scene/SceneRuntime.h"
 #include "Serialization/PersistenceHost.h"
 #include "Serialization/SaveSafety.h"
+#include "Util/Actor3D.h"
 #include "Util/CrashHandler.h"
 #include <REX/W32/KERNEL32.h>
 #include <nlohmann/json.hpp>
@@ -79,6 +80,8 @@ namespace
 			REX::INFO("[Feature] Main-Loop Frame Hook INSTALLED");
 			REX::INFO("[Feature] Raw-layout Camera Controls {}",
 				OSF::Camera::CameraService::GetSingleton().RawLayoutSupport() ? "AVAILABLE" : "UNAVAILABLE");
+			REX::INFO("[Feature] First-Person Scene Graph {}",
+				OSF::Util::FirstPersonSceneGraphAvailable() ? "AVAILABLE" : "UNAVAILABLE");
 			REX::INFO("[Feature] Scene Props AVAILABLE");
 			break;
 		}
@@ -112,8 +115,10 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = kTrampolineBytes });
 
 	const auto runtime = a_sfse->RuntimeVersion();
+	const bool verifiedGameVersion = runtime == kVerifiedGameVersion;
 	OSF::Audio::Wwise::InitializeRoleEmitters(runtime);
-	OSF::Camera::CameraService::GetSingleton().SetRawLayoutSupport(runtime == kVerifiedGameVersion);
+	OSF::Util::InitializeSceneGraphSupport(verifiedGameVersion);
+	OSF::Camera::CameraService::GetSingleton().SetRawLayoutSupport(verifiedGameVersion);
 	REX::INFO("[Boot] {} v{} loading — supported game version {}, running on {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
 		kVerifiedGameVersion.string(), runtime.string());

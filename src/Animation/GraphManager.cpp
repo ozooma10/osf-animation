@@ -147,8 +147,9 @@ namespace OSF::Animation
 						a_actors[i]->formID, i);
 					return false;
 				}
-				if (targetSkeleton == SkeletonTarget::kFirstPerson && !Hooks::FadeHooksInstalled()) {
-					REX::ERROR("[Anim] synchronized playback: first-person skeleton requested but BSFadeNode hooks are unavailable");
+				if (targetSkeleton == SkeletonTarget::kFirstPerson &&
+					(!Hooks::FadeHooksInstalled() || !Util::FirstPersonSceneGraphAvailable())) {
+					REX::ERROR("[Anim] synchronized playback: first-person skeleton requested but first-person scene graph/hooks are unavailable");
 					return false;
 				}
 			}
