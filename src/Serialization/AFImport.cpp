@@ -139,8 +139,11 @@ namespace OSF::Serialization
 
 		struct RigBone
 		{
-			std::string         name;
-			int32_t             parent = -1;
+			std::string           name;
+			int32_t               parent = -1;
+			uint32_t              boneType = 0xFFFFFFFFu;
+			int32_t               twistDriver = -1;
+			float                 twistWeight = 0.0f;
 			ozz::math::Quaternion bindRot = ozz::math::Quaternion::identity();
 			ozz::math::Float3     bindTrans = ozz::math::Float3(0.f, 0.f, 0.f);
 		};
@@ -187,15 +190,22 @@ namespace OSF::Serialization
 				const float px = c.readPod<float>(1);
 				const float py = c.readPod<float>(1);
 				const float pz = c.readPod<float>(1);
-				c.readPod<uint32_t>(1);                  // boneType
+				const uint32_t boneType = c.readPod<uint32_t>(1);   // boneType (1 = procedural twist bone)
 				nameOffsets[idx] = c.readPod<uint64_t>(1);
 				const int32_t parent = c.readPod<int32_t>(1);
-				c.i += 4 * 7;                            // twistMqn, twistDrv, pad01, mirror, term05, twistW, pad02
-				c.readPod<float>(1);                     // unkScalar
-				c.readPod<int32_t>(1);                   // pad03
+				c.readPod<int32_t>(1);                              // twistMqn
+				const int32_t twistDriver = c.readPod<int32_t>(1);  // twistDrv
+				c.i += 4 * 3;                                       // pad01, mirror, term05
+				const float twistWeight = c.readPod<float>(1);      // twistW
+				c.readPod<int32_t>(1);                              // pad02
+				c.readPod<float>(1);                                // unkScalar
+				c.readPod<int32_t>(1);                              // pad03
 				auto& bone = a_out.bones[idx];
 				bone.parent = parent;
-				bone.bindRot = { lrx, lry, lrz, lrw };   // rig stores W,X,Y,Z -> ozz x,y,z,w
+				bone.boneType = boneType;
+				bone.twistDriver = twistDriver;
+				bone.twistWeight = twistWeight;
+				bone.bindRot = { lrx, lry, lrz, lrw };              // rig stores W,X,Y,Z -> ozz x,y,z,w
 				bone.bindTrans = ozz::math::Float3(px, py, pz);
 			}
 			if (!c.ok) {
@@ -285,6 +295,30 @@ namespace OSF::Serialization
 			}
 			auto result = std::make_shared<Animation::OzzSkeleton>();
 			result->data = std::move(skeleton);
+
+			constexpr uint32_t kTwistBoneType = 1;
+			std::unordered_map<std::string_view, std::uint16_t> ozzByName;
+			const auto jointNames = result->data->joint_names();
+			ozzByName.reserve(jointNames.size());
+			for (std::size_t i = 0; i < jointNames.size(); ++i) {
+				ozzByName.emplace(jointNames[i], static_cast<std::uint16_t>(i));
+			}
+			for (std::size_t i = 0; i < boneCount; ++i) {
+				const auto& bone = a_rig.bones[i];
+				if (bone.boneType != kTwistBoneType) {
+					continue;
+				}
+				if (bone.twistDriver < 0 || static_cast<std::size_t>(bone.twistDriver) >= boneCount ||
+					static_cast<std::size_t>(bone.twistDriver) == i ||
+					!std::isfinite(bone.twistWeight) || bone.twistWeight == 0.0f) {
+					continue;
+				}
+				const auto twistIt = ozzByName.find(bone.name);
+				const auto driverIt = ozzByName.find(a_rig.bones[static_cast<std::size_t>(bone.twistDriver)].name);
+				if (twistIt != ozzByName.end() && driverIt != ozzByName.end() && twistIt->second != driverIt->second) {
+					result->twistDrivers.push_back({ twistIt->second, driverIt->second, bone.twistWeight });
+				}
+			}
 			return result;
 		}
 

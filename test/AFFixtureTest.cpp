@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -94,6 +95,9 @@ namespace
 		std::int32_t parent;
 		std::array<float, 3> position{};
 		std::array<float, 4> rotation{ 1, 0, 0, 0 };  // rig uses WXYZ
+		std::uint32_t boneType = 0xFFFFFFFFu;
+		std::int32_t twistDriver = -1;
+		float twistWeight = 0.0f;
 	};
 	Bytes Rig(const std::vector<Bone>& a_bones)
 	{
@@ -108,8 +112,12 @@ namespace
 			const auto off = 80 + i * 96;
 			for (std::size_t j = 0; j < 4; ++j) Float(bytes, off + j * 4, a_bones[i].rotation[j]);
 			for (std::size_t j = 0; j < 3; ++j) Float(bytes, off + 32 + j * 4, a_bones[i].position[j]);
+			Put(bytes, off + 44, a_bones[i].boneType, 4);
 			Put(bytes, off + 48, bytes.size(), 8);
 			Put(bytes, off + 56, static_cast<std::uint32_t>(a_bones[i].parent), 4);
+			Put(bytes, off + 60, static_cast<std::uint32_t>(-1), 4);
+			Put(bytes, off + 64, static_cast<std::uint32_t>(a_bones[i].twistDriver), 4);
+			Float(bytes, off + 80, a_bones[i].twistWeight);
 			Text(bytes, a_bones[i].name);
 			bytes.push_back(0);
 		}
@@ -580,6 +588,53 @@ int main()
 			[] { return std::optional{ ReorderedRig() }; });
 		Check(Success(res3p) && res3p.skeleton != res1p.skeleton && res3p.skeleton->data->num_joints() == 3,
 			"1P and 3P rig keys isolate AFImport cache entries");
+	});
+	Run("procedural twist bone drivers parse and remap to ozz joint indices", [] {
+		// Deliberately out-of-order rig so ozz SkeletonBuilder remaps every joint index.
+		// Rig order: 0=R_Biceps_Twist (child/counter of 2), 1=R_Wrist_Twist (sibling/co of 4),
+		//            2=R_Biceps, 3=R_Forearm, 4=R_Wrist, 5=Root, plus invalid twist entries.
+		std::vector<Bone> bones{
+			{ "R_Biceps_Twist", 2, { 0.02f, 0, 0 }, { 1, 0, 0, 0 }, 1u, 2, -0.80f },
+			{ "R_Wrist_Twist", 3, { 0.035f, 0, 0 }, { 1, 0, 0, 0 }, 1u, 4, 0.30f },
+			{ "R_Biceps", 5, { 0.194f, 0, 0 } },
+			{ "R_Forearm", 2, { 0.271f, 0, 0 } },
+			{ "R_Wrist", 3, { 0.240f, 0, 0 } },
+			{ "Root", -1, { 0, 0, 0 } },
+			{ "BadOutOfRange", 5, {}, { 1, 0, 0, 0 }, 1u, 99, -0.50f },
+			{ "BadSelfDriver", 5, {}, { 1, 0, 0, 0 }, 1u, 7, -0.50f },
+			{ "BadZeroWeight", 5, {}, { 1, 0, 0, 0 }, 1u, 2, 0.0f },
+			{ "BadNanWeight", 5, {}, { 1, 0, 0, 0 }, 1u, 2, std::numeric_limits<float>::quiet_NaN() },
+			{ "NonTwistType", 5, {}, { 1, 0, 0, 0 }, 0u, 2, -0.50f },
+		};
+		Bytes clip(64);
+		std::memcpy(clip.data(), "AF  ", 4);
+		Float(clip, 8, 1.0f);
+		Put(clip, 40, 1, 2);
+		Put(clip, 42, bones.size(), 2);
+		Put(clip, 44, 2, 2);
+		Put(clip, 46, 2, 2);
+		Align(clip, 4);
+		clip.insert(clip.end(), { static_cast<std::uint8_t>(bones.size()), 0 });
+
+		const auto res = Load(clip, Rig(bones), "twist-driver-fixture");
+		if (!Success(res)) return;
+		const auto& skel = *res.skeleton->data;
+		const auto names = skel.joint_names();
+		const auto& drivers = res.skeleton->twistDrivers;
+		if (!Check(drivers.size() == 2, "only valid boneType=1 twist entries are kept")) return;
+		Check(std::string_view(names[drivers[0].twistJoint]) == "R_Biceps_Twist" &&
+			std::string_view(names[drivers[0].driverJoint]) == "R_Biceps",
+			"biceps twist remaps to post-builder ozz joint indices");
+		Near(drivers[0].weight, -0.80f, "biceps twist keeps signed negative weight");
+		Check(std::string_view(names[drivers[1].twistJoint]) == "R_Wrist_Twist" &&
+			std::string_view(names[drivers[1].driverJoint]) == "R_Wrist",
+			"wrist twist remaps to post-builder ozz joint indices");
+		Near(drivers[1].weight, 0.30f, "wrist twist keeps signed positive weight");
+		// Existing non-twist rigs leave twistDrivers empty.
+		const auto plain = AFImport::LoadAnimation("plain-rig", Clip(), "plain-fixture-rig",
+			[] { return std::optional{ ReorderedRig() }; });
+		Check(Success(plain) && plain.skeleton->twistDrivers.empty(),
+			"rigs without boneType=1 bones produce no twist drivers");
 	});
 	AFImport::ClearCache();
 	return OSF::Test::Finish("AF/BA2 fixtures");

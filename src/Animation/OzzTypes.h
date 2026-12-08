@@ -4,8 +4,10 @@
 // Ported in reduced form from NativeAnimationFrameworkSF (Animation/Ozz.h, Util/Ozz.h) 
 // https://github.com/Deweh/NativeAnimationFrameworkSF
 
+#include <cstdint>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "ozz/animation/runtime/animation.h"
 #include "ozz/animation/runtime/skeleton.h"
@@ -16,9 +18,17 @@
 
 namespace OSF::Animation
 {
+	struct TwistDriver
+	{
+		std::uint16_t twistJoint = 0;   // ozz joint index (e.g. R_Biceps_Twist)
+		std::uint16_t driverJoint = 0;  // ozz joint index (e.g. R_Biceps)
+		float         weight = 0.0f;    // signed twist multiplier from skeleton.rig (e.g. -0.80, +0.30)
+	};
+
 	struct OzzSkeleton
 	{
 		ozz::unique_ptr<ozz::animation::Skeleton> data;
+		std::vector<TwistDriver>                  twistDrivers;
 		bool flatHumanExport = false;
 
 		bool IsNonBodyRigNode(std::string_view a_lowerName) const
