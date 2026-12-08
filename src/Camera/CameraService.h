@@ -92,6 +92,7 @@ namespace OSF::Camera
 		{
 			kNone,
 			kSceneOrbit,
+			kSceneOrbitPaused,
 			kFirstPersonExitGlide
 		};
 

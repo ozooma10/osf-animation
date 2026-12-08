@@ -72,6 +72,7 @@ namespace OSF::Input
 		{
 			// The engine won't route input to a self-driven FreeFly state while the player is a pinned participant.
 			std::atomic_bool           captureMouse{ false };
+			std::atomic<std::uint64_t> captureGeneration{ 0 };
 			std::atomic<std::uint32_t> inputRouting{ 0 };  // consumer-selected API::InputRouting flags
 			std::atomic_bool           nativeFreeCamGamepad{ false };
 			std::atomic_bool           keyboardPanAllowed{ true };
@@ -81,6 +82,8 @@ namespace OSF::Input
 			std::atomic<float> mouseWheel{ 0.0f };  // notches (+ = up / zoom in)
 			std::atomic_bool   mouseRightHeld{ false };
 			std::atomic_bool   mouseRightDoubleClick{ false };
+			// Thunk-thread-only RMB double-click state (never mutated by SetMouseCapture).
+			std::uint64_t      seenCaptureGeneration{ 0 };
 			std::uint64_t      lastRmbPressNs{ 0 };
 			float              rmbPressTravel{ 0.0f };
 
@@ -116,8 +119,6 @@ namespace OSF::Input
 				mouseWheel.store(0.0f, std::memory_order_relaxed);
 				mouseRightHeld.store(false, std::memory_order_relaxed);
 				mouseRightDoubleClick.store(false, std::memory_order_relaxed);
-				lastRmbPressNs = 0;
-				rmbPressTravel = 0.0f;
 				keyboardPanAllowed.store(true, std::memory_order_relaxed);
 			}
 
@@ -265,9 +266,15 @@ namespace OSF::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
+			const auto capGen = g_orbit.captureGeneration.load(std::memory_order_acquire);
+			if (capGen != g_orbit.seenCaptureGeneration) {
+				g_orbit.seenCaptureGeneration = capGen;
+				g_orbit.lastRmbPressNs = 0;
+				g_orbit.rmbPressTravel = 0.0f;
+			}
 			InputRoutingContext ctx;
 			ctx.legacyButtons = g_director.active.load(std::memory_order_relaxed) && !API::UsesContextualSceneHotkeys();
-			ctx.captureMouse = g_orbit.captureMouse.load(std::memory_order_relaxed);
+			ctx.captureMouse = g_orbit.captureMouse.load(std::memory_order_acquire);
 			ctx.routingFlags = g_orbit.inputRouting.load(std::memory_order_relaxed);
 			ctx.nativeFreeCamGamepad = g_orbit.nativeFreeCamGamepad.load(std::memory_order_relaxed);
 			// Idle frames skip the menu query; every consumer below is gated on one of these.
@@ -282,6 +289,9 @@ namespace OSF::Input
 				if (route.resetOrbitInputs) {
 					g_orbit.ResetGamepad();
 					g_orbit.mouseRightHeld.store(false, std::memory_order_relaxed);
+					g_orbit.mouseRightDoubleClick.store(false, std::memory_order_relaxed);
+					g_orbit.lastRmbPressNs = 0;
+					g_orbit.rmbPressTravel = 0.0f;
 				}
 			}
 			if (route.engaged && !ctx.menuOwnsInput) {
@@ -487,21 +497,26 @@ namespace OSF::Input
 
 	void InputService::SetMouseCapture(bool a_on)
 	{
-		g_orbit.captureMouse.store(a_on, std::memory_order_relaxed);
-		if (!a_on) {
-			g_orbit.ResetMouse();
-			g_orbit.ResetGamepad();
-		}
+		g_orbit.captureGeneration.fetch_add(1, std::memory_order_acq_rel);
+		g_orbit.captureMouse.store(a_on, std::memory_order_release);
+		g_orbit.ResetMouse();
+		g_orbit.ResetGamepad();
 	}
 
 	void InputService::InjectOrbitDelta(float a_dx, float a_dy, float a_wheel)
 	{
-		if (!g_orbit.captureMouse.load(std::memory_order_relaxed)) {
+		if (!g_orbit.captureMouse.load(std::memory_order_acquire)) {
 			return;  // inactive input must not bank deltas
 		}
-		g_orbit.mouseDx.fetch_add(a_dx, std::memory_order_relaxed);
-		g_orbit.mouseDy.fetch_add(a_dy, std::memory_order_relaxed);
-		g_orbit.mouseWheel.fetch_add(a_wheel, std::memory_order_relaxed);
+		if (std::isfinite(a_dx) && a_dx != 0.0f) {
+			g_orbit.mouseDx.fetch_add(a_dx, std::memory_order_relaxed);
+		}
+		if (std::isfinite(a_dy) && a_dy != 0.0f) {
+			g_orbit.mouseDy.fetch_add(a_dy, std::memory_order_relaxed);
+		}
+		if (std::isfinite(a_wheel) && a_wheel != 0.0f) {
+			g_orbit.mouseWheel.fetch_add(a_wheel, std::memory_order_relaxed);
+		}
 	}
 
 	void InputService::SetInputRouting(std::uint32_t a_flags)

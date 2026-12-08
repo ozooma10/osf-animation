@@ -362,12 +362,17 @@ namespace OSF::Camera::Bridge
 
 	float ProbeWorldCollision(const Vec3& a_pivot, const Vec3& a_desiredPos, float a_sphereRadius, void* a_userData)
 	{
+		if (!std::isfinite(a_pivot.x) || !std::isfinite(a_pivot.y) || !std::isfinite(a_pivot.z) ||
+			!std::isfinite(a_desiredPos.x) || !std::isfinite(a_desiredPos.y) || !std::isfinite(a_desiredPos.z) ||
+			!std::isfinite(a_sphereRadius) || a_sphereRadius < 0.0f) {
+			return 0.0f;
+		}
 		const float dx = a_desiredPos.x - a_pivot.x;
 		const float dy = a_desiredPos.y - a_pivot.y;
 		const float dz = a_desiredPos.z - a_pivot.z;
 		const float desiredDist = std::sqrt(dx * dx + dy * dy + dz * dz);
-		if (desiredDist <= 1e-3f) {
-			return desiredDist;
+		if (!std::isfinite(desiredDist) || desiredDist <= 1e-3f) {
+			return std::isfinite(desiredDist) ? desiredDist : 0.0f;
 		}
 
 		auto* fn = g_checkCameraCollision.load(std::memory_order_acquire);
@@ -438,7 +443,9 @@ namespace OSF::Camera::Bridge
 
 	void WriteFreeFlyPose(void* a_state, const Vec3& a_pos, const Quat4& a_quat)
 	{
-		if (!RawLayoutSupport() || !a_state) {
+		if (!RawLayoutSupport() || !a_state ||
+			!std::isfinite(a_pos.x) || !std::isfinite(a_pos.y) || !std::isfinite(a_pos.z) ||
+			!std::isfinite(a_quat.w) || !std::isfinite(a_quat.x) || !std::isfinite(a_quat.y) || !std::isfinite(a_quat.z)) {
 			return;
 		}
 		auto* base = reinterpret_cast<std::byte*>(a_state);
@@ -476,7 +483,9 @@ namespace OSF::Camera::Bridge
 
 	bool WriteFreeWalkPose(void* a_state, const Vec3& a_pos, float a_orbitYaw, float a_orbitPitch)
 	{
-		if (!RawLayoutSupport() || !VptrMatches(a_state, RE::VTABLE::FreeWalkCameraState[0])) {
+		if (!RawLayoutSupport() || !VptrMatches(a_state, RE::VTABLE::FreeWalkCameraState[0]) ||
+			!std::isfinite(a_pos.x) || !std::isfinite(a_pos.y) || !std::isfinite(a_pos.z) ||
+			!std::isfinite(a_orbitYaw) || !std::isfinite(a_orbitPitch)) {
 			return false;
 		}
 		float sfYaw = 0.0f;

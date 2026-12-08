@@ -15,6 +15,11 @@ namespace OSF::Camera
 			return std::isfinite(a_v.x) && std::isfinite(a_v.y) && std::isfinite(a_v.z);
 		}
 
+		float SanitizeFinite(float a_value, float a_fallback = 0.0f) noexcept
+		{
+			return std::isfinite(a_value) ? a_value : a_fallback;
+		}
+
 		float Length(const Vec3& a_v)
 		{
 			return std::sqrt(a_v.x * a_v.x + a_v.y * a_v.y + a_v.z * a_v.z);
@@ -448,15 +453,19 @@ namespace OSF::Camera
 
 	void OrbitCamera::Enter(const OrbitEnterSeed& a_seed, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
-		const float newFloorZ = a_seed.castFloorZ + _cfg.floorMargin;
+		const Vec3  fallbackOrigin = IsFiniteVec(a_seed.fallbackOrigin) ? a_seed.fallbackOrigin : Vec3{};
+		const float fallbackHeading = SanitizeFinite(a_seed.fallbackHeading, 0.0f);
+		const float castFloorZ = SanitizeFinite(a_seed.castFloorZ, fallbackOrigin.z);
+		const float castSpread = std::max(0.0f, SanitizeFinite(a_seed.castSpread, 0.0f));
+		const float newFloorZ = castFloorZ + _cfg.floorMargin;
 		Vec3        targetCentroid = IsFiniteVec(a_seed.castCentroid) ? a_seed.castCentroid : Vec3{
-			a_seed.fallbackOrigin.x, a_seed.fallbackOrigin.y, a_seed.fallbackOrigin.z + 1.0f
+			fallbackOrigin.x, fallbackOrigin.y, fallbackOrigin.z + 1.0f
 		};
 		targetCentroid.z = std::max(targetCentroid.z, newFloorZ + 0.10f);
 
 		// Determine if we have a usable live camera pose for seamless entry.
 		bool  useLiveCamera = false;
-		float liveYaw = a_seed.fallbackHeading;
+		float liveYaw = fallbackHeading;
 		float livePitch = -_cfg.defaultElevation;
 		if (!a_seed.alreadyActive && a_seed.hasLiveCamera &&
 			IsFiniteVec(a_seed.liveCameraPos) && Distance(a_seed.liveCameraPos, targetCentroid) <= 25.0f &&
@@ -465,12 +474,12 @@ namespace OSF::Camera
 		}
 
 		const float desiredRadius = std::clamp(
-			std::max(_cfg.defaultRadius, a_seed.castSpread * _cfg.frameFitFactor),
+			std::max(_cfg.defaultRadius, castSpread * _cfg.frameFitFactor),
 			_cfg.minRadius, _cfg.maxRadius);
 		const float desiredElevation = std::clamp(_cfg.defaultElevation, _cfg.elevMin, _cfg.elevMax);
 
 		// Compute side-on cast framing target, preferring the unobstructed side when walls are nearby.
-		const float refYaw = a_seed.alreadyActive ? _azimuth : (useLiveCamera ? liveYaw : a_seed.fallbackHeading);
+		const float refYaw = a_seed.alreadyActive ? _azimuth : (useLiveCamera ? liveYaw : fallbackHeading);
 		float       desiredAzimuth = refYaw;
 
 		const auto probeAngleClearance = [&](float a_az) -> float {
@@ -487,7 +496,7 @@ namespace OSF::Camera
 			return std::isfinite(d) ? std::clamp(d, 0.0f, desiredRadius) : desiredRadius;
 		};
 
-		if (a_seed.hasLongAxis) {
+		if (a_seed.hasLongAxis && std::isfinite(a_seed.longAxisX) && std::isfinite(a_seed.longAxisY)) {
 			const float lenSq = a_seed.longAxisX * a_seed.longAxisX + a_seed.longAxisY * a_seed.longAxisY;
 			if (lenSq > _cfg.axisMinSq) {
 				const float axisYaw = std::atan2(-a_seed.longAxisX, a_seed.longAxisY);
@@ -598,16 +607,16 @@ namespace OSF::Camera
 		if (useLiveCamera) {
 			SeedPoseFromLiveRay(a_seed.liveCameraPos, liveYaw, livePitch, targetCentroid, {});
 		} else {
-			_azimuth = a_seed.fallbackHeading;
+			_azimuth = fallbackHeading;
 			_elevation = desiredElevation;
 			_radius = _cfg.defaultRadius;
 			_collisionRadius = _radius;
 			_velCollisionRadius = 0.0f;
 			_wallClamped = false;
 			_trackedPivot = {
-				a_seed.fallbackOrigin.x,
-				a_seed.fallbackOrigin.y,
-				std::max(a_seed.fallbackOrigin.z + 1.0f, newFloorZ + 0.10f)
+				fallbackOrigin.x,
+				fallbackOrigin.y,
+				std::max(fallbackOrigin.z + 1.0f, newFloorZ + 0.10f)
 			};
 		}
 
@@ -660,6 +669,16 @@ namespace OSF::Camera
 	OrbitPose OrbitCamera::Step(float a_dt, const OrbitInput& a_input, OrbitCollisionProbe a_probe, void* a_probeData)
 	{
 		const float dt = std::isfinite(a_dt) ? std::clamp(a_dt, 0.0f, 0.1f) : 0.0f;
+		const float mouseDx = SanitizeFinite(a_input.mouseDx);
+		const float mouseDy = SanitizeFinite(a_input.mouseDy);
+		const float mouseWheel = SanitizeFinite(a_input.mouseWheel);
+		const float padRightX = SanitizeFinite(a_input.padRightX);
+		const float padRightY = SanitizeFinite(a_input.padRightY);
+		const float padLeftX = SanitizeFinite(a_input.padLeftX);
+		const float padLeftY = SanitizeFinite(a_input.padLeftY);
+		const float padHeight = SanitizeFinite(a_input.padHeight);
+		const float padZoom = SanitizeFinite(a_input.padZoom);
+		const float focusHeightDelta = SanitizeFinite(a_input.focusHeightDelta);
 
 		// 1. Update live floor, bone-locked focus controls (W/S height, A/D actor focus, recenter),
 		//    and live bone-centroid tracking.
@@ -674,7 +693,7 @@ namespace OSF::Camera
 		}
 
 		bool focusChangedThisStep = false;
-		const float heightInput = std::clamp(a_input.focusHeightDelta + a_input.padHeight, -1.0f, 1.0f);
+		const float heightInput = std::clamp(focusHeightDelta + padHeight, -1.0f, 1.0f);
 		if (a_input.recenterFraming) {
 			const float defaultT = std::clamp(_cfg.defaultFocusBodyT, 0.0f, 1.0f);
 			if (_focusActorId != 0 || std::abs(_focusBodyT - defaultT) > 1e-4f) {
@@ -736,7 +755,7 @@ namespace OSF::Camera
 		float stickYaw = 0.0f;
 		float stickPitch = 0.0f;
 		{
-			const float r = std::hypot(a_input.padRightX, a_input.padRightY);
+			const float r = std::hypot(padRightX, padRightY);
 			if (r > _cfg.padStickDeadzone) {
 				const float mag = std::clamp((r - _cfg.padStickDeadzone) / (1.0f - _cfg.padStickDeadzone), 0.0f, 1.0f);
 				if (mag >= _cfg.padBoostThreshold) {
@@ -747,8 +766,8 @@ namespace OSF::Camera
 				const float boostT = (_cfg.padBoostRampSecs > 1e-4f) ? (_padBoostTime / _cfg.padBoostRampSecs) : 0.0f;
 				const float boost = 1.0f + (_cfg.padBoostMaxScale - 1.0f) * boostT;
 				const float curved = std::pow(mag, _cfg.padStickExponent) * boost;
-				stickYaw = (a_input.padRightX / r) * curved;
-				stickPitch = (a_input.padRightY / r) * curved;
+				stickYaw = (padRightX / r) * curved;
+				stickPitch = (padRightY / r) * curved;
 			} else {
 				_padBoostTime = 0.0f;
 			}
@@ -758,8 +777,8 @@ namespace OSF::Camera
 		const float sensScale = std::isfinite(a_input.mouseSensScale)
 			? std::clamp(a_input.mouseSensScale, 0.2f, 4.0f)
 			: 1.0f;
-		const float orbitMouseDx = a_input.mousePanHeld ? 0.0f : a_input.mouseDx;
-		const float orbitMouseDy = a_input.mousePanHeld ? 0.0f : a_input.mouseDy;
+		const float orbitMouseDx = a_input.mousePanHeld ? 0.0f : mouseDx;
+		const float orbitMouseDy = a_input.mousePanHeld ? 0.0f : mouseDy;
 		const bool  hasAngleInput =
 			orbitMouseDx != 0.0f || orbitMouseDy != 0.0f || stickYaw != 0.0f || stickPitch != 0.0f;
 		float stepAngDelta = 0.0f;
@@ -813,7 +832,7 @@ namespace OSF::Camera
 		}
 
 		// 4. Apply multiplicative zoom (mouse wheel + gamepad shoulders).
-		const bool hasZoomInput = a_input.mouseWheel != 0.0f || a_input.padZoom != 0.0f;
+		const bool hasZoomInput = mouseWheel != 0.0f || padZoom != 0.0f;
 		if (hasZoomInput) {
 			_userSteered = true;
 			if (_zoomReframing) {
@@ -823,17 +842,17 @@ namespace OSF::Camera
 			}
 			// If wall collision pulled the camera closer than _targetRadius, zooming IN should respond
 			// on the very first scroll notch instead of eating dead notches above the wall distance.
-			const bool zoomingIn = a_input.mouseWheel > 0.0f || a_input.padZoom > 0.0f;
+			const bool zoomingIn = mouseWheel > 0.0f || padZoom > 0.0f;
 			if (zoomingIn && _wallClamped && _collisionRadius < _targetRadius - 0.10f) {
 				_targetRadius = std::max(_collisionRadius, _cfg.minRadius);
 				_radius = std::min(_radius, _targetRadius);
 				_velRadius = 0.0f;
 			}
-			if (a_input.mouseWheel != 0.0f) {
-				_targetRadius *= std::pow(_cfg.wheelZoomFactor, a_input.mouseWheel);
+			if (mouseWheel != 0.0f) {
+				_targetRadius *= std::pow(_cfg.wheelZoomFactor, mouseWheel);
 			}
-			if (a_input.padZoom != 0.0f) {
-				_targetRadius *= std::exp(-a_input.padZoom * _cfg.padZoomRate * dt);
+			if (padZoom != 0.0f) {
+				_targetRadius *= std::exp(-padZoom * _cfg.padZoomRate * dt);
 			}
 			_targetRadius = std::clamp(_targetRadius, _cfg.minRadius, _cfg.maxRadius);
 		}
@@ -843,20 +862,20 @@ namespace OSF::Camera
 		if (!a_input.recenterFraming) {
 			float panRightMeters = 0.0f;
 			float panUpMeters = 0.0f;
-			if (a_input.mousePanHeld && (a_input.mouseDx != 0.0f || a_input.mouseDy != 0.0f)) {
+			if (a_input.mousePanHeld && (mouseDx != 0.0f || mouseDy != 0.0f)) {
 				const float userSens = std::clamp(_cfg.userSensitivity, 0.25f, 3.0f);
 				const float panScale = _radius * _cfg.baseYawSens * sensScale * userSens * _cfg.rmbPanGain;
-				panRightMeters += a_input.mouseDx * panScale;
-				panUpMeters += (-a_input.mouseDy) * panScale;  // screen-up: mouse up shifts framing up
+				panRightMeters += mouseDx * panScale;
+				panUpMeters += (-mouseDy) * panScale;  // screen-up: mouse up shifts framing up
 			}
 			{
-				const float r = std::hypot(a_input.padLeftX, a_input.padLeftY);
+				const float r = std::hypot(padLeftX, padLeftY);
 				if (r > _cfg.panDeadzone && dt > 0.0f) {
 					const float mag = std::clamp((r - _cfg.panDeadzone) / (1.0f - _cfg.panDeadzone), 0.0f, 1.0f);
 					const float radiusScale = std::clamp(_radius / std::max(_cfg.defaultRadius, 0.5f), 0.45f, 1.8f);
 					const float step = _cfg.padPanSpeed * radiusScale * dt;
-					panRightMeters += (a_input.padLeftX / r) * mag * step;
-					panUpMeters += (a_input.padLeftY / r) * mag * step;
+					panRightMeters += (padLeftX / r) * mag * step;
+					panUpMeters += (padLeftY / r) * mag * step;
 				}
 			}
 			if (panRightMeters != 0.0f || panUpMeters != 0.0f) {

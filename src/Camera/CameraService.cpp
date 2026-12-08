@@ -80,7 +80,8 @@ namespace OSF::Camera
 	bool CameraService::OnFreeFlyGetRotation(void* a_state, Quat4& a_outQuat)
 	{
 		auto& svc = CameraService::GetSingleton();
-		if (svc.driverMode.load(std::memory_order_acquire) == DriverMode::kNone) {
+		const auto mode = svc.driverMode.load(std::memory_order_acquire);
+		if (mode != DriverMode::kSceneOrbit && mode != DriverMode::kFirstPersonExitGlide) {
 			return false;
 		}
 		return svc.ReadActivePoseRotation(a_state, a_outQuat);
@@ -89,7 +90,8 @@ namespace OSF::Camera
 	bool CameraService::OnFreeFlyGetTranslation(void* a_state, Vec3& a_outPos)
 	{
 		auto& svc = CameraService::GetSingleton();
-		if (svc.driverMode.load(std::memory_order_acquire) == DriverMode::kNone) {
+		const auto mode = svc.driverMode.load(std::memory_order_acquire);
+		if (mode != DriverMode::kSceneOrbit && mode != DriverMode::kFirstPersonExitGlide) {
 			return false;
 		}
 		return svc.ReadActivePoseTranslation(a_state, a_outPos);
@@ -144,14 +146,18 @@ namespace OSF::Camera
 
 	void CameraService::StopOrbitDriver(bool a_captureExitHandback)
 	{
-		DriverMode expected = DriverMode::kSceneOrbit;
-		if (!driverMode.compare_exchange_strong(expected, DriverMode::kNone, std::memory_order_acq_rel)) {
-			return;
+		DriverMode cur = driverMode.load(std::memory_order_acquire);
+		while (cur == DriverMode::kSceneOrbit || cur == DriverMode::kSceneOrbitPaused) {
+			if (driverMode.compare_exchange_weak(cur, DriverMode::kNone, std::memory_order_acq_rel)) {
+				Input::InputService::GetSingleton().SetMouseCapture(false);
+				std::scoped_lock dl{ driveLock };
+				exitHandback = (a_captureExitHandback && cur == DriverMode::kSceneOrbit && lastOrbitPose.valid)
+					? lastOrbitPose
+					: OrbitPoseSnapshot{};
+				lastOrbitPose = {};
+				return;
+			}
 		}
-		Input::InputService::GetSingleton().SetMouseCapture(false);
-		std::scoped_lock dl{ driveLock };
-		exitHandback = (a_captureExitHandback && lastOrbitPose.valid) ? lastOrbitPose : OrbitPoseSnapshot{};
-		lastOrbitPose = {};
 	}
 
 	void CameraService::ReconcilePlayerFreeCamOnSceneRetarget()
@@ -367,7 +373,8 @@ namespace OSF::Camera
 				if (!camera) {
 					return;
 				}
-				const bool wasDriving = driverMode.load(std::memory_order_acquire) == DriverMode::kSceneOrbit;
+				const auto curMode = driverMode.load(std::memory_order_acquire);
+				const bool wasDriving = curMode == DriverMode::kSceneOrbit || curMode == DriverMode::kSceneOrbitPaused;
 				// Capture the live camera pose BEFORE switching to kFreeFly so fresh enters swoop seamlessly.
 				Vec3 liveCamPos{};
 				Vec3 liveCamFwd{};
@@ -473,12 +480,17 @@ namespace OSF::Camera
 			Input::InputService::GetSingleton().SetNativeFreeCamGamepad(a_gamepadPassthrough);
 			OrbitPoseSnapshot handoffPose{};
 			if (a_gamepadPassthrough) {
-				DriverMode expected = DriverMode::kSceneOrbit;
-				if (driverMode.compare_exchange_strong(expected, DriverMode::kNone, std::memory_order_acq_rel)) {
-					Input::InputService::GetSingleton().SetMouseCapture(false);
-					std::scoped_lock dl{ driveLock };
-					handoffPose = lastOrbitPose;
-					lastOrbitPose = {};
+				DriverMode cur = driverMode.load(std::memory_order_acquire);
+				while (cur == DriverMode::kSceneOrbit || cur == DriverMode::kSceneOrbitPaused) {
+					if (driverMode.compare_exchange_weak(cur, DriverMode::kNone, std::memory_order_acq_rel)) {
+						Input::InputService::GetSingleton().SetMouseCapture(false);
+						std::scoped_lock dl{ driveLock };
+						if (cur == DriverMode::kSceneOrbit) {
+							handoffPose = lastOrbitPose;
+						}
+						lastOrbitPose = {};
+						break;
+					}
 				}
 			}
 			if (nativeFreeCamActive.exchange(true, std::memory_order_relaxed)) {
@@ -602,7 +614,8 @@ namespace OSF::Camera
 		// Scene cleanup can release the hold before this task drains. Resolve the handback
 		// directly here so seamless transitions consume the exit snapshot without a 1-frame snap.
 		QueueTask([this]() {
-			if (!nativeFreeCamActive.load(std::memory_order_acquire)) {
+			if (!nativeFreeCamActive.load(std::memory_order_acquire) ||
+			    driverMode.load(std::memory_order_acquire) == DriverMode::kFirstPersonExitGlide) {
 				return;
 			}
 			Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
@@ -741,13 +754,16 @@ namespace OSF::Camera
 		if (a_mode == PlayerFreeCamReturn::kNone) {
 			return;
 		}
+		const auto myModeEpoch = modeEpoch.load(std::memory_order_acquire);
 		if (a_mode == PlayerFreeCamReturn::kSceneOrbit) {
 			// Keep TFC's renderer flags, return the gamepad to OSF, and swoop smoothly from the live
 			// FreeWalk pose back into the retained scene orbit in kFreeFly (zero snap on MMB-OFF).
-			QueueTask([this]() {
+			QueueTask([this, myModeEpoch]() {
+				const auto mode = driverMode.load(std::memory_order_acquire);
 				if (!suppressBounce.load(std::memory_order_relaxed) ||
 				    !nativeFreeCamActive.load(std::memory_order_relaxed) ||
-				    driverMode.load(std::memory_order_acquire) != DriverMode::kSceneOrbit) {
+				    modeEpoch.load(std::memory_order_acquire) != myModeEpoch ||
+				    (mode != DriverMode::kSceneOrbitPaused && mode != DriverMode::kSceneOrbit)) {
 					return;
 				}
 				Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
@@ -771,6 +787,7 @@ namespace OSF::Camera
 						PublishFreeFlyPoseLocked(state, orbitCamera.Step(0.0f, {}));
 					}
 				}
+				driverMode.store(DriverMode::kSceneOrbit, std::memory_order_release);
 				Input::InputService::GetSingleton().SetMouseCapture(true);
 				REX::DEBUG("[Camera] native free camera smoothly handed back to the prior native-assisted scene orbit");
 			});
@@ -778,8 +795,9 @@ namespace OSF::Camera
 		}
 		// The scene still holds vanity, so releasing only the ref-count would leave TFC live; exit it explicitly.
 		NativeFreeCamExit();
-		QueueTask([this, a_mode]() {
-			if (!suppressBounce.load(std::memory_order_relaxed)) {
+		QueueTask([this, a_mode, myModeEpoch]() {
+			if (!suppressBounce.load(std::memory_order_relaxed) ||
+			    modeEpoch.load(std::memory_order_acquire) != myModeEpoch) {
 				return;
 			}
 			auto* camera = RE::PlayerCamera::GetSingleton();
@@ -914,8 +932,7 @@ namespace OSF::Camera
 				// Only the inspection hold remains after a scene released a non-orbit camera: hand back to the inspection orbit.
 				inspectionHandback = ownership.overrideCount == 1 &&
 				                     ownership.inspectionOrbitHolds != 0 &&
-				                     driverMode.load(std::memory_order_relaxed) != DriverMode::kSceneOrbit &&
-				                     !nativeFreeCamActive.load(std::memory_order_relaxed);
+				                     driverMode.load(std::memory_order_acquire) != DriverMode::kSceneOrbit;
 			} else {
 				released = true;
 				hasHold = ownership.holdCount > 0;
@@ -984,13 +1001,15 @@ namespace OSF::Camera
 			playerFreeCamReturn.store(returnMode, std::memory_order_relaxed);
 			AcquireStateOverride();
 			if (returnMode == PlayerFreeCamReturn::kSceneOrbit && nativeActive) {
-				// Orbit state is retained (FreeFly hook pauses outside kFreeFly); seed FreeWalk from our
-				// live orbit pose so MMB-ON starts right at the current shot with zero jump.
+				// Pause the orbit driver while FreeWalk owns the camera so SceneOrbitPose never serves stale coordinates.
+				DriverMode expected = DriverMode::kSceneOrbit;
+				driverMode.compare_exchange_strong(expected, DriverMode::kSceneOrbitPaused, std::memory_order_acq_rel);
 				Input::InputService::GetSingleton().SetMouseCapture(false);
 				Input::InputService::GetSingleton().SetNativeFreeCamGamepad(true);
 				QueueTask([this]() {
 					if (!suppressBounce.load(std::memory_order_relaxed) ||
-					    !nativeFreeCamActive.load(std::memory_order_relaxed)) {
+					    !nativeFreeCamActive.load(std::memory_order_relaxed) ||
+					    driverMode.load(std::memory_order_acquire) != DriverMode::kSceneOrbitPaused) {
 						return;
 					}
 					auto* camera = RE::PlayerCamera::GetSingleton();
@@ -1001,6 +1020,7 @@ namespace OSF::Camera
 					{
 						std::scoped_lock dl{ driveLock };
 						snap = lastOrbitPose;
+						lastOrbitPose = {};
 					}
 					if (!snap.valid) {
 						Vec3  pos{}, fwd{};
@@ -1035,8 +1055,17 @@ namespace OSF::Camera
 	void CameraService::ForcePlayerFreeCamOff()
 	{
 		// Runs from the input-grant undo, before the control-lock undo, so the hold is still armed for the handback.
-		if (playerFreeCamHeld.exchange(false, std::memory_order_relaxed)) {
-			RestoreAfterPlayerFreeCam(playerFreeCamReturn.exchange(PlayerFreeCamReturn::kNone, std::memory_order_relaxed));
+		if (playerFreeCamHeld.exchange(false, std::memory_order_acq_rel)) {
+			const auto returnMode = playerFreeCamReturn.exchange(PlayerFreeCamReturn::kNone, std::memory_order_relaxed);
+			bool otherOverrideRemains = false;
+			{
+				std::scoped_lock l{ lock };
+				otherOverrideRemains = ownership.overrideCount > 1;
+			}
+			// Skip restoring a prior mode when releasing the final override so ReleaseStateOverride runs one clean exit.
+			if (otherOverrideRemains) {
+				RestoreAfterPlayerFreeCam(returnMode);
+			}
 			ReleaseStateOverride();
 			REX::DEBUG("[Camera] player free camera force-exited (scene ended)");
 		}
@@ -1072,8 +1101,10 @@ namespace OSF::Camera
 		const bool wasExitGliding = driverMode.load(std::memory_order_acquire) == DriverMode::kFirstPersonExitGlide;
 		AcquireStateOverride();
 		// A live scene camera keeps its framing; retargeting would yank it from the user.
+		const auto curMode = driverMode.load(std::memory_order_acquire);
 		if (!wasExitGliding &&
-			(driverMode.load(std::memory_order_relaxed) == DriverMode::kSceneOrbit ||
+			(curMode == DriverMode::kSceneOrbit ||
+			 curMode == DriverMode::kSceneOrbitPaused ||
 			 nativeFreeCamActive.load(std::memory_order_relaxed))) {
 			REX::DEBUG("[Camera] inspection orbit hold taken (a scene camera is live — not retargeting)");
 			return true;
@@ -1105,7 +1136,8 @@ namespace OSF::Camera
 		taskEpoch.fetch_add(1, std::memory_order_acq_rel);
 		modeEpoch.fetch_add(1, std::memory_order_acq_rel);
 		Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
-		if (driverMode.exchange(DriverMode::kNone, std::memory_order_acq_rel) == DriverMode::kSceneOrbit) {
+		const auto prevMode = driverMode.exchange(DriverMode::kNone, std::memory_order_acq_rel);
+		if (prevMode == DriverMode::kSceneOrbit || prevMode == DriverMode::kSceneOrbitPaused) {
 			Input::InputService::GetSingleton().SetMouseCapture(false);
 		}
 		pendingSyncArmed.store(false, std::memory_order_release);

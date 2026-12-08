@@ -1120,5 +1120,50 @@ int main()
 			"AllowNativeFreeCamera lets thumbsticks reach native FreeCam while Browser UI is open");
 	}
 
+	// 22. Non-finite inputs (NaN / Inf) in Enter and Step must not corrupt OrbitCamera state.
+	{
+		const float nanVal = std::numeric_limits<float>::quiet_NaN();
+		const float infVal = std::numeric_limits<float>::infinity();
+
+		OrbitEnterSeed badSeed;
+		badSeed.castCentroid = { nanVal, infVal, -infVal };
+		badSeed.castFloorZ = nanVal;
+		badSeed.castSpread = infVal;
+		badSeed.hasLongAxis = true;
+		badSeed.longAxisX = nanVal;
+		badSeed.longAxisY = infVal;
+		badSeed.fallbackHeading = nanVal;
+		badSeed.fallbackOrigin = { infVal, nanVal, 0.0f };
+
+		OrbitCamera cam;
+		cam.Enter(badSeed);
+
+		OrbitInput badIn;
+		badIn.mouseDx = nanVal;
+		badIn.mouseDy = infVal;
+		badIn.mouseWheel = nanVal;
+		badIn.padRightX = nanVal;
+		badIn.padRightY = -infVal;
+		badIn.padLeftX = infVal;
+		badIn.padLeftY = nanVal;
+		badIn.padHeight = nanVal;
+		badIn.padZoom = infVal;
+		badIn.focusHeightDelta = nanVal;
+
+		const OrbitPose p1 = cam.Step(1.0f / 60.0f, badIn);
+		Check(std::isfinite(p1.position.x) && std::isfinite(p1.position.y) && std::isfinite(p1.position.z) &&
+			std::isfinite(p1.forward.x) && std::isfinite(p1.forward.y) && std::isfinite(p1.forward.z) &&
+			std::isfinite(p1.yaw) && std::isfinite(p1.pitch) && std::isfinite(p1.effectiveRadius) &&
+			std::isfinite(cam.Azimuth()) && std::isfinite(cam.Elevation()) &&
+			std::isfinite(cam.Radius()) && std::isfinite(cam.FocusBodyT()),
+			"NaN/Inf seed and steering inputs never poison OrbitCamera pose or state");
+
+		badIn.mousePanHeld = true;
+		const OrbitPose p2 = cam.Step(1.0f / 60.0f, badIn);
+		Check(std::isfinite(p2.position.x) && std::isfinite(p2.position.y) && std::isfinite(p2.position.z) &&
+			std::isfinite(cam.PanOffset().x) && std::isfinite(cam.PanOffset().y) && std::isfinite(cam.PanOffset().z),
+			"NaN/Inf pan inputs never poison OrbitCamera pan offset");
+	}
+
 	return Finish("OrbitCamera");
 }
