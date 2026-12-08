@@ -30,6 +30,7 @@ param(
     [switch]$Reset,
     [switch]$Focus,
     [switch]$Show,
+    [switch]$PassThru,
     [ValidateRange(1, 600)][int]$TimeoutSec = 60,
     [string]$Directory = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Starfield\SFSE\OSF\profiles')
 )
@@ -64,7 +65,8 @@ function Read-Status {
 
 $before = Read-Status
 $previousSequence = if ($before) { [int64]$before.sequence } else { -1 }
-$previousDumpAt = if ($before -and $before.lastDump) { [string]$before.lastDump.at } else { '' }
+$previousCommandAt = if ($before -and $before.lastCommand) { $before.lastCommand.at } else { $null }
+$previousDumpAt = if ($before -and $before.lastDump) { $before.lastDump.at } else { $null }
 
 $request = [ordered]@{ command = $Command }
 if ($Mode) { $request.mode = $Mode }
@@ -75,9 +77,13 @@ if ($Reset) { $request.reset = $true }
 
 $commandPath = Join-Path $Directory 'command.json'
 if (Test-Path -LiteralPath $commandPath) { throw "A previous command is still waiting in $commandPath. Focus the game, or delete the file." }
-$temporary = "$commandPath.tmp"
-$request | ConvertTo-Json -Compress | Set-Content -LiteralPath $temporary -Encoding utf8NoBOM
-Move-Item -LiteralPath $temporary -Destination $commandPath -Force
+$temporary = "$commandPath.$([guid]::NewGuid()).tmp"
+try {
+    $request | ConvertTo-Json -Compress | Set-Content -LiteralPath $temporary -Encoding utf8NoBOM
+    [IO.File]::Move($temporary, $commandPath)
+} finally {
+    [IO.File]::Delete($temporary)
+}
 
 if ($Focus) {
     $null = (New-Object -ComObject WScript.Shell).AppActivate($game[0].Id)
@@ -91,7 +97,8 @@ do {
     Start-Sleep -Milliseconds 250
     if (-not (Get-Process -Id $game[0].Id -ErrorAction SilentlyContinue)) { throw 'Starfield exited before acknowledging the command.' }
     $current = Read-Status
-    if ($current -and [int64]$current.sequence -gt $previousSequence -and $current.lastCommand -and $current.lastCommand.command -eq $Command) {
+    if ($current -and [int64]$current.sequence -gt $previousSequence -and $current.lastCommand -and
+        $current.lastCommand.at -ne $previousCommandAt -and $current.lastCommand.command -eq $Command) {
         $status = $current
     }
 } while (-not $status -and [DateTime]::UtcNow -lt $deadline)
@@ -102,12 +109,17 @@ if (-not $status.lastCommand.ok) { throw "Profiler rejected '$Command': $($statu
 
 if ($Command -eq 'dump') {
     # The dump is serialized on a background thread; wait for its completion record.
-    while (-not ($status.lastDump -and [string]$status.lastDump.at -ne $previousDumpAt) -and [DateTime]::UtcNow -lt $deadline) {
+    $expectedLabel = if ($Label) { $Label } else { $status.label }
+    function Test-RequestedDump($State) {
+        return $State.lastDump -and $State.lastDump.at -ne $previousDumpAt -and
+            $State.lastDump.reason -ceq 'command' -and $State.lastDump.label -ceq $expectedLabel
+    }
+    while (-not (Test-RequestedDump $status) -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 250
         $current = Read-Status
         if ($current) { $status = $current }
     }
-    if (-not ($status.lastDump -and [string]$status.lastDump.at -ne $previousDumpAt)) { throw "The dump did not finish within $TimeoutSec s; check the SFSE log for '[Profile]'." }
+    if (-not (Test-RequestedDump $status)) { throw "The dump did not finish within $TimeoutSec s; check the SFSE log for '[Profile]'." }
     if ($status.lastDump.error) { throw "Dump failed: $($status.lastDump.error)" }
 }
 
@@ -121,3 +133,4 @@ if ($status.lastDump) {
 if ($Show -and $Command -eq 'dump' -and $status.lastDump.stats) {
     & (Join-Path $PSScriptRoot 'Show-ProfileStats.ps1') -Path $status.lastDump.stats
 }
+if ($PassThru) { $status }
