@@ -136,22 +136,8 @@ bool Function StopScene(int aiScene) Global Native
 ; Actor convenience: stops the live scene akActor participates in. False if it is in none.
 bool Function StopSceneForActor(Actor akActor) Global Native
 
-; Rescans installed packs. Waits for publication and returns the registered scene count, or -1 on failure.
-int Function ReloadPacks() Global
-    string ticket = OSFAdvanced.BeginPackReload()
-    while ticket != ""
-        int count = OSFAdvanced.PollPackReload(ticket)
-        if count == -3
-            ; A saved stack can resume in another process or loaded world. Obtain a fresh result.
-            ticket = OSFAdvanced.BeginPackReload()
-        elseif count == -2
-            Utility.WaitMenuPause(0.05)
-        else
-            return count
-        endif
-    endwhile
-    return -1
-EndFunction
+; Rescans Data/OSF/**/*.osf.json and replaces the scene registry. Returns the count now registered.
+int Function ReloadPacks() Global Native
 
 ; True once OSF is loaded + initialized (hooks installed).
 bool Function IsReady() Global Native

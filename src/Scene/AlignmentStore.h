@@ -1,12 +1,10 @@
 #pragma once
 #include "Scene/AlignmentState.h"
 #include <filesystem>
-#include <functional>
 
 namespace OSF::Scene::Alignment
 {
 	void Load();
-	std::function<void()> PrepareReload();
 #ifdef OSF_ANIMATION_SMOKE
 	// Private runner only: never exercise persistence against the user's overrides.
 	void SetFileForSmoke(const std::filesystem::path& file);

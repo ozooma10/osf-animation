@@ -139,7 +139,6 @@ namespace OSF::API::EngineServices
 			try { *result = Serialization::ClipDurationProbe::Probe(file, animId ? animId : "", previous); return true; }
 			catch (...) { return false; }
 		}
-		template<bool WorkerSafe>
 		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context)
 		{
 			if (!owner || !provider) return false;
@@ -147,7 +146,7 @@ namespace OSF::API::EngineServices
 				const bool registered = Registry::ContentRegistry::GetSingleton().RegisterClipProvider(owner,
 					[provider, context](const Registry::ContentRegistrySnapshot& source) {
 						return ClipProviderBridge::Invoke(source, provider, context);
-					}, WorkerSafe);
+					});
 				if (registered) CatalogChanged();
 				return registered;
 			} catch (...) { return false; }
@@ -351,7 +350,7 @@ namespace OSF::API::EngineServices
 			&PreparationAPI::Register, &PreparationAPI::Unregister, &PreparationAPI::Equipment,
 			&PreparationAPI::Failure, &PreparationAPI::Read, &ActorStateAPI::ReadEquipment,
 			&ActorStateAPI::ReadChanges,
-			&RegisterClipProvider<false>,
+			&RegisterClipProvider,
 			&ActorStateAPI::ReadInventory,
 			[](std::int32_t handle, ControlsCallback callback, void* ctx) {
 				if (!callback) return false;
@@ -394,18 +393,7 @@ namespace OSF::API::EngineServices
 						channel, actor->GetFormID(), emitter, spec);
 					return true;
 				} catch (...) { return false; }
-			},
-			[](ContentReloadCallback callback, void* context) {
-				if (!callback) return false;
-				try {
-					return Content::RequestReload([=](std::int32_t count) {
-						try { callback(count, context); }
-						catch (...) { REX::ERROR("[API] Content reload callback threw"); }
-					});
-				}
-				catch (...) { return false; }
-			},
-			&RegisterClipProvider<true> };
+			} };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

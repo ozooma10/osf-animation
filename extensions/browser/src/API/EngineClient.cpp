@@ -27,26 +27,6 @@ namespace OSF::API::EngineClient
 		if (accepted) context.release();
 		return accepted;
 	}
-	bool RequestContentReload(std::function<void(std::int32_t)> completed)
-	{
-		if (!g_api || !completed) return false;
-		constexpr auto version = 0x00010003u;
-		if (!EngineTableSupported(version, g_api->version, g_api->size, EngineRequiredSize(version))) {
-			// Browser still supports the published services 1.0 minimum.
-			if (!g_api->ReloadContent) return false;
-			completed(g_api->ReloadContent());
-			return true;
-		}
-		if (!g_api->RequestContentReload) return false;
-		using Completion = std::function<void(std::int32_t)>;
-		auto owned = std::make_unique<Completion>(std::move(completed));
-		if (!g_api->RequestContentReload([](std::int32_t count, void* value) noexcept {
-			std::unique_ptr<Completion> finish(static_cast<Completion*>(value));
-			try { (*finish)(count); } catch (...) { REX::ERROR("[UI] Browser reload completion failed"); }
-		}, owned.get())) return false;
-		owned.release();
-		return true;
-	}
 	void ReadJson(const char* text, void* context) noexcept
 	{
 		try { *static_cast<nlohmann::json*>(context)=nlohmann::json::parse(text); }

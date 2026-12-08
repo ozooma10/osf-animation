@@ -726,26 +726,6 @@ int main()
 		Check(table->empty(), "saving reset prunes empty node");
 		Check(!Parse(nlohmann::json{ { "formatVersion", 1 }, { "scenes", nlohmann::json::object() } }), "unknown version refused");
 	});
-	Run("staged alignment publication preserves newer saves", [] {
-		using namespace OSF::Scene::Alignment;
-		StoredOverrides store;
-		const auto reading = store.generation;
-		std::optional<Table> disk{std::in_place};
-		Put(*disk, "node", "lead", {1, 0, 0, 0});
-		Table saved;
-		Put(saved, "node", "lead", {2, 0, 0, 0});
-		store.Saved(saved);
-		Check(!store.Publish(reading, disk) && Find(store.table, "node", "lead").x == 2,
-			"slow reload cannot overwrite an alignment saved after the read began");
-		std::optional<Table> rejected;
-		Check(!store.Publish(reading, rejected) && !store.loadFailed,
-			"a stale file error cannot disable saving the newer table");
-		Check(store.Publish(store.generation, rejected) && store.loadFailed && Find(store.table, "node", "lead").x == 2,
-			"a current file error protects disk contents while preserving the last good values");
-		Check(store.Publish(store.generation, disk) && !store.loadFailed &&
-			Find(store.table, "node", "lead").x == 1 && Find(*disk, "node", "lead").x == 2,
-			"a successful repair swaps storage and retires the old table on the worker");
-	});
 	Run("alignment role identity survives selection and storage", [] {
 		using namespace OSF::Scene::Alignment;
 		const auto keys = RoleKeys({ "", "", "Lead", "#0", "##0" });

@@ -1,5 +1,4 @@
 #include "OSFScript.h"
-#include "Papyrus/ReloadTickets.h"
 #include "Profiling/Profile.h"
 
 #include "API/MinimumVersion.h"
@@ -16,7 +15,6 @@
 #include "UI/HudMessage.h"
 #include "Util/ClipPath.h"
 #include "Util/Math.h"
-#include "Util/NativeMainThreadQueue.h"
 #include "Util/StringUtil.h"
 
 #include "RE/B/BSScriptUtil.h"
@@ -25,7 +23,6 @@
 
 #include <algorithm>
 #include <format>
-#include <random>
 
 namespace OSF::Papyrus
 {
@@ -175,39 +172,10 @@ namespace OSF::Papyrus
 			return handle ? rt.SetStage(handle, a_stage) : Animation::GraphManager::GetSingleton().SetSceneStage(a_actor, a_stage);
 		}
 
-		ReloadTickets& PackTickets()
-		{
-			static ReloadTickets tickets([] {
-				std::random_device entropy;
-				return std::format("{:08x}{:08x}{:08x}{:08x}", entropy(), entropy(), entropy(), entropy());
-			}());
-			return tickets;
-		}
-
-		RE::BSFixedString BeginPackReload(OSFVM&, uint32_t, std::monostate)
+		int32_t ReloadPacks(OSFVM&, uint32_t, std::monostate)
 		{
 			OSF_PROFILE_SCOPE("Papyrus.ReloadPacks");
-			try {
-				auto& tickets = PackTickets();
-				const auto world = Content::ReloadWorld();
-				const auto ticket = tickets.Open(world);
-				if (ticket.empty()) return {};
-				Util::NativeMainThreadQueue::Post([world, ticket] {
-					if (Content::ReloadWorld() != world) return;
-					if (!Content::RequestReload([world, ticket](std::int32_t count) {
-						PackTickets().Finish(world, ticket, count);
-					})) PackTickets().Finish(world, ticket, -1);
-				});
-				return RE::BSFixedString(ticket.c_str());
-			} catch (...) {
-				REX::ERROR("[Papyrus] could not begin pack reload");
-				return {};
-			}
-		}
-
-		std::int32_t PollPackReload(OSFVM&, uint32_t, std::monostate, RE::BSFixedString ticket)
-		{
-			return PackTickets().Poll(Content::ReloadWorld(), ticket.c_str());
+			return Content::ReloadAll();  // Papyrus name kept for compatibility
 		}
 
 		int32_t GetSceneStage(OSFVM&, uint32_t, std::monostate, int32_t a_scene)
@@ -882,8 +850,7 @@ namespace OSF::Papyrus
 		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneStageForActor", &GetSceneStageForActor, true, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StopScene", &StopScene, false, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "StopSceneForActor", &StopSceneForActor, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "BeginPackReload", &BeginPackReload, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "PollPackReload", &PollPackReload, false, false);
+		a_vm->BindNativeMethod(SCRIPT_NAME, "ReloadPacks", &ReloadPacks, false, false);
 
 		a_vm->BindNativeMethod(SCRIPT_NAME, "IsReady", &IsReady, true, false);
 		a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);

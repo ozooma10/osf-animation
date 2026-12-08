@@ -10,8 +10,6 @@ void RunBrowserCatalogJsonBenchmark();
 #include "API/BrowserSessionQueue.h"
 #include "API/BrowserLaunchSequence.h"
 #include "API/BrowserJsonTransport.h"
-#include "API/BrowserClipLibrary.h"
-#include "API/BrowserImportReload.h"
 #include "API/EngineServiceState.h"
 #include "API/BrowserForwarder.h"
 #include "API/BrowserInput.h"
@@ -83,14 +81,14 @@ namespace
 		auto completed = queue.Publish(current);
 		Check(offThread && calls == 2 && completed && completed->success && completed->scan && current->errors[0] == "2",
 			"overlapping refreshes coalesce, discard stale result, and retain requested scan");
-		Check(!queue.Publish(current) && queue.LatestPublished(), "a metadata result published before its reload completion is immediately available");
+		Check(!queue.Publish(current), "completed catalog publishes once");
 		queue.Request(); wait(2); completed = queue.Publish(current);
 		Check(completed && !completed->success && current->errors[0] == "2", "failed refresh reports failure without clearing last good catalog");
 		queue.Request(); wait(3); completed = queue.Publish(current);
 		Check(completed && !completed->success && current->errors[0] == "2", "throwing loader remains retryable");
 		queue.Request(true); wait(4);
 		queue.Request();
-		Check(!queue.Publish(current) && !queue.LatestPublished(), "new reload waits for its metadata even when an earlier refresh completed");
+		Check(!queue.Publish(current), "already completed result is rejected after a newer invalidation");
 		releaseLatest.set_value();
 		wait(5); completed = queue.Publish(current);
 		Check(completed && completed->success && completed->scan && current->errors[0] == "6",
@@ -154,54 +152,6 @@ namespace
 		replies.Show("reopened view"); wait(4); replies.Publish();
 		Check(sent.size() == 6 && *sent[4] == "catalog5" && *sent[5] == "library5",
 			"reopening a retained document publishes both changed duration lanes without another client request");
-	}
-
-	void RunBrowserReloadTests()
-	{
-		using namespace OSF::API;
-		using OSF::Test::Check;
-		BrowserImportReload reload;
-		std::vector<std::pair<std::int32_t, bool>> replies;
-		const auto finish = [&](std::int32_t count, bool ok) { replies.emplace_back(count, ok); };
-		const auto first = reload.Begin(finish);
-		Check(first && !reload.Begin(finish) && !reload.MetadataPublished(true), "busy reload refuses overlapping action; earlier metadata cannot complete it");
-		Check(reload.EngineCompleted(first, 0) && replies.empty(), "an empty new registry still waits for its own metadata");
-		Check(reload.MetadataPublished(true) && replies == decltype(replies){{0, true}}, "reload publishes count and matching metadata exactly once");
-		const auto second = reload.Begin(finish);
-		Check(!reload.EngineCompleted(first, 99) && reload.EngineCompleted(second, 81) && reload.MetadataPublished(false) &&
-			replies.back() == std::pair{81, false}, "metadata failure retains the real reload count without exposing a stale report");
-		const auto stale = reload.Begin(finish); reload.Reset();
-		const auto next = reload.Begin(finish);
-		Check(!reload.EngineCompleted(stale, 22) && !reload.MetadataPublished(true) && !reload.EngineCompleted(next, -1) &&
-			replies.size() == 3 && replies.back() == std::pair{-1, false}, "world reset invalidates old completions and failed reloads reply once");
-
-		OSFEngineAPI api{};
-		static int legacyCalls{}, workerRegistrations{}, legacyRegistrations{};
-		static ContentReloadCallback callback{};
-		static void* context{};
-		api.ReloadContent = [] { ++legacyCalls; return 91; };
-		api.RegisterClipSourceProvider = [](const char*, ClipSceneProvider, void*) { ++legacyRegistrations; return true; };
-		api.RegisterWorkerClipSourceProvider = [](const char*, ClipSceneProvider, void*) { ++workerRegistrations; return true; };
-		api.RequestContentReload = [](ContentReloadCallback fn, void* state) { callback = fn; context = state; return true; };
-		std::int32_t count{-2};
-		const auto receive = [&](std::int32_t value) { count = value; };
-		api.version = 0x00010002; api.size = static_cast<std::uint32_t>(offsetof(OSFEngineAPI, RequestContentReload));
-		Check(EngineRequiredSize(api.version) == api.size && EngineClient::Connect(&api) &&
-			EngineClient::RequestContentReload(receive) && count == 91 && !callback &&
-			BrowserClipLibrary::Install() && legacyRegistrations == 1 && !workerRegistrations,
-			"services 1.2 retains exact old prefix and Browser uses the original reload/provider slots");
-		api.version = kOSFEngineAPIVersion;
-		Check(!EngineTableSupported(0x00010003, api.version, api.size, EngineRequiredSize(0x00010003)),
-			"truncated services 1.3 does not expose async tail");
-		api.size = sizeof(api); count = -2;
-		Check(EngineClient::Connect(&api) && EngineClient::RequestContentReload(receive) && count == -2 && callback && legacyCalls == 1 &&
-			BrowserClipLibrary::Install() && workerRegistrations == 1 && legacyRegistrations == 1,
-			"current Browser requests async reload without executing the synchronous slot and opts only its own provider into worker execution");
-		callback(315, context);
-		Check(count == 315, "accepted async callback carries the eventual published scene count");
-		api.RequestContentReload = [](ContentReloadCallback, void*) { return false; };
-		Check(!EngineClient::RequestContentReload(receive) && count == 315, "refused request produces no completion");
-		EngineClient::Connect(nullptr);
 	}
 
 	void RunBrowserLaunchSequenceTests()
@@ -349,7 +299,6 @@ int main(int argc, char** argv)
 	RunBrowserCatalogJsonTests();
 	RunHostRequirementsTests();
 	RunBrowserClipLibraryTests();
-	RunBrowserReloadTests();
 	RunCatalogRefreshTests();
 	RunCatalogReplyTests();
 	RunBrowserLaunchSequenceTests();

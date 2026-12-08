@@ -6,7 +6,6 @@
 #include "API/BrowserSession.h"
 #include "API/BrowserLaunchSequence.h"
 #include "API/BrowserJsonTransport.h"
-#include "API/BrowserImportReload.h"
 #include "API/UIBridgeCatalog.h"
 #include "API/UIBridgeWorld.h"
 
@@ -391,37 +390,47 @@ namespace OSF::API
 			return true;
 		}
 
-		BrowserImportReload g_importReload;
+		bool g_importReloading = false;
+		std::function<void(bool)> g_finishImportReload;
 
 		void OnImportsReload(const char*, const char*, const char* a_srcView, void*) noexcept
 		{
-			const auto begun = std::chrono::steady_clock::now();
-			const auto token = g_importReload.Begin([view = std::string(a_srcView), begun](std::int32_t count, bool ok) {
-				json reply{ { "ok", ok }, { "durationMs", std::chrono::duration<float, std::milli>(
-					std::chrono::steady_clock::now() - begun).count() } };
-				if (count >= 0) reply["scenes"] = count;
-				if (ok) {
-					reply["report"] = BuildFileReport();
-					reply["catalogRevision"] = g_catalogRevision;
-				} else reply["error"] = count < 0 ? "Pack reload failed or was canceled." :
-					"Packs reloaded, but catalog metadata could not be refreshed.";
-				SendJson(view.c_str(), "osf.animation.imports.reloadResult", reply);
-			});
-			if (!token) {
+			if (g_importReloading) {
 				SendJson(a_srcView, "osf.animation.imports.reloadResult",
 					json{ { "ok", false }, { "error", "A pack reload is already running." } });
 				return;
 			}
+			g_importReloading = true;
+			const auto begun = std::chrono::steady_clock::now();
+			json reply;
 			try {
-				if (EngineClient::RequestContentReload([token](std::int32_t count) {
-					if (!g_importReload.EngineCompleted(token, count)) return;
-					// ContentReloaded already requested this metadata. If it published first,
-					// consume it now; otherwise the metadata callback finishes the reply.
-					if (auto published = EngineClient::CatalogData::GetSingleton().LatestPublication())
-						g_importReload.MetadataPublished(*published);
-				})) return;
-			} catch (...) { REX::ERROR("[UI] Imports pack reload request failed"); }
-			g_importReload.EngineCompleted(token, -1);
+				reply["scenes"] = EngineClient::Get().ReloadContent();
+				// ContentReloaded requests an asynchronous refresh. Reply only after its
+				// completed metadata has reached the frame owner, never with the old report.
+				g_finishImportReload = [view = std::string(a_srcView), begun, reply = std::move(reply)](bool ok) mutable {
+					reply["ok"] = ok;
+					if (ok) {
+						reply["report"] = BuildFileReport();
+						reply["catalogRevision"] = g_catalogRevision;
+					} else {
+						reply["error"] = "Packs reloaded, but catalog metadata could not be refreshed.";
+					}
+					reply["durationMs"] = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begun).count();
+					g_importReloading = false;
+					SendJson(view.c_str(), "osf.animation.imports.reloadResult", reply);
+				};
+				return;
+			} catch (const std::exception& e) {
+				reply = { { "ok", false }, { "error", std::string{ "Reload failed: " } + e.what() } };
+				REX::ERROR("[UI] Imports pack reload failed: {}", e.what());
+			} catch (...) {
+				reply = { { "ok", false }, { "error", "Reload failed with an unknown exception." } };
+				REX::ERROR("[UI] Imports pack reload failed with an unknown exception");
+			}
+			reply["durationMs"] = std::chrono::duration<float, std::milli>(
+				std::chrono::steady_clock::now() - begun).count();
+			g_importReloading = false;
+			SendJson(a_srcView, "osf.animation.imports.reloadResult", reply);
 		}
 
 		void OnImportsCopy(const char*, const char* a_payload, const char* a_srcView, void*) noexcept
@@ -1296,7 +1305,8 @@ namespace OSF::API
 				if (!ReplyToPendingWheel() && g_wheel.active)
 					SendJson(kViewId, "osf.animation.wheel.data", BuildWheelData(g_wheel.tagPrefix));
 			}
-			if (g_importReload.MetadataPublished(ok)) {
+			if (auto finish = std::exchange(g_finishImportReload, {})) {
+				finish(ok);
 				return; // reloadResult already makes the document request the fresh catalog/library.
 			}
 			if (!ok || !g_viewVisible) return;
@@ -1311,7 +1321,7 @@ namespace OSF::API
 						// The engine revoked mechanisms and scene handles; never restore the old world.
 						g_orbitHeld = false;
 						g_closeStops.clear(); g_resumeSpeeds.clear(); g_lastHandle = 0;
-						g_importReload.Reset();
+						g_finishImportReload = {}; g_importReloading = false;
 						OnHidden();
 						UIBridgeWorld::ClearWorldTokens();
 						++g_worldGeneration;

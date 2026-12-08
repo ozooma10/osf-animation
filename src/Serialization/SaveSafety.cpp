@@ -7,7 +7,6 @@
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
-#include "Packs/PackReload.h"
 #include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/FacePerformance.h"
@@ -195,7 +194,6 @@ namespace OSF::Serialization::SaveSafety
 
 	void OnWorldReset(const char* a_reason)
 	{
-		Content::ResetReloadWorld();
 		// A load can begin mid-save (or after an exit save); never leave active frame time frozen in the new world.
 		g_saveOpen.store(false, std::memory_order_relaxed);
 		Util::FrameTime::Get().SetSuspended(false);

@@ -34,11 +34,6 @@ namespace OSF::API::EngineClient
 			m_scanRequested |= scan;
 			m_wake.notify_one();
 		}
-		bool LatestPublished()
-		{
-			std::scoped_lock lock{m_lock};
-			return m_consumed && m_consumed == m_requested;
-		}
 		template <class Pointer>
 		std::optional<Completion> Publish(Pointer& current)
 		{

@@ -195,11 +195,6 @@ namespace OSF::Registry
 
 	void SoundRegistry::LoadAll()
 	{
-		PrepareReload()();
-	}
-
-	std::function<void()> SoundRegistry::PrepareReload()
-	{
 		OSF_PROFILE_SCOPE("Registry.Sound.LoadAll");
 		std::vector<SoundPool> loaded;
 		std::vector<std::string> errors;
@@ -273,19 +268,18 @@ namespace OSF::Registry
 			}
 		}
 
-		return [this, loaded = std::move(loaded), textMap = std::move(textMap),
-			errors = std::move(errors), stats = std::move(stats)]() mutable {
-			const auto poolCount = loaded.size(), textCount = textMap.size(), problemCount = errors.size();
-			{
-				std::unique_lock l{ lock };
-				pools.swap(loaded);
-				clipText.swap(textMap);
-				loadErrors.swap(errors);
-				fileStats.swap(stats);
-				lastPick.clear();
-			}
-			REX::INFO("[Sound] {} pool(s) loaded, {} subtitled clip(s), {} problem(s)", poolCount, textCount, problemCount);
-		};
+		const auto poolCount = loaded.size();
+		const auto problemCount = errors.size();
+		const auto textCount = textMap.size();
+		{
+			std::unique_lock l{ lock };
+			pools = std::move(loaded);
+			clipText = std::move(textMap);
+			loadErrors = std::move(errors);
+			fileStats = std::move(stats);
+			lastPick.clear();
+		}
+		REX::INFO("[Sound] {} pool(s) loaded, {} subtitled clip(s), {} problem(s)", poolCount, textCount, problemCount);
 	}
 	std::optional<std::string> SoundRegistry::Resolve(std::string_view a_ref) const
 	{

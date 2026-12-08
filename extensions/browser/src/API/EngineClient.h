@@ -12,7 +12,6 @@ namespace OSF::API::EngineClient
 	bool Connect(const OSFEngineAPI* api = RequestEngineAPI(kRequiredServices));
 	const OSFEngineAPI& Get();
 	bool Post(std::function<void()> task);
-	bool RequestContentReload(std::function<void(std::int32_t)> completed);
 	void ReadJson(const char* text, void* context) noexcept;
 	nlohmann::json ActiveScenes();
 	nlohmann::json MatchAnchor(RE::TESObjectREFR* ref);
@@ -37,11 +36,6 @@ namespace OSF::API::EngineClient
 		// Frame owner only. Also resumes a completion canceled by world replacement.
 		void PublishPending();
 		void SetActive(bool active);
-		std::optional<bool> LatestPublication() const
-		{
-			if (!m_refresh || !m_refresh->LatestPublished()) return {};
-			return !m_refreshFailed;
-		}
 		std::shared_ptr<const Catalog::Snapshot> Snapshot() const { return m_snapshot; }
 		void Invalidate(bool scan = false) { if (m_refresh) m_refresh->Request(scan); }
 		void InvalidateDurations() { m_durationDirty.store(true, std::memory_order_release); }

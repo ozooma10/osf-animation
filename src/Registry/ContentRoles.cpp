@@ -5,8 +5,6 @@
 #include "Util/JsonField.h"
 #include "Util/StringUtil.h"
 
-#include <algorithm>
-#include <chrono>
 #include <optional>
 #include <stdexcept>
 #include <unordered_set>
@@ -16,105 +14,32 @@ namespace OSF::Registry::Detail
 	using json = nlohmann::json;
 	using Util::ToLower;
 
-	static ContentForms::Form LookupForm(const std::string& ref)
-	{
-		ContentForms::Form result;
-		result.id = Util::ComposeFormID(ref);
-		if (result.id) {
-			if (auto* form = RE::TESForm::LookupByID(*result.id)) result.type = form->GetFormType();
-		}
-		return result;
-	}
-
-	ContentForms::Form ContentForms::Resolve(const std::string& ref)
-	{
-		if (const auto it = known.find(ref); it != known.end()) return it->second;
-		Form result;
-		auto lookup = [&] { result = LookupForm(ref); };
-		if (onFrame) onFrame(lookup);
-		else lookup();
-		known.emplace(ref, result);
-		return result;
-	}
-
-	void ContentForms::Prefetch(const json& file)
-	{
-		if (!onFrame) return;
-		// A furniture pack can reference hundreds of forms. Collect distinct authored refs on
-		// the worker, so it needs only a few bounded frame visits. Keep ordinary parsing and
-		// its rejection/attribution rules authoritative even for malformed documents.
-		std::vector<std::pair<const std::string*, Form*>> pending;
-		auto collect = [&](const json& object, const char* field) {
-			const auto values = object.find(field);
-			if (values == object.end() || !(values->is_array() || values->is_string())) return;
-			for (const auto& value : *values) {
-				// Speculative lookup stays bounded even if this document is later rejected.
-				// Remaining actual references still resolve through Resolve during validation.
-				if (pending.size() >= 4096) break;
-				if (!value.is_string()) continue;
-				const auto& ref = value.get_ref<const std::string&>();
-				if (known.contains(ref) || !Util::ParseFormRef(ref)) continue;
-				if (auto [it, inserted] = known.try_emplace(ref); inserted) {
-					// unordered_map references survive rehash.
-					pending.emplace_back(&it->first, &it->second);
-				}
-			}
-		};
-		auto collectNode = [&](const json& node) {
-			if (auto anchor = node.find("anchor"); anchor != node.end()) {
-				collect(*anchor, "keyword");
-				collect(*anchor, "base");
-			}
-			if (auto roles = node.find("roles"); roles != node.end()) {
-				for (const auto& role : *roles) {
-					if (auto filters = role.find("filters"); filters != role.end()) {
-						collect(*filters, "keyword");
-						collect(*filters, "race");
-					}
-				}
-			}
-		};
-		collectNode(file);
-		if (auto nodes = file.find("nodes"); nodes != file.end() && nodes->is_array()) {
-			for (const auto& node : *nodes) collectNode(node);
-		}
-		std::size_t i = 0;
-		while (i < pending.size()) {
-			onFrame([&] {
-				const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
-				const auto end = std::min(pending.size(), i + 64);
-				do {
-					auto [ref, value] = pending[i++];
-					*value = LookupForm(*ref);
-				} while (i < end && std::chrono::steady_clock::now() < deadline);
-			});
-		}
-	}
-
 	namespace
 	{
 		// "Plugin.esm|0xLOCAL" -> T*; throws (rejecting the scene). LookupByID<T> is null for not-found OR wrong type.
-		RE::TESFormID ResolveFormRef(ContentForms& forms, RE::FormType type,
+		template <class T>
+		T* ResolveFormRef(
 			const std::string& a_ref,
 			const std::string& a_sceneId,
 			const std::string& a_role,
 			const char*        a_field,
 			const char*        a_expected)
 		{
-			const auto result = forms.Resolve(a_ref);
-			if (!result.id) {
+			const auto id = Util::ComposeFormID(a_ref);
+			if (!id) {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + a_role + "': " + a_field +
 					" '" + a_ref + "' is malformed or names an unloaded plugin (use \"Plugin.esm|0xLocalID\")");
 			}
-			if (result.type != type) {
+			T* form = RE::TESForm::LookupByID<T>(*id);
+			if (!form) {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + a_role + "': " + a_field +
 					" '" + a_ref + "' did not resolve to a " + a_expected);
 			}
-			return *result.id;
+			return form;
 		}
 	}
 
-	SceneRole ParseRole(const json& a_role, const std::string& a_sceneId, ContentForms& forms)
+	SceneRole ParseRole(const json& a_role, const std::string& a_sceneId)
 	{
 		SceneRole r;
 		r.name = a_role.value("name", std::string{});
@@ -138,13 +63,13 @@ namespace OSF::Registry::Detail
 			}
 			for (const auto& ref : filters.StringOrList("keyword",
 				{ .field = "filters.keyword" }, { .field = "filters.keyword entries" })) {
-				r.keywords.push_back(ResolveFormRef(forms, RE::FormType::kKYWD, ref, a_sceneId, r.name,
-					"filters.keyword", "Keyword (KYWD)"));
+				r.keywords.push_back(ResolveFormRef<RE::BGSKeyword>(ref, a_sceneId, r.name,
+					"filters.keyword", "Keyword (KYWD)")->GetFormID());
 			}
 			for (const auto& ref : filters.StringOrList("race",
 				{ .field = "filters.race" }, { .field = "filters.race entries" })) {
-				r.races.push_back(ResolveFormRef(forms, RE::FormType::kRACE, ref, a_sceneId, r.name,
-					"filters.race", "Race (RACE)"));
+				r.races.push_back(ResolveFormRef<RE::TESRace>(ref, a_sceneId, r.name,
+					"filters.race", "Race (RACE)")->GetFormID());
 			}
 		}
 
@@ -263,7 +188,7 @@ namespace OSF::Registry::Detail
 		return r;
 	}
 
-	PendingRole ExpandRoleEntry(const json& a_entry, const std::string& a_sceneId, const RoleRegistry& a_registry, ContentForms& forms)
+	PendingRole ExpandRoleEntry(const json& a_entry, const std::string& a_sceneId, const RoleRegistry& a_registry)
 	{
 		if (a_entry.is_string()) {
 			const auto& refId = a_entry.get_ref<const std::string&>();
@@ -281,7 +206,7 @@ namespace OSF::Registry::Detail
 		const auto idIt = a_entry.find("id");
 		if (idIt == a_entry.end()) {
 			PendingRole out;
-			out.role = ParseRole(a_entry, a_sceneId, forms);
+			out.role = ParseRole(a_entry, a_sceneId);
 			out.nameKind = out.role.name.empty() ? RoleNameKind::kAnonymous : RoleNameKind::kExplicit;
 			return out;
 		}
@@ -313,7 +238,7 @@ namespace OSF::Registry::Detail
 			merged.erase("gender");
 		}
 		PendingRole out;
-		out.role = ParseRole(merged, a_sceneId, forms);
+		out.role = ParseRole(merged, a_sceneId);
 		if (const auto nit = a_entry.find("name"); nit != a_entry.end()) {
 			out.nameKind = (nit->is_string() && !nit->get_ref<const std::string&>().empty()) ?
 				RoleNameKind::kExplicit : RoleNameKind::kAnonymous;

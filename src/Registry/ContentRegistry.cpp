@@ -657,7 +657,7 @@ namespace OSF::Registry
 		};
 
 		// { keyword?, base?, offset? }; an unresolvable ref rejects the scene.
-		AnchorReq ParseAnchorBlock(const json& a_json, const std::string& a_subject, Detail::ContentForms& forms)
+		AnchorReq ParseAnchorBlock(const json& a_json, const std::string& a_subject)
 		{
 			AnchorReq req;
 			const auto it = a_json.find("anchor");
@@ -673,24 +673,24 @@ namespace OSF::Registry
 			const Util::JsonView view{ anchor, a_subject };
 			for (const auto& ref : view.StringOrList("keyword",
 				{ .field = "anchor.keyword" }, { .field = "anchor.keyword entries" })) {
-				const auto form = forms.Resolve(ref);
-				if (form.type != RE::FormType::kKYWD) {
+				auto* kw = Util::ResolveFormRef<RE::BGSKeyword>(ref);
+				if (!kw) {
 					throw std::runtime_error(a_subject + ": anchor.keyword '" + ref +
 						"' is malformed, names an unloaded plugin, or isn't a Keyword (KYWD) (use \"Plugin.esm|0xLocalID\")");
 				}
-				req.keywords.push_back(*form.id);
+				req.keywords.push_back(kw->GetFormID());
 			}
 			for (const auto& ref : view.StringOrList("base",
 				{ .field = "anchor.base" }, { .field = "anchor.base entries" })) {
-				const auto form = forms.Resolve(ref);
-				if (!form.id) {
+				const auto id = Util::ComposeFormID(ref);
+				if (!id) {
 					throw std::runtime_error(a_subject + ": anchor.base '" + ref +
 						"' is malformed or names an unloaded plugin (use \"Plugin.esm|0xLocalID\")");
 				}
-				if (!form.type) {
+				if (!RE::TESForm::LookupByID(*id)) {
 					throw std::runtime_error(a_subject + ": anchor.base '" + ref + "' did not resolve to a form");
 				}
-				req.baseForms.push_back(*form.id);
+				req.baseForms.push_back(*id);
 			}
 			if (req.keywords.empty() && req.baseForms.empty()) {
 				throw std::runtime_error(a_subject + ": 'anchor' needs at least one 'keyword' or 'base' (else nothing can satisfy it)");
@@ -714,7 +714,7 @@ namespace OSF::Registry
 			const PropRegistry&           a_propRegistry,
 			std::string_view              a_packClipRoot,
 			const AnchorReq&              a_anchorDefault,
-			const ContactLandmarks&       a_landmarks, Detail::ContentForms& forms)
+			const ContactLandmarks&       a_landmarks)
 		{
 			NodeDef def;
 			def.id = a_json.value("id", std::string{});
@@ -756,7 +756,7 @@ namespace OSF::Registry
 				rolesGiven = true;
 				pendingRoles.reserve(it->size());
 				for (const auto& jRole : *it) {
-					pendingRoles.push_back(Detail::ExpandRoleEntry(jRole, def.id, a_roleRegistry, forms));
+					pendingRoles.push_back(Detail::ExpandRoleEntry(jRole, def.id, a_roleRegistry));
 				}
 			} else if (!a_fileRoles.empty()) {
 				rolesGiven = true;
@@ -769,7 +769,7 @@ namespace OSF::Registry
 
 			// A scene's `anchor` replaces the file-level default entirely.
 			{
-				AnchorReq anchorReq = ParseAnchorBlock(a_json, "scene '" + def.id + "'", forms);
+				AnchorReq anchorReq = ParseAnchorBlock(a_json, "scene '" + def.id + "'");
 				if (!anchorReq.given && a_anchorDefault.given) {
 					anchorReq = a_anchorDefault;
 				}
@@ -970,7 +970,7 @@ namespace OSF::Registry
 			const json&         a_json,
 			const std::string&  a_fileName,
 			const FileRejector& a_reject,
-			OsfFileContents&    a_out, Detail::ContentForms& forms)
+			OsfFileContents&    a_out)
 		{
 			if (const auto points = a_json.find("contactLandmarks"); points != a_json.end()) {
 				try {
@@ -1027,7 +1027,7 @@ namespace OSF::Registry
 					return false;
 				}
 				try {
-					a_out.anchor = ParseAnchorBlock(a_json, "'" + a_fileName + "' file-level anchor", forms);
+					a_out.anchor = ParseAnchorBlock(a_json, "'" + a_fileName + "' file-level anchor");
 				} catch (const std::exception& e) {
 					a_reject(e.what());
 					return false;
@@ -1041,7 +1041,7 @@ namespace OSF::Registry
 					if (rolesIt->is_array()) {
 						try {
 							for (const auto& roleJson : *rolesIt) {
-							a_out.fileRoles.push_back(Detail::ParseRole(roleJson, "<file:" + a_fileName + ">", forms));
+								a_out.fileRoles.push_back(Detail::ParseRole(roleJson, "<file:" + a_fileName + ">"));
 							}
 						} catch (const std::exception& e) {
 							a_reject("'" + a_fileName + "': file-level roles: " + std::string(e.what()));
@@ -1057,7 +1057,7 @@ namespace OSF::Registry
 							try {
 								RoleTemplate role;
 								role.raw = roleJson;
-								role.parsed = Detail::ParseRole(roleJson, "<file:" + a_fileName + ">", forms);
+								role.parsed = Detail::ParseRole(roleJson, "<file:" + a_fileName + ">");
 								if (!roleJson.contains("name")) {
 									role.parsed.name = roleId;
 									role.raw["name"] = roleId;
@@ -1129,7 +1129,7 @@ namespace OSF::Registry
 			const std::filesystem::path&              a_file,
 			std::unordered_map<std::string, NodeDef>& a_out,
 			NodeLoadBudget&                           a_budget,
-			ProblemSink&                              a_problems, Detail::ContentForms& forms)
+			ProblemSink&                              a_problems)
 		{
 			const std::string fileName = a_file.filename().string();
 			for (const auto* nodeJson : a_contents.nodeJsons) {
@@ -1138,7 +1138,7 @@ namespace OSF::Registry
 				try {
 					auto definition = ParseNodeDefinition(*nodeJson, a_defaults.scene, a_defaults.camera,
 						a_contents.fileRoles, a_contents.roles, a_contents.props,
-						a_defaults.clipRoot, a_contents.anchor, a_contents.landmarks, forms);
+						a_defaults.clipRoot, a_contents.anchor, a_contents.landmarks);
 					const std::size_t stageCount = definition.stages.size();
 					std::size_t clipCount = 0;
 					for (const auto& stage : definition.stages) {
@@ -1192,14 +1192,14 @@ namespace OSF::Registry
 			std::unordered_map<std::string, NodeDef>& a_out,
 			std::vector<ClipLibraryRegistration>&     a_clipLibrary,
 			NodeLoadBudget&                           a_budget,
-			ProblemSink&                              a_problems, Detail::ContentForms& forms)
+			ProblemSink&                              a_problems)
 		{
 			const FileRejector reject{ a_file, a_problems };
 			if (a_json.contains("schema") && a_json.at("schema").is_number_integer() && a_json.at("schema") == 1) {
 				try {
 					const auto                               converted = Legacy14::Convert(a_json);
 					std::unordered_map<std::string, NodeDef> nodes;
-					LoadOsfFile(converted.document, a_file, nodes, a_clipLibrary, a_budget, a_problems, forms);
+					LoadOsfFile(converted.document, a_file, nodes, a_clipLibrary, a_budget, a_problems);
 					for (auto& [key, node] : nodes) {
 						if (const auto it = converted.identities.find(key); it != converted.identities.end()) {
 							node.legacyScene = it->second.scene;
@@ -1232,12 +1232,11 @@ namespace OSF::Registry
 			}
 
 			OsfFileContents contents;
-			forms.Prefetch(a_json);
-			if (!ParseOsfFileContents(a_json, a_file.filename().string(), reject, contents, forms) ||
+			if (!ParseOsfFileContents(a_json, a_file.filename().string(), reject, contents) ||
 				!AppendClipLibrary(a_json, a_file, defaults, a_budget, a_clipLibrary, reject)) {
 				return;
 			}
-			LoadOsfNodes(contents, defaults, a_file, a_out, a_budget, a_problems, forms);
+			LoadOsfNodes(contents, defaults, a_file, a_out, a_budget, a_problems);
 		}
 
 		void ResolveLegacyUses(
@@ -1462,10 +1461,9 @@ namespace OSF::Registry
 		return singleton;
 	}
 
-	std::shared_ptr<ContentRegistry::Base> ContentRegistry::PrepareBase(const FrameDispatch& onFrame)
+	void ContentRegistry::LoadAll()
 	{
-		OSF_PROFILE_SCOPE("Registry.PrepareBase");
-		Detail::ContentForms forms{onFrame, {}};
+		OSF_PROFILE_SCOPE("Registry.LoadAll");
 		std::unordered_map<std::string, NodeDef>     loaded;
 		std::vector<std::string>                     errors;
 		std::vector<PendingImportProblem>            pendingProblems;
@@ -1512,7 +1510,7 @@ namespace OSF::Registry
 				if (const auto section = a_json.find("section"); section != a_json.end() && section->is_string()) {
 					stats.library = ToLower(section->get<std::string>()) == "library";
 				}
-				LoadOsfFile(a_json, a_source.file, loaded, clipLibrary, loadBudget, problems, forms);
+				LoadOsfFile(a_json, a_source.file, loaded, clipLibrary, loadBudget, problems);
 				stats.parseMs = std::chrono::duration<float, std::milli>(
 					std::chrono::steady_clock::now() - a_source.begun).count();
 			},
@@ -1545,7 +1543,7 @@ namespace OSF::Registry
 					std::chrono::steady_clock::now() - a_source->begun).count();
 			});
 
-		OSF_PROFILE_CALL("Registry.LoadAll.ResolveLegacyUses", ResolveLegacyUses(loaded, loadBudget, problems));
+		ResolveLegacyUses(loaded, loadBudget, problems);
 
 		{
 			// One installed probe (BSResource opens) per distinct clip spec.
@@ -1562,7 +1560,7 @@ namespace OSF::Registry
 		}
 
 		const auto fileCount = fileStats.size();  // before the cross-file bucket, which is not a file
-		OSF_PROFILE_CALL("Registry.LoadAll.BucketProblems", BucketImportProblems(errors, pendingProblems, fileStats, fileIndex));
+		BucketImportProblems(errors, pendingProblems, fileStats, fileIndex);
 
 		auto next = std::make_shared<ContentRegistrySnapshot>();
 		next->nodes = std::move(loaded);
@@ -1570,30 +1568,29 @@ namespace OSF::Registry
 		next->files = std::move(fileStats);
 		// Retain per-clip availability as source metadata, including installed clips in a
 		// partially unavailable scene. Catalog reads and provider callbacks perform no IO.
-		{
-			OSF_PROFILE_SCOPE("Registry.LoadAll.RetainAvailability");
-			for (const auto& [id, def] : next->nodes) {
-				for (const auto& stage : def.stages) {
-					for (const auto& clip : stage.clips) {
-						if (!clipCache.contains(clip.file)) {
-							clipCache.emplace(clip.file, ClipSpecInstalled(clip.file));
-						}
+		for (const auto& [id, def] : next->nodes) {
+			for (const auto& stage : def.stages) {
+				for (const auto& clip : stage.clips) {
+					if (!clipCache.contains(clip.file)) {
+						clipCache.emplace(clip.file, ClipSpecInstalled(clip.file));
 					}
 				}
 			}
 		}
 		next->clipAvailability = std::move(clipCache);
-		return std::make_shared<Base>(Base{std::move(next), std::move(fileIndex), fileCount, clipEntryCount});
-	}
-
-	void ContentRegistry::LogPublication(const Base& source, const ContentRegistrySnapshot& published)
-	{
+		{
+			OSF_PROFILE_SCOPE("Registry.LoadAll.Publish");
+			std::lock_guard lock(providerMutex);
+			baseFileIndex = std::move(fileIndex);
+			baseSnapshot = std::move(next);
+			PublishProviders();
+		}
+		const auto published = ReadSnapshot();
 		REX::INFO("[Registry] {} node(s) loaded from {} file(s), {} clip entr{}, {} problem(s)",
-			published.authoredNodeCount, source.fileCount, source.clipEntryCount,
-			source.clipEntryCount == 1 ? "y" : "ies", published.loadErrors.size());
+			published->authoredNodeCount, fileCount, clipEntryCount, clipEntryCount == 1 ? "y" : "ies", published->loadErrors.size());
 	}
 
-	void ContentRegistry::FinalizePublication(ContentRegistrySnapshot& a_next, const FileIndex& baseFileIndex)
+	void ContentRegistry::FinalizePublication(ContentRegistrySnapshot& a_next)
 	{
 		// Providers see immutable base candidates. Validate only once their output is present,
 		// so registration/removal can restore/reject routes without reparsing or clip IO.

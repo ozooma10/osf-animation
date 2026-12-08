@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <optional>
 #include <shared_mutex>
 #include <string>
@@ -48,7 +47,6 @@ namespace OSF::Registry
 
 		// Bad files/pools are skipped and recorded, not fatal.
 		void LoadAll();
-		std::function<void()> PrepareReload();
 
 		// a_ref: optional '$' + comma-separated all-of tags ("$seduce,female,moan"). Avoids repeating the last pick.
 		std::optional<std::string> Resolve(std::string_view a_ref) const;
