@@ -61,6 +61,8 @@
 
 // Once per game frame, on the frame-maintenance thread only.
 #define OSF_PROFILE_FRAME() ::OSF::Profiling::FrameMark()
+#define OSF_PROFILE_RELOAD_BEGIN() ::OSF::Profiling::ReloadMark(true)
+#define OSF_PROFILE_RELOAD_END() ::OSF::Profiling::ReloadMark(false)
 
 #else
 
@@ -72,5 +74,7 @@
 #define OSF_PROFILE_TASK(a_name, ...) (__VA_ARGS__)
 #define OSF_PROFILE_THREAD_NAME(a_name) ((void)0)
 #define OSF_PROFILE_FRAME() ((void)0)
+#define OSF_PROFILE_RELOAD_BEGIN() ((void)0)
+#define OSF_PROFILE_RELOAD_END() ((void)0)
 
 #endif

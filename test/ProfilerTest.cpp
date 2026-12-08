@@ -250,6 +250,37 @@ namespace
 		CHECK(!snapshot.frames.empty() && static_cast<std::int64_t>(snapshot.frames.front().osfTicks) == outer.total);
 	}
 
+	void LongScopeAcrossFrames()
+	{
+		Begin(Mode::kStats);
+		FrameMark();
+		std::atomic<bool> started{}, finish{};
+		std::thread worker([&] {
+			OSF_PROFILE_SCOPE("Test.Frame.LongWorker");
+			started.store(true);
+			while (!finish.load()) std::this_thread::yield();
+		});
+		while (!started.load()) std::this_thread::yield();
+		// Longer than the former four-slot frame ring. Every interior frame must see the worker.
+		for (int i = 0; i < 7; ++i) {
+			std::this_thread::sleep_for(2ms);
+			FrameMark();
+		}
+		finish.store(true);
+		worker.join();
+		FrameMark();
+		FrameMark();
+		const auto snapshot = Capture();
+		CHECK(snapshot.frames.size() == 9);
+		std::uint64_t charged = 0;
+		for (const auto& frame : snapshot.frames) charged += frame.osfTicks;
+		CHECK(charged == static_cast<std::uint64_t>(Sum(snapshot, "Test.Frame.LongWorker").total));
+		if (snapshot.frames.size() == 9) {
+			for (std::size_t i = 1; i < 7; ++i) CHECK(snapshot.frames[i].osfTicks > 0);
+			CHECK(snapshot.frames.back().osfTicks == 0);
+		}
+	}
+
 	void RingWrap()
 	{
 		SetRingCapacity(1000);  // rounds up to 1024
@@ -498,7 +529,9 @@ namespace
 		}
 		Mark("mid \"quoted\"");
 		FrameMark();
+		OSF_PROFILE_RELOAD_BEGIN();
 		std::this_thread::sleep_for(300ms);  // a gap frame (loading screen / pause)
+		std::thread([] { OSF_PROFILE_RELOAD_END(); }).join();
 		FrameMark();
 		FrameMark();
 		const Snapshot snapshot = Capture();
@@ -508,6 +541,7 @@ namespace
 		meta.label = "unit test";
 		meta.reason = "test";
 		meta.dllVersion = "0.0.0";
+		meta.buildId = "1234567890abcdef1234567890abcdef-1";
 		meta.gameVersion = "1.16.244.0";
 		const DumpResult result = Write(snapshot, dir, meta);
 		CHECK(result.error.empty());
@@ -529,8 +563,17 @@ namespace
 				}
 			}
 			CHECK(stats.value("build", "") == kProfilingBuildMarker);
+			CHECK(stats.value("buildId", "") == meta.buildId);
+			CHECK(stats["frames"].at("osfSamples") == stats["frames"].at("count"));
 			CHECK(stats["frames"].value("gaps", 0) >= 1);
 			CHECK(stats["frames"]["frameMs"].contains("p95"));
+			const auto& reload = stats.at("reloadWindow");
+			CHECK(reload.at("begins").size() == 1 && reload.at("ends").size() == 1);
+			if (CHECK(reload.at("frames").size() == 1)) {
+				const auto& frame = reload.at("frames").front();
+				CHECK(frame.at("begin") <= reload.at("begins").front() && frame.at("end") >= reload.at("ends").front());
+				CHECK(frame.at("end").get<std::uint64_t>() - frame.at("begin").get<std::uint64_t>() >= snapshot.frequency / 4);
+			}
 			bool hasScope = false;
 			for (const auto& scope : stats["scopes"]) {
 				hasScope = hasScope || (scope.value("name", "") == "Test.Dump.Scope" && scope.value("count", 0) == 1);
@@ -616,6 +659,11 @@ namespace
 			OSF_PROFILE_SCOPE("Test.Reset");
 		}
 		CHECK(Sum(Capture(), "Test.Reset").count == 1);
+		{
+			OSF_PROFILE_SCOPE("Test.Reset.InFlight");
+			Reset();
+		}
+		CHECK(Sum(Capture(), "Test.Reset.InFlight").count == 0);
 	}
 
 	void OverheadReport()
@@ -663,6 +711,7 @@ int main(int argc, char** argv)
 	OffRecordsNothing();
 	Aggregates();
 	NestingAndFrames();
+	LongScopeAcrossFrames();
 	RingWrap();
 	ConcurrentCapture();
 	ThreadLifecycle();

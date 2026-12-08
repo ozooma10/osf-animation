@@ -33,6 +33,8 @@ namespace OSF::Profiling
 			constexpr std::uint32_t kDroppedId = std::numeric_limits<std::uint32_t>::max();
 			constexpr std::size_t   kMaxFrames = 1u << 20;
 			constexpr std::size_t   kMaxMarks = 4096;
+			constexpr std::string_view kReloadBegin = "Registry.Reload.Begin";
+			constexpr std::string_view kReloadEnd = "Registry.Reload.End";
 
 			struct Agg
 			{
@@ -108,8 +110,14 @@ namespace OSF::Profiling
 			std::atomic<bool>                               exited{ false };
 			std::atomic<std::uint64_t>                      epoch{ 0 };  // capture window this table belongs to
 			std::uint8_t                                    depth = 0;   // owner only
-			std::atomic<Ring*>                              ring{ nullptr };
-			std::array<std::atomic<std::uint64_t>, 4>       frameTicks{};  // root-scope ticks per frame slot
+			// Only the owner replaces this pointer. Capture pins it under g_registryLock.
+			std::shared_ptr<Ring>                           ring;
+			bool                                            traceAllocationFailed = false;
+			std::uint64_t                                   completedTicks = 0;  // owner only
+			// While idle this is completedTicks. While inside a root scope it is completedTicks
+			// minus the QPC entry timestamp (negative), so the frame reader can include work in flight.
+			std::atomic<std::int64_t>                       rootClock{ 0 };
+			std::uint64_t                                   previousSample = 0;  // frame thread only
 			std::array<Agg, kMaxDescs>                      aggs{};
 			std::string                                     name;  // g_registryLock
 		};
@@ -350,11 +358,10 @@ namespace OSF::Profiling
 				for (auto& agg : a_state.aggs) {
 					ClearAgg(agg);
 				}
-				// A capacity change applies at the window boundary. The old ring is retired, never
-				// freed, because a capture on another thread may still be copying it.
-				if (Ring* ring = a_state.ring.load(std::memory_order_relaxed);
-					ring && ring->capacity != g_ringCapacity.load(std::memory_order_relaxed)) {
-					a_state.ring.store(nullptr, std::memory_order_release);
+				a_state.traceAllocationFailed = false;
+				if (a_state.ring && a_state.ring->capacity != g_ringCapacity.load(std::memory_order_relaxed)) {
+					std::lock_guard lock{ g_registryLock };
+					a_state.ring.reset();
 				}
 				a_state.epoch.store(epoch, std::memory_order_release);
 			}
@@ -368,13 +375,18 @@ namespace OSF::Profiling
 			void Append(ThreadState& a_state, std::uint32_t a_id, Kind a_kind, std::uint8_t a_depth,
 				std::uint64_t a_begin, std::uint64_t a_end, std::uint64_t a_allocs, std::uint64_t a_bytes) noexcept
 			{
-				Ring* ring = a_state.ring.load(std::memory_order_relaxed);
+				Ring* ring = a_state.ring.get();
 				if (!ring) {
-					ring = new (std::nothrow) Ring(g_ringCapacity.load(std::memory_order_relaxed));
-					if (!ring || !ring->slots) {
+					if (a_state.traceAllocationFailed) return;
+					try {
+						auto created = std::make_shared<Ring>(g_ringCapacity.load(std::memory_order_relaxed));
+						ring = created.get();
+						std::lock_guard lock{ g_registryLock };
+						a_state.ring = std::move(created);
+					} catch (const std::bad_alloc&) {
+						a_state.traceAllocationFailed = true;
 						return;
 					}
-					a_state.ring.store(ring, std::memory_order_release);
 				}
 				const std::uint64_t index = ring->head.load(std::memory_order_relaxed);
 				Slot&               slot = ring->slots[index & (ring->capacity - 1)];
@@ -393,9 +405,17 @@ namespace OSF::Profiling
 			}
 
 			void RecordDuration(ThreadState& a_state, std::uint32_t a_id, Kind a_kind, std::uint8_t a_depth,
-				std::uint64_t a_begin, std::uint64_t a_end, std::uint64_t a_allocs, std::uint64_t a_bytes, std::uint64_t a_frame) noexcept
+				std::uint64_t a_begin, std::uint64_t a_end, std::uint64_t a_allocs, std::uint64_t a_bytes, std::uint64_t a_epoch = 0) noexcept
 			{
+				if (a_depth == 0) {
+					a_state.completedTicks += a_end - a_begin;
+					a_state.rootClock.store(static_cast<std::int64_t>(a_state.completedTicks), std::memory_order_release);
+				}
 				SyncEpoch(a_state);
+				if ((a_epoch && a_epoch != a_state.epoch.load(std::memory_order_relaxed)) ||
+					a_begin < g_windowStart.load(std::memory_order_acquire)) {
+					return;  // keep the overlapping frame cost, exclude the previous window's call
+				}
 				Agg&       agg = a_state.aggs[a_id];
 				const auto ticks = static_cast<std::int64_t>(a_end - a_begin);
 				Add(agg.count, 1);
@@ -411,10 +431,6 @@ namespace OSF::Profiling
 					Add(agg.allocBytes, a_bytes);
 				}
 				Add(agg.histogram[Bucket(ticks)], 1);
-				if (a_depth == 0) {
-					// Shared with FrameMark's exchange, so this one must be a real RMW.
-					a_state.frameTicks[a_frame & 3].fetch_add(static_cast<std::uint64_t>(ticks), std::memory_order_relaxed);
-				}
 				if (g_mode.load(std::memory_order_relaxed) == Mode::kTrace) {
 					Append(a_state, a_id, a_kind, a_depth, a_begin, a_end, a_allocs, a_bytes);
 				}
@@ -464,8 +480,7 @@ namespace OSF::Profiling
 			const std::uint32_t id = Resolve(a_desc, Kind::kWait);
 			ThreadState*        state = id ? Thread() : nullptr;
 			if (state) {
-				RecordDuration(*state, id, Kind::kWait, state->depth, a_begin, a_end, 0, 0,
-					g_frameIndex.load(std::memory_order_relaxed));
+				RecordDuration(*state, id, Kind::kWait, state->depth, a_begin, a_end, 0, 0);
 			}
 		}
 
@@ -513,8 +528,12 @@ namespace OSF::Profiling
 		}
 		_allocs = t_allocCount;
 		_bytes = t_allocBytes;
-		_frame = g_frameIndex.load(std::memory_order_relaxed);
+		_epoch = g_epoch.load(std::memory_order_acquire);
 		_begin = Ticks();
+		if (_depth == 0) {
+			state->rootClock.store(static_cast<std::int64_t>(state->completedTicks) - static_cast<std::int64_t>(_begin),
+				std::memory_order_release);
+		}
 	}
 
 	void ScopeGuard::End() noexcept
@@ -524,7 +543,7 @@ namespace OSF::Profiling
 		if (state.depth > _depth) {
 			state.depth = _depth;
 		}
-		RecordDuration(state, _id, Kind::kScope, _depth, _begin, end, t_allocCount - _allocs, t_allocBytes - _bytes, _frame);
+		RecordDuration(state, _id, Kind::kScope, _depth, _begin, end, t_allocCount - _allocs, t_allocBytes - _bytes, _epoch);
 	}
 
 	void FrameMark() noexcept
@@ -536,33 +555,34 @@ namespace OSF::Profiling
 			g_mainThread = state;
 		}
 		const std::uint64_t index = ++g_frameCounter;
-		g_frameIndex.store(index, std::memory_order_relaxed);
+		std::uint64_t osfTicks = 0;
+		ForEachThread([&](ThreadState& thread) {
+			auto balance = thread.rootClock.load(std::memory_order_acquire);
+			while (balance < 0) {
+				const auto at = static_cast<std::int64_t>(Ticks());
+				const auto check = thread.rootClock.load(std::memory_order_acquire);
+				if (check == balance) {
+					balance += at;
+					break;
+				}
+				balance = check;
+			}
+			// A writer can be preempted between its exit timestamp and publishing the final total.
+			// Carry the larger sample forward until the completed clock catches up.
+			const auto sample = std::max(thread.previousSample, static_cast<std::uint64_t>(balance));
+			osfTicks += sample - thread.previousSample;
+			thread.previousSample = sample;
+		});
 		if (g_prevMark != 0 && now > g_prevMark && g_frames.size() < kMaxFrames) {
 			try {
 				if (g_frames.capacity() == 0) {
 					g_frames.reserve(8192);
 				}
-				g_frames.push_back({ index - 1, g_prevMark, now - g_prevMark, 0, false });
+				g_frames.push_back({ index - 1, g_prevMark, now - g_prevMark, osfTicks, true });
 			} catch (...) {
 			}
 		}
 		g_prevMark = now;
-		// Root scopes are filed under the frame they began in. Slot (index-2) has had a whole extra
-		// frame for job-thread stragglers, so it is final now.
-		if (index >= 2) {
-			const std::uint64_t target = index - 2;
-			std::uint64_t       sum = 0;
-			ForEachThread([&](ThreadState& a_thread) {
-				sum += a_thread.frameTicks[target & 3].exchange(0, std::memory_order_relaxed);
-			});
-			for (auto it = g_frames.rbegin(); it != g_frames.rend() && it->index >= target; ++it) {
-				if (it->index == target) {
-					it->osfTicks = sum;
-					it->osfFinal = true;
-					break;
-				}
-			}
-		}
 	}
 
 	void NameCurrentThread(const char* a_name) noexcept
@@ -596,23 +616,25 @@ namespace OSF::Profiling
 		}
 	}
 
+	void ReloadMark(bool a_begin) noexcept
+	{
+		if (Enabled()) {
+			try { Mark(a_begin ? kReloadBegin : kReloadEnd); } catch (...) {}
+		}
+	}
+
 	Mode CurrentMode() noexcept { return g_mode.load(std::memory_order_relaxed); }
 
 	void SetMode(Mode a_mode) noexcept { g_mode.store(a_mode, std::memory_order_relaxed); }
 
 	void Reset() noexcept
 	{
-		g_epoch.fetch_add(1, std::memory_order_acq_rel);
 		{
 			std::lock_guard lock{ g_frameLock };
 			g_frames.clear();
 			g_prevMark = 0;
-			ForEachThread([](ThreadState& a_thread) {
-				for (auto& slot : a_thread.frameTicks) {
-					slot.exchange(0, std::memory_order_relaxed);
-				}
-			});
 			g_windowStart.store(Ticks(), std::memory_order_release);
+			g_epoch.fetch_add(1, std::memory_order_acq_rel);
 			g_windowStartMonotonicNs = MonotonicNs();
 			try {
 				g_windowStartedAt = UtcIso();
@@ -704,9 +726,11 @@ namespace OSF::Profiling
 			copy.osTid = a_state.osTid;
 			copy.isMain = &a_state == mainThread;
 			copy.exited = a_state.exited.load(std::memory_order_acquire);
+			std::shared_ptr<const Ring> ring;
 			{
 				std::lock_guard lock{ g_registryLock };
 				copy.name = a_state.name;
+				ring = a_state.ring;
 			}
 			copy.current = a_state.epoch.load(std::memory_order_acquire) == epoch;
 			if (copy.current) {
@@ -732,7 +756,7 @@ namespace OSF::Profiling
 					copy.aggs.push_back(out);
 				}
 			}
-			if (const Ring* ring = a_state.ring.load(std::memory_order_acquire)) {
+			if (ring) {
 				const std::uint64_t head = ring->head.load(std::memory_order_acquire);
 				const std::uint64_t first = head > ring->capacity ? head - ring->capacity : 0;
 				std::uint64_t       oldestKept = 0;
@@ -1105,7 +1129,6 @@ namespace OSF::Profiling
 			struct FrameBin
 			{
 				std::uint64_t calls = 0;
-				std::uint64_t osfTicks = 0;
 				bool          spill = false;
 			};
 			const auto&           frames = a_snapshot.frames;
@@ -1128,7 +1151,6 @@ namespace OSF::Profiling
 					++bin.calls;
 				}
 				if (event->depth == 0) {
-					bin.osfTicks += event->end - event->begin;
 					bin.spill = bin.spill || event->end > it->begin + it->ticks;
 				}
 			}
@@ -1142,6 +1164,8 @@ namespace OSF::Profiling
 			out += kProfilingBuildMarker;
 			out += "\",\"dllVersion\":\"";
 			AppendEscaped(out, a_meta.dllVersion);
+			out += "\",\"buildId\":\"";
+			AppendEscaped(out, a_meta.buildId);
 			out += "\",\"gameVersion\":\"";
 			AppendEscaped(out, a_meta.gameVersion);
 			std::format_to(std::back_inserter(out), "\",\"mode\":\"{}\",\"label\":\"", ModeName(a_snapshot.mode));
@@ -1180,7 +1204,7 @@ namespace OSF::Profiling
 					",\n{{\"ph\":\"X\",\"pid\":1,\"tid\":0,\"ts\":{:.3f},\"dur\":{:.3f},\"name\":\"Frame #{}\",\"cat\":\"Frame\","
 					"\"args\":{{\"osfUs\":{:.1f},\"calls\":{},\"spill\":{},\"gap\":{}}}}}",
 					us(frame.begin), TicksToUs(static_cast<double>(frame.ticks), freq), frame.index,
-					TicksToUs(static_cast<double>(bins[i].osfTicks), freq), bins[i].calls,
+					TicksToUs(static_cast<double>(frame.osfTicks), freq), bins[i].calls,
 					bins[i].spill ? "true" : "false", ms > kGapFrameMs ? "true" : "false");
 				gz.MaybeFlush();
 			}
@@ -1244,6 +1268,7 @@ namespace OSF::Profiling
 			root["plugin"] = a_meta.plugin;
 			root["build"] = kProfilingBuildMarker;
 			root["dllVersion"] = a_meta.dllVersion;
+			root["buildId"] = a_meta.buildId;
 			root["gameVersion"] = a_meta.gameVersion;
 			root["mode"] = ModeName(a_snapshot.mode);
 			root["label"] = a_meta.label;
@@ -1268,6 +1293,7 @@ namespace OSF::Profiling
 			};
 			root["frames"] = {
 				{ "count", a_analysis.frameMs.count },
+				{ "osfSamples", a_analysis.osfMs.count },
 				{ "records", a_analysis.frameRecords },
 				{ "gaps", a_analysis.gaps },
 				{ "gapMs", a_analysis.gapMs },
@@ -1275,6 +1301,26 @@ namespace OSF::Profiling
 				{ "osfMsPerFrame", DistributionJson(a_analysis.osfMs) },
 				{ "osfShareOfFrame", { { "mean", a_analysis.osfShareMean }, { "p95", a_analysis.osfShareP95 } } },
 			};
+			// Keep full boundary-to-boundary wall times, including long gaps. The budget
+			// evaluator verifies both ends and continuous coverage before using a maximum.
+			json begins = json::array(), ends = json::array();
+			for (const auto& mark : a_snapshot.marks) {
+				if (mark.label == kReloadBegin) begins.push_back(mark.at);
+				if (mark.label == kReloadEnd) ends.push_back(mark.at);
+			}
+			if (!begins.empty() || !ends.empty()) {
+				json frames = json::array();
+				if (begins.size() == 1 && ends.size() == 1) {
+					const auto begin = begins.front().get<std::uint64_t>();
+					const auto end = ends.front().get<std::uint64_t>();
+					for (const auto& frame : a_snapshot.frames) {
+						if (frame.begin < end && frame.begin + frame.ticks > begin) {
+							frames.push_back({ { "index", frame.index }, { "begin", frame.begin }, { "end", frame.begin + frame.ticks } });
+						}
+					}
+				}
+				root["reloadWindow"] = { { "begins", std::move(begins) }, { "ends", std::move(ends) }, { "frames", std::move(frames) } };
+			}
 
 			const double frameDivisor = static_cast<double>(std::max<std::size_t>(a_analysis.frameRecords, 1));
 			json         scopes = json::array();

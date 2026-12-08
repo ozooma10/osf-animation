@@ -64,7 +64,6 @@ namespace OSF::Profiling
 		struct ThreadState;
 
 		inline std::atomic<Mode>          g_mode{ Mode::kOff };
-		inline std::atomic<std::uint64_t> g_frameIndex{ 0 };
 
 		std::uint64_t Ticks() noexcept;  // raw QueryPerformanceCounter
 		void          RecordIntervalSlow(ScopeDesc& a_desc, std::uint64_t a_begin, std::uint64_t a_end) noexcept;
@@ -109,7 +108,7 @@ namespace OSF::Profiling
 
 		detail::ThreadState* _thread = nullptr;
 		std::uint64_t        _begin = 0;
-		std::uint64_t        _frame = 0;
+		std::uint64_t        _epoch = 0;
 		std::uint64_t        _allocs = 0;
 		std::uint64_t        _bytes = 0;
 		std::uint32_t        _id = 0;
@@ -157,6 +156,8 @@ namespace OSF::Profiling
 
 	// Instant event on the timeline (trace output) with a free-form label.
 	void Mark(std::string_view a_label);
+	// Explicit operation lifetime, including worker and deferred publication across threads.
+	void ReloadMark(bool a_begin) noexcept;
 
 	Mode CurrentMode() noexcept;
 	void SetMode(Mode a_mode) noexcept;
@@ -264,6 +265,7 @@ namespace OSF::Profiling
 		std::string reason;  // "command", "scene-end", "world-reset", ...
 		std::string plugin = "OSF Animation";
 		std::string dllVersion;
+		std::string buildId;  // CodeView GUID and age of the loaded override
 		std::string gameVersion;
 	};
 

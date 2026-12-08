@@ -17,6 +17,11 @@
 #include <optional>
 #include <string>
 #include <thread>
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+#include <Windows.h>
+#undef ERROR
 
 namespace OSF::Profiling::Host
 {
@@ -28,6 +33,32 @@ namespace OSF::Profiling::Host
 		constexpr std::size_t kMaxCommandBytes = 64 * 1024;
 		constexpr int         kMaxParseFailures = 3;
 
+		// Read the linker's CodeView identity from this loaded image. Incremental links can
+		// keep the same GUID and increment age; both distinguish rebuilds of the same version.
+		std::string LoadedBuildId()
+		{
+			const auto base = REX::FModule::GetCurrentModule().GetBaseAddress();
+			const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+			const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+			const auto& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DEBUG];
+			const auto size = nt->OptionalHeader.SizeOfImage;
+			if (!directory.VirtualAddress || directory.VirtualAddress >= size || directory.Size > size - directory.VirtualAddress) return {};
+			const auto* entries = reinterpret_cast<const IMAGE_DEBUG_DIRECTORY*>(base + directory.VirtualAddress);
+			for (std::size_t i = 0; i < directory.Size / sizeof(*entries); ++i) {
+				const auto& entry = entries[i];
+				if (entry.Type != IMAGE_DEBUG_TYPE_CODEVIEW || entry.SizeOfData < 24 ||
+					!entry.AddressOfRawData || entry.AddressOfRawData >= size || entry.SizeOfData > size - entry.AddressOfRawData) continue;
+				const auto* record = reinterpret_cast<const std::uint8_t*>(base + entry.AddressOfRawData);
+				if (std::memcmp(record, "RSDS", 4) != 0) continue;
+				std::string id;
+				for (const auto byte : std::span(record + 4, 16)) std::format_to(std::back_inserter(id), "{:02x}", byte);
+				std::uint32_t age;
+				std::memcpy(&age, record + 20, sizeof(age));
+				return std::format("{}-{}", id, age);
+			}
+			return {};
+		}
+
 		struct State
 		{
 			std::mutex            lock;  // everything below; the writer thread updates lastDump
@@ -35,6 +66,7 @@ namespace OSF::Profiling::Host
 			std::filesystem::path dir;
 			std::string           gameVersion;
 			std::string           dllVersion;
+			std::string           buildId;
 			std::string           label = "session";
 			std::string           captureStartedAt;
 			bool                  autoDump = true;
@@ -80,6 +112,7 @@ namespace OSF::Profiling::Host
 				{ "sequence", ++a_state.sequence },
 				{ "build", kProfilingBuildMarker },
 				{ "dllVersion", a_state.dllVersion },
+				{ "buildId", a_state.buildId },
 				{ "gameVersion", a_state.gameVersion },
 				{ "mode", ModeName(CurrentMode()) },
 				{ "label", a_state.label },
@@ -138,6 +171,7 @@ namespace OSF::Profiling::Host
 			{
 				std::lock_guard lock{ state.lock };
 				meta.dllVersion = state.dllVersion;
+				meta.buildId = state.buildId;
 				meta.gameVersion = state.gameVersion;
 				dir = state.dir;
 			}
@@ -283,6 +317,7 @@ namespace OSF::Profiling::Host
 			std::lock_guard lock{ state.lock };
 			state.gameVersion = std::string(a_gameVersion);
 			state.dllVersion = SFSE::GetPluginVersion().string();
+			state.buildId = LoadedBuildId();
 			if (const auto logs = SFSE::log::log_directory()) {
 				state.dir = logs->parent_path() / "OSF" / "profiles";
 				std::error_code error;
