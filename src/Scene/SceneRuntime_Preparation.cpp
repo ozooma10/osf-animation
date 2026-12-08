@@ -9,6 +9,7 @@
 #include "Util/FormRef.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
+#include "Util/Actor3D.h"
 #include "Util/StringUtil.h"
 #include "UI/FadeService.h"
 
@@ -34,20 +35,39 @@ namespace OSF::Scene
 			std::vector<Animation::AnimationClipSpec> clips;
 			for (const auto& stage : plan->stages)
 				for (std::size_t i = 0; i < stage.files.size(); ++i)
-					clips.push_back({ stage.files[i], i < stage.animIds.size() ? stage.animIds[i] : std::string{} });
+					clips.push_back({
+						stage.files[i],
+						i < stage.animIds.size() ? stage.animIds[i] : std::string{},
+						i < plan->skeletonTargets.size() ? plan->skeletonTargets[i] : Animation::SkeletonTarget::kThirdPerson
+					});
 			return Animation::GraphManagerClipLoad::Warm(clips);
 		}
 
 		// The one readiness rule shared by the ready poll and the final pre-commit check.
 		enum class CastState { Ready, Unloaded, Unreconciled };
-		CastState CheckCast(const std::vector<RE::Actor*>& cast)
+		Animation::SkeletonTarget SkeletonTargetFor(
+			const std::optional<Animation::PlaybackPlan>& plan,
+			const Registry::NodeRef& target, std::size_t index)
 		{
-			for (auto* actor : cast) {
-				{
-					const auto loaded = actor->loadedData.LockRead();
-					if (!*loaded || !(*loaded)->data3D)
-						return CastState::Unloaded;
-				}
+			if (plan && index < plan->skeletonTargets.size())
+				return plan->skeletonTargets[index];
+			if (target && index < target->roles.size())
+				return target->roles[index].skeleton;
+			return Animation::SkeletonTarget::kThirdPerson;
+		}
+
+		CastState CheckCast(const std::vector<RE::Actor*>& cast,
+			const std::optional<Animation::PlaybackPlan>& plan,
+			const Registry::NodeRef& target)
+		{
+			auto* player = static_cast<RE::Actor*>(RE::PlayerCharacter::GetSingleton());
+			for (std::size_t i = 0; i < cast.size(); ++i) {
+				auto* actor = cast[i];
+				const auto skeleton = SkeletonTargetFor(plan, target, i);
+				if (!Animation::SkeletonTargetAcceptsActor(skeleton, player && actor == player))
+					return CastState::Unreconciled;
+				if (!Util::ResolveActor3D(actor, skeleton))
+					return CastState::Unloaded;
 				if (ActorState::Get().Reconcile(actor->GetFormID()) != ActorState::Status::Ok)
 					return CastState::Unreconciled;
 			}
@@ -257,7 +277,7 @@ namespace OSF::Scene
 			return result == ActorState::Status::Ok;
 		};
 		hooks.ready = [p] {
-			switch (CheckCast(p->cast)) {
+			switch (CheckCast(p->cast, p->plan, p->target)) {
 			case CastState::Unloaded: return Decision::Pending;
 			case CastState::Unreconciled: return Decision::Veto;
 			default: return Decision::Approve;
@@ -266,7 +286,7 @@ namespace OSF::Scene
 		hooks.beforeCommit = [p] {
 			p->validatedRevisions.clear();
 			for (auto id : p->context.actors) p->validatedRevisions.emplace(id, ActorState::Get().ReadRevision(id));
-			switch (CheckCast(p->cast)) {
+			switch (CheckCast(p->cast, p->plan, p->target)) {
 			case CastState::Unloaded: p->failureReason = "actor-unloaded-before-commit"; return false;
 			case CastState::Unreconciled: p->failureReason = "equipment-reconcile-before-commit-failed"; return false;
 			default: return true;

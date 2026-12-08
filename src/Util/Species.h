@@ -12,6 +12,9 @@ namespace RE
 
 namespace OSF::Util
 {
+	inline constexpr std::string_view kFirstPersonHumanRigPath =
+		"meshes\\actors\\human\\_1stperson\\characterassets\\skeleton.rig";
+
 	// Lowercased folder before "animations" under actors/, e.g. ".../sfbgs004/modela/animations/x.af" -> "modela".
 	// "" when the path has no actors/<species>/animations shape.
 	std::string SpeciesFromAnimPath(std::string_view a_animPath);

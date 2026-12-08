@@ -256,6 +256,7 @@ namespace OSF::Registry
 		std::string                mask;  // canonical named driven-bone mask ("upperBody"...); "" = every body bone binds
 		Animation::PoseMode        poseMode = Animation::PoseMode::kOverride;
 		float                      poseWeight = 1.0f;  // [0,1]
+		Animation::SkeletonTarget  skeleton = Animation::SkeletonTarget::kThirdPerson;
 		Animation::ParticipantPlacement offset{};
 		RoleEquip                    equip;
 	};

@@ -1,5 +1,6 @@
 #include "Props/PropService.h"
 
+#include "Util/Actor3D.h"
 #include "Util/FormRef.h"
 #include "Util/SceneGraph.h"
 
@@ -21,16 +22,10 @@ namespace OSF::Props
 			}
 		}
 
-		::RE::NiPointer<::RE::NiAVObject> ResolveActorRoot(::RE::Actor* a_actor)
+		::RE::NiPointer<::RE::NiAVObject> ResolveActorRoot(
+			::RE::Actor* a_actor, Animation::SkeletonTarget a_skeleton)
 		{
-			::RE::NiPointer<::RE::NiAVObject> root;
-			if (a_actor) {
-				const auto loaded = a_actor->loadedData.LockRead();
-				if (*loaded) {
-					root = (*loaded)->data3D;
-				}
-			}
-			return root;
+			return OSF::Util::ResolveActor3D(a_actor, a_skeleton);
 		}
 
 		::RE::TESBoundObject* ResolveEquippedArmor(
@@ -156,7 +151,8 @@ namespace OSF::Props
 
 	Instance PropService::CreateAttached(
 		::RE::Actor* a_actor, const Source& a_source,
-		const Attachment& a_attachment, std::string* a_error)
+		const Attachment& a_attachment, std::string* a_error,
+		Animation::SkeletonTarget a_skeleton)
 	{
 		Instance result;
 		if (!a_actor) {
@@ -174,7 +170,7 @@ namespace OSF::Props
 		result.sourceForm = source->formID;
 		result.object->name = "OSF_SceneProp";
 
-		if (!Attach(result, a_actor, a_attachment, a_error)) {
+		if (!Attach(result, a_actor, a_attachment, a_error, a_skeleton)) {
 			result.object.reset();
 			result.actorRoot.reset();
 			result.sourceForm = 0;
@@ -186,15 +182,18 @@ namespace OSF::Props
 	bool PropService::Attach(
 		Instance& a_instance, ::RE::Actor* a_actor,
 		const Attachment& a_attachment,
-		std::string* a_error)
+		std::string* a_error,
+		Animation::SkeletonTarget a_skeleton)
 	{
 		if (!a_instance.object) {
 			Fail(a_error, "scene prop instance is empty");
 			return false;
 		}
-		auto actorRoot = ResolveActorRoot(a_actor);
+		auto actorRoot = ResolveActorRoot(a_actor, a_skeleton);
 		if (!actorRoot) {
-			Fail(a_error, "actor 3D root is unavailable");
+			Fail(a_error, a_skeleton == Animation::SkeletonTarget::kFirstPerson
+				? "actor first-person 3D root is unavailable"
+				: "actor 3D root is unavailable");
 			return false;
 		}
 		auto* target = ResolveAttachmentNode(actorRoot.get(), a_attachment.targetNode);
@@ -206,7 +205,13 @@ namespace OSF::Props
 
 		auto* current = a_instance.object->parent;
 		ApplyTransform(*a_instance.object, a_attachment);
+		if (a_skeleton == Animation::SkeletonTarget::kFirstPerson) {
+			OSF::Util::ApplyFirstPersonRenderFlags(a_instance.object.get());
+		}
 		if (current == target) {
+			if (a_skeleton == Animation::SkeletonTarget::kFirstPerson) {
+				OSF::Util::UpdateSubtree(a_instance.object.get());
+			}
 			a_instance.actorRoot = std::move(actorRoot);
 			return true;
 		}
@@ -216,6 +221,19 @@ namespace OSF::Props
 			OSF::RE::AttachChild(target, a_instance.object.get(), a_error);
 		if (!attached) {
 			return false;
+		}
+		if (a_skeleton == Animation::SkeletonTarget::kFirstPerson) {
+			OSF::Util::UpdateSubtree(a_instance.object.get());
+			::RE::BSFadeNode* fadeRoot = nullptr;
+			for (::RE::NiAVObject* n = target; n; n = n->parent) {
+				if (auto* fade = OSF::Util::GetAsFadeNode(n)) {
+					fadeRoot = fade;
+					break;
+				}
+			}
+			if (fadeRoot) {
+				OSF::Util::RegisterFadeNodeModel(fadeRoot);
+			}
 		}
 		a_instance.actorRoot = std::move(actorRoot);
 		return true;

@@ -19,6 +19,11 @@ namespace OSF::Animation::LiveBasePose
 			_byJoint.assign(a_jointCount, {});
 		}
 
+		[[nodiscard]] std::size_t JointCount() const noexcept
+		{
+			return _byJoint.size();
+		}
+
 		void BindRig(const float* a_rig, std::size_t a_slotCount)
 		{
 			if (_rig != a_rig) {
@@ -37,6 +42,25 @@ namespace OSF::Animation::LiveBasePose
 				if (bone.rigIndex >= _bySlot.size()) continue;
 				const float* slot = _rig + static_cast<std::size_t>(bone.rigIndex) * 16;
 				auto& write = _bySlot[bone.rigIndex];
+				if (write.valid && std::memcmp(slot, write.pose.data(), sizeof(write.pose)) == 0) continue;
+				auto& base = _byJoint[bone.jointIndex];
+				std::memcpy(base.pose.data(), slot, sizeof(base.pose));
+				base.valid = true;
+				write.valid = false;
+			}
+		}
+
+		// Indexed node-tree variant (for 1P skeletons without a flat BGSModelNode rig buffer).
+		// Callers bind `_bySlot` sized to the skeleton joint count and key writes by `jointIndex`,
+		// so mask/preserveBones rebinds on the same root never cross-wire slots between bones.
+		template <class Binding, class ReadSlotFn>
+		void CaptureEvaluatedIndexed(const Binding& a_binding, ReadSlotFn&& a_readSlot)
+		{
+			for (const auto& bone : a_binding) {
+				if (bone.jointIndex >= _bySlot.size() || bone.jointIndex >= _byJoint.size()) continue;
+				const float* slot = a_readSlot(bone);
+				if (!slot) continue;
+				auto& write = _bySlot[bone.jointIndex];
 				if (write.valid && std::memcmp(slot, write.pose.data(), sizeof(write.pose)) == 0) continue;
 				auto& base = _byJoint[bone.jointIndex];
 				std::memcpy(base.pose.data(), slot, sizeof(base.pose));

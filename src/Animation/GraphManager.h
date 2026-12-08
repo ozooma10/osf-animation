@@ -218,6 +218,13 @@ namespace OSF::Animation
 		static uint64_t Hook_ModelNodeUpdate(
 			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform);
 
+		// BSFadeNode::Update / UpdateSelected (vfuncs 73 / 74): stamps 1P NiNode skeletons (which lack a
+		// BGSModelNode) right before NiNode::Update composes world transforms.
+		static void* Hook_FadeNodeUpdate(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData, bool a_selected);
+
+		// Caller holds stateLock unique.
+		void RefreshGraphCountsLocked();
+
 		std::shared_mutex stateLock;
 		std::unordered_map<RE::TESObjectREFR*, std::shared_ptr<Graph>> graphs;
 		std::vector<std::shared_ptr<PlaybackSession>> playbackSessions;
@@ -227,9 +234,10 @@ namespace OSF::Animation
 		std::unordered_map<PlaybackSinkId, PlaybackSink> _playbackSinks;
 		std::atomic<PlaybackSinkId> _nextPlaybackSinkId{ 1 };
 
-		// Mirror of graphs.size() (updated under unique stateLock) so the hooks early-out when idle
-		// without touching stateLock.
+		// Mirrors of graphs.size() and active 1P graph count (updated under unique stateLock) so hooks
+		// early-out when idle without touching stateLock.
 		std::atomic<size_t> graphCount{ 0 };
+		std::atomic<size_t> firstPersonGraphCount{ 0 };
 
 		// playbackId prevents actor-reuse ABA; worldEpoch invalidates every pre-load task at once.
 		std::atomic<PlaybackId> _nextPlaybackId{ 1 };

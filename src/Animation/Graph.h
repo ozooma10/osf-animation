@@ -44,6 +44,13 @@ namespace OSF::Animation
 			float    weight;
 		};
 
+		struct BoundNode
+		{
+			RE::NiPointer<RE::NiAVObject> node;
+			uint16_t                      jointIndex;
+			float                         weight;
+		};
+
 		struct LegBinding
 		{
 			std::array<std::uint16_t, 3> rig{ UINT16_MAX, UINT16_MAX, UINT16_MAX };
@@ -101,15 +108,18 @@ namespace OSF::Animation
 			bool         active{ false };
 		};
 
-		// Engine rig cache & live-base tracking (L0 boundary to BGSModelNode::Rig).
+		// Engine rig cache & live-base tracking (L0 boundary to BGSModelNode::Rig or 1P NiNode tree).
 		struct RigBinding
 		{
+			std::atomic<SkeletonTarget>          targetSkeleton{ SkeletonTarget::kThirdPerson };
 			std::atomic<const RE::BGSModelNode*> cachedModelNode{ nullptr };
+			std::atomic<const RE::BSFadeNode*>   cachedFadeNode{ nullptr };
 			const RE::BGSModelNode::Rig*         cachedRig{ nullptr };
 			uint32_t                             cachedBoneCount{ 0 };
 			const void*                          cachedLocalData{ nullptr };  // rig->local->data at bind time
 			uint16_t                             cachedRigBoneCount{ 0 };     // modelNode->rigBoneCount at bind time
 			std::vector<BoundBone>               binding;
+			std::vector<BoundNode>               nodeBinding;
 			std::vector<std::uint16_t>           rigIndexByJoint;
 			// Sized at clip setup and rig bind. Ordinary captures and stamps never allocate.
 			LiveBasePose::Cache                  liveBaseCache;
@@ -237,6 +247,8 @@ namespace OSF::Animation
 		void SetPreserveBones(const std::vector<std::string>& a_bones);
 		// "" = none. With a mask only its bones are stamped (per-bone weighted); a change forces a rebind.
 		void SetBoneMask(const std::string& a_maskName);
+		// Switches between 3P and 1P skeletons; resets binding and cross-skeleton blend state when changed.
+		void SetSkeletonTarget(SkeletonTarget a_target);
 
 		// Shared stage setup for initial synchronized start and runtime segment switches.
 		void ApplySegment(
@@ -254,22 +266,39 @@ namespace OSF::Animation
 
 		void DetachAndFadeOut();
 
-		// Atomic: the compose hook uses it as a lock-free gate, then rechecks under stateLock.
+		// Atomic: the compose hooks use these as lock-free gates, then recheck under stateLock.
+		[[nodiscard]] bool IsFirstPerson() const
+		{
+			return rig.targetSkeleton.load(std::memory_order_relaxed) == SkeletonTarget::kFirstPerson;
+		}
 		[[nodiscard]] const RE::BGSModelNode* StampTarget() const
 		{
 			return rig.cachedModelNode.load(std::memory_order_relaxed);
+		}
+		[[nodiscard]] const RE::BSFadeNode* FadeStampTarget() const
+		{
+			return rig.cachedFadeNode.load(std::memory_order_relaxed);
 		}
 
 		// AnimationManager::Update hook (job threads, ~7x/frame, subdivided dt): resolves the binding only;
 		// a pose write here would be clobbered by the engine's snapshot applier.
 		void Sample(float a_deltaTime, const void* a_token);
 
+		// Shared ozz sampling + unpack + clip pose callback step for both rig-buffer and 1P NiNode stamping.
+		bool SampleOutputPose(float& a_outWeight);
+
 		// BGSModelNode::Update (vfunc 2) pre-hook: composes into displayedPose and flushes driven joints
 		// into the rig local buffer in one pass. No-op until a_modelNode matches the cached binding.
 		bool StampPose(const RE::BGSModelNode* a_modelNode);
 
+		// BSFadeNode::Update / UpdateSelected pre-hook (1P skeletons without a BGSModelNode): flushes
+		// driven joints directly into each bound bone's NiAVObject::local before NiNode::Update composes worlds.
+		bool StampNodePose(const RE::BSFadeNode* a_fadeNode);
+
 		// Non-null a_expectedModelNode: bind only if it is the actor's current node (compose-time recovery).
 		bool ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode = nullptr);
+		bool ResolveAndBindNode(const RE::BSFadeNode* a_expectedFadeNode);
+		bool BindFadeNode(RE::BSFadeNode* a_root);
 		void InvalidateBinding();
 
 		// Compose-time contact facade (used by GraphManager's compose hook).

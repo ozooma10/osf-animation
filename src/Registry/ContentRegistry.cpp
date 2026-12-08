@@ -1385,12 +1385,14 @@ namespace OSF::Registry
 			plan.poseModes.reserve(a_roles.size());
 			plan.poseWeights.reserve(a_roles.size());
 			plan.masks.reserve(a_roles.size());
+			plan.skeletonTargets.reserve(a_roles.size());
 			plan.roleNames.reserve(a_roles.size());
 			for (const auto& role : a_roles) {
 				plan.preserveBones.push_back(role.preserveBones);
 				plan.poseModes.push_back(role.poseMode);
 				plan.poseWeights.push_back(role.poseWeight);
 				plan.masks.push_back(role.mask);
+				plan.skeletonTargets.push_back(role.skeleton);
 				plan.roleNames.push_back(role.name);
 			}
 			plan.stages.reserve(a_stages.size());

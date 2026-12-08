@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Animation/Scene.h"
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -13,7 +15,6 @@ namespace OSF::Util
 
 namespace OSF::Animation
 {
-	struct AnimationClipSpec;
 	struct OzzAnimation;
 	struct OzzSkeleton;
 
@@ -28,7 +29,8 @@ namespace OSF::Animation
 			std::string                         source;
 		};
 
-		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId);
+		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId,
+			SkeletonTarget a_skeleton = SkeletonTarget::kThirdPerson);
 
 		// Game thread. Reads the resource bytes of every clip the import caches do not hold yet
 		// and decodes them on the clip worker, so a later Load is a cache hit. Returns null when

@@ -64,7 +64,10 @@ namespace OSF::Matchmaking
 		struct ActorFacts
 		{
 			explicit ActorFacts(RE::Actor* a_actor) :
-				actor(a_actor), sex(SexOf(a_actor)), race(a_actor ? a_actor->race : nullptr)
+				actor(a_actor),
+				sex(SexOf(a_actor)),
+				race(a_actor ? a_actor->race : nullptr),
+				isPlayer(a_actor && a_actor == static_cast<const RE::Actor*>(RE::PlayerCharacter::GetSingleton()))
 			{}
 
 			bool HasKeyword(RE::TESFormID a_keyword)
@@ -80,12 +83,16 @@ namespace OSF::Matchmaking
 			RE::Actor*                                actor;
 			RE::SEX                                   sex;
 			RE::TESRace*                              race;
+			bool                                      isPlayer;
 			std::unordered_map<RE::TESFormID, bool>   keywordHits;
 		};
 
 		bool RoleAcceptsFacts(const Registry::SceneRole& a_role, ActorFacts& a_facts)
 		{
 			if (!a_facts.actor) {
+				return false;
+			}
+			if (!Animation::SkeletonTargetAcceptsActor(a_role.skeleton, a_facts.isPlayer)) {
 				return false;
 			}
 			if (a_role.gender != Registry::RoleGender::kAny && !RoleGenderAccepts(a_role.gender, a_facts.sex)) {

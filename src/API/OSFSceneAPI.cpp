@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -45,6 +46,9 @@ namespace OSF::API
 				a_opts.fadeMode, followActorMode, std::string_view(a_opts.camera, len), a_opts.loopScale);
 			over.anchorRef = a_opts.anchorRef;
 			over.anchorBase = Scene::MakeAnchorAt(a_opts.anchorRef, std::nullopt);
+			if (std::isfinite(a_opts.blendIn) && a_opts.blendIn >= 0.0f) {
+				over.blendIn = a_opts.blendIn;
+			}
 			return over;
 		}
 

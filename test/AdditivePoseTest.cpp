@@ -351,6 +351,51 @@ int main()
 			"a replacement rig accepts evaluated bytes even when they match the old rig's stamp");
 	}
 
+	// Node-tree (1P) live-base tracking keys writes by skeleton jointIndex so mask rebinds never cross-wire bones.
+	{
+		namespace LiveBase = OSF::Animation::LiveBasePose;
+		struct NodeBinding { float* local; std::uint16_t jointIndex; };
+		LiveBase::Cache cache;
+		cache.ResetJoints(6);
+		Check(cache.JointCount() == 6, "JointCount mirrors ResetJoints");
+		const float sentinelRoot = 0.0f;
+		cache.BindRig(&sentinelRoot, 6);
+
+		Matrix boneA = Transform({}, 1.0f);
+		Matrix boneB = Transform({}, 2.0f);
+		Matrix boneC = Transform({}, 3.0f);
+		const std::array mask1{ NodeBinding{ boneA.data(), 1 }, NodeBinding{ boneB.data(), 4 } };
+		const auto readSlot = [](const NodeBinding& b) -> const float* { return b.local; };
+		cache.CaptureEvaluatedIndexed(mask1, readSlot);
+		Check(Near(cache.Base(1)[12], 1.0f) && Near(cache.Base(4)[12], 2.0f),
+			"indexed capture records initial node bases by jointIndex");
+
+		// OSF stamps boneA and boneB; engine does not overwrite boneB on the next frame.
+		const Matrix stampA = Transform({}, 10.0f);
+		const Matrix stampB = Transform({}, 20.0f);
+		boneA = stampA;
+		boneB = stampB;
+		cache.RecordWrite(1, boneA.data());
+		cache.RecordWrite(4, boneB.data());
+
+		// Mask changes to {boneB, boneC} (same count = 2, boneB moves from index 1 to index 0).
+		const std::array mask2{ NodeBinding{ boneB.data(), 4 }, NodeBinding{ boneC.data(), 5 } };
+		cache.BindRig(&sentinelRoot, 6);
+		cache.CaptureEvaluatedIndexed(mask2, readSlot);
+		Check(Near(cache.Base(4)[12], 2.0f) && Near(cache.Base(5)[12], 3.0f),
+			"mask rebind keeps boneB's previous OSF stamp recognized without poisoning its base");
+
+		// Skeleton joint-layout change on the same BSFadeNode root clears joint-indexed write records.
+		Matrix otherBone = stampB;
+		cache.BindRig(nullptr, 0);
+		cache.ResetJoints(6);
+		cache.BindRig(&sentinelRoot, 6);
+		const std::array newLayout{ NodeBinding{ otherBone.data(), 4 } };
+		cache.CaptureEvaluatedIndexed(newLayout, readSlot);
+		Check(cache.Base(4) && Near(cache.Base(4)[12], 20.0f),
+			"skeleton layout reset clears prior joint-indexed write records on the same 1P root");
+	}
+
 	// A compose-time rebind must invalidate even before the engine revision counter advances.
 	{
 		OSF::Animation::LiveBasePose::Evaluation evaluated;

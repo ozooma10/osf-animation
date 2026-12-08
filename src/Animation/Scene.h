@@ -30,6 +30,17 @@ namespace OSF::Animation
 		kAdditive
 	};
 
+	enum class SkeletonTarget : std::uint8_t
+	{
+		kThirdPerson,
+		kFirstPerson
+	};
+
+	inline constexpr bool SkeletonTargetAcceptsActor(SkeletonTarget a_target, bool a_isPlayer) noexcept
+	{
+		return a_target != SkeletonTarget::kFirstPerson || a_isPlayer;
+	}
+
 	// Clamps to [0,1]; non-finite -> nullopt (rejected by the registry).
 	inline std::optional<float> NormalizePoseWeight(double a_weight)
 	{
@@ -147,6 +158,7 @@ namespace OSF::Animation
 	{
 		std::string resourcePath;
 		std::string animationId;
+		SkeletonTarget skeleton = SkeletonTarget::kThirdPerson;
 	};
 
 	enum class WorldPlacementMode : std::uint8_t
@@ -183,6 +195,7 @@ namespace OSF::Animation
 		std::vector<PoseMode> poseModes;                       // optional, one mode per actor; empty = all override
 		std::vector<float> poseWeights;                        // [0,1]; empty = all 1
 		std::vector<std::string> masks;                        // optional, one per actor ("" = unmasked); empty = all unmasked
+		std::vector<SkeletonTarget> skeletonTargets;           // optional, one per actor; empty = all third-person
 		std::vector<std::string> roleNames;                    // diagnostics only
 		std::string animId;     // registry id ("" = ad-hoc)
 		float speed = 1.0f;
@@ -220,6 +233,7 @@ namespace OSF::Animation
 			!optionalCountMatches(a_plan.poseModes.size()) ||
 			!optionalCountMatches(a_plan.poseWeights.size()) ||
 			!optionalCountMatches(a_plan.masks.size()) ||
+			!optionalCountMatches(a_plan.skeletonTargets.size()) ||
 			!optionalCountMatches(a_plan.roleNames.size())) {
 			return false;
 		}
@@ -229,6 +243,8 @@ namespace OSF::Animation
 			return std::isfinite(a_weight) && a_weight >= 0.0f && a_weight <= 1.0f;
 		}) && std::ranges::all_of(a_plan.masks, [](const std::string& a_mask) {
 			return a_mask.empty() || BoneMask::Find(a_mask) != nullptr;
+		}) && std::ranges::all_of(a_plan.skeletonTargets, [](SkeletonTarget a_target) {
+			return a_target == SkeletonTarget::kThirdPerson || a_target == SkeletonTarget::kFirstPerson;
 		}) && std::ranges::all_of(a_plan.stages, [a_actorCount](const PlaybackPlan::Segment& a_stage) {
 			return (a_stage.masks.empty() || a_stage.masks.size() == a_actorCount) &&
 				(a_stage.poseModes.empty() || a_stage.poseModes.size() == a_actorCount) &&

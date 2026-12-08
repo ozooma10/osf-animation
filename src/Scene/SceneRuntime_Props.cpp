@@ -1,6 +1,7 @@
 #include "Scene/SceneRuntime.h"
 
 #include "Props/PropService.h"
+#include "Util/StringUtil.h"
 
 #include <algorithm>
 
@@ -9,35 +10,57 @@ namespace OSF::Scene
 	void SceneRuntime::AttachSceneProp(
 		std::int32_t a_handle, const Registry::ActionEntry& a_action)
 	{
-		auto* actor = ResolveRoleActor(a_handle, a_action.role);
+		RE::Actor* actor = nullptr;
+		Animation::SkeletonTarget skeleton = Animation::SkeletonTarget::kThirdPerson;
+		// The copied NiPointers keep a live prop alive while it is reattached outside _lock.
+		Props::Instance existing;
+		{
+			std::lock_guard l{ _lock };
+			Slot* slot = Resolve(a_handle);
+			if (!slot || slot->participants.empty()) {
+				return;
+			}
+			std::size_t roleIndex = 0;
+			bool foundRole = false;
+			if (a_action.role.empty()) {
+				roleIndex = 0;
+				foundRole = true;
+			} else if (slot->definition) {
+				for (std::size_t i = 0; i < slot->definition->roles.size(); ++i) {
+					if (Util::IEquals(slot->definition->roles[i].name, a_action.role)) {
+						roleIndex = i;
+						foundRole = true;
+						break;
+					}
+				}
+			}
+			if (foundRole && roleIndex < slot->participants.size()) {
+				actor = slot->participants[roleIndex];
+				if (slot->definition && roleIndex < slot->definition->roles.size()) {
+					skeleton = slot->definition->roles[roleIndex].skeleton;
+				}
+			}
+			if (actor) {
+				const auto it = std::find_if(
+					slot->props.begin(), slot->props.end(),
+					[&](const ActiveProp& a_prop) {
+						return a_prop.id == a_action.prop;
+					});
+				if (it != slot->props.end()) {
+					existing = it->instance;
+				}
+			}
+		}
 		if (!actor) {
 			REX::DEBUG("[Scene] scene {:#010x} osf.prop.attach '{}' — role '{}' resolved no actor",
 				a_handle, a_action.prop, a_action.role);
 			return;
 		}
 
-		// The copied NiPointers keep a live prop alive while it is reattached outside _lock.
-		Props::Instance existing;
-		{
-			std::lock_guard l{ _lock };
-			Slot* slot = Resolve(a_handle);
-			if (!slot) {
-				return;
-			}
-			const auto it = std::find_if(
-				slot->props.begin(), slot->props.end(),
-				[&](const ActiveProp& a_prop) {
-					return a_prop.id == a_action.prop;
-				});
-			if (it != slot->props.end()) {
-				existing = it->instance;
-			}
-		}
-
 		std::string error;
 		auto& service = Props::PropService::GetSingleton();
 		if (!existing.Empty()) {
-			if (!service.Attach(existing, actor, a_action.propAttachment, &error)) {
+			if (!service.Attach(existing, actor, a_action.propAttachment, &error, skeleton)) {
 				REX::WARN("[Scene] scene {:#010x} prop reattach '{}' failed: {}",
 					a_handle, a_action.prop, error);
 				return;
@@ -69,7 +92,7 @@ namespace OSF::Scene
 		}
 
 		auto created = service.CreateAttached(
-			actor, a_action.propSource, a_action.propAttachment, &error);
+			actor, a_action.propSource, a_action.propAttachment, &error, skeleton);
 		if (created.Empty()) {
 			REX::WARN("[Scene] scene {:#010x} prop create '{}' failed: {}",
 				a_handle, a_action.prop, error);

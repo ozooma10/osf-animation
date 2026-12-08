@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <tuple>
 
 namespace OSF::Animation
 {
@@ -15,7 +16,7 @@ namespace OSF::Animation
 		stages.reserve(plan.stages.size());
 		// The resource reader can do IO before the import cache is consulted. Share exact
 		// clip requests within this preparation only; a later attempt loads fresh normally.
-		std::map<std::pair<std::string, std::string>, PlaybackSession::ParticipantSlot> clips;
+		std::map<std::tuple<std::string, std::string, SkeletonTarget>, PlaybackSession::ParticipantSlot> clips;
 		for (const auto& source : plan.stages) {
 			if (source.files.size() != actorCount ||
 				(!source.animIds.empty() && source.animIds.size() != actorCount)) return std::nullopt;
@@ -36,8 +37,9 @@ namespace OSF::Animation
 			}
 			stage.participants.reserve(actorCount);
 			for (std::size_t i = 0; i < actorCount; ++i) {
-				const AnimationClipSpec spec{ source.files[i], source.animIds.empty() ? std::string{} : source.animIds[i] };
-				const auto key = std::pair{ spec.resourcePath, spec.animationId };
+				const auto skeletonTarget = i < plan.skeletonTargets.size() ? plan.skeletonTargets[i] : SkeletonTarget::kThirdPerson;
+				const AnimationClipSpec spec{ source.files[i], source.animIds.empty() ? std::string{} : source.animIds[i], skeletonTarget };
+				const auto key = std::tuple{ spec.resourcePath, spec.animationId, spec.skeleton };
 				auto found = clips.find(key);
 				if (found == clips.end()) {
 					auto clip = load(spec);

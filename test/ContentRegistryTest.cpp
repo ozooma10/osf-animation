@@ -399,6 +399,110 @@ namespace
 			"a route keeps its original destination publication after reload");
 	}
 
+	void CheckRoleSkeletons()
+	{
+		using namespace OSF::Registry;
+		using OSF::Animation::SkeletonTarget;
+		struct TempDir
+		{
+			std::filesystem::path previous = std::filesystem::current_path();
+			std::filesystem::path root = previous.parent_path().parent_path() / "build" / "role-skeleton-fixture";
+			TempDir()
+			{
+				std::error_code ec;
+				std::filesystem::remove_all(root, ec);
+				std::filesystem::create_directories(root / "Data" / "OSF");
+				std::filesystem::current_path(root);
+			}
+			~TempDir()
+			{
+				std::error_code ec;
+				std::filesystem::current_path(previous, ec);
+				std::filesystem::remove_all(root, ec);
+			}
+		} dir;
+
+		{
+			std::ofstream out(dir.root / "Data" / "OSF" / "skeletons.osf.json", std::ios::binary | std::ios::trunc);
+			out << R"({
+				"schema": 2,
+				"roles": {
+					"fp": { "name": "player", "skeleton": "firstPerson", "mask": "arms" }
+				},
+				"nodes": [
+					{
+						"id": "skel.fp",
+						"roles": ["fp"],
+						"clip": "Fixture/fp.af"
+					},
+					{
+						"id": "skel.case",
+						"roles": [{ "name": "player", "skeleton": "FIRSTPERSON" }],
+						"clip": "Fixture/fp.af"
+					},
+					{
+						"id": "skel.override3p",
+						"roles": [{ "id": "fp", "skeleton": "thirdPerson" }],
+						"clip": "Fixture/fp.af"
+					},
+					{
+						"id": "skel.resetnull",
+						"roles": [{ "id": "fp", "skeleton": null }],
+						"clip": "Fixture/fp.af"
+					},
+					{
+						"id": "skel.default",
+						"roles": [{ "name": "player" }],
+						"clip": "Fixture/fp.af"
+					},
+					{
+						"id": "skel.bad_value",
+						"roles": [{ "name": "player", "skeleton": "secondPerson" }],
+						"clip": "Fixture/fp.af"
+					},
+					{
+						"id": "skel.bad_type",
+						"roles": [{ "name": "player", "skeleton": 42 }],
+						"clip": "Fixture/fp.af"
+					}
+				]
+			})";
+		}
+
+		auto& reg = ContentRegistry::GetSingleton();
+		reg.LoadAll();
+		const auto fp = reg.Find("skel.fp");
+		const auto upper = reg.Find("skel.case");
+		const auto override3p = reg.Find("skel.override3p");
+		const auto resetNull = reg.Find("skel.resetnull");
+		const auto def = reg.Find("skel.default");
+		Check(fp && fp->roles.size() == 1 && fp->roles[0].skeleton == SkeletonTarget::kFirstPerson &&
+			fp->roles[0].mask == "arms", "role template inherits skeleton:firstPerson and mask");
+		Check(upper && upper->roles.size() == 1 && upper->roles[0].skeleton == SkeletonTarget::kFirstPerson,
+			"skeleton parsing is case-insensitive");
+		Check(override3p && override3p->roles.size() == 1 && override3p->roles[0].skeleton == SkeletonTarget::kThirdPerson &&
+			override3p->roles[0].mask == "arms", "role override replaces skeleton while keeping template mask");
+		Check(resetNull && resetNull->roles.size() == 1 && resetNull->roles[0].skeleton == SkeletonTarget::kThirdPerson,
+			"null merge-patch resets skeleton back to thirdPerson");
+		Check(def && def->roles.size() == 1 && def->roles[0].skeleton == SkeletonTarget::kThirdPerson,
+			"omitted skeleton defaults to thirdPerson");
+		Check(!reg.Find("skel.bad_value") && !reg.Find("skel.bad_type"),
+			"invalid skeleton string or non-string rejects the scene");
+		Check(reg.LoadErrors().size() == 2, "invalid role skeleton values each emit one diagnostic");
+		if (fp) {
+			const auto plan = reg.BuildNodePlan(fp, 1);
+			Check(plan && plan->skeletonTargets.size() == 1 &&
+				plan->skeletonTargets[0] == SkeletonTarget::kFirstPerson,
+				"BuildNodePlan propagates skeletonTargets from role definitions");
+		}
+		if (def) {
+			const auto plan = reg.BuildNodePlan(def, 1);
+			Check(plan && plan->skeletonTargets.size() == 1 &&
+				plan->skeletonTargets[0] == SkeletonTarget::kThirdPerson,
+				"BuildNodePlan emits thirdPerson skeletonTargets by default");
+		}
+	}
+
 }
 
 int main(int argc, char** argv)
@@ -1494,6 +1598,7 @@ int main(int argc, char** argv)
 	CheckLoopGlobals();
 	CheckContactAlignmentNodes();
 	CheckCanonicalNodes();
+	CheckRoleSkeletons();
 	CheckLegacy14();
 	return Finish("Scene registry");
 }

@@ -14,11 +14,15 @@ namespace OSF::Animation::Hooks
 	{
 		using AnimUpdateHook = REL::THookVFT<void(void*, RE::BSAnimationUpdateData*)>;
 		using ModelNodeUpdateHook = REL::THookVFT<std::uint64_t(RE::BGSModelNode*, void*, void*, void*)>;
+		using FadeNodeUpdateHook = REL::THookVFT<void*(RE::BSFadeNode*, RE::NiUpdateData*)>;
 
 		std::optional<AnimUpdateHook>      g_animUpdateHook;
 		std::optional<ModelNodeUpdateHook> g_modelNodeUpdateHook;
+		std::optional<FadeNodeUpdateHook>  g_fadeNodeUpdateHook;
+		std::optional<FadeNodeUpdateHook>  g_fadeNodeUpdateSelectedHook;
 		AnimUpdateHandler                  g_onAnimUpdate{ nullptr };
 		ModelNodeUpdateHandler             g_onModelNodeUpdate{ nullptr };
+		FadeNodeUpdateHandler              g_onFadeNodeUpdate{ nullptr };
 
 		constexpr std::size_t kUpdateVFuncIdx = 4;
 		// AnimationManager's primary vtable. Pinned by ID: CommonLibSF regenerates RE::VTABLE arrays in an
@@ -29,6 +33,11 @@ namespace OSF::Animation::Hooks
 		constexpr std::size_t kModelNodeUpdateVFuncIdx = 2;
 		// BGSModelNode's primary vtable, pinned by ID for the same reason as kAnimationManagerVtbl.
 		constexpr REL::ID kBGSModelNodeVtbl{ 400534 };
+
+		// BSFadeNode primary vtable: slot 73 = Update (ID 126944), slot 74 = UpdateSelected.
+		constexpr std::size_t kFadeNodeUpdateVFuncIdx = 73;
+		constexpr std::size_t kFadeNodeUpdateSelectedVFuncIdx = 74;
+		constexpr REL::ID     kBSFadeNodeVtbl{ 472039 };
 
 		// Cap (not floor), meters: the engine's near-camera fade distance scales with this radius, so a large
 		// sphere hides partners when the orbit zooms in. Frustum safety comes from the torso-lifted center.
@@ -93,9 +102,28 @@ namespace OSF::Animation::Hooks
 			}
 			return (*g_modelNodeUpdateHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 		}
+
+		void* FadeNodeUpdateThunk(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData)
+		{
+			if (g_onFadeNodeUpdate) {
+				return g_onFadeNodeUpdate(a_this, a_updateData, false);
+			}
+			return (*g_fadeNodeUpdateHook)(a_this, a_updateData);
+		}
+
+		void* FadeNodeUpdateSelectedThunk(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData)
+		{
+			if (g_onFadeNodeUpdate) {
+				return g_onFadeNodeUpdate(a_this, a_updateData, true);
+			}
+			return (*g_fadeNodeUpdateSelectedHook)(a_this, a_updateData);
+		}
 	}
 
-	void Install(AnimUpdateHandler a_onAnimUpdate, ModelNodeUpdateHandler a_onModelNodeUpdate)
+	void Install(
+		AnimUpdateHandler      a_onAnimUpdate,
+		ModelNodeUpdateHandler a_onModelNodeUpdate,
+		FadeNodeUpdateHandler  a_onFadeNodeUpdate)
 	{
 		if (Installed()) {
 			return;
@@ -115,19 +143,42 @@ namespace OSF::Animation::Hooks
 
 		g_onAnimUpdate = a_onAnimUpdate;
 		g_onModelNodeUpdate = a_onModelNodeUpdate;
+		g_onFadeNodeUpdate = a_onFadeNodeUpdate;
 		// Capture the current targets so earlier plugins remain in the hook chain.
 		g_animUpdateHook.emplace("[Anim] AnimationManager::Update", kAnimationManagerVtbl, kUpdateVFuncIdx, &AnimUpdateThunk);
 		g_modelNodeUpdateHook.emplace("[Anim] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateVFuncIdx, &ModelNodeUpdateThunk);
 		g_animUpdateHook->Enable();
 		g_modelNodeUpdateHook->Enable();
-		REX::TRACE("[Anim] installed AnimationManager::Update (vfunc {}) + BGSModelNode::Update (vfunc {}) hooks",
-			kUpdateVFuncIdx, kModelNodeUpdateVFuncIdx);
+		if (g_onFadeNodeUpdate) {
+			if (IsPrimaryVtable(kBSFadeNodeVtbl)) {
+				g_fadeNodeUpdateHook.emplace("[Anim] BSFadeNode::Update", kBSFadeNodeVtbl, kFadeNodeUpdateVFuncIdx, &FadeNodeUpdateThunk);
+				g_fadeNodeUpdateSelectedHook.emplace("[Anim] BSFadeNode::UpdateSelected", kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx, &FadeNodeUpdateSelectedThunk);
+				g_fadeNodeUpdateHook->Enable();
+				g_fadeNodeUpdateSelectedHook->Enable();
+			} else {
+				REX::WARN("[Anim] AddressLib ID {} is not BSFadeNode's primary vtable — first-person NiNode stamping unavailable",
+					kBSFadeNodeVtbl.id());
+			}
+		}
+		if (FadeHooksInstalled()) {
+			REX::TRACE("[Anim] installed AnimationManager::Update (vfunc {}) + BGSModelNode::Update (vfunc {}) + BSFadeNode::Update (vfuncs {}/{}) hooks",
+				kUpdateVFuncIdx, kModelNodeUpdateVFuncIdx, kFadeNodeUpdateVFuncIdx, kFadeNodeUpdateSelectedVFuncIdx);
+		} else {
+			REX::TRACE("[Anim] installed AnimationManager::Update (vfunc {}) + BGSModelNode::Update (vfunc {}) hooks",
+				kUpdateVFuncIdx, kModelNodeUpdateVFuncIdx);
+		}
 	}
 
 	bool Installed()
 	{
 		return g_animUpdateHook && g_animUpdateHook->GetEnabled() &&
 		       g_modelNodeUpdateHook && g_modelNodeUpdateHook->GetEnabled();
+	}
+
+	bool FadeHooksInstalled()
+	{
+		return g_fadeNodeUpdateHook && g_fadeNodeUpdateHook->GetEnabled() &&
+		       g_fadeNodeUpdateSelectedHook && g_fadeNodeUpdateSelectedHook->GetEnabled();
 	}
 
 	void RegisterConsolePauseSink()
@@ -167,6 +218,14 @@ namespace OSF::Animation::Hooks
 		RE::BGSModelNode* a_modelNode, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 	{
 		return (*g_modelNodeUpdateHook)(a_modelNode, a_parentTransform, a_updateData, a_outputTransform);
+	}
+
+	void* CallOriginalFadeNodeUpdate(
+		RE::BSFadeNode* a_fadeNode, RE::NiUpdateData* a_updateData, bool a_selected)
+	{
+		return a_selected
+			? (*g_fadeNodeUpdateSelectedHook)(a_fadeNode, a_updateData)
+			: (*g_fadeNodeUpdateHook)(a_fadeNode, a_updateData);
 	}
 
 	void ApplyComposeRootPin(

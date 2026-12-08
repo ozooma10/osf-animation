@@ -9,6 +9,7 @@
 #include "Util/Math.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
+#include "Util/Actor3D.h"
 
 #include <algorithm>
 #include <cmath>
@@ -37,15 +38,26 @@ namespace OSF::Animation
 	std::optional<GraphManager::SmokePose> GraphManager::ObservePoseForSmoke(RE::Actor* a_actor)
 	{
 		return WithGraphLocked(a_actor, [](Graph& graph) -> std::optional<SmokePose> {
-			SmokePose result{ graph.rig.binding.size(), graph.rig.stampProbeValid,
+			const bool usingNodeBinding = graph.IsFirstPerson() && !graph.rig.nodeBinding.empty();
+			SmokePose result{ usingNodeBinding ? graph.rig.nodeBinding.size() : graph.rig.binding.size(),
+				graph.rig.stampProbeValid,
 				graph.rig.stampProbeValid && std::ranges::all_of(graph.rig.stampProbe, [](float v) { return std::isfinite(v); }),
 				graph.layer.poseMode, graph.layer.poseWeight, graph.layer.boneMask ? graph.layer.boneMask->id : "" };
 			if (graph.layer.skeleton && graph.layer.skeleton->data) {
 				const auto names = graph.layer.skeleton->data->joint_names();
-				result.boneWeights.reserve(graph.rig.binding.size());
-				for (const auto& bound : graph.rig.binding) {
-					if (bound.jointIndex < names.size() && bound.rigIndex < graph.rig.cachedRigBoneCount) {
-						result.boneWeights.emplace_back(names[bound.jointIndex], bound.weight);
+				if (usingNodeBinding) {
+					result.boneWeights.reserve(graph.rig.nodeBinding.size());
+					for (const auto& bound : graph.rig.nodeBinding) {
+						if (bound.jointIndex < names.size() && bound.node) {
+							result.boneWeights.emplace_back(names[bound.jointIndex], bound.weight);
+						}
+					}
+				} else {
+					result.boneWeights.reserve(graph.rig.binding.size());
+					for (const auto& bound : graph.rig.binding) {
+						if (bound.jointIndex < names.size() && bound.rigIndex < graph.rig.cachedRigBoneCount) {
+							result.boneWeights.emplace_back(names[bound.jointIndex], bound.weight);
+						}
 					}
 				}
 			}
@@ -90,10 +102,10 @@ namespace OSF::Animation
 				return false;
 			}
 			if (!HasValidRolePolicyShape(a_plan, a_actors.size())) {
-				REX::ERROR("[Anim] synchronized playback: role policies do not match {} actor(s) or contain an invalid pose weight/mask "
-					"({} preserve, {} modes, {} weights, {} masks, {} names)",
+				REX::ERROR("[Anim] synchronized playback: role policies do not match {} actor(s) or contain an invalid pose weight/mask/skeleton "
+					"({} preserve, {} modes, {} weights, {} masks, {} names, {} skeletons)",
 					a_actors.size(), a_plan.preserveBones.size(), a_plan.poseModes.size(),
-					a_plan.poseWeights.size(), a_plan.masks.size(), a_plan.roleNames.size());
+					a_plan.poseWeights.size(), a_plan.masks.size(), a_plan.roleNames.size(), a_plan.skeletonTargets.size());
 				return false;
 			}
 			for (size_t s = 0; s < a_plan.stages.size(); s++) {
@@ -121,9 +133,22 @@ namespace OSF::Animation
 					}
 				}
 			}
+			auto* player = static_cast<RE::Actor*>(RE::PlayerCharacter::GetSingleton());
 			for (size_t i = 0; i < a_actors.size(); i++) {
 				if (!a_actors[i]) {
 					REX::ERROR("[Anim] synchronized playback: null actor at index {}", i);
+					return false;
+				}
+				const auto targetSkeleton = i < a_plan.skeletonTargets.size()
+					? a_plan.skeletonTargets[i]
+					: SkeletonTarget::kThirdPerson;
+				if (!SkeletonTargetAcceptsActor(targetSkeleton, player && a_actors[i] == player)) {
+					REX::ERROR("[Anim] synchronized playback: actor {:X} at index {} cannot use first-person skeleton (player only)",
+						a_actors[i]->formID, i);
+					return false;
+				}
+				if (targetSkeleton == SkeletonTarget::kFirstPerson && !Hooks::FadeHooksInstalled()) {
+					REX::ERROR("[Anim] synchronized playback: first-person skeleton requested but BSFadeNode hooks are unavailable");
 					return false;
 				}
 			}
@@ -182,7 +207,7 @@ namespace OSF::Animation
 			auto stages = PreparePlaybackStages(a_plan, a_actorCount, [](const AnimationClipSpec& spec)
 				-> std::optional<PlaybackSession::ParticipantSlot> {
 				const auto file = Util::ResolveClipSpec(std::filesystem::path{ spec.resourcePath });
-				auto load = GraphManagerClipLoad::Load(file, spec.animationId);
+				auto load = GraphManagerClipLoad::Load(file, spec.animationId, spec.skeleton);
 				if (!load.ok) {
 					REX::ERROR("[Anim] synchronized playback: failed to load '{}' ({}) — session not started",
 						load.source.empty() ? file.display : load.source, load.detail);
@@ -230,7 +255,19 @@ namespace OSF::Animation
 
 	void GraphManager::InstallHooks()
 	{
-		Hooks::Install(&Hook_AnimGraphUpdate, &Hook_ModelNodeUpdate);
+		Hooks::Install(&Hook_AnimGraphUpdate, &Hook_ModelNodeUpdate, &Hook_FadeNodeUpdate);
+	}
+
+	void GraphManager::RefreshGraphCountsLocked()
+	{
+		size_t fpCount = 0;
+		for (const auto& [refr, graph] : graphs) {
+			if (graph && graph->IsFirstPerson()) {
+				++fpCount;
+			}
+		}
+		firstPersonGraphCount.store(fpCount, std::memory_order_relaxed);
+		graphCount.store(graphs.size(), std::memory_order_relaxed);
 	}
 
 	bool GraphManager::HooksInstalled() const
@@ -292,16 +329,16 @@ namespace OSF::Animation
 				slot->target.reset(a_actor);
 			}
 			g = slot;
-			graphCount.store(graphs.size(), std::memory_order_relaxed);
-		}
-
-		{
-			std::unique_lock gl{ g->stateLock };
-			static const std::vector<std::string> kNoPreservedBones;
-			g->SetPosePolicy(PoseMode::kOverride, 1.0f);
-			g->SetPreserveBones(kNoPreservedBones);
-			g->SetBoneMask({});
-			g->SetAnimation(std::move(a_skeleton), std::move(a_anim), std::move(a_source));
+			{
+				std::unique_lock gl{ g->stateLock };
+				static const std::vector<std::string> kNoPreservedBones;
+				g->SetSkeletonTarget(SkeletonTarget::kThirdPerson);
+				g->SetPosePolicy(PoseMode::kOverride, 1.0f);
+				g->SetPreserveBones(kNoPreservedBones);
+				g->SetBoneMask({});
+				g->SetAnimation(std::move(a_skeleton), std::move(a_anim), std::move(a_source));
+			}
+			RefreshGraphCountsLocked();
 		}
 		return true;
 	}
@@ -342,7 +379,7 @@ namespace OSF::Animation
 		}
 		if (faded) {
 			graphs.erase(iter);
-			graphCount.store(graphs.size(), std::memory_order_relaxed);
+			RefreshGraphCountsLocked();
 			REX::DEBUG("[Anim] fade-removal DONE — actor {:X} graph removed (graphs now {})",
 				a_refr ? a_refr->formID : 0, graphs.size());
 		} else {
@@ -476,13 +513,21 @@ namespace OSF::Animation
 				}
 			}
 			// Replacement reuses these Graphs: capture the displayed pose before StopPlaybackLocked drops the binding.
-			for (auto* actor : a_actors) {
-				auto iter = graphs.find(actor);
+			for (size_t i = 0; i < a_actors.size(); ++i) {
+				auto iter = graphs.find(a_actors[i]);
 				if (iter == graphs.end() || !iter->second) {
 					continue;
 				}
+				const auto nextTarget = i < a_plan.skeletonTargets.size()
+					? a_plan.skeletonTargets[i]
+					: SkeletonTarget::kThirdPerson;
 				std::scoped_lock gl{ iter->second->stateLock };
-				iter->second->PrepareBlendSource();
+				if (iter->second->rig.targetSkeleton == nextTarget) {
+					iter->second->PrepareBlendSource();
+				} else {
+					iter->second->layer.preparedBlendSource.Clear();
+					iter->second->participant.hasPreparedBlendWorld = false;
+				}
 			}
 			for (auto* replacement : replacements) {
 				REX::DEBUG("[Anim] replacing expected playback {}", replacement->playbackId);
@@ -501,6 +546,10 @@ namespace OSF::Animation
 					static const std::vector<std::string> kNoPreservedBones;
 					const std::string roleName = a_plan.roleNames.empty() ? std::string{} : a_plan.roleNames[i];
 					const auto& preserveBones = a_plan.preserveBones.empty() ? kNoPreservedBones : a_plan.preserveBones[i];
+					const auto targetSkeleton = i < a_plan.skeletonTargets.size()
+						? a_plan.skeletonTargets[i]
+						: SkeletonTarget::kThirdPerson;
+					slot->SetSkeletonTarget(targetSkeleton);
 					slot->participant.playbackSession = scene.get();
 					slot->participant.participantIndex = static_cast<int>(i);
 					slot->participant.alignDelta = {};
@@ -516,13 +565,19 @@ namespace OSF::Animation
 			// Pending preparation time must not count against the published session's watchdog.
 			scene->lastAdvanceMs.store(static_cast<std::int64_t>(Util::MonotonicMs()), std::memory_order_relaxed);
 			playbackSessions.push_back(scene);
-			graphCount.store(graphs.size(), std::memory_order_relaxed);
+			RefreshGraphCountsLocked();
 		}
 		FlushDeferredTasks(deferred);
 
 		// Game thread: teleports/AI-flag writes don't take from Papyrus. SetPosition(.., true) moves the havok
 		// capsule (the cull input); NPCs get kAnimationDriven so AI won't walk them back.
 		for (size_t i = 0; scene->anchored && i < scene->participants.size(); i++) {
+			const auto targetSkeleton = i < a_plan.skeletonTargets.size()
+				? a_plan.skeletonTargets[i]
+				: SkeletonTarget::kThirdPerson;
+			if (targetSkeleton == SkeletonTarget::kFirstPerson) {
+				continue;
+			}
 			const auto& pl = scene->stages[startSegment].placements[i];
 			auto* refr = scene->participants[i]->target.get();
 			if (!refr) {
@@ -741,6 +796,7 @@ namespace OSF::Animation
 		playbackSessions.clear();
 		graphs.clear();
 		graphCount.store(0, std::memory_order_relaxed);
+		firstPersonGraphCount.store(0, std::memory_order_relaxed);
 	}
 
 	std::size_t GraphManager::SetAnchoredNpcAnimationDriven(bool a_enabled)
@@ -1129,7 +1185,7 @@ namespace OSF::Animation
 				p->target ? p->target->formID : 0, p->layer.blendDuration);
 			// Revert kAnimationDriven via the direct bit reset (game thread). MovementControllerNPC::SetMotionDriven
 			// (REL 135315) is mis-bound on this build; don't call it.
-			if (anchored && p->target) {
+			if (anchored && p->target && !p->IsFirstPerson()) {
 				RE::NiPointer<RE::Actor> keepAlive{ static_cast<RE::Actor*>(p->target.get()) };
 				const auto stoppedGraph = p;
 				const PlaybackId stoppedPlayback = (*sceneIter)->playbackId;
@@ -1441,6 +1497,18 @@ namespace OSF::Animation
 		std::vector<std::function<void()>> deferred;
 		{
 			OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
+			if (refr == static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton())) {
+				const auto targetSkeleton = g->rig.targetSkeleton.load(std::memory_order_relaxed);
+				const auto expectedRoot = Util::ResolveActor3D(refr, targetSkeleton);
+				const auto* updateRoot = static_cast<const RE::NiAVObject*>(animMgr->rootNode);
+				if (targetSkeleton == SkeletonTarget::kFirstPerson) {
+					if (!expectedRoot || updateRoot != expectedRoot.get()) {
+						return;
+					}
+				} else if (expectedRoot && updateRoot && updateRoot != expectedRoot.get()) {
+					return;
+				}
+			}
 			{
 				OSF_PROFILE_SCOPE("Anim.GraphUpdate.Sample");
 				g->Sample(Hooks::PlaybackDelta(*a_updateData), a_this);
@@ -1477,6 +1545,9 @@ namespace OSF::Animation
 				OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", gm.stateLock);
 				if (!gm.graphs.empty()) {
 					for (auto& [refr, g] : gm.graphs) {
+						if (g->IsFirstPerson() && g->StampTarget() != a_this) {
+							continue;  // 1P NiNode skeletons are stamped by Hook_FadeNodeUpdate
+						}
 						// Atomic compare, then verify under the graph lock. With no published target, ResolveAndBind accepts
 						// only this graph's current node, so the first compose after a 3D rebuild stamps immediately.
 						const auto* publishedTarget = g->StampTarget();
@@ -1505,39 +1576,42 @@ namespace OSF::Animation
 							}
 							// Pin the compose root (a_parentTransform = &fadeNode->local, NiTransform). Overriding the compose
 							// input pins the rendered skeleton without fighting physics (capsules sit ~0.3 m off).
-							RE::NiPoint3 pinWorld{}, logicalWorld{};
-							bool doPin = false;
-							// Radians; only known for session participants (solo anchors keep no heading).
-							float pinHeading = 0.0f;
-							bool hasPinHeading = false;
-							if (auto* session = g->participant.playbackSession;
-								session && session->anchored && g->participant.participantIndex >= 0) {
-								const auto basePlacement = g->EffectiveScenePlacement();
-								logicalWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, basePlacement);
-								auto placement = basePlacement;
-								g->PrepareComposeContact(*a_this, stamped, a_parentTransform != nullptr, placement, contactState);
-								if (contactState.active) {
-									contactGraph = g;
-									contactOwner = refr;
-								}
-								pinWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, placement);
-								pinHeading = session->anchorHeading + basePlacement.heading;
-								hasPinHeading = true;
-								doPin = true;
-							} else if (!g->participant.playbackSession && g->participant.hasAnchor &&
-								g->participant.rootMode != RootMode::kFollow) {
-								pinWorld = logicalWorld = g->participant.anchorPos;
-								doPin = true;
-							}
-							if (doPin && a_parentTransform) {
-								OSF_PROFILE_SCOPE("Anim.Compose.RootPin");
-								Hooks::ApplyComposeRootPin(a_parentTransform, *refr, pinWorld, logicalWorld, hasPinHeading, pinHeading);
-								if (hasPinHeading) {
-									g->ApplyComposeContact(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform),
-										logicalWorld, stamped, contactState);
-									if (contactState.active && !contactGraph) {
+							// First-person viewmodels stay camera-attached and never pin to a world anchor.
+							if (!g->IsFirstPerson()) {
+								RE::NiPoint3 pinWorld{}, logicalWorld{};
+								bool doPin = false;
+								// Radians; only known for session participants (solo anchors keep no heading).
+								float pinHeading = 0.0f;
+								bool hasPinHeading = false;
+								if (auto* session = g->participant.playbackSession;
+									session && session->anchored && g->participant.participantIndex >= 0) {
+									const auto basePlacement = g->EffectiveScenePlacement();
+									logicalWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, basePlacement);
+									auto placement = basePlacement;
+									g->PrepareComposeContact(*a_this, stamped, a_parentTransform != nullptr, placement, contactState);
+									if (contactState.active) {
 										contactGraph = g;
 										contactOwner = refr;
+									}
+									pinWorld = PlacementToWorld(session->anchorPos, session->anchorHeading, placement);
+									pinHeading = session->anchorHeading + basePlacement.heading;
+									hasPinHeading = true;
+									doPin = true;
+								} else if (!g->participant.playbackSession && g->participant.hasAnchor &&
+									g->participant.rootMode != RootMode::kFollow) {
+									pinWorld = logicalWorld = g->participant.anchorPos;
+									doPin = true;
+								}
+								if (doPin && a_parentTransform) {
+									OSF_PROFILE_SCOPE("Anim.Compose.RootPin");
+									Hooks::ApplyComposeRootPin(a_parentTransform, *refr, pinWorld, logicalWorld, hasPinHeading, pinHeading);
+									if (hasPinHeading) {
+										g->ApplyComposeContact(*a_this, *static_cast<const RE::NiTransform*>(a_parentTransform),
+											logicalWorld, stamped, contactState);
+										if (contactState.active && !contactGraph) {
+											contactGraph = g;
+											contactOwner = refr;
+										}
 									}
 								}
 							}
@@ -1560,5 +1634,33 @@ namespace OSF::Animation
 			contactGraph->FinishComposeContact(*a_this, stillOwned, contactState);
 		}
 		return result;
+	}
+
+	void* GraphManager::Hook_FadeNodeUpdate(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData, bool a_selected)
+	{
+		auto& gm = GetSingleton();
+		if (gm.firstPersonGraphCount.load(std::memory_order_relaxed) > 0 && a_this && !a_this->bgsModelNode) {
+			// Fast reject world/prop BSFadeNodes before touching stateLock: 1P is strictly player-only.
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			const auto fpRoot = player
+				? Util::ResolveActor3D(player, SkeletonTarget::kFirstPerson)
+				: RE::NiPointer<RE::NiAVObject>{};
+			if (fpRoot.get() == static_cast<const RE::NiAVObject*>(a_this)) {
+				OSF_PROFILE_SCOPE("Anim.Compose1P");
+				OSF_PROFILE_LOCK(std::shared_lock, l, "Lock.GM.state.shared", gm.stateLock);
+				if (auto iter = gm.graphs.find(static_cast<RE::TESObjectREFR*>(player));
+					iter != gm.graphs.end() && iter->second && iter->second->IsFirstPerson()) {
+					auto& g = iter->second;
+					OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
+					if (g->FadeStampTarget() == a_this || g->ResolveAndBindNode(a_this)) {
+						if (g->StampNodePose(a_this) && g->participant.playbackSession && spdlog::should_log(spdlog::level::trace)) {
+							g->participant.playbackSession->lastStampMs.store(
+								static_cast<std::int64_t>(Util::MonotonicMs()), std::memory_order_relaxed);
+						}
+					}
+				}
+			}
+		}
+		return Hooks::CallOriginalFadeNodeUpdate(a_this, a_updateData, a_selected);
 	}
 }

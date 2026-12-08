@@ -82,6 +82,18 @@ namespace OSF::Animation
 			return std::nullopt;
 		}
 
+		// First-person human clips decode strictly against the 1P arm rig (never fall back to 3P).
+		std::optional<std::vector<std::uint8_t>> LoadFirstPersonHumanRigBytes()
+		{
+			OSF_PROFILE_SCOPE("Load.RigBytes.Human1P");
+			if (auto bytes = ReadResourceFile(Util::kFirstPersonHumanRigPath); bytes && !bytes->empty()) {
+				REX::TRACE("[Anim] rig: 1P resource {} ({} bytes)", Util::kFirstPersonHumanRigPath, bytes->size());
+				return bytes;
+			}
+			REX::ERROR("[Anim] rig: first-person '{}' unavailable through BSResource", Util::kFirstPersonHumanRigPath);
+			return std::nullopt;
+		}
+
 		// Falls back to the human rig so an unexpected path binds wrong-but-safe instead of failing.
 		std::optional<std::vector<std::uint8_t>> LoadSpeciesRigBytes(const std::string& a_rigResPath)
 		{
@@ -117,8 +129,11 @@ namespace OSF::Animation
 			Serialization::AFImport::RigBytesProvider provider = &LoadHumanRigBytes;
 		};
 
-		RigSource RigFor(const Util::ClipCandidate& a_candidate)
+		RigSource RigFor(const Util::ClipCandidate& a_candidate, SkeletonTarget a_skeleton)
 		{
+			if (a_skeleton == SkeletonTarget::kFirstPerson) {
+				return { std::string(Util::kFirstPersonHumanRigPath), &LoadFirstPersonHumanRigBytes };
+			}
 			RigSource rig;
 			const std::string animPath = a_candidate.resource ? a_candidate.resourcePath : a_candidate.filePath.string();
 			const std::string species = Util::SpeciesFromAnimPath(animPath);
@@ -206,15 +221,15 @@ namespace OSF::Animation
 
 	namespace GraphManagerClipLoad
 	{
-		// `.af` -> AFImport (against its species rig); anything else (`.glb`/`.gltf`) -> GLTFImport.
-		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId)
+		// `.af` -> AFImport (against its species or 1P rig); anything else (`.glb`/`.gltf`) -> GLTFImport.
+		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId, SkeletonTarget a_skeleton)
 		{
 			OSF_PROFILE_SCOPE("Load.Clip");
 			Result out;
 			for (std::size_t candidateIndex = 0; candidateIndex < a_spec.candidates.size(); candidateIndex++) {
 				const auto& cand = a_spec.candidates[candidateIndex];
 				const bool isAf = IsAf(cand);
-				const auto rig = isAf ? RigFor(cand) : RigSource{};
+				const auto rig = isAf ? RigFor(cand, a_skeleton) : RigSource{};
 				const auto& rigKey = rig.key;
 				const auto& rigProvider = rig.provider;
 
@@ -320,7 +335,9 @@ namespace OSF::Animation
 			std::vector<ColdClip>           cold;
 			std::unordered_set<std::string> seen, rigs;
 			for (const auto& clip : a_clips) {
-				if (clip.resourcePath.empty() || !seen.insert(clip.resourcePath + '|' + clip.animationId).second) {
+				const std::string seenKey = clip.resourcePath + '|' + clip.animationId + '|' +
+					(clip.skeleton == SkeletonTarget::kFirstPerson ? "1p" : "3p");
+				if (clip.resourcePath.empty() || !seen.insert(seenKey).second) {
 					continue;
 				}
 				const auto spec = Util::ResolveClipSpec(std::filesystem::path{ clip.resourcePath });
@@ -330,7 +347,7 @@ namespace OSF::Animation
 						break;  // loose absolute paths are a development route; Load reads them inline
 					}
 					const bool af = IsAf(cand);
-					const auto rig = af ? RigFor(cand) : RigSource{};
+					const auto rig = af ? RigFor(cand, clip.skeleton) : RigSource{};
 					if (af ? Serialization::AFImport::TryCached(cand.resourcePath, rig.key).has_value() :
 							 Serialization::GLTFImport::TryCached(cand.resourcePath, clip.animationId).has_value()) {
 						break;

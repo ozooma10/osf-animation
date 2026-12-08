@@ -1,10 +1,122 @@
 #include "pch.h"
 
+#include "Util/Actor3D.h"
 #include "Util/SceneGraph.h"
 
+#include "RE/B/BSFadeNode.h"
 #include "RE/N/NiSmartPointer.h"
 #include "RE/N/NiNode.h"
+#include "RE/N/NiUpdateData.h"
+#include "RE/P/PlayerCharacter.h"
 #include "RE/T/TESBoundObject.h"
+#include "RE/T/TESObjectREFR.h"
+
+#include <vector>
+
+namespace OSF::Util
+{
+    ::RE::NiPointer<::RE::NiAVObject> ResolveActor3D(
+        ::RE::TESObjectREFR* a_refr, Animation::SkeletonTarget a_target)
+    {
+        ::RE::NiPointer<::RE::NiAVObject> root;
+        if (!a_refr) {
+            return root;
+        }
+        if (a_target == Animation::SkeletonTarget::kFirstPerson) {
+            auto* player = ::RE::PlayerCharacter::GetSingleton();
+            if (!player || a_refr != static_cast<::RE::TESObjectREFR*>(player)) {
+                return root;
+            }
+            // TESObjectREFR::Get3D(bool a_firstPerson) at vtable slot 0xAB (1.16.244 PlayerCharacter: 0x141A3EBE0).
+            using Get3DFn = ::RE::NiPointer<::RE::NiAVObject>* (*)(
+                ::RE::TESObjectREFR*, ::RE::NiPointer<::RE::NiAVObject>*, bool);
+            auto* vtbl = *reinterpret_cast<void***>(a_refr);
+            if (vtbl && vtbl[0xAB]) {
+                reinterpret_cast<Get3DFn>(vtbl[0xAB])(a_refr, &root, true);
+            }
+            return root;
+        }
+        const auto loaded = a_refr->loadedData.LockRead();
+        if (*loaded) {
+            root = (*loaded)->data3D;
+        }
+        return root;
+    }
+
+    ::RE::BSFadeNode* GetAsFadeNode(::RE::NiAVObject* a_object)
+    {
+        if (!a_object) {
+            return nullptr;
+        }
+        // NiObject::GetAsFadeNode() at vtable slot 7 (1.16.244 ID 37610 on BSFadeNode).
+        using GetAsFadeNodeFn = ::RE::BSFadeNode* (*)(::RE::NiObject*);
+        auto* vtbl = *reinterpret_cast<void***>(a_object);
+        return (vtbl && vtbl[7]) ? reinterpret_cast<GetAsFadeNodeFn>(vtbl[7])(a_object) : nullptr;
+    }
+
+    void ApplyFirstPersonRenderFlags(::RE::NiAVObject* a_root)
+    {
+        if (!a_root) {
+            return;
+        }
+        // 1.16.244 renderer 1P flags: 0x0008 (first-person layer/FOV) + 0x1000 (1P depth/view).
+        static const REL::Relocation<void (*)(::RE::NiAVObject*, std::uint16_t, bool)> setGeometryFlag{ REL::ID(147296) };
+        static const REL::Relocation<void (*)(::RE::BSFadeNode*, std::uint16_t, bool)> setModelFlag{ REL::ID(126965) };
+
+        std::vector<::RE::NiAVObject*> stack;
+        stack.push_back(a_root);
+        std::size_t geomCount = 0;
+        std::size_t fadeCount = 0;
+        while (!stack.empty()) {
+            auto* obj = stack.back();
+            stack.pop_back();
+            if (!obj) {
+                continue;
+            }
+            if (auto* geom = obj->GetAsBSGeometry()) {
+                setGeometryFlag(geom, 0x0008u, true);
+                setGeometryFlag(geom, 0x1000u, true);
+                ++geomCount;
+            }
+            if (auto* fade = GetAsFadeNode(obj)) {
+                setModelFlag(fade, 0x0008u, true);
+                setModelFlag(fade, 0x1000u, true);
+                ++fadeCount;
+            }
+            if (auto* node = obj->GetAsNiNode()) {
+                for (std::uint16_t i = 0; i < node->childrenSize; ++i) {
+                    if (auto* child = node->children[i]) {
+                        stack.push_back(child);
+                    }
+                }
+            }
+        }
+        REX::DEBUG("[Scene] applied 1P render flags (0x1008) to {} geometry node(s), {} fade node(s)",
+            geomCount, fadeCount);
+    }
+
+    void UpdateSubtree(::RE::NiAVObject* a_root)
+    {
+        if (!a_root) {
+            return;
+        }
+        ::RE::NiUpdateData data{};
+        data.flags = 0;
+        data.flags2 = 0;
+        data.flags3 = 0;
+        a_root->Update(&data);
+    }
+
+    void RegisterFadeNodeModel(::RE::BSFadeNode* a_fadeNode)
+    {
+        if (!a_fadeNode) {
+            return;
+        }
+        static const REL::Relocation<void (*)(::RE::BSFadeNode*)> registerModel{ REL::ID(126963) };
+        registerModel(a_fadeNode);
+        REX::TRACE("[Scene] RegisterFadeNodeModel fade={}", static_cast<const void*>(a_fadeNode));
+    }
+}
 
 namespace OSF::RE
 {

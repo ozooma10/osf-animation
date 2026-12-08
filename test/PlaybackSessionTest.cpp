@@ -1093,5 +1093,35 @@ int main()
 		session.ended = true;
 		Check(!session.HoldForPreparation(false), "ended motion cannot be resumed after refusal");
 	});
+	Run("skeleton targets validate player-only policy and isolate 1P/3P clip deduplication", [] {
+		Check(SkeletonTargetAcceptsActor(SkeletonTarget::kThirdPerson, false) &&
+			SkeletonTargetAcceptsActor(SkeletonTarget::kThirdPerson, true),
+			"thirdPerson skeleton accepts both NPCs and the player");
+		Check(SkeletonTargetAcceptsActor(SkeletonTarget::kFirstPerson, true) &&
+			!SkeletonTargetAcceptsActor(SkeletonTarget::kFirstPerson, false),
+			"firstPerson skeleton restricts binding to the player");
+
+		PlaybackPlan plan;
+		plan.stages.push_back({ { "shared.af", "shared.af" } });
+		Check(HasValidRolePolicyShape(plan, 2), "empty skeletonTargets defaults validly");
+		plan.skeletonTargets = { SkeletonTarget::kFirstPerson };
+		Check(!HasValidRolePolicyShape(plan, 2), "mismatched skeletonTargets count is rejected");
+		plan.skeletonTargets = { SkeletonTarget::kFirstPerson, static_cast<SkeletonTarget>(9) };
+		Check(!HasValidRolePolicyShape(plan, 2), "unknown SkeletonTarget enum value is rejected");
+		plan.skeletonTargets = { SkeletonTarget::kFirstPerson, SkeletonTarget::kThirdPerson };
+		Check(HasValidRolePolicyShape(plan, 2), "valid per-role skeletonTargets pass shape check");
+
+		std::vector<SkeletonTarget> loadedTargets;
+		const auto stages = PreparePlaybackStages(plan, 2, [&](const AnimationClipSpec& spec) -> std::optional<PlaybackSession::ParticipantSlot> {
+			loadedTargets.push_back(spec.skeleton);
+			auto slot = DecodedClip(1.0f);
+			slot.file = spec.resourcePath;
+			return slot;
+		});
+		Check(stages && stages->size() == 1 && loadedTargets.size() == 2 &&
+			loadedTargets[0] == SkeletonTarget::kFirstPerson &&
+			loadedTargets[1] == SkeletonTarget::kThirdPerson,
+			"same clip path on 1P and 3P roles decodes separately instead of colliding in dedup");
+	});
 	return OSF::Test::Finish("Playback session");
 }

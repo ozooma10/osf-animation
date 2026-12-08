@@ -517,6 +517,70 @@ int main()
 		Check(OSF::Util::Ba2::ReadGameFile("entry", "bad.ba2") == std::optional<Bytes>{ Bytes{ 42 } },
 			"invalid preferred archive does not block a valid fallback");
 	});
+	Run("1P-shaped 87-bone rig decodes precision scales, twist blocks >= boneCountAnimated, and isolates cache", [] {
+		// Mirror Starfield's 1P human skeleton.rig: 87 bones, 76 animated, low=0.0078125, high=6.25e-5.
+		constexpr float kLow1P = 0.0078125f;
+		constexpr float kHigh1P = 6.25e-5f;
+		std::vector<Bone> bones;
+		bones.reserve(87);
+		bones.push_back({ "Root", -1, { 0, 0, 0 } });
+		for (int i = 1; i < 87; ++i) {
+			const std::string name = i == 10 ? "L_Clavicle" : (i == 82 ? "R_Wrist_Twist" : "Bone_" + std::to_string(i));
+			bones.push_back({ name, i == 82 ? 10 : 0, { static_cast<float>(i) * 0.01f, 0, 0 } });
+		}
+		Bytes rig1p = Rig(bones);
+		Float(rig1p, 48, kLow1P);
+		Float(rig1p, 52, kHigh1P);
+		Put(rig1p, 56, 87, 2);
+		Put(rig1p, 58, 76, 2);
+
+		// Build an 87-bone clip animating bone 10 (<76) and bone 82 (>=76).
+		Bytes clip1p(64);
+		std::memcpy(clip1p.data(), "AF  ", 4);
+		Float(clip1p, 8, 1.0f);
+		Put(clip1p, 40, 1, 2);
+		Put(clip1p, 42, 87, 2);
+		Put(clip1p, 44, 31, 2);
+		Put(clip1p, 46, 5, 2);  // atlas runs: skip 10, read 1 (bone 10), skip 71, read 1 (bone 82), skip 4 -> sum 87
+		Align(clip1p, 4);
+		clip1p.insert(clip1p.end(), { 10, 1, 71, 1, 4 });
+		const auto appendSimpleBlock = [&](std::int16_t px, std::int8_t ex) {
+			for (const auto count : { 2, 1, 2, 1, 0, 0 }) Append(clip1p, count, 1);
+			for (int lane = 0; lane < 2; ++lane) { Append(clip1p, 0, 1); Append(clip1p, 30, 1); }
+			for (int key = 0; key < 2; ++key) clip1p.insert(clip1p.end(), { 0, 0, 0 });
+			clip1p.insert(clip1p.end(), { 0, 0, 0, static_cast<std::uint8_t>(1 | (3 << 6)) });  // identity rot
+			clip1p.insert(clip1p.end(), { 0, 0, 0, static_cast<std::uint8_t>(ex), 0, 0 });
+			Append(clip1p, static_cast<std::uint16_t>(px), 2);
+			Append(clip1p, 0, 2);
+			Append(clip1p, 0, 2);
+			Append(clip1p, 2, 2);
+		};
+		appendSimpleBlock(16, 8);   // bone 10 delta X = 16*0.0078125 + 8*6.25e-5 = 0.1255 at frame 30
+		appendSimpleBlock(32, 16);  // bone 82 delta X = 32*0.0078125 + 16*6.25e-5 = 0.2510 at frame 30
+
+		const auto res1p = AFImport::LoadAnimation("shared_1p.af", clip1p,
+			"meshes\\actors\\human\\_1stperson\\characterassets\\skeleton.rig",
+			[&] { return std::optional{ rig1p }; });
+		if (Success(res1p)) {
+			const auto& skel = *res1p.skeleton->data;
+			Check(skel.num_joints() == 87 && res1p.anim->data->num_tracks() == 87, "1P rig imports all 87 joints");
+			const auto poseEnd = Sample(res1p, 1.0f);
+			int idx10 = -1, idx82 = -1;
+			for (int i = 0; i < skel.num_joints(); ++i) {
+				if (std::string_view(skel.joint_names()[i]) == "L_Clavicle") idx10 = i;
+				if (std::string_view(skel.joint_names()[i]) == "R_Wrist_Twist") idx82 = i;
+			}
+			Check(idx10 >= 0 && idx82 >= 0, "1P skeleton retains named clavicle and twist bones");
+			if (idx10 >= 0) Near(poseEnd[idx10][12], 0.10f + 16 * kLow1P + 8 * kHigh1P, "bone 10 uses 1P precision scales");
+			if (idx82 >= 0) Near(poseEnd[idx82][12], 0.82f + 32 * kLow1P + 16 * kHigh1P, "twist bone >= boneCountAnimated decodes cleanly");
+		}
+		// Cache isolation: loading the same clip key against a 3P rig key does not return the 1P skeleton.
+		const auto res3p = AFImport::LoadAnimation("shared_1p.af", Clip(),
+			"meshes\\actors\\human\\characterassets\\skeleton.rig",
+			[] { return std::optional{ ReorderedRig() }; });
+		Check(Success(res3p) && res3p.skeleton != res1p.skeleton && res3p.skeleton->data->num_joints() == 3,
+			"1P and 3P rig keys isolate AFImport cache entries");
+	});
 	AFImport::ClearCache();
 	return OSF::Test::Finish("AF/BA2 fixtures");
 }

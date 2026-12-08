@@ -120,6 +120,22 @@ namespace OSF::Registry::Detail
 			}
 			r.mask = named->id;  // canonical casing
 		}
+		if (auto sit = a_role.find("skeleton"); sit != a_role.end()) {
+			if (!sit->is_string()) {
+				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
+					"': 'skeleton' must be a string ('thirdPerson' or 'firstPerson')");
+			}
+			const auto skel = ToLower(sit->get<std::string>());
+			if (skel == "thirdperson") {
+				r.skeleton = Animation::SkeletonTarget::kThirdPerson;
+			} else if (skel == "firstperson") {
+				r.skeleton = Animation::SkeletonTarget::kFirstPerson;
+			} else {
+				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
+					"': unknown 'skeleton' value '" + sit->get<std::string>() +
+					"' (expected 'thirdPerson' or 'firstPerson')");
+			}
+		}
 		if (auto bit = a_role.find("preserveBones"); bit != a_role.end()) {
 			if (!bit->is_array()) {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +

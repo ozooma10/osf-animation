@@ -47,6 +47,7 @@ namespace OSF::Scene
 			std::optional<Animation::WorldPlacementMode> worldPlacement;
 			float               loopScale = 1.0f;  // multiplies loop-driven (loops>0) stages only, floored
 			std::optional<float> speed;
+			std::optional<float> blendIn;
 			RE::TESObjectREFR* anchorRef = nullptr;  // borrowed until Start pins it
 			WorldAnchor anchorBase;  // rendered ref transform before the definition offset
 		};

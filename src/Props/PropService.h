@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Animation/Scene.h"
 #include "Props/PropTypes.h"
 
 #include "RE/N/NiSmartPointer.h"
@@ -33,13 +34,15 @@ namespace OSF::Props
 		// Game thread. On success the returned instance owns the prop.
 		[[nodiscard]] Instance CreateAttached(
 			::RE::Actor* a_actor, const Source& a_source,
-			const Attachment& a_attachment, std::string* a_error = nullptr);
+			const Attachment& a_attachment, std::string* a_error = nullptr,
+			Animation::SkeletonTarget a_skeleton = Animation::SkeletonTarget::kThirdPerson);
 
 		// Game thread. May hand the same visual to a different role.
 		[[nodiscard]] bool Attach(
 			Instance& a_instance, ::RE::Actor* a_actor,
 			const Attachment& a_attachment,
-			std::string* a_error = nullptr);
+			std::string* a_error = nullptr,
+			Animation::SkeletonTarget a_skeleton = Animation::SkeletonTarget::kThirdPerson);
 
 		// Game thread. Idempotent for an empty instance.
 		[[nodiscard]] bool Destroy(

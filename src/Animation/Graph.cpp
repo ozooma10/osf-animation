@@ -4,12 +4,14 @@
 #include "Animation/Scene.h"
 #include "Profiling/Profile.h"
 #include "Util/MonotonicClock.h"
+#include "Util/Actor3D.h"
 #include "Util/StringUtil.h"
 
 #include "ozz/base/span.h"
 
 #include <cmath>
 #include <cstring>
+#include <deque>
 
 namespace OSF::Animation
 {
@@ -62,8 +64,14 @@ namespace OSF::Animation
 			sameJointLayout = std::equal(oldNames.begin(), oldNames.end(), newNames.begin(),
 				[](const char* oldName, const char* newName) { return std::strcmp(oldName, newName) == 0; });
 		}
-		if (!sameJointLayout) {
-			layer.preparedBlendSource.Clear();  // joint indices must retain their meaning, not just their count
+		if (!sameJointLayout || rig.liveBaseCache.JointCount() != nextJointCount) {
+			if (!sameJointLayout) {
+				layer.preparedBlendSource.Clear();  // joint indices must retain their meaning, not just their count
+				if (IsFirstPerson()) {
+					// 1P live-base slots are keyed by skeleton jointIndex rather than physical rig index.
+					rig.liveBaseCache.BindRig(nullptr, 0);
+				}
+			}
 			rig.liveBaseCache.ResetJoints(nextJointCount);
 		}
 		// Crossfade from the on-screen pose: prepared before teardown on replacement, else captured live.
@@ -168,11 +176,13 @@ namespace OSF::Animation
 	void Graph::InvalidateBinding()
 	{
 		rig.cachedModelNode.store(nullptr, std::memory_order_relaxed);
+		rig.cachedFadeNode.store(nullptr, std::memory_order_relaxed);
 		rig.cachedRig = nullptr;
 		rig.cachedBoneCount = 0;
 		rig.cachedLocalData = nullptr;
 		rig.cachedRigBoneCount = 0;
 		rig.binding.clear();
+		rig.nodeBinding.clear();
 		rig.basePoseRevision = 0;
 		rig.evaluatedBinding.Clear();
 #ifdef OSF_ANIMATION_SMOKE
@@ -218,6 +228,144 @@ namespace OSF::Animation
 		InvalidateBinding();
 	}
 
+	void Graph::SetSkeletonTarget(SkeletonTarget a_target)
+	{
+		if (rig.targetSkeleton.load(std::memory_order_relaxed) == a_target) {
+			return;
+		}
+		rig.targetSkeleton.store(a_target, std::memory_order_relaxed);
+		layer.preparedBlendSource.Clear();
+		layer.blendFromPose.clear();
+		layer.blendFromDriven.clear();
+		layer.blendFromValid = false;
+		layer.hasPose = false;
+		rig.liveBaseCache.BindRig(nullptr, 0);
+		rig.liveBaseCache.ResetJoints(0);
+		rig.loggedBind = false;
+		rig.loggedFirstApply = false;
+		rig.loggedMaskBind = false;
+		InvalidateBinding();
+	}
+
+	bool Graph::BindFadeNode(RE::BSFadeNode* a_root)
+	{
+		if (!a_root || !layer.skeleton) {
+			InvalidateBinding();
+			return false;
+		}
+		if (a_root == rig.cachedFadeNode.load(std::memory_order_relaxed) && !rig.nodeBinding.empty()) {
+			return true;
+		}
+
+		rig.cachedModelNode.store(nullptr, std::memory_order_relaxed);
+		rig.cachedRig = nullptr;
+		rig.cachedBoneCount = 0;
+		rig.cachedLocalData = nullptr;
+		rig.cachedRigBoneCount = 0;
+		rig.binding.clear();
+		rig.nodeBinding.clear();
+		std::fill(rig.rigIndexByJoint.begin(), rig.rigIndexByJoint.end(), UINT16_MAX);
+
+		std::vector<std::uint8_t> seenJoint(layer.referencePose.size(), 0);
+		std::deque<RE::NiAVObject*> queue;
+		queue.push_back(a_root);
+		uint32_t skippedNonBody = 0;
+		uint32_t skippedPreserved = 0;
+		uint32_t skippedMasked = 0;
+		while (!queue.empty()) {
+			auto* obj = queue.front();
+			queue.pop_front();
+			if (!obj) {
+				continue;
+			}
+			const char* name = obj->name.c_str();
+			if (name && std::strcmp(name, "OSF_SceneProp") == 0) {
+				continue;  // never bind bones inside attached scene props
+			}
+			if (name && name[0] != '\0') {
+				const auto lowerName = ToLower(name);
+				if (layer.preserveBones.contains(lowerName)) {
+					skippedPreserved++;
+				} else if (layer.skeleton->IsNonBodyRigNode(lowerName)) {
+					skippedNonBody++;
+				} else if (auto iter = layer.jointMap.find(lowerName);
+					iter != layer.jointMap.end() && iter->second < seenJoint.size() && !seenJoint[iter->second]) {
+					seenJoint[iter->second] = 1;
+					float boneWeight = 1.0f;
+					if (layer.boneMask) {
+						const auto mit = layer.boneMask->weights.find(lowerName);
+						if (mit == layer.boneMask->weights.end()) {
+							skippedMasked++;
+							boneWeight = 0.0f;
+						} else {
+							boneWeight = mit->second;
+						}
+					}
+					const bool retiring = layer.poseMode == PoseMode::kOverride && layer.blendPhase == BlendPhase::kIn &&
+						layer.blendFromValid && iter->second < layer.blendFromDriven.size() && layer.blendFromDriven[iter->second];
+					if (boneWeight > 0.0f || retiring) {
+						rig.nodeBinding.push_back({ RE::NiPointer<RE::NiAVObject>{ obj }, iter->second, boneWeight });
+					}
+				}
+			}
+			if (auto* node = obj->GetAsNiNode()) {
+				for (std::uint16_t i = 0; i < node->childrenSize; ++i) {
+					if (auto* child = node->children[i]) {
+						queue.push_back(child);
+					}
+				}
+			}
+		}
+
+		rig.cachedFadeNode.store(a_root, std::memory_order_relaxed);
+		rig.liveBaseCache.BindRig(reinterpret_cast<const float*>(a_root), layer.referencePose.size());
+		if (++rig.bindingRevision == 0) {
+			++rig.bindingRevision;
+		}
+		rig.basePoseRevision = 0;
+		rig.evaluatedBinding.Clear();
+#ifdef OSF_ANIMATION_SMOKE
+		rig.stampProbeValid = false;
+#endif
+
+		if (!rig.loggedBind) {
+			rig.loggedBind = true;
+			REX::DEBUG("[Anim] rig bind (1P NiNode) — {}/{} skeleton joints bound ({} preserved, {} face/eye/morph nodes skipped)",
+				rig.nodeBinding.size(), layer.jointMap.size(), skippedPreserved, skippedNonBody);
+		}
+		if (layer.poseMode == PoseMode::kAdditive && !rig.loggedAdditivePlayback) {
+			rig.loggedAdditivePlayback = true;
+			REX::DEBUG("[Anim] additive playback (1P) — actor {:08X}, role '{}', pose weight {:.3f}, {} driven bone(s), {} preserved bone(s)",
+				target ? target->formID : 0, layer.roleName.empty() ? "<anonymous>" : layer.roleName,
+				layer.poseWeight, rig.nodeBinding.size(), skippedPreserved);
+		}
+		if (layer.boneMask && !rig.loggedMaskBind) {
+			rig.loggedMaskBind = true;
+			REX::DEBUG("[Anim] bone mask '{}' (1P) — actor {:08X}, role '{}': {} driven bone(s){}, {} left engine-driven",
+				layer.boneMask->id, target ? target->formID : 0, layer.roleName.empty() ? "<anonymous>" : layer.roleName,
+				rig.nodeBinding.size(), layer.boneMask->feathered ? " (feathered seam)" : "", skippedMasked);
+		}
+		return !rig.nodeBinding.empty();
+	}
+
+	bool Graph::ResolveAndBindNode(const RE::BSFadeNode* a_expectedFadeNode)
+	{
+		if (!a_expectedFadeNode || !IsFirstPerson()) {
+			return false;
+		}
+		auto* refr = target.get();
+		if (!refr || !layer.skeleton) {
+			InvalidateBinding();
+			return false;
+		}
+		const auto rawRoot = Util::ResolveActor3D(refr, SkeletonTarget::kFirstPerson);
+		auto* root = Util::GetAsFadeNode(rawRoot.get());
+		if (!root || root != a_expectedFadeNode || root->bgsModelNode) {
+			return false;
+		}
+		return BindFadeNode(root);
+	}
+
 	bool Graph::ResolveAndBind(const RE::BGSModelNode* a_expectedModelNode)
 	{
 		// cachedModelNode is the stamp hook's match key; once the chain stops resolving the address may be reused.
@@ -239,21 +387,23 @@ namespace OSF::Animation
 			return fail();
 		}
 
-		// refr -> data3D -> BSFadeNode -> BGSModelNode -> rig -> local buffer.
-		RE::NiPointer<RE::BSFadeNode> root;
-		{
-			auto loadedData = refr->loadedData.LockRead();
-			if (*loadedData == nullptr) {
-				return fail();
-			}
-			root.reset(static_cast<RE::BSFadeNode*>((*loadedData)->data3D.get()));
-		}
+		// refr -> 3P data3D or 1P Get3D(true) -> BSFadeNode -> BGSModelNode (3P) or NiNode tree (1P).
+		const auto targetSkeleton = rig.targetSkeleton.load(std::memory_order_relaxed);
+		const auto rawRoot = Util::ResolveActor3D(refr, targetSkeleton);
+		auto* root = Util::GetAsFadeNode(rawRoot.get());
 		if (!root) {
 			return fail();
 		}
 
 		auto* modelNode = root->bgsModelNode.get();
 		if (!modelNode) {
+			if (targetSkeleton == SkeletonTarget::kFirstPerson) {
+				// First-person skeletons have no BGSModelNode; BSFadeNode::Update composes NiAVObject::local directly.
+				if (a_expectedModelNode) {
+					return false;
+				}
+				return BindFadeNode(root);
+			}
 			return fail();
 		}
 		if (a_expectedModelNode && modelNode != a_expectedModelNode) {
@@ -355,7 +505,8 @@ namespace OSF::Animation
 
 		if (!rig.loggedBind) {
 			rig.loggedBind = true;
-			REX::DEBUG("[Anim] rig bind — {}/{} mapped body bones matched skeleton joints ({} preserved, {} face/eye/morph nodes skipped)",
+			REX::DEBUG("[Anim] rig bind ({}) — {}/{} mapped body bones matched skeleton joints ({} preserved, {} face/eye/morph nodes skipped)",
+				rig.targetSkeleton.load(std::memory_order_relaxed) == SkeletonTarget::kFirstPerson ? "1P" : "3P",
 				rig.binding.size(), rig.cachedBoneCount, skippedPreserved, skippedNonBody);
 		}
 		if (layer.poseMode == PoseMode::kAdditive && !rig.loggedAdditivePlayback) {
@@ -482,6 +633,53 @@ namespace OSF::Animation
 		// the binding warm.
 	}
 
+	bool Graph::SampleOutputPose(float& a_outWeight)
+	{
+		float weight = 1.0f;
+		if (layer.blendPhase == BlendPhase::kIn) {
+			weight = layer.blendDuration > 0.0f ? std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 1.0f;
+		} else if (layer.blendPhase == BlendPhase::kOut) {
+			weight = layer.blendDuration > 0.0f ? 1.0f - std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 0.0f;
+			if (weight <= 0.0f) {
+				return false;
+			}
+		}
+		const float duration = layer.anim->data->duration();
+		if (duration <= 0.0f) {
+			return false;
+		}
+		ozz::animation::SamplingJob job;
+		job.animation = layer.anim->data.get();
+		job.context = &layer.samplingContext;
+		job.ratio = layer.localTime / duration;
+		job.output = ozz::make_span(layer.localPose);
+		if (!OSF_PROFILE_CALL("Anim.Stamp.OzzSample", job.Run())) {
+			if (!rig.loggedSampleFail) {
+				rig.loggedSampleFail = true;
+				REX::ERROR("[Anim] ozz SamplingJob failed validation (anim tracks={}, context max={}, output soa={})",
+					layer.anim->data->num_tracks(), layer.samplingContext.max_tracks(), layer.localPose.size());
+			}
+			return false;
+		}
+		{
+			OSF_PROFILE_SCOPE("Anim.Stamp.Unpack");
+			UnpackSoaTransforms({ layer.localPose.data(), layer.localPose.size() },
+				{ layer.outputPose.data(), layer.outputPose.size() }, layer.skeleton->data.get());
+		}
+		if (layer.clipPoseFilter.Bound()) {
+			// Third-party code under the manager and graph locks; its cost gets its own scope.
+			OSF_PROFILE_SCOPE("Anim.Stamp.ClipPose");
+			if (!layer.clipPoseFilter.Apply(target ? target->formID : 0, layer.localTime, reinterpret_cast<float*>(layer.outputPose.data()))) {
+				REX::ERROR("[API] clip pose callback for '{}' left a non-finite transform — callback dropped until the clip restarts (actor {:08X})",
+					layer.currentFile, target ? target->formID : 0);
+				UnpackSoaTransforms({ layer.localPose.data(), layer.localPose.size() },
+					{ layer.outputPose.data(), layer.outputPose.size() }, layer.skeleton->data.get());
+			}
+		}
+		a_outWeight = weight;
+		return true;
+	}
+
 	bool Graph::StampPose(const RE::BGSModelNode* a_modelNode)
 	{
 		if (a_modelNode != rig.cachedModelNode.load(std::memory_order_relaxed) ||
@@ -505,47 +703,10 @@ namespace OSF::Animation
 		}
 
 		// Slots hold the engine's live pose for this frame, so blends are against what the actor would do.
-		float weight = 1.0f;
-		if (layer.blendPhase == BlendPhase::kIn) {
-			weight = layer.blendDuration > 0.0f ? std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 1.0f;
-		} else if (layer.blendPhase == BlendPhase::kOut) {
-			weight = layer.blendDuration > 0.0f ? 1.0f - std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 0.0f;
-			if (weight <= 0.0f) {
-				return false;
-			}
-		}
-		const float duration = layer.anim->data->duration();
-		if (duration <= 0.0f) {
-			return false;
-		}
-		ozz::animation::SamplingJob job;
-		job.animation = layer.anim->data.get();
-		job.context = &layer.samplingContext;
-		job.ratio = layer.localTime / duration;
-		job.output = ozz::make_span(layer.localPose);
 		OSF_PROFILE_GAUGE("Anim.Stamp.BoundBones", rig.binding.size());
-		if (!OSF_PROFILE_CALL("Anim.Stamp.OzzSample", job.Run())) {
-			if (!rig.loggedSampleFail) {
-				rig.loggedSampleFail = true;
-				REX::ERROR("[Anim] ozz SamplingJob failed validation (anim tracks={}, context max={}, output soa={})",
-					layer.anim->data->num_tracks(), layer.samplingContext.max_tracks(), layer.localPose.size());
-			}
+		float weight = 1.0f;
+		if (!SampleOutputPose(weight)) {
 			return false;
-		}
-		{
-			OSF_PROFILE_SCOPE("Anim.Stamp.Unpack");
-			UnpackSoaTransforms({ layer.localPose.data(), layer.localPose.size() },
-				{ layer.outputPose.data(), layer.outputPose.size() }, layer.skeleton->data.get());
-		}
-		if (layer.clipPoseFilter.Bound()) {
-			// Third-party code under the manager and graph locks; its cost gets its own scope.
-			OSF_PROFILE_SCOPE("Anim.Stamp.ClipPose");
-			if (!layer.clipPoseFilter.Apply(target ? target->formID : 0, layer.localTime, reinterpret_cast<float*>(layer.outputPose.data()))) {
-				REX::ERROR("[API] clip pose callback for '{}' left a non-finite transform — callback dropped until the clip restarts (actor {:08X})",
-					layer.currentFile, target ? target->formID : 0);
-				UnpackSoaTransforms({ layer.localPose.data(), layer.localPose.size() },
-					{ layer.outputPose.data(), layer.outputPose.size() }, layer.skeleton->data.get());
-			}
 		}
 
 		// Bound every write: the rig can shrink between bind and stamp.
@@ -646,6 +807,117 @@ namespace OSF::Animation
 		if (!rig.loggedFirstApply) {
 			rig.loggedFirstApply = true;
 			REX::TRACE("[Anim] first pose stamped pre-compose ({} bones)", rig.binding.size());
+		}
+		return layer.hasPose;
+	}
+
+	bool Graph::StampNodePose(const RE::BSFadeNode* a_fadeNode)
+	{
+		static_assert(sizeof(RE::NiTransform) == 16 * sizeof(float));
+		if (a_fadeNode != rig.cachedFadeNode.load(std::memory_order_relaxed) ||
+			rig.nodeBinding.empty() || !layer.anim || !layer.skeleton ||
+			layer.outputPose.size() != layer.referencePose.size()) {
+			return false;
+		}
+		const auto liveRoot = Util::ResolveActor3D(target.get(), SkeletonTarget::kFirstPerson);
+		if (liveRoot.get() != static_cast<const RE::NiAVObject*>(a_fadeNode)) {
+			InvalidateBinding();
+			return false;
+		}
+
+		OSF_PROFILE_GAUGE("Anim.Stamp.BoundBones", rig.nodeBinding.size());
+		float weight = 1.0f;
+		if (!SampleOutputPose(weight)) {
+			return false;
+		}
+
+		if (rig.basePoseRevision != rig.enginePoseRevision) {
+			OSF_PROFILE_SCOPE("Anim.Stamp.LiveBase");
+			if (rig.evaluatedBinding.IsCurrent(rig.enginePoseRevision, rig.bindingRevision)) {
+				rig.liveBaseCache.CaptureEvaluatedIndexed(rig.nodeBinding, [](const BoundNode& a_bound) {
+					return a_bound.node ? reinterpret_cast<const float*>(&a_bound.node->local) : nullptr;
+				});
+			} else {
+				++rig.rebindBaseCarryCount;
+				if (rig.rebindBaseCarryCount == 1 || (rig.rebindBaseCarryCount & 63u) == 0) {
+					REX::TRACE("[Anim] live-base capture deferred (1P) — binding has no post-engine evaluation (actor {:08X}, #{})",
+						target ? target->formID : 0, rig.rebindBaseCarryCount);
+				}
+			}
+			rig.basePoseRevision = rig.enginePoseRevision;
+		}
+
+		std::fill(layer.displayedDriven.begin(), layer.displayedDriven.end(), 0);
+		std::fill(layer.stagedWrite.begin(), layer.stagedWrite.end(), 0);
+		layer.hasPose = false;
+#ifdef OSF_ANIMATION_SMOKE
+		rig.stampProbeValid = false;
+#endif
+
+		OSF_PROFILE_SCOPE("Anim.Stamp.Write");
+		bool allHaveBase = true;
+		const float effectiveWeight = PoseMath::EffectiveWeight(weight, layer.poseWeight);
+		const bool hasSnapshot = layer.blendPhase == BlendPhase::kIn && layer.blendFromValid;
+		for (const auto& bound : rig.nodeBinding) {
+			if (!bound.node) {
+				allHaveBase = false;
+				continue;
+			}
+			const float* base = rig.liveBaseCache.Base(bound.jointIndex);
+			if (!base) {
+				allHaveBase = false;
+			}
+			float*       dst = reinterpret_cast<float*>(&layer.displayedPose[bound.jointIndex]);
+			const float* sample = reinterpret_cast<const float*>(&layer.outputPose[bound.jointIndex]);
+			if (layer.poseMode == PoseMode::kAdditive) {
+				if (!base) {
+					continue;
+				}
+				const float strength = effectiveWeight * bound.weight;
+				PoseMath::WriteAdditive(dst, base,
+					reinterpret_cast<const float*>(&layer.referencePose[bound.jointIndex]), sample, strength);
+				layer.stagedWrite[bound.jointIndex] = 1;
+				if (strength > 0.0f) {
+					layer.displayedDriven[bound.jointIndex] = 1;
+					layer.hasPose = true;
+				}
+			} else {
+				const bool  fromSnapshot = hasSnapshot && layer.blendFromDriven[bound.jointIndex];
+				const float strength = layer.poseWeight * bound.weight;
+				if (PoseMath::WriteOverrideTransition(dst, base, sample,
+					fromSnapshot ? reinterpret_cast<const float*>(&layer.blendFromPose[bound.jointIndex]) : nullptr,
+					weight, strength, &layer.overrideBlendStates[bound.jointIndex])) {
+					layer.stagedWrite[bound.jointIndex] = 1;
+					if (strength > 0.0f || (fromSnapshot && (weight < 1.0f || !base))) {
+						layer.displayedDriven[bound.jointIndex] = 1;
+						layer.hasPose = true;
+					}
+				}
+			}
+		}
+
+		for (const auto& bound : rig.nodeBinding) {
+			if (!bound.node || !layer.stagedWrite[bound.jointIndex] || bound.jointIndex >= layer.referencePose.size()) {
+				continue;
+			}
+			const float* src = reinterpret_cast<const float*>(&layer.displayedPose[bound.jointIndex]);
+			std::memcpy(&bound.node->local, src, sizeof(RE::NiTransform));
+			rig.liveBaseCache.RecordWrite(bound.jointIndex, src);
+#ifdef OSF_ANIMATION_SMOKE
+			if (!rig.stampProbeValid) {
+				std::memcpy(rig.stampProbe.data(), src, sizeof(rig.stampProbe));
+				rig.stampProbeValid = true;
+			}
+#endif
+		}
+
+		if (layer.blendPhase == BlendPhase::kIn && weight >= 1.0f && allHaveBase) {
+			layer.blendPhase = BlendPhase::kNone;
+		}
+
+		if (!rig.loggedFirstApply) {
+			rig.loggedFirstApply = true;
+			REX::TRACE("[Anim] first pose stamped pre-compose (1P NiNode, {} bones)", rig.nodeBinding.size());
 		}
 		return layer.hasPose;
 	}

@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <format>
 #include <optional>
 
@@ -258,6 +259,10 @@ namespace OSF::Scene
 			ApplyNodeTiming(*plan, *node, loopScale);
 			plan->autoAdvance = autoAdvance;
 			ApplyNodeMarks(*plan, *node);
+		}
+		if (p->context.kind == Preparation::Kind::Start &&
+			p->overrides.blendIn && std::isfinite(*p->overrides.blendIn) && *p->overrides.blendIn >= 0.0f) {
+			plan->blendIn = *p->overrides.blendIn;
 		}
 		ApplyScenePlacement(*plan, anchor, frozenAnchor, baseline, p->cast);
 		if (placementOverride) plan->SetWorldPlacementMode(*placementOverride);
@@ -602,6 +607,20 @@ namespace OSF::Scene
 		}
 		if (a_startStage < 0 || static_cast<std::size_t>(a_startStage) >= a_plan.stages.size()) {
 			return 0;
+		}
+		if (!Animation::HasValidRolePolicyShape(a_plan, a_participants.size())) {
+			return 0;
+		}
+		auto* player = static_cast<RE::Actor*>(RE::PlayerCharacter::GetSingleton());
+		for (std::size_t i = 0; i < a_participants.size(); ++i) {
+			const auto skeleton = i < a_plan.skeletonTargets.size()
+				? a_plan.skeletonTargets[i]
+				: Animation::SkeletonTarget::kThirdPerson;
+			if (!Animation::SkeletonTargetAcceptsActor(skeleton, player && a_participants[i] == player)) {
+				REX::WARN("[Scene] StartFromPlan refused — actor {:X} cannot use first-person skeleton (player only)",
+					a_participants[i] ? a_participants[i]->formID : 0);
+				return 0;
+			}
 		}
 		const auto placement = a_over.worldPlacement.value_or(a_plan.anchored
 			? Animation::WorldPlacementMode::kAnchorAndPin
