@@ -455,8 +455,9 @@ namespace OSF::Serialization::PersistenceHost
 		public:
 			static RemapDeleteSink* GetSingleton()
 			{
-				static RemapDeleteSink sink;
-				return &sink;
+				// Process lifetime: registered with engine event sources and never unregistered.
+				static auto* const sink = new RemapDeleteSink();
+				return sink;
 			}
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESFormIDRemapEvent& event,

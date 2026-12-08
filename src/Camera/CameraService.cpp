@@ -30,8 +30,9 @@ namespace OSF::Camera
 
 	CameraService& CameraService::GetSingleton()
 	{
-		static CameraService instance;
-		return instance;
+		// Process lifetime: retains castBoneCache NiPointers and must not run during DLL_PROCESS_DETACH.
+		static auto* const instance = new CameraService();
+		return *instance;
 	}
 
 	void CameraService::SetRawLayoutSupport(bool a_enabled)

@@ -83,8 +83,10 @@ namespace OSF::Scene
 
 	SceneEventRelay& SceneEventRelay::GetSingleton()
 	{
-		static SceneEventRelay singleton;
-		return singleton;
+		// Process lifetime: retains BSScript::Object smart pointers and BSFixedStrings; must not
+		// release them during DLL_PROCESS_DETACH on non-exit-save shutdowns.
+		static auto* const singleton = new SceneEventRelay();
+		return *singleton;
 	}
 
 	std::int32_t SceneEventRelay::AddEntry(const RE::BSTSmartPointer<RE::BSScript::Object>& a_receiver,

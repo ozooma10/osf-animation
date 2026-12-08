@@ -16,7 +16,9 @@
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
 #include "Util/MonotonicClock.h"
+#include "Util/NativeMainThreadQueue.h"
 #include "Util/OptionalRelocation.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 #ifdef OSF_ANIMATION_SMOKE
 #include "Testing/AnimationSmoke.h"
@@ -30,7 +32,13 @@ namespace OSF::Serialization::SaveSafety
 	namespace
 	{
 		using RequestedSave = bool(RE::BGSSaveLoadManager*, const char*, std::int32_t, std::uint32_t);
-		std::optional<REL::THook<RequestedSave>> g_requestedSaveHook;
+		using RequestedSaveHook = REL::THook<RequestedSave>;
+		std::optional<RequestedSaveHook>& RequestedSaveHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<RequestedSaveHook> hook;
+			return hook;
+		}
 
 		// A save runs within a few frames; one this long without its end event is treated as ended.
 		// Frame time, not wall time: a save that blocks the game thread, or focus loss, counts one step.
@@ -70,7 +78,7 @@ namespace OSF::Serialization::SaveSafety
 			// Do not move inventory mutations into the persistence writer's worker hook.
 			BeginSave();
 			struct ResumeOnReturn { ~ResumeOnReturn() { EndSave(); } } resume;
-			return (*g_requestedSaveHook)(manager, name, slot, flags);
+			return (*RequestedSaveHookSlot())(manager, name, slot, flags);
 		}
 
 		bool InstallRequestedSaveHook()
@@ -87,8 +95,13 @@ namespace OSF::Serialization::SaveSafety
 				REX::ERROR("[Save] requested-save hook rejected: native dispatch differs from verified 1.16.244");
 				return false;
 			}
-			g_requestedSaveHook.emplace("[Save] RequestSave", pump, offset, &RequestedSaveThunk);
-			return g_requestedSaveHook->Init() && g_requestedSaveHook->Enable();
+			auto& hook = RequestedSaveHookSlot();
+			hook.emplace("[Save] RequestSave", pump, offset, &RequestedSaveThunk);
+			if (!hook->Init() || !hook->Enable()) {
+				hook.reset();
+				return false;
+			}
+			return true;
 		}
 
 		bool IsWorldReplacingLoadOp(RE::SaveLoadEvent::OpType a_opType)
@@ -124,8 +137,9 @@ namespace OSF::Serialization::SaveSafety
 		public:
 			static SaveLoadSink* GetSingleton()
 			{
-				static SaveLoadSink instance;
-				return &instance;
+				// Process lifetime: registered with RE::SaveLoadEvent source and never unregistered.
+				static auto* const instance = new SaveLoadSink();
+				return instance;
 			}
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& a_event,
@@ -149,10 +163,13 @@ namespace OSF::Serialization::SaveSafety
 						PersistenceHost::BeginLoad("SaveLoadEvent begin");
 					}
 				} else {
-					if (a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToMainMenu &&
+					if ((a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToMainMenu ||
+					     a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToDesktop) &&
 						a_event.status == RE::SaveLoadEvent::Status::kSaveCompleted) {
-						// Exit save completed; drop live world state before Main Menu / New Game.
-						OnWorldReset("exit to main menu");
+						// Exit save completed; drop live world state before Main Menu / New Game / Desktop teardown.
+						OnWorldReset(a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToDesktop
+							? "exit to desktop"
+							: "exit to main menu");
 					} else {
 						// Any terminal status closes the save window; no-op when none is open.
 						EndSave();
@@ -170,8 +187,9 @@ namespace OSF::Serialization::SaveSafety
 		public:
 			static LoadGameSink* GetSingleton()
 			{
-				static LoadGameSink instance;
-				return &instance;
+				// Process lifetime: registered with RE::TESLoadGameEvent source and never unregistered.
+				static auto* const instance = new LoadGameSink();
+				return instance;
 			}
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
@@ -205,6 +223,8 @@ namespace OSF::Serialization::SaveSafety
 		gm.BeginWorldReset();
 		OSF_PROFILE_HOST_WORLD_RESET(a_reason ? a_reason : "unknown");
 		API::EngineServices::WorldReset();
+		// Drop queued old-world tasks now so captured NiPointers/sessions release before LoadGame() tears down the world.
+		Util::NativeMainThreadQueue::DiscardWorldTasks();
 
 		// The AI-driven flag is serialized into saves, so clear it on every load even with no live lock.
 		Camera::CameraService::GetSingleton().OnStopAll();

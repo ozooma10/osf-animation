@@ -1,5 +1,6 @@
 #include "Testing/D3OutputBuffers.h"
 #ifdef OSF_ANIMATION_SMOKE
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 #include <array>
 #include <cstring>
@@ -13,7 +14,13 @@ namespace OSF::Testing::D3OutputBuffers
     {
         using Json=nlohmann::json;
         std::mutex mutex;
-        std::optional<REL::THook<std::uint32_t(void*,void*)>> hook;
+        using InitHook = REL::THook<std::uint32_t(void*,void*)>;
+        std::optional<InitHook>& InitHookSlot()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static std::optional<InitHook> hook;
+            return hook;
+        }
         std::string mode;
         Json state={{"enabled",false},{"installed",false},{"calls",0}};
         template<class T> T Read(const void* p,std::size_t offset) {
@@ -35,7 +42,7 @@ namespace OSF::Testing::D3OutputBuffers
             state["calls"]=state["calls"].get<unsigned>()+1;
             if (!init || !platform) {
                 state["error"]="Unexpected null initialization arguments";
-                return (*hook)(init,platform);
+                return (*InitHookSlot())(init,platform);
             }
             state["before"]=Fields(init,platform);
             const bool expected=state["calls"]==1 && state["before"]["samplesPerFrame"]==1024 &&
@@ -44,7 +51,7 @@ namespace OSF::Testing::D3OutputBuffers
             if (expected && mode=="refills2") Write<std::uint16_t>(platform,0x38,2);
             if (expected && mode=="frame512") Write<std::uint32_t>(init,0x18,512);
             state["submitted"]=Fields(init,platform);
-            const auto result=(*hook)(init,platform);
+            const auto result=(*InitHookSlot())(init,platform);
             state["result"]=result;
             // Init copies 0x78 bytes to 0x5D60880; platform copy helper copies
             // 0x48 bytes to 0x5D60CD0 and clamps refills <2 back to four.
@@ -82,8 +89,9 @@ namespace OSF::Testing::D3OutputBuffers
                 std::memcmp(reinterpret_cast<void*>(REL::ID(150385).address()),prologue.data(),prologue.size()) ||
                 Read<std::uint8_t>(reinterpret_cast<void*>(REL::Offset(0x5D60820).address()),0)!=0)
                 throw std::runtime_error("Audio init byte/address/state gate rejected experiment");
-            hook.emplace("[Audio] private D3 initialization",REL::ID(73426),0x3D3,&Init);
-            if (!hook->Init() || !hook->Enable()) throw std::runtime_error("Audio init hook failed");
+            auto& initHook = InitHookSlot();
+            initHook.emplace("[Audio] private D3 initialization",REL::ID(73426),0x3D3,&Init);
+            if (!initHook->Init() || !initHook->Enable()) { initHook.reset(); throw std::runtime_error("Audio init hook failed"); }
             state["installed"]=true;
         } catch(const std::exception& e) { state["error"]=e.what(); }
     }

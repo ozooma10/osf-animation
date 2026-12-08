@@ -2,6 +2,7 @@
 #include "Util/OptionalRelocation.h"
 #include "Profiling/Profile.h"
 
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 #include "RE/P/ThirdPersonState.h"
 
@@ -72,10 +73,25 @@ namespace OSF::Camera::Bridge
 		constexpr REL::ID                   kCheckCameraCollisionId{ 113412 };
 		std::atomic<CheckCameraCollision_t> g_checkCameraCollision{ nullptr };
 
-		FreeFlyHookCallbacks                                  g_callbacks{};
-		std::optional<REL::THookVFT<FreeFlyUpdate_t>>         g_freeFlyUpdateHook;
-		std::optional<REL::THookVFT<FreeFlyGetRotation_t>>    g_freeFlyGetRotHook;
-		std::optional<REL::THookVFT<FreeFlyGetTranslation_t>> g_freeFlyGetTransHook;
+		FreeFlyHookCallbacks g_callbacks{};
+		std::optional<REL::THookVFT<FreeFlyUpdate_t>>& FreeFlyUpdateHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<REL::THookVFT<FreeFlyUpdate_t>> hook;
+			return hook;
+		}
+		std::optional<REL::THookVFT<FreeFlyGetRotation_t>>& FreeFlyGetRotHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<REL::THookVFT<FreeFlyGetRotation_t>> hook;
+			return hook;
+		}
+		std::optional<REL::THookVFT<FreeFlyGetTranslation_t>>& FreeFlyGetTransHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<REL::THookVFT<FreeFlyGetTranslation_t>> hook;
+			return hook;
+		}
 
 		constexpr float kDefaultIniMouseSens = 0.0212f;
 
@@ -127,7 +143,7 @@ namespace OSF::Camera::Bridge
 			if (g_callbacks.onUpdate) {
 				g_callbacks.onUpdate(a_this);
 			}
-			(*g_freeFlyUpdateHook)(a_this, a_nextState);
+			(*FreeFlyUpdateHookSlot())(a_this, a_nextState);
 		}
 
 		void FreeFlyGetRotationThunk(void* a_this, void* a_outQuat)
@@ -149,7 +165,7 @@ namespace OSF::Camera::Bridge
 					return;
 				}
 			}
-			(*g_freeFlyGetRotHook)(a_this, a_outQuat);
+			(*FreeFlyGetRotHookSlot())(a_this, a_outQuat);
 		}
 
 		void FreeFlyGetTranslationThunk(void* a_this, void* a_outPos)
@@ -168,7 +184,7 @@ namespace OSF::Camera::Bridge
 					return;
 				}
 			}
-			(*g_freeFlyGetTransHook)(a_this, a_outPos);
+			(*FreeFlyGetTransHookSlot())(a_this, a_outPos);
 		}
 
 		// Interned once; leaked intentionally so process teardown never releases into a destroyed string pool.
@@ -360,17 +376,20 @@ namespace OSF::Camera::Bridge
 		}
 
 		g_callbacks = a_callbacks;
-		g_freeFlyUpdateHook.emplace("[Camera] FreeFlyCameraState::Update", kFreeFlyVtbl, kFreeFlyUpdateSlot, &FreeFlyUpdateThunk);
-		g_freeFlyGetRotHook.emplace("[Camera] FreeFlyCameraState::GetRotation", kFreeFlyVtbl, kFreeFlyGetRotationSlot, &FreeFlyGetRotationThunk);
-		g_freeFlyGetTransHook.emplace("[Camera] FreeFlyCameraState::GetTranslation", kFreeFlyVtbl, kFreeFlyGetTranslationSlot, &FreeFlyGetTranslationThunk);
+		auto& updateHook = FreeFlyUpdateHookSlot();
+		auto& rotHook = FreeFlyGetRotHookSlot();
+		auto& transHook = FreeFlyGetTransHookSlot();
+		updateHook.emplace("[Camera] FreeFlyCameraState::Update", kFreeFlyVtbl, kFreeFlyUpdateSlot, &FreeFlyUpdateThunk);
+		rotHook.emplace("[Camera] FreeFlyCameraState::GetRotation", kFreeFlyVtbl, kFreeFlyGetRotationSlot, &FreeFlyGetRotationThunk);
+		transHook.emplace("[Camera] FreeFlyCameraState::GetTranslation", kFreeFlyVtbl, kFreeFlyGetTranslationSlot, &FreeFlyGetTranslationThunk);
 
-		if (!g_freeFlyUpdateHook->Enable() || !g_freeFlyGetRotHook->Enable() || !g_freeFlyGetTransHook->Enable()) {
-			if (g_freeFlyUpdateHook->GetEnabled()) g_freeFlyUpdateHook->Disable();
-			if (g_freeFlyGetRotHook->GetEnabled()) g_freeFlyGetRotHook->Disable();
-			if (g_freeFlyGetTransHook->GetEnabled()) g_freeFlyGetTransHook->Disable();
-			g_freeFlyUpdateHook.reset();
-			g_freeFlyGetRotHook.reset();
-			g_freeFlyGetTransHook.reset();
+		if (!updateHook->Enable() || !rotHook->Enable() || !transHook->Enable()) {
+			if (updateHook->GetEnabled()) updateHook->Disable();
+			if (rotHook->GetEnabled()) rotHook->Disable();
+			if (transHook->GetEnabled()) transHook->Disable();
+			updateHook.reset();
+			rotHook.reset();
+			transHook.reset();
 			g_callbacks = {};
 			REX::WARN("[Camera] failed to enable FreeFlyCameraState vfunc hooks");
 			return false;

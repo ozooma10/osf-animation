@@ -100,8 +100,10 @@ namespace OSF::Scene
 
 	SceneRuntime& SceneRuntime::GetSingleton()
 	{
-		static SceneRuntime singleton;
-		return singleton;
+		// Process lifetime: retains engine NiPointers (e.g. retiredParticipantRefs) and must not
+		// decrement engine refcounts during DLL_PROCESS_DETACH after Starfield tears down world/memory pools.
+		static auto* const singleton = new SceneRuntime();
+		return *singleton;
 	}
 
 	bool SceneRuntime::AcceptInput(const Input::Grant& a_grant, Input::Verb a_verb)

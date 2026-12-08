@@ -13,6 +13,7 @@
 #include "Util/MonotonicClock.h"
 #include "Util/OptionalRelocation.h"
 #include "Util/NativeMainThreadQueue.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 #ifdef OSF_ANIMATION_SMOKE
 #include "Testing/AnimationSmoke.h"
@@ -29,7 +30,13 @@ namespace OSF::Maintenance
 		// Verified Main::Update (99488) -> Main::UpdateSub (99406) call sites on 1.16.244:
 		// +0x2D6 on Steam, +0x213 on PC Game Pass (no Steamworks prologue block).
 		constexpr std::array<std::ptrdiff_t, 2> kMainUpdateCallOffsets{ 0x2D6, 0x213 };
-		std::optional<REL::THook<void()>> g_frameHook;
+		using FrameHook = REL::THook<void()>;
+		std::optional<FrameHook>& FrameHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<FrameHook> hook;
+			return hook;
+		}
 
 		std::optional<std::ptrdiff_t> ResolveMainUpdateCallOffset(const REL::ID a_mainLoop, const REL::ID a_target)
 		{
@@ -48,7 +55,7 @@ namespace OSF::Maintenance
 
 		void FrameThunk() noexcept
 		{
-			(*g_frameHook)();
+			(*FrameHookSlot())();
 			// The profiler's frame boundary: OSF time between consecutive marks is one frame's cost.
 			OSF_PROFILE_FRAME();
 			{
@@ -106,8 +113,10 @@ namespace OSF::Maintenance
 			REX::ERROR("[Boot] Main-loop frame hook call site could not be verified inside 99488 (expected target 99406)");
 			return false;
 		}
-		g_frameHook.emplace("[Anim] Frame::MainUpdate", mainLoop, *callOffset, &FrameThunk);
-		if (!g_frameHook->Init() || !g_frameHook->Enable()) {
+		auto& hook = FrameHookSlot();
+		hook.emplace("[Anim] Frame::MainUpdate", mainLoop, *callOffset, &FrameThunk);
+		if (!hook->Init() || !hook->Enable()) {
+			hook.reset();
 			REX::ERROR("[Boot] Main-loop frame hook could not be installed at 99488+0x{:X}", *callOffset);
 			return false;
 		}

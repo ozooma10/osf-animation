@@ -9,6 +9,7 @@
 #include "API/OSFEngineAPI.h"
 
 #include "SFSE/InputMap.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 
 #include "RE/B/BSInputEventReceiver.h"
@@ -141,7 +142,13 @@ namespace OSF::Input
 			}
 		};
 
-		std::optional<REL::THookVFT<PerformInputProcessing_t>> g_inputHook;
+		using InputHook = REL::THookVFT<PerformInputProcessing_t>;
+		std::optional<InputHook>& InputHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<InputHook> hook;
+			return hook;
+		}
 		DirectorState                                          g_director;
 		OrbitCaptureState                                      g_orbit;
 
@@ -407,7 +414,7 @@ namespace OSF::Input
 					g_orbit.orbitRecenter.store(true, std::memory_order_relaxed);
 				}
 			}
-			(*g_inputHook)(a_this, a_queueHead);
+			(*InputHookSlot())(a_this, a_queueHead);
 			// Consumers may also request that downstream receivers do not reuse these events.
 			if (route.consumeGamepadPostDispatch) {
 				for (const auto* event = a_queueHead; event; event = event->next) {
@@ -456,7 +463,8 @@ namespace OSF::Input
 
 	bool InputService::Install()
 	{
-		if (g_inputHook && g_inputHook->GetEnabled()) {
+		auto& hook = InputHookSlot();
+		if (hook && hook->GetEnabled()) {
 			return true;
 		}
 		if (!VerifyUiLayout()) {
@@ -465,8 +473,9 @@ namespace OSF::Input
 		}
 
 		// Slot 1 = PerformInputProcessing (0 = destructor).
-		g_inputHook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
-		if (!g_inputHook->Enable()) {
+		hook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
+		if (!hook->Enable()) {
+			hook.reset();
 			return false;
 		}
 		REX::DEBUG("[Input] installed vfunc hook on UI::PerformInputProcessing");

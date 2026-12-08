@@ -220,8 +220,9 @@ namespace OSF::Animation
 
 	GraphManager& GraphManager::GetSingleton()
 	{
-		static GraphManager singleton;
-		return singleton;
+		// Process lifetime: retains engine NiPointers and must not run during DLL_PROCESS_DETACH.
+		static auto* const singleton = new GraphManager();
+		return *singleton;
 	}
 
 	PlaybackSinkId GraphManager::RegisterPlaybackSink(PlaybackSink a_sink)
@@ -1453,8 +1454,13 @@ namespace OSF::Animation
 		a_graph.layer.removalQueued = true;
 		REX::DEBUG("[Anim] fade-removal QUEUED for actor {:X}", a_graph.target ? a_graph.target->formID : 0);
 		RE::NiPointer<RE::TESObjectREFR> keepAlive{ a_graph.target };
-		a_deferred.emplace_back([keepAlive]() {
-			GetSingleton().RemoveFadedGraph(keepAlive.get());
+		const auto                       worldEpoch = _worldEpoch.load(std::memory_order_acquire);
+		a_deferred.emplace_back([keepAlive, worldEpoch]() {
+			auto& gm = GetSingleton();
+			if (gm._worldEpoch.load(std::memory_order_acquire) != worldEpoch) {
+				return;
+			}
+			gm.RemoveFadedGraph(keepAlive.get());
 		});
 	}
 

@@ -1,6 +1,7 @@
 #include "Animation/AnimationHooks.h"
 #include "Util/PrimaryVtable.h"
 
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 
 #include <algorithm>
@@ -17,10 +18,30 @@ namespace OSF::Animation::Hooks
 		using ModelNodeUpdateHook = REL::THookVFT<std::uint64_t(RE::BGSModelNode*, void*, void*, void*)>;
 		using FadeNodeUpdateHook = REL::THookVFT<void*(RE::BSFadeNode*, RE::NiUpdateData*)>;
 
-		std::optional<AnimUpdateHook>      g_animUpdateHook;
-		std::optional<ModelNodeUpdateHook> g_modelNodeUpdateHook;
-		std::optional<FadeNodeUpdateHook>  g_fadeNodeUpdateHook;
-		std::optional<FadeNodeUpdateHook>  g_fadeNodeUpdateSelectedHook;
+		std::optional<AnimUpdateHook>& AnimUpdateHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<AnimUpdateHook> hook;
+			return hook;
+		}
+		std::optional<ModelNodeUpdateHook>& ModelNodeUpdateHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<ModelNodeUpdateHook> hook;
+			return hook;
+		}
+		std::optional<FadeNodeUpdateHook>& FadeNodeUpdateHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<FadeNodeUpdateHook> hook;
+			return hook;
+		}
+		std::optional<FadeNodeUpdateHook>& FadeNodeUpdateSelectedHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<FadeNodeUpdateHook> hook;
+			return hook;
+		}
 		AnimUpdateHandler                  g_onAnimUpdate{ nullptr };
 		ModelNodeUpdateHandler             g_onModelNodeUpdate{ nullptr };
 		FadeNodeUpdateHandler              g_onFadeNodeUpdate{ nullptr };
@@ -63,8 +84,9 @@ namespace OSF::Animation::Hooks
 		public:
 			static ConsoleMenuSink* GetSingleton()
 			{
-				static ConsoleMenuSink instance;
-				return &instance;
+				// Process lifetime: registered with RE::UI and never unregistered.
+				static auto* const instance = new ConsoleMenuSink();
+				return instance;
 			}
 
 			RE::BSEventNotifyControl ProcessEvent(
@@ -83,7 +105,7 @@ namespace OSF::Animation::Hooks
 			if (g_onAnimUpdate) {
 				g_onAnimUpdate(a_this, a_updateData);
 			} else {
-				(*g_animUpdateHook)(a_this, a_updateData);
+				(*AnimUpdateHookSlot())(a_this, a_updateData);
 			}
 		}
 
@@ -93,7 +115,7 @@ namespace OSF::Animation::Hooks
 			if (g_onModelNodeUpdate) {
 				return g_onModelNodeUpdate(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
-			return (*g_modelNodeUpdateHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			return (*ModelNodeUpdateHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 		}
 
 		void* FadeNodeUpdateThunk(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData)
@@ -101,7 +123,7 @@ namespace OSF::Animation::Hooks
 			if (g_onFadeNodeUpdate) {
 				return g_onFadeNodeUpdate(a_this, a_updateData, false);
 			}
-			return (*g_fadeNodeUpdateHook)(a_this, a_updateData);
+			return (*FadeNodeUpdateHookSlot())(a_this, a_updateData);
 		}
 
 		void* FadeNodeUpdateSelectedThunk(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData)
@@ -109,7 +131,7 @@ namespace OSF::Animation::Hooks
 			if (g_onFadeNodeUpdate) {
 				return g_onFadeNodeUpdate(a_this, a_updateData, true);
 			}
-			return (*g_fadeNodeUpdateSelectedHook)(a_this, a_updateData);
+			return (*FadeNodeUpdateSelectedHookSlot())(a_this, a_updateData);
 		}
 	}
 
@@ -138,16 +160,20 @@ namespace OSF::Animation::Hooks
 		g_onModelNodeUpdate = a_onModelNodeUpdate;
 		g_onFadeNodeUpdate = a_onFadeNodeUpdate;
 		// Capture the current targets so earlier plugins remain in the hook chain.
-		g_animUpdateHook.emplace("[Anim] AnimationManager::Update", kAnimationManagerVtbl, kUpdateVFuncIdx, &AnimUpdateThunk);
-		g_modelNodeUpdateHook.emplace("[Anim] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateVFuncIdx, &ModelNodeUpdateThunk);
-		g_animUpdateHook->Enable();
-		g_modelNodeUpdateHook->Enable();
+		auto& animHook = AnimUpdateHookSlot();
+		auto& modelHook = ModelNodeUpdateHookSlot();
+		animHook.emplace("[Anim] AnimationManager::Update", kAnimationManagerVtbl, kUpdateVFuncIdx, &AnimUpdateThunk);
+		modelHook.emplace("[Anim] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateVFuncIdx, &ModelNodeUpdateThunk);
+		animHook->Enable();
+		modelHook->Enable();
 		if (g_onFadeNodeUpdate) {
 			if (Util::PrimaryVtableAddress(kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx)) {
-				g_fadeNodeUpdateHook.emplace("[Anim] BSFadeNode::Update", kBSFadeNodeVtbl, kFadeNodeUpdateVFuncIdx, &FadeNodeUpdateThunk);
-				g_fadeNodeUpdateSelectedHook.emplace("[Anim] BSFadeNode::UpdateSelected", kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx, &FadeNodeUpdateSelectedThunk);
-				g_fadeNodeUpdateHook->Enable();
-				g_fadeNodeUpdateSelectedHook->Enable();
+				auto& fadeHook = FadeNodeUpdateHookSlot();
+				auto& fadeSelectedHook = FadeNodeUpdateSelectedHookSlot();
+				fadeHook.emplace("[Anim] BSFadeNode::Update", kBSFadeNodeVtbl, kFadeNodeUpdateVFuncIdx, &FadeNodeUpdateThunk);
+				fadeSelectedHook.emplace("[Anim] BSFadeNode::UpdateSelected", kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx, &FadeNodeUpdateSelectedThunk);
+				fadeHook->Enable();
+				fadeSelectedHook->Enable();
 			} else {
 				REX::WARN("[Anim] AddressLib ID {} is not BSFadeNode's primary vtable — first-person NiNode stamping unavailable",
 					kBSFadeNodeVtbl.id());
@@ -164,14 +190,18 @@ namespace OSF::Animation::Hooks
 
 	bool Installed()
 	{
-		return g_animUpdateHook && g_animUpdateHook->GetEnabled() &&
-		       g_modelNodeUpdateHook && g_modelNodeUpdateHook->GetEnabled();
+		const auto& animHook = AnimUpdateHookSlot();
+		const auto& modelHook = ModelNodeUpdateHookSlot();
+		return animHook && animHook->GetEnabled() &&
+		       modelHook && modelHook->GetEnabled();
 	}
 
 	bool FadeHooksInstalled()
 	{
-		return g_fadeNodeUpdateHook && g_fadeNodeUpdateHook->GetEnabled() &&
-		       g_fadeNodeUpdateSelectedHook && g_fadeNodeUpdateSelectedHook->GetEnabled();
+		const auto& fadeHook = FadeNodeUpdateHookSlot();
+		const auto& fadeSelectedHook = FadeNodeUpdateSelectedHookSlot();
+		return fadeHook && fadeHook->GetEnabled() &&
+		       fadeSelectedHook && fadeSelectedHook->GetEnabled();
 	}
 
 	void RegisterConsolePauseSink()
@@ -204,21 +234,21 @@ namespace OSF::Animation::Hooks
 
 	void CallOriginalAnimUpdate(void* a_animManager, RE::BSAnimationUpdateData* a_updateData)
 	{
-		(*g_animUpdateHook)(a_animManager, a_updateData);
+		(*AnimUpdateHookSlot())(a_animManager, a_updateData);
 	}
 
 	std::uint64_t CallOriginalModelNodeUpdate(
 		RE::BGSModelNode* a_modelNode, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 	{
-		return (*g_modelNodeUpdateHook)(a_modelNode, a_parentTransform, a_updateData, a_outputTransform);
+		return (*ModelNodeUpdateHookSlot())(a_modelNode, a_parentTransform, a_updateData, a_outputTransform);
 	}
 
 	void* CallOriginalFadeNodeUpdate(
 		RE::BSFadeNode* a_fadeNode, RE::NiUpdateData* a_updateData, bool a_selected)
 	{
 		return a_selected
-			? (*g_fadeNodeUpdateSelectedHook)(a_fadeNode, a_updateData)
-			: (*g_fadeNodeUpdateHook)(a_fadeNode, a_updateData);
+			? (*FadeNodeUpdateSelectedHookSlot())(a_fadeNode, a_updateData)
+			: (*FadeNodeUpdateHookSlot())(a_fadeNode, a_updateData);
 	}
 
 	void ApplyComposeRootPin(

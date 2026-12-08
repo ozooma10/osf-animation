@@ -442,8 +442,9 @@ namespace OSF::API::UIBridgeWorld
 			}
 
 			// worldBound is a cull sphere skewed by weapons, animation, and OSF's cull pin; use the head bone.
-			static const RE::BSFixedString headName{ "C_Head" };
-			if (RE::NiAVObject* head = root->GetObjectByName(headName)) {
+			// Process lifetime: BSFixedString destructors must not run during DLL_PROCESS_DETACH.
+			static const auto* const headName = new RE::BSFixedString("C_Head");
+			if (RE::NiAVObject* head = root->GetObjectByName(*headName)) {
 				// Render-node transforms are meters (unlike REFR positions); 0.12 clears the head.
 				a_point = head->world.translate + RE::NiPoint3{ 0.0f, 0.0f, 0.12f };
 				return std::isfinite(a_point.x) && std::isfinite(a_point.y) && std::isfinite(a_point.z);
@@ -634,10 +635,11 @@ namespace OSF::API::UIBridgeWorld
 			if (!root) {
 				return false;
 			}
-			static const RE::BSFixedString headName{ "C_Head" };
-			static const RE::BSFixedString hipsName{ "C_Hips" };
-			RE::NiAVObject* head = root->GetObjectByName(headName);
-			RE::NiAVObject* hips = root->GetObjectByName(hipsName);
+			// Process lifetime: BSFixedString destructors must not run during DLL_PROCESS_DETACH.
+			static const auto* const headName = new RE::BSFixedString("C_Head");
+			static const auto* const hipsName = new RE::BSFixedString("C_Hips");
+			RE::NiAVObject* head = root->GetObjectByName(*headName);
+			RE::NiAVObject* hips = root->GetObjectByName(*hipsName);
 			RE::NiPoint3    headWorld;
 			RE::NiPoint3    baseWorld;
 			if (head && hips) {

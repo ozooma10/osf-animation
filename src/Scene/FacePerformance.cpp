@@ -36,8 +36,18 @@ namespace OSF::Scene::FacePerformance
 			RE::BSFixedString applied;
 			bool yielded{};
 		};
-		std::mutex mutex;
-		std::unordered_map<RE::TESFormID, Track> tracks;
+		struct State
+		{
+			std::mutex                                mutex;
+			std::unordered_map<RE::TESFormID, Track> tracks;
+		};
+
+		State& TracksState()
+		{
+			// Process lifetime: Track holds RE::BSFixedString and must not run during DLL_PROCESS_DETACH.
+			static auto* const state = new State();
+			return *state;
+		}
 
 		Controller* ControllerFor(RE::Actor* a_actor)
 		{
@@ -88,6 +98,7 @@ namespace OSF::Scene::FacePerformance
 			const auto id = actor->GetFormID();
 			const RE::BSFixedString desired(keyword->formEditorID.c_str());
 			RE::BSFixedString previous = Active(controller);
+			auto& tracks = TracksState().tracks;
 			if (!tracks.contains(id) && previous.empty()) {
 				// The asset resolver compares the requested C string against "AnimFaceArchetype".
 				// Its null-string path is unsafe. Let vanilla resolve the actor's own keywords
@@ -133,13 +144,14 @@ namespace OSF::Scene::FacePerformance
 	void OnEvent(const SceneEvent& a_event)
 	{
 		if (!getController || !setArchetype || !refreshArchetype) return;
+		auto& state = TracksState();
 		if (a_event.event == Event::kCue) {
 			if (!a_event.cue.starts_with(kPrefix) || a_event.role.empty()) return;
-			std::lock_guard lock(mutex);
+			std::lock_guard lock(state.mutex);
 			Apply(a_event);
 		} else if (a_event.event == Event::kNodeExit || a_event.event == Event::kSceneEnd) {
-			std::lock_guard lock(mutex);
-			std::erase_if(tracks, [&](const auto& entry) {
+			std::lock_guard lock(state.mutex);
+			std::erase_if(state.tracks, [&](const auto& entry) {
 				const auto& track = entry.second;
 				if (track.scene != a_event.scene || (a_event.event == Event::kNodeExit && track.node != a_event.node)) return false;
 				Restore(entry.first, track);
@@ -150,12 +162,14 @@ namespace OSF::Scene::FacePerformance
 
 	void ReleaseBeforeLoad()
 	{
-		detail::ReleaseBeforeLoad(tracks, mutex, Restore);
+		auto& state = TracksState();
+		detail::ReleaseBeforeLoad(state.tracks, state.mutex, Restore);
 	}
 
 	void WorldReset()
 	{
-		std::lock_guard lock(mutex);
-		tracks.clear(); // the old actors and their face controllers are being discarded
+		auto& state = TracksState();
+		std::lock_guard lock(state.mutex);
+		state.tracks.clear(); // the old actors and their face controllers are being discarded
 	}
 }
