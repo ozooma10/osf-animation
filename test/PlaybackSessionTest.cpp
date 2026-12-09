@@ -608,20 +608,37 @@ int main()
 		ContactMarker marker{1, "Canonical", {3, 2, 1}, {}, "known"};
 		Check(!ResolveContactLandmark(actor, marker), "missing provider preserves authored placement");
 		const auto resolver = +[](RE::Actor*, const char* id, OSFContactLandmarkV1* out) {
-			if (strcmp(id, "miss") == 0 || out->size != 144) return false;
+			if (strcmp(id, "miss") == 0 || strcmp(id, "secondary") == 0 || out->size != 144) return false;
 			strcpy_s(out->bone, "Measured");
 			out->offset[2] = 0.02f;
 			if (strcmp(id, "bad") == 0) out->offset[0] = std::numeric_limits<float>::quiet_NaN();
 			if (strcmp(id, "unterminated") == 0) std::fill_n(out->bone, 128, 'x');
 			return true;
 		};
+		Check(!OSF_RegisterContactLandmarkResolverV1(nullptr), "null landmark resolver is rejected");
 		Check(OSF_RegisterContactLandmarkResolverV1(resolver) && OSF_RegisterContactLandmarkResolverV1(resolver),
 			"process-lifetime registration is idempotent for its owner");
-		Check(!OSF_RegisterContactLandmarkResolverV1(+[](RE::Actor*, const char*, OSFContactLandmarkV1*) {return false;}),
-			"a second resolver cannot displace the existing owner");
+		const auto secondary = +[](RE::Actor*, const char* id, OSFContactLandmarkV1* out) {
+			if (strcmp(id, "known") == 0) {
+				strcpy_s(out->bone, "Displaced");
+				return true;
+			}
+			if (strcmp(id, "secondary") == 0) {
+				strcpy_s(out->bone, "SecondaryBone");
+				out->offset[1] = -0.05f;
+				return true;
+			}
+			return false;
+		};
+		Check(OSF_RegisterContactLandmarkResolverV1(secondary) && OSF_RegisterContactLandmarkResolverV1(secondary),
+			"a second resolver can register alongside existing owners idempotently");
 		const auto live = ResolveContactLandmark(actor, marker);
 		Check(live && live->bone == "Measured" && live->role == 1 && live->offset.z == 0.02f && marker.bone == "Canonical",
-			"provider uses an entirely different live bone without changing the source landmark");
+			"first resolver keeps precedence over later resolvers without changing the source landmark");
+		marker.landmark = "secondary";
+		const auto fallback = ResolveContactLandmark(actor, marker);
+		Check(fallback && fallback->bone == "SecondaryBone" && fallback->offset.y == -0.05f,
+			"later resolvers handle landmarks declined by earlier resolvers");
 		for (const char* invalid : {"miss", "bad", "unterminated"}) {
 			marker.landmark = invalid;
 			Check(!ResolveContactLandmark(actor, marker), "missing and invalid provider facts preserve authored placement");

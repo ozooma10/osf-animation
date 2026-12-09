@@ -6,8 +6,9 @@ namespace RE { class Actor; }
 
 namespace OSF::API
 {
-	// Optional OSF Animation.dll export. The process-lifetime resolver runs synchronously
-	// on the publication/game thread after equipment readiness. Return false for an
+	// Optional OSF Animation.dll export. Multiple process-lifetime resolvers may register and
+	// run synchronously in registration order on the publication/game thread after equipment
+	// readiness; the first returning true with a valid output wins. Return false for an
 	// unrecognized landmark, body or equipment state. All output is copied immediately.
 	struct OSFContactLandmarkV1
 	{
