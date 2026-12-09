@@ -26,6 +26,7 @@ requirement.
 .\tools\test-consumers.ps1                  # offline audit only (no game)
 .\tools\test-consumers.ps1 -Live All        # plus every live scenario
 .\tools\test-consumers.ps1 -Live Consumers  # one scenario
+.\tools\test-consumers.ps1 -Live Gear -CompareBaseline  # also on published 1.4.0
 .\tools\test-consumers.ps1 -Plan            # read-only preview
 ```
 
@@ -111,6 +112,8 @@ Requirements: game + MO2 not running, `OSF Test Harness` built
   `BGSModelNode::Update` already hooked and refuses to patch. Its log reports
   `jiggle hook UNAVAILABLE`; no check covers it. The published 1.4.0 source
   installs the same hook at plugin load.
+- "N scene(s) hidden" log counts are not comparable across versions: 1.4.0
+  counts scenes, 2.0 counts every stage node.
 - No scenario saves and reloads during a scene.
 - Visual/appearance behavior (overlay rendering, physics motion, UI pixels)
   stays unverified by probes; see the Dec 2026 results for what that missed.
