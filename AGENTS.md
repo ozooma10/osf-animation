@@ -245,5 +245,5 @@ route it through REX.
 
 ## Git workflow
 
-- Commit only when the user explicitly requests it; completion, verification, and handoff do not authorize a commit.
+- Always commit as you go: make a focused commit as each coherent, verified unit of work is completed instead of leaving changes uncommitted.
 - Keep commits focused, and verify the staged diff so unrelated user changes are never included accidentally.
