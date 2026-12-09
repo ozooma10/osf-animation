@@ -39,6 +39,12 @@ namespace OSF::Catalog
 		std::string name, gender;
 		OSF_CATALOG_FIELDS(Role, name, gender)
 	};
+	struct Edge {
+		std::string id, label, labelKey, to, when, trigger;
+		bool isDefault{}, covered{};
+		std::int32_t priority{};
+		OSF_CATALOG_FIELDS(Edge, id, label, labelKey, to, when, trigger, isDefault, covered, priority)
+	};
 	struct Stage {
 		std::int32_t index{}, clipCount{}, loopCount{};
 		std::string name, loopMode;
@@ -54,14 +60,19 @@ namespace OSF::Catalog
 		std::int32_t priority{}, weight{1};
 		std::uint32_t actorCount{};
 		bool unlisted{}, curatedClip{}, library{}, clipsAvailable{true}, playerInputLock{true}, fade{};
+		std::string loopMode{"timeline"};
+		float timerSec{-1.0f};
+		bool hasLoopGlobal{};
 		std::vector<std::string> tags;
 		std::vector<Role> roles;
 		std::vector<Stage> stages;
+		std::vector<Edge> edges;
 		std::vector<std::uint32_t> anchorKeywords, anchorBaseForms;
 		bool RequiresAnchor() const { return !anchorKeywords.empty() || !anchorBaseForms.empty(); }
 		OSF_CATALOG_FIELDS(Node, id, name, species, pack, folder, sourceFile, sourcePath, sourceKind,
 			placement, priority, weight, actorCount, unlisted, curatedClip, library, clipsAvailable,
-			playerInputLock, fade, tags, roles, stages, anchorKeywords, anchorBaseForms, provider)
+			playerInputLock, fade, loopMode, timerSec, hasLoopGlobal, tags, roles, stages, edges,
+			anchorKeywords, anchorBaseForms, provider)
 	};
 	struct Problem {
 		bool warning{};

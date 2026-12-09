@@ -32,7 +32,7 @@ namespace
 		Snapshot result;
 		result.nodes.resize(1);
 		auto& scene = result.nodes.front();
-		scene.roles.resize(2); scene.stages.resize(2); scene.tags = {"first", "second"};
+		scene.roles.resize(2); scene.stages.resize(2); scene.edges.resize(2); scene.tags = {"first", "second"};
 		for (auto& stage : scene.stages) stage.tags = {"stage"};
 		scene.anchorKeywords = {0, 0xFFFFFFFF}; scene.anchorBaseForms = {42};
 		result.files.resize(1);
@@ -90,7 +90,7 @@ void RunBrowserCatalogJsonTests()
 	Compare(text.substr(0, text.size() - 1) + ",\"nodes\":[]}");
 
 	// Every required field at every record level must remain required, with its declared type.
-	for (const auto* record : {"", "/nodes/0", "/nodes/0/roles/0", "/nodes/0/stages/0", "/files/0",
+	for (const auto* record : {"", "/nodes/0", "/nodes/0/roles/0", "/nodes/0/stages/0", "/nodes/0/edges/0", "/files/0",
 		"/files/0/problems/0", "/clips/0", "/sourceClips/0"}) {
 		for (const auto& [key, value] : values.at(json::json_pointer(record)).items()) {
 			auto missing = values; missing.at(json::json_pointer(record)).erase(key); Compare(missing.dump());

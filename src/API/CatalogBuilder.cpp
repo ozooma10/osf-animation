@@ -45,6 +45,28 @@ namespace OSF::API::CatalogBuilder
 			return stage;
 		}
 
+		const char* LoopModeName(Registry::LoopMode a_mode) noexcept
+		{
+			switch (a_mode) {
+			case Registry::LoopMode::kTimeline: return "timeline";
+			case Registry::LoopMode::kHold: return "hold";
+			case Registry::LoopMode::kCount: return "count";
+			}
+			return "timeline";
+		}
+
+		const char* EdgeWhenName(Registry::EdgeWhen a_when) noexcept
+		{
+			switch (a_when) {
+			case Registry::EdgeWhen::kEnd: return "end";
+			case Registry::EdgeWhen::kLoops: return "loops";
+			case Registry::EdgeWhen::kTimer: return "timer";
+			case Registry::EdgeWhen::kAdvance: return "advance";
+			case Registry::EdgeWhen::kTrigger: return "trigger";
+			}
+			return "advance";
+		}
+
 		Catalog::Node BuildNode(const Registry::NodeDef& a_def, const std::filesystem::path& a_contentRoot)
 		{
 			Catalog::Node scene;
@@ -72,6 +94,10 @@ namespace OSF::API::CatalogBuilder
 			scene.clipsAvailable = a_def.clipsAvailable;
 			scene.playerInputLock = a_def.playerInputLock;
 			scene.fade = a_def.fade;
+			scene.loopMode = LoopModeName(a_def.loopMode);
+			scene.timerSec = a_def.timerSec;
+			scene.hasLoopGlobal = !a_def.loopGlobal.empty() ||
+				std::ranges::any_of(a_def.stages, [](const Registry::StageDef& s) { return !s.loopGlobal.empty(); });
 			scene.tags = a_def.tags;
 			scene.anchorKeywords = a_def.anchorKeywords;
 			scene.anchorBaseForms = a_def.anchorBaseForms;
@@ -80,6 +106,13 @@ namespace OSF::API::CatalogBuilder
 					role.gender == Registry::RoleGender::kFemale ? "female" : "any" });
 			}
 			for (std::size_t i = 0; i < a_def.stages.size(); ++i) scene.stages.push_back(BuildStage(a_def, i));
+			scene.edges.reserve(a_def.edges.size());
+			for (const auto& edge : a_def.edges) {
+				scene.edges.push_back({
+					edge.id, edge.label, edge.labelKey, edge.to, EdgeWhenName(edge.when),
+					edge.trigger, edge.isDefault, edge.covered, edge.priority
+				});
+			}
 			return scene;
 		}
 

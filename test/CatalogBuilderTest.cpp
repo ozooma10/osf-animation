@@ -58,7 +58,14 @@ namespace
 			{ .timer = 5 }, { .clips = {{ .file = "builder-unknown.glb" }} } };
 		def.loopMode = Registry::LoopMode::kCount;
 		def.loopCount = 4;
+		def.loopGlobal = "Demo.esm|0x10";
 		def.timerSec = 13;
+		def.edges = {
+			{ .id = "next", .label = "Next", .labelKey = "$NEXT", .to = "Demo.Next",
+				.when = Registry::EdgeWhen::kAdvance, .isDefault = true, .covered = true, .priority = 5 },
+			{ .to = "$end", .when = Registry::EdgeWhen::kLoops, .priority = 2 },
+			{ .to = "Demo.Trigger", .when = Registry::EdgeWhen::kTrigger, .trigger = "climax" }
+		};
 		return def;
 	}
 
@@ -86,8 +93,14 @@ namespace
 			"sourceFile":"scenes.osf.json", "sourcePath":"Demo/scenes.osf.json", "sourceKind":"curatedAnimation",
 			"placement":"followActor", "priority":-2, "weight":7, "actorCount":3,
 			"unlisted":true, "curatedClip":true, "library":true, "clipsAvailable":false,
-			"playerInputLock":false, "fade":true, "tags":["Greeting","seated"],
+			"playerInputLock":false, "fade":true, "loopMode":"count", "timerSec":13.0, "hasLoopGlobal":true,
+			"tags":["Greeting","seated"],
 			"roles":[{"name":"lead","gender":"female"},{"name":"partner","gender":"male"},{"name":"extra","gender":"any"}],
+			"edges":[
+				{"id":"next","label":"Next","labelKey":"$NEXT","to":"Demo.Next","when":"advance","trigger":"","isDefault":true,"covered":true,"priority":5},
+				{"id":"","label":"","labelKey":"","to":"$end","when":"loops","trigger":"","isDefault":false,"covered":false,"priority":2},
+				{"id":"","label":"","labelKey":"","to":"Demo.Trigger","when":"trigger","trigger":"climax","isDefault":false,"covered":false,"priority":0}
+			],
 			"anchorKeywords":[291,1110], "anchorBaseForms":[1929]
 		})");
 		Check(metadata == expected, "schema-5 scene fields preserve authored identities, flags, roles and anchors without presentation filtering");
@@ -109,10 +122,16 @@ namespace
 		Check(result.clips.empty(), "unavailable scenes do not request background probes");
 		auto def=MakeNode();
 		def.clipsAvailable=true;
+		def.loopGlobal.clear();
+		def.stages[0].loopGlobal = "Demo.esm|0x20";
 		registry.nodes.emplace("nonlinear",def);
+		def.stages[0].loopGlobal.clear();
 		registry.nodes.emplace("duplicate",def);
 		const auto nonlinear=Builder::Build(registry,kRoot);
 		Check(nonlinear.clips.size() == 2, "probe references include nonlinear nodes, deduplicate clips, and skip authored durations");
+		std::size_t globalCount = 0;
+		for (const auto& n : nonlinear.nodes) if (n.hasLoopGlobal) ++globalCount;
+		Check(globalCount == 1, "hasLoopGlobal reflects stage-level loop globals and clears when absent");
 	}
 
 	void CheckActorCountsAndPaths()
@@ -278,6 +297,7 @@ namespace
 		auto& scene = snapshot.nodes.front();
 		scene.roles.push_back({"lead", "any"});
 		scene.stages.resize(1);
+		scene.edges.push_back({"go", "Go", "", "next", "advance", "", true, false, -1});
 		scene.priority = std::numeric_limits<std::int32_t>::min();
 		scene.weight = std::numeric_limits<std::int32_t>::max();
 		scene.actorCount = std::numeric_limits<std::uint32_t>::max();
