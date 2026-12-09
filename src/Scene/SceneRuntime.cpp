@@ -322,12 +322,6 @@ namespace OSF::Scene
 			}
 		}
 	}
-	bool SceneRuntime::IsLive(std::int32_t a_scene)
-	{
-		std::lock_guard l{ _lock };
-		const Slot*     s = Resolve(a_scene);
-		return s && !s->ending;
-	}
 	std::string SceneRuntime::GetNode(std::int32_t a_scene)
 	{
 		std::lock_guard l{ _lock };

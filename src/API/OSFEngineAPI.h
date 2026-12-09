@@ -36,13 +36,6 @@ namespace OSF::API
 		std::uint32_t latestPending{}; // 0/1; replace one waiting job for this channel before capacity checks
 		std::uint32_t maxAgeMs{}; // 0 disables expiry; otherwise measured from detection to submission
 	};
-	enum class AudioChannelAction : std::uint32_t { Stop = 0, Pause = 1, Resume = 2 };
-
-	struct FaceChannelOptions {
-		std::uint32_t size{sizeof(FaceChannelOptions)};
-		std::int32_t  scene{0};    // optional scene handle (0 = standalone); auto-closes on SCENE_END
-		std::int32_t  priority{0}; // higher wins among programmatic channels; channel ID breaks ties; authored cues always win
-	};
 
 	inline constexpr bool EngineRequestSupported(std::uint32_t requested, std::uint32_t provided) noexcept
 	{
@@ -64,32 +57,6 @@ namespace OSF::API
 		std::uint64_t bytes{};
 		std::int64_t modified{};
 	};
-	enum class ClipPoseStatus : std::uint32_t { Missing, Available, Unprobeable };
-	struct ClipPoseProbeResult
-	{
-		std::uint32_t  size{sizeof(ClipPoseProbeResult)};
-		ClipPoseStatus status{ClipPoseStatus::Missing};
-		float          duration{0.0f};
-		float          position[3]{};                      // actor-local Z-up meters
-		float          rotation[4]{ 0.0f, 0.0f, 0.0f, 1.0f }; // xyzw in actor-local space
-		float          heading{0.0f};                      // bind-relative planar yaw (radians, +Y forward, +Z up)
-		std::uint32_t  hasPelvis{0};                       // 1 when resolved from pelvis/hips/COM, 0 on root fallback
-	};
-	struct ScenePropRequest
-	{
-		std::uint32_t       size{sizeof(ScenePropRequest)};
-		const char*         id{};                          // required scene-local prop identifier; reattaching moves it
-		RE::Actor*          actor{};                       // required live participant of the scene
-		RE::TESBoundObject* sourceObject{};                // optional direct form source (highest priority)
-		const char*         sourceForm{};                  // optional "Plugin.esm|0xID" source
-		const char* const*  equippedArmorKeywords{};       // optional worn ARMO keyword editor IDs (any-of)
-		std::uint32_t       equippedArmorKeywordCount{0};
-		const char*         targetNode{};                  // required bone/node name (or "$ActorRoot")
-		float               position[3]{};                 // local offset in meters
-		float               rotation[3]{};                 // local XYZ Euler degrees
-		float               scale{1.0f};                   // positive finite uniform scale
-		std::uint32_t       skeleton{0};                   // 0 = role default (else 3P), 1 = thirdPerson, 2 = firstPerson
-	};
 	// Exclusive external input channel. Zero restores normal scene input routing.
 	enum InputRouting : std::uint32_t {
 		SuppressRawMouse            = 1,
@@ -101,16 +68,6 @@ namespace OSF::API
 		SuppressOrbitTriggers       = 64,  // stop orbit camera from reading LT/RT
 		SuppressOrbitThumbsticks    = 128, // stop orbit camera from reading/consuming thumbsticks (mouse orbit stays active)
 		SuppressSceneMenu           = 256  // while playerInputLock is active, also disable Tab/DataMenu & Inventory (keeps PauseMenu/Esc)
-	};
-	// Bitmask for SetSceneControlCapabilities. Matches Input::Capability.
-	enum SceneControlCapability : std::uint32_t {
-		ControlAdvance  = 1u << 0,
-		ControlNavigate = 1u << 1,
-		ControlSpeed    = 1u << 2,
-		ControlAlign    = 1u << 3,
-		ControlFreecam  = 1u << 4,
-		ControlEnd      = 1u << 5,
-		ControlAll      = 0x3Fu
 	};
 	// Matches OSFSceneEvent::cause and StopSceneWithCause.
 	enum SceneTerminationCause : std::int32_t {
@@ -284,9 +241,6 @@ namespace OSF::API
 		bool (*PlayRoleAudioChannelAt)(std::uint64_t channel, RE::Actor* actor, const char* spec, std::uint64_t detectedNs);
 		// Any thread. Live playback stage, clip-local time, duration, and speed for a scene handle.
 		bool (*ReadScenePlayback)(std::int32_t handle, ScenePlaybackTime* out);
-		// Game thread. Override this session's scene-control capability mask across transitions.
-		// Zero disables OSF scene controls; unknown bits are rejected. Retained across handoffs.
-		bool (*SetSceneControlCapabilities)(std::int32_t handle, std::uint32_t capabilities, bool locked);
 		// Game thread. Smoothly ramp scene speed to targetSpeed over durationSec (0 snaps immediately).
 		// Retained across transitions; canceled by SetSceneSpeed. Rejects negative or non-finite values.
 		bool (*SetSceneSpeedRamped)(std::int32_t handle, float targetSpeed, float durationSec);
@@ -299,39 +253,14 @@ namespace OSF::API
 		// Any thread. Deferred onto the verified frame drain like Post, but survives WorldReset / DiscardWorldTasks.
 		// Use for process-scoped registrations (e.g. RegisterScenePreparer). false retains ownership in caller.
 		bool (*PostPersistent)(FrameCallback, void*);
-		// Any thread. Opaque, process-local facial-expression channel; 0 when unavailable, exhausted (4096 live max),
-		// or bound to an invalid/ended/ending scene. Null options default to standalone (scene=0, priority=0).
-		// Scene-bound channels auto-close on kSceneEnd. World replacement revokes every channel; IDs never recycle.
-		std::uint64_t (*CreateFaceChannel)(const FaceChannelOptions* options);
-		// Verified frame (including native scene callbacks). Apply an AnimFaceArchetype* keyword (optional "osf.face." prefix)
-		// to actor for this channel, or pass null/"" to clear this channel's claim on actor. Authored node cues always win
-		// while active; programmatic channels arbitrate by (priority, channel) and restore the prior owner or vanilla baseline.
-		bool (*SetFaceChannelArchetype)(std::uint64_t channel, RE::Actor* actor, const char* archetype);
-		// Verified frame. Clear this channel's claim on actor (or all actors claimed by this channel when actor is null)
-		// without closing the handle.
-		bool (*ClearFaceChannel)(std::uint64_t channel, RE::Actor* actor);
-		// Verified frame. Permanently retire the handle and release/restore every actor it claimed.
-		bool (*CloseFaceChannel)(std::uint64_t channel);
 		// Game thread (safe while preparing/transitioning). Queue a one-shot destination taken instead of ending the
 		// scene on the next terminal completion (authored "$end" edge or finite node with no matching auto-edge).
 		// Intermediate authored edges still run first; caller Replace/Navigate/Stop or null/"" nodeId clears it.
 		bool (*SetSceneFollowUp)(std::int32_t handle, const char* nodeId, const char* const* roles,
 			std::uint32_t roleCount, const OSFTransitionOptions* options);
-		// Any thread for loose clips and base-game .af; verified frame also reads mod BA2 clips via BSResource.
-		// Samples boneName (or default pelvis/COM/root when null/empty) at timeSec (0 = first frame; < 0 = last frame).
-		bool (*ProbeClipPose)(const char* file, const char* animId, float timeSec, const char* boneName,
-			ClipPoseProbeResult* result);
-		// Verified frame. Attach or move a ledger-tracked render-only prop on a live participant of handle.
-		// Reattaching an existing id moves it without requiring a source. Destroyed automatically on SCENE_END / reset.
-		bool (*AttachSceneProp)(std::int32_t handle, const ScenePropRequest* request);
-		// Verified frame. Destroy one scene prop by id, or all props on handle when propId is null/empty.
-		bool (*DetachSceneProp)(std::int32_t handle, const char* propId);
 		// Verified frame. Evaluates vanilla spacesuit/helmet drawn visibility conditions (distinct from worn state).
 		// Output is written only on Ok; returns Unavailable on unsupported game versions or reshaped condition forms.
 		ActorStateStatus (*ReadActorEquipmentVisibility)(RE::Actor* actor, ActorEquipmentVisibility* out);
-		// Any thread. Stop (with optional fade-out ms, canceling queued work while keeping the handle open),
-		// Pause, or Resume the active voice on an owned audio channel. fadeMs clamps to 60000 ms.
-		bool (*ControlAudioChannel)(std::uint64_t channel, AudioChannelAction action, std::uint32_t fadeMs);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

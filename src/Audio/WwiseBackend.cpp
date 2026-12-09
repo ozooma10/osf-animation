@@ -366,41 +366,15 @@ namespace OSF::Audio::Wwise
 		return RE::BGSAudio::AkSoundEngine::PostEvent(a_eventID, gameObject, 0, nullptr, nullptr, 0, nullptr, 0);
 	}
 
-	namespace
-	{
-		constexpr std::int32_t ClampFadeMs(std::uint32_t a_fadeMs) noexcept
-		{
-			return a_fadeMs > 60000u ? 60000 : static_cast<std::int32_t>(a_fadeMs);
-		}
-	}
-
-	bool StopVoice(std::uint32_t a_playingID, std::uint32_t a_fadeMs)
+	bool StopVoice(std::uint32_t a_playingID)
 	{
 		if (a_playingID == 0) return false;
-		const auto clampedMs = ClampFadeMs(a_fadeMs);
 #ifdef OSF_ANIMATION_SMOKE
-		const auto transitionMs = clampedMs > 0 ? clampedMs : Testing::D3WwiseTrace::StopTransition(a_playingID);
-		RE::BGSAudio::AkSoundEngine::StopPlayingID(a_playingID, transitionMs);
+		RE::BGSAudio::AkSoundEngine::StopPlayingID(a_playingID,Testing::D3WwiseTrace::StopTransition(a_playingID));
 		Testing::D3AudioProbe::VoiceStopped(a_playingID);
 #else
-		RE::BGSAudio::AkSoundEngine::StopPlayingID(a_playingID, clampedMs);
+		RE::BGSAudio::AkSoundEngine::StopPlayingID(a_playingID);
 #endif
-		return true;
-	}
-
-	bool PauseVoice(std::uint32_t a_playingID, std::uint32_t a_fadeMs)
-	{
-		if (a_playingID == 0) return false;
-		RE::BGSAudio::AkSoundEngine::ExecuteActionOnPlayingID(
-			RE::BGSAudio::AkActionOnEventType::kPause, a_playingID, ClampFadeMs(a_fadeMs));
-		return true;
-	}
-
-	bool ResumeVoice(std::uint32_t a_playingID, std::uint32_t a_fadeMs)
-	{
-		if (a_playingID == 0) return false;
-		RE::BGSAudio::AkSoundEngine::ExecuteActionOnPlayingID(
-			RE::BGSAudio::AkActionOnEventType::kResume, a_playingID, ClampFadeMs(a_fadeMs));
 		return true;
 	}
 

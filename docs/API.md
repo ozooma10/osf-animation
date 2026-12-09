@@ -239,16 +239,10 @@ For catalog reads, node replacement, live playback queries, and scene preparatio
 scene handle. `PlayRoleAudioChannelAt` lets a native cue handler pass its owned channel, the bound actor, a literal
 sound spec and the cue's `detectedNs` to play a response on the actor's moving emitter. For untimed callbacks, obtain
 a timestamp with `AudioClockNs`. Close the channel at the end of its scope. A separate channel lets authored Foley
-overlap the response. For programmatic facial expressions, `CreateFaceChannel` allocates an opaque standalone or
-scene-bound channel (auto-closed on `kSceneEnd`, revoked on world reset); `SetFaceChannelArchetype`, `ClearFaceChannel`,
-and `CloseFaceChannel` drive `AnimFaceArchetype*` keywords on the verified frame without mutating actor keywords or
-save state, yielding to active authored `osf.face.*` cues and restoring the previous owner or vanilla baseline when
-released. `SetSceneFollowUp` queues a one-shot destination taken instead of ending the scene on the next terminal
-completion (while intermediate bridge-chain edges still run normally). `ProbeClipPose` samples a clip's actor-local
-bone/pelvis transform and bind-relative heading at any timestamp, `AttachSceneProp` / `DetachSceneProp` manage
-ledger-tracked scene props programmatically, `ReadActorEquipmentVisibility` reports whether worn spacesuits and
-helmets are visually drawn on the actor, `ControlAudioChannel` supports fade-stop, pause, and resume on owned audio
-channels, and `InputRouting` offers granular orbit-gamepad suppression plus
-opt-in `SuppressSceneMenu` (`DataMenu`/Inventory lock while keeping PauseMenu open). Per-save records use the separate persistence API.
+overlap the response. `SetSceneFollowUp` queues a one-shot destination taken instead of ending the scene on the next
+terminal completion (while intermediate bridge-chain edges still run normally). `ReadActorEquipmentVisibility` reports
+whether worn spacesuits and helmets are visually drawn on the actor, and `InputRouting` offers granular orbit-gamepad
+suppression plus opt-in `SuppressSceneMenu` (`DataMenu`/Inventory lock while keeping PauseMenu open). Per-save records
+use the separate persistence API.
 See [OSFEngineAPI.h](../src/API/OSFEngineAPI.h), [persistence](PERSISTENCE_API.md), and the
 [v2 migration guide](V2_MIGRATION.md) or [published 1.4 compatibility notes](V2_MIGRATION.md#published-14-compatibility).

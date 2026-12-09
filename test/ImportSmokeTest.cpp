@@ -1,6 +1,5 @@
 // Import/sampling regression suite; all clip bytes are generated here, no game assets needed.
 #include "Check.h"
-#include "Serialization/ClipPoseProbe.h"
 #include "Serialization/GLTFImport.h"
 
 #include "ozz/animation/runtime/sampling_job.h"
@@ -17,7 +16,6 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -407,51 +405,6 @@ int main()
 			invalid = fixture;
 			invalid.doc["nodes"][3]["children"] = { 0 };
 			Failure(GLTFImport::LoadAnimation("cyclic-skeleton", invalid.Glb(), temp.path, ""), GLTFError::kFailedToBuildSkeleton);
-		});
-		Run("ClipPoseProbe samples hierarchical, flat-export, and explicit joints", [&] {
-			using OSF::Serialization::ClipPoseProbe::Sample;
-			const auto loaded = GLTFImport::LoadAnimation("pose-probe-hier", glb, temp.path, "");
-			if (!Success(loaded)) return;
-
-			const auto start = Sample(*loaded.skeleton, *loaded.anim, 0.0f);
-			Check(start.valid && start.hasPelvis, "default probe resolves C_Hips as pelvis");
-			Near(start.duration, 2.0f, "pose probe reports clip duration");
-			Near(start.position[0], 0.0f, "start pelvis X");
-			Near(start.position[1], 2.0f, "start pelvis Y = COM(1) + C_Hips(1)");
-			Near(start.position[2], 2.0f, "start pelvis Z");
-			Near(start.heading, 0.0f, "start heading is 0 rad");
-
-			const auto mid = Sample(*loaded.skeleton, *loaded.anim, 1.0f);
-			Check(mid.valid && mid.hasPelvis, "midpoint probe succeeds");
-			Near(mid.position[0], -4.0f, "midpoint rotated pelvis X");
-			Near(mid.position[1], 1.0f, "midpoint rotated pelvis Y");
-			Near(mid.position[2], 3.0f, "midpoint rotated pelvis Z");
-			Near(mid.heading, 1.5707963f, "midpoint heading is +pi/2 rad");
-
-			const auto end = Sample(*loaded.skeleton, *loaded.anim, -1.0f);
-			Check(end.valid && end.hasPelvis, "negative timeSec samples last frame");
-			Near(end.position[0], -2.0f, "end rotated pelvis X");
-			Near(end.position[1], -6.0f, "end rotated pelvis Y");
-			Near(end.position[2], 4.0f, "end rotated pelvis Z");
-			Near(std::abs(end.heading), 3.1415926f, "end heading is +-pi rad");
-
-			const auto head = Sample(*loaded.skeleton, *loaded.anim, 0.0f, "C_Head");
-			Check(head.valid && !head.hasPelvis, "explicit non-pelvis bone resolves with hasPelvis=false");
-			Near(head.position[2], 2.25f, "explicit C_Head Z includes descendant offset");
-			Check(!Sample(*loaded.skeleton, *loaded.anim, 0.0f, "NoSuchBone").valid, "unknown explicit bone rejected");
-			Check(!Sample(*loaded.skeleton, *loaded.anim, std::numeric_limits<float>::quiet_NaN()).valid, "NaN timeSec rejected");
-
-			auto flatDoc = fixture;
-			for (auto& node : flatDoc.doc["nodes"]) node.erase("children");
-			const auto flat = GLTFImport::LoadAnimation("pose-probe-flat", flatDoc.Glb(), temp.path, "");
-			if (!Success(flat)) return;
-			Check(flat.skeleton->flatHumanExport, "flat fixture recognized");
-			const auto flatMid = Sample(*flat.skeleton, *flat.anim, 1.0f);
-			Check(flatMid.valid && flatMid.hasPelvis, "flat export composes HumanExportRoot -> COM -> C_Hips");
-			Near(flatMid.position[0], mid.position[0], "flat export midpoint X matches hierarchy");
-			Near(flatMid.position[1], mid.position[1], "flat export midpoint Y matches hierarchy");
-			Near(flatMid.position[2], mid.position[2], "flat export midpoint Z matches hierarchy");
-			Near(flatMid.heading, mid.heading, "flat export midpoint heading matches hierarchy");
 		});
 		Run("out-of-bounds channel falls back to bind pose", [&] {
 			auto invalid = fixture;

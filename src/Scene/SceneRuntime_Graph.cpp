@@ -378,22 +378,16 @@ namespace OSF::Scene
 
 	void SceneRuntime::EngageDefaultSceneControls(std::int32_t a_handle, std::string_view a_defId, std::optional<bool> a_controlOverride, bool a_playerInputLock, const std::vector<RE::Actor*>& a_participants)
 	{
-		Registry::SceneControls      controls;  // default: enabled, all capabilities, unlocked
-		std::optional<std::uint32_t> explicitCapabilities;
-		std::optional<bool>          explicitLocked;
-		{
+		Registry::SceneControls controls;  // default: enabled, all capabilities, unlocked
+		if (!a_defId.empty()) {
 			std::lock_guard l{ _lock };
-			if (const Slot* s = Resolve(a_handle)) {
-				if (!a_defId.empty() && s->definition) {
-					controls = s->definition->sceneControls;
-				}
-				explicitCapabilities = s->sceneControlCapabilitiesOverride;
-				explicitLocked = s->sceneControlLockedOverride;
+			if (const Slot* s = Resolve(a_handle); s && s->definition) {
+				controls = s->definition->sceneControls;
 			}
 		}
 		const auto resolved = Input::ResolveSceneControls(
 			controls.enabled, controls.capabilities, controls.locked,
-			a_controlOverride, a_playerInputLock, explicitCapabilities, explicitLocked);
+			a_controlOverride, a_playerInputLock);
 		if (!resolved.enabled || resolved.capabilities == 0) {
 			UndoMechanism(a_handle, Mechanism::kInputChannel);
 			Input::InputService::GetSingleton().Release(a_handle);
@@ -410,38 +404,6 @@ namespace OSF::Scene
 		grant.locked = resolved.locked;
 		RecordInputChannel(a_handle, grant);
 		REX::DEBUG("[Scene] scene {:#010x} scene controls engaged (capabilities {:#x}, locked {})", a_handle, grant.capabilities, grant.locked);
-	}
-
-	bool SceneRuntime::SetControlCapabilities(std::int32_t a_scene, std::uint32_t a_capabilities, bool a_locked)
-	{
-		if ((a_capabilities & ~Input::kAllCapabilities) != 0) {
-			return false;
-		}
-		std::string             node;
-		std::optional<bool>     controlOverride;
-		bool                    playerInputLock = true;
-		std::vector<RE::Actor*> participants;
-		bool                    live = false;
-		{
-			std::lock_guard l{ _lock };
-			Slot* s = Resolve(a_scene);
-			if (!s) {
-				return false;
-			}
-			s->sceneControlCapabilitiesOverride = a_capabilities;
-			s->sceneControlLockedOverride = a_locked;
-			if (s->playbackId != 0) {
-				live = true;
-				node = s->node;
-				controlOverride = s->sceneControlsOverride;
-				playerInputLock = s->playerInputLockOverride.value_or(s->definition ? s->definition->playerInputLock : true);
-				participants = s->participants;
-			}
-		}
-		if (live) {
-			EngageDefaultSceneControls(a_scene, node, controlOverride, playerInputLock, participants);
-		}
-		return true;
 	}
 
 	void SceneRuntime::ApplyTransition(std::int32_t handle, std::string_view oldNode, std::string_view newNode, bool end, TransitionOrigin origin, bool covered)

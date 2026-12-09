@@ -46,14 +46,8 @@ namespace OSF::Input
 
 	inline ResolvedControls ResolveSceneControls(
 		bool a_authoredEnabled, std::uint32_t a_authoredCapabilities, bool a_authoredLocked,
-		std::optional<bool> a_controlOverride, bool a_playerInputLock,
-		std::optional<std::uint32_t> a_explicitCapabilities = std::nullopt,
-		std::optional<bool> a_explicitLocked = std::nullopt) noexcept
+		std::optional<bool> a_controlOverride, bool a_playerInputLock) noexcept
 	{
-		if (a_explicitCapabilities.has_value()) {
-			const auto mask = *a_explicitCapabilities & kAllCapabilities;
-			return { mask != 0, mask, a_explicitLocked.value_or(a_authoredLocked) };
-		}
 		ResolvedControls out{ a_authoredEnabled, a_authoredCapabilities & kAllCapabilities, a_authoredLocked };
 		if (a_controlOverride.has_value()) {
 			if (*a_controlOverride) {

@@ -89,7 +89,6 @@ namespace OSF::Scene
 		// Game thread. Caller policy for every node; retained across transitions.
 		bool SetAutoAdvance(std::int32_t a_scene, bool a_enabled);
 		bool GetAutoAdvance(std::int32_t a_scene);
-		bool SetControlCapabilities(std::int32_t a_scene, std::uint32_t a_capabilities, bool a_locked);
 		bool SetAlignment(std::int32_t a_scene, std::string_view a_role, const Alignment::Delta& a_delta);
 		std::optional<Alignment::Delta> GetAlignment(std::int32_t a_scene, std::string_view a_role);
 		bool SaveAlignment(std::int32_t a_scene);
@@ -186,7 +185,6 @@ namespace OSF::Scene
 		std::string  EdgeLabel(std::int32_t a_scene, std::int32_t a_index);
 
 		// Sentinels: "" / -1 / 0 when invalid.
-		bool         IsLive(std::int32_t a_scene);
 		std::string  GetNode(std::int32_t a_scene);
 		std::int32_t GetStage(std::int32_t a_scene);  // current timeline segment
 		std::int32_t GetSceneForActor(RE::Actor* a_actor);
@@ -210,13 +208,6 @@ namespace OSF::Scene
 		// Ledger-tracked, so every end path restores. a_slotMask = ARMO biped slot bits.
 		bool HideEquipment(std::int32_t a_handle, RE::Actor* a_actor, std::uint32_t a_slotMask);
 		bool RestoreHiddenEquipment(std::int32_t a_handle);
-
-		// Verified frame. Ledger-tracked scene props; reattaching an existing prop id moves it.
-		bool AttachSceneProp(std::int32_t a_handle, std::string_view a_prop, RE::Actor* a_actor,
-			const Props::Source& a_source, const Props::Attachment& a_attachment,
-			std::optional<Animation::SkeletonTarget> a_skeletonOverride = std::nullopt);
-		// Verified frame. Empty a_prop destroys all props attached to the scene.
-		bool DetachSceneProp(std::int32_t a_handle, std::string_view a_prop = {});
 
 		// Game thread, SaveLoadEvent: serialize baseline equipment without consuming the scene ledger.
 		void OnSaveBegin();
@@ -320,9 +311,7 @@ namespace OSF::Scene
 			std::optional<Animation::WorldPlacementMode> worldPlacement;
 			bool                    autoAdvance = true;
 			bool                    singleStage = false;
-			std::optional<bool>          playerInputLockOverride, sceneControlsOverride;
-			std::optional<std::uint32_t> sceneControlCapabilitiesOverride;
-			std::optional<bool>          sceneControlLockedOverride;
+			std::optional<bool>     playerInputLockOverride, sceneControlsOverride;
 			bool                    cameraOverridden = false;  // authored node cameras stand down
 			std::vector<Mechanism>  ledger;  // at most one entry per Mechanism
 			std::vector<RE::Actor*> sheathedWeapon;

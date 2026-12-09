@@ -561,51 +561,6 @@ int main(int argc, char** argv)
 			catch (const std::exception&) { rejected = true; }
 			Check(rejected, "ambiguous, unbound or unnamed performance request refused");
 		}
-		// Cue ladders: top-level grouped/array objects and inline ladders inside arrays.
-		NodeDef ladderNode;
-		ladderNode.id = "test.cue.ladder";
-		ladderNode.stages.resize(2);
-		Detail::ParseCueTrack(nlohmann::json::parse(R"({
-			"id": "beat",
-			"repeat": "loop",
-			"at": [0.1, [0.5, "heavy"], {"at": 0.9, "id": "climax", "repeat": "none", "delivery": "native"}]
-		})"), ladderNode);
-		Check(ladderNode.cues.size() == 3 &&
-			ladderNode.cues[0].id == "beat" && ladderNode.cues[0].everyLoop && ladderNode.cues[0].fraction == 0.1f && !ladderNode.cues[0].nativeOnly &&
-			ladderNode.cues[1].id == "beat.heavy" && ladderNode.cues[1].everyLoop && ladderNode.cues[1].fraction == 0.5f &&
-			ladderNode.cues[2].id == "climax" && !ladderNode.cues[2].everyLoop && ladderNode.cues[2].fraction == 0.9f && ladderNode.cues[2].nativeOnly,
-			"top-level cue ladder expands bare, suffixed, and overridden array marks");
-
-		NodeDef groupedNode;
-		groupedNode.id = "test.cue.grouped";
-		groupedNode.stages.resize(2);
-		Detail::ParseCueTrack(nlohmann::json::parse(R"([
-			{"request": "voice", "role": "bottom", "stage": 0, "atFrame": {"soft": [12, 36], "loud": [60]}},
-			{"id": "osf.face.", "role": "top", "atFrame": {"AnimFaceArchetypePositive": [0]}},
-			{"id": "flat.cue", "at": "enter"}
-		])"), groupedNode);
-		Check(groupedNode.cues.size() == 5 &&
-			groupedNode.cues[0].id == "osf.performance.voice.loud" && groupedNode.cues[0].role == "bottom" && groupedNode.cues[0].stage == 0 && groupedNode.cues[0].frame == 60.0f && groupedNode.cues[0].nativeOnly &&
-			groupedNode.cues[1].id == "osf.performance.voice.soft" && groupedNode.cues[1].frame == 12.0f &&
-			groupedNode.cues[2].id == "osf.performance.voice.soft" && groupedNode.cues[2].frame == 36.0f &&
-			groupedNode.cues[3].id == "osf.face.AnimFaceArchetypePositive" && groupedNode.cues[3].role == "top" && !groupedNode.cues[3].nativeOnly &&
-			groupedNode.cues[4].id == "flat.cue" && groupedNode.cues[4].pos == TrackPos::kEnter,
-			"inline grouped cue ladders expand performance requests and trailing-dot prefixes alongside flat entries");
-
-		for (const auto* invalidLadder : {
-			R"({"id":"beat","at":[]})",
-			R"({"id":"beat","at":{}})",
-			R"({"id":"beat","at":[0.2],"atFrame":[6]})",
-			R"({"request":"voice","at":[0.2]})",
-			R"({"id":"a","request":"voice","role":"r","at":[0.2]})",
-			R"({"at":[0.2]})",
-			R"({"id":"beat","at":{"bad":0.5}})",
-			R"({"id":"beat","at":[[0.5, 42]]})" }) {
-			bool rejected = false;
-			try { Detail::ParseCueTrack(nlohmann::json::parse(invalidLadder), groupedNode); }
-			catch (const std::exception&) { rejected = true; }
-			Check(rejected, "malformed cue ladders are rejected");
-		}
 	}
 	CheckClipAvailability();
 	CheckCatalogBuilder();

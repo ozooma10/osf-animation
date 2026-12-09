@@ -66,14 +66,6 @@ int main()
 		const auto unlockedPlayer = ResolveSceneControls(true, kAllCapabilities, false, false, false);
 		Check(!unlockedPlayer.enabled && unlockedPlayer.capabilities == 0,
 			"sceneControlsMode=0 disables controls when player input is not locked");
-		const auto explicitMask = ResolveSceneControls(false, 0, false, false, false,
-			CapabilityBit("align") | CapabilityBit("speed"), true);
-		Check(explicitMask.enabled && explicitMask.locked &&
-			explicitMask.capabilities == (CapabilityBit("align") | CapabilityBit("speed")),
-			"explicit capability override sets the exact mask and lock state");
-		const auto explicitZero = ResolveSceneControls(true, kAllCapabilities, false, true, true, 0u, false);
-		Check(!explicitZero.enabled && explicitZero.capabilities == 0,
-			"explicit zero capability override disables scene controls");
 	}
 	{
 		OSF::Input::PlaybackSpeedStep step;

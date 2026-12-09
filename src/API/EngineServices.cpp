@@ -10,40 +10,25 @@
 #include "API/SceneQuery.h"
 #include "ActorState/Service.h"
 #include "Animation/GraphManager.h"
-#include "Animation/GraphManagerClipLoad.h"
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Packs/PackReload.h"
-#include "Props/PropTypes.h"
 #include "Registry/ContentRegistry.h"
 #include "Scene/AnchorResolve.h"
 #include "Scene/FacePerformance.h"
 #include "Scene/SceneRuntime.h"
-#include "Serialization/AFImport.h"
 #include "Serialization/ClipDurationProbe.h"
 #include "Serialization/ClipDurations.h"
-#include "Serialization/ClipPoseProbe.h"
-#include "Serialization/GLTFImport.h"
-#include "Util/Ba2.h"
-#include "Util/ClipPath.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "Util/Species.h"
-#include "Util/StringUtil.h"
 
 namespace OSF::API::EngineServices
 {
 	namespace
 	{
-		static_assert(ControlAdvance == static_cast<std::uint32_t>(Input::Capability::kAdvance));
-		static_assert(ControlNavigate == static_cast<std::uint32_t>(Input::Capability::kNavigate));
-		static_assert(ControlSpeed == static_cast<std::uint32_t>(Input::Capability::kSpeed));
-		static_assert(ControlAlign == static_cast<std::uint32_t>(Input::Capability::kAlign));
-		static_assert(ControlFreecam == static_cast<std::uint32_t>(Input::Capability::kFreecam));
-		static_assert(ControlEnd == static_cast<std::uint32_t>(Input::Capability::kEnd));
-		static_assert(ControlAll == Input::kAllCapabilities);
 		static_assert(TerminationCompleted == static_cast<std::int32_t>(Scene::SceneRuntime::TerminationCause::kCompleted));
 		static_assert(TerminationCancelled == static_cast<std::int32_t>(Scene::SceneRuntime::TerminationCause::kCancelled));
 		static_assert(TerminationInterrupted == static_cast<std::int32_t>(Scene::SceneRuntime::TerminationCause::kInterrupted));
@@ -176,163 +161,6 @@ namespace OSF::API::EngineServices
 			if (opts->autoAdvanceMode == 0) out.autoAdvance = false;
 			else if (opts->autoAdvanceMode == 1) out.autoAdvance = true;
 			return true;
-		}
-		bool ProbeClipPose(const char* file, const char* animId, float timeSec, const char* boneName, ClipPoseProbeResult* result)
-		{
-			if (!file || !*file || !std::isfinite(timeSec) || !result || result->size < sizeof(ClipPoseProbeResult))
-				return false;
-			try {
-				ClipPoseProbeResult out{};
-				const std::string_view animView = animId ? animId : "";
-				const auto spec = Util::ResolveClipSpec(std::filesystem::path{ file });
-				std::shared_ptr<const Animation::OzzSkeleton> skeleton;
-				std::shared_ptr<const Animation::OzzAnimation> anim;
-				bool found = false;
-
-				if (Util::NativeMainThreadQueue::IsDraining()) {
-					auto loaded = Animation::GraphManagerClipLoad::Load(spec, animView);
-					if (loaded.ok && loaded.skeleton && loaded.anim) {
-						found = true;
-						skeleton = std::move(loaded.skeleton);
-						anim = std::move(loaded.anim);
-					} else if (!loaded.source.empty()) {
-						found = true;
-					}
-				} else {
-					const bool isAf = Util::ToLower(std::filesystem::path{ file }.extension().string()) == ".af";
-					const auto makeRigProvider = [](std::string_view animPath) -> std::pair<std::string, Serialization::AFImport::RigBytesProvider> {
-						const std::string species = Util::SpeciesFromAnimPath(animPath);
-						if (!species.empty() && species != "human" && Util::IsKnownSpecies(species)) {
-							if (std::string rigRes = Util::RigResourcePathFromAnimPath(animPath); !rigRes.empty()) {
-								return { rigRes, [rigRes]() {
-									if (auto b = Util::Ba2::ReadGameFile(rigRes)) return b;
-									return Util::Ba2::ReadGameFile("meshes\\actors\\human\\characterassets\\skeleton.rig");
-								} };
-							}
-						}
-						return { "human-skeleton", []() {
-							return Util::Ba2::ReadGameFile("meshes\\actors\\human\\characterassets\\skeleton.rig");
-						} };
-					};
-					for (const auto& cand : spec.candidates) {
-						if (!cand.resource) {
-							std::error_code ec;
-							if (!std::filesystem::is_regular_file(cand.filePath, ec)) continue;
-							found = true;
-							if (isAf) {
-								const auto [rigKey, rigProv] = makeRigProvider(cand.filePath.string());
-								auto r = Serialization::AFImport::LoadAnimation(cand.filePath, rigKey, rigProv);
-								if (r.error == Serialization::AFError::kSuccess) {
-									skeleton = std::move(r.skeleton);
-									anim = std::move(r.anim);
-								}
-							} else {
-								auto r = Serialization::GLTFImport::LoadAnimation(cand.filePath, animView);
-								if (r.error == Serialization::GLTFError::kSuccess) {
-									skeleton = std::move(r.skeleton);
-									anim = std::move(r.anim);
-								}
-							}
-							break;
-						}
-					}
-					if (!found && !isAf) {
-						for (const auto& cand : spec.candidates) {
-							if (!cand.resource) continue;
-							if (auto cached = Serialization::GLTFImport::TryCached(cand.resourcePath, animView)) {
-								found = true;
-								if (cached->error == Serialization::GLTFError::kSuccess) {
-									skeleton = std::move(cached->skeleton);
-									anim = std::move(cached->anim);
-								}
-								break;
-							}
-						}
-					}
-					if (!found && isAf) {
-						for (const auto& cand : spec.candidates) {
-							if (!cand.resource) continue;
-							const auto [rigKey, rigProv] = makeRigProvider(cand.resourcePath);
-							if (auto cached = Serialization::AFImport::TryCached(cand.resourcePath, rigKey)) {
-								found = true;
-								if (cached->error == Serialization::AFError::kSuccess) {
-									skeleton = std::move(cached->skeleton);
-									anim = std::move(cached->anim);
-								}
-								break;
-							}
-							if (auto bytes = Util::Ba2::ReadGameFile(cand.resourcePath, "Starfield - Animations.ba2")) {
-								found = true;
-								auto r = Serialization::AFImport::LoadAnimation(cand.resourcePath, *bytes, rigKey, rigProv);
-								if (r.error == Serialization::AFError::kSuccess) {
-									skeleton = std::move(r.skeleton);
-									anim = std::move(r.anim);
-								}
-								break;
-							}
-						}
-					}
-				}
-
-				if (!found) {
-					out.status = ClipPoseStatus::Missing;
-				} else if (!skeleton || !anim) {
-					out.status = ClipPoseStatus::Unprobeable;
-				} else {
-					const auto sampled = Serialization::ClipPoseProbe::Sample(*skeleton, *anim, timeSec, boneName ? boneName : "");
-					if (sampled.valid) {
-						out.status = ClipPoseStatus::Available;
-						out.duration = sampled.duration;
-						std::copy_n(sampled.position.data(), 3, out.position);
-						std::copy_n(sampled.rotation.data(), 4, out.rotation);
-						out.heading = sampled.heading;
-						out.hasPelvis = sampled.hasPelvis ? 1u : 0u;
-					} else {
-						out.status = ClipPoseStatus::Unprobeable;
-					}
-				}
-				*result = out;
-				return true;
-			} catch (...) { return false; }
-		}
-		bool AttachSceneProp(std::int32_t handle, const ScenePropRequest* request)
-		{
-			if (!Util::NativeMainThreadQueue::IsDraining() || !request ||
-				request->size < sizeof(ScenePropRequest) ||
-				!request->id || !*request->id || !request->actor ||
-				!request->targetNode || !*request->targetNode ||
-				request->skeleton > 2 || request->equippedArmorKeywordCount > 32 ||
-				(request->equippedArmorKeywordCount > 0 && !request->equippedArmorKeywords)) {
-				return false;
-			}
-			try {
-				Props::Source source;
-				if (request->sourceObject) {
-					source.kind = Props::SourceKind::kObject;
-					source.object = request->sourceObject;
-				} else if (request->sourceForm && *request->sourceForm) {
-					source.kind = Props::SourceKind::kForm;
-					source.form = request->sourceForm;
-				} else if (request->equippedArmorKeywordCount > 0) {
-					source.kind = Props::SourceKind::kEquippedArmor;
-					source.keywords.reserve(request->equippedArmorKeywordCount);
-					for (std::uint32_t i = 0; i < request->equippedArmorKeywordCount; ++i) {
-						if (!request->equippedArmorKeywords[i] || !*request->equippedArmorKeywords[i]) return false;
-						source.keywords.emplace_back(request->equippedArmorKeywords[i]);
-					}
-				}
-				Props::Attachment attachment;
-				attachment.targetNode = request->targetNode;
-				std::copy_n(request->position, 3, attachment.position.data());
-				std::copy_n(request->rotation, 3, attachment.rotation.data());
-				attachment.scale = request->scale;
-
-				std::optional<Animation::SkeletonTarget> skel;
-				if (request->skeleton == 1) skel = Animation::SkeletonTarget::kThirdPerson;
-				else if (request->skeleton == 2) skel = Animation::SkeletonTarget::kFirstPerson;
-				return Scene::SceneRuntime::GetSingleton().AttachSceneProp(
-					handle, request->id, request->actor, source, attachment, skel);
-			} catch (...) { return false; }
 		}
 		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context)
 		{
@@ -597,11 +425,6 @@ namespace OSF::API::EngineServices
 					return true;
 				} catch (...) { return false; }
 			},
-			[](std::int32_t handle, std::uint32_t capabilities, bool locked) {
-				try {
-					return Scene::SceneRuntime::GetSingleton().SetControlCapabilities(handle, capabilities, locked);
-				} catch (...) { return false; }
-			},
 			[](std::int32_t handle, float targetSpeed, float durationSec) {
 				if (!std::isfinite(targetSpeed) || targetSpeed < 0.0f ||
 					!std::isfinite(durationSec) || durationSec < 0.0f)
@@ -624,31 +447,6 @@ namespace OSF::API::EngineServices
 				} catch (...) { return false; }
 			},
 			[](FrameCallback callback, void* context) -> bool { return g_state.PostPersistent(callback, context); },
-			[](const FaceChannelOptions* options) -> std::uint64_t {
-				if (options && options->size < sizeof(FaceChannelOptions)) return 0;
-				try {
-					return Scene::FacePerformance::CreateChannel(
-						options ? options->scene : 0, options ? options->priority : 0);
-				} catch (...) { return 0; }
-			},
-			[](std::uint64_t channel, RE::Actor* actor, const char* archetype) {
-				if (!channel || !actor || !Util::NativeMainThreadQueue::IsDraining()) return false;
-				try {
-					return Scene::FacePerformance::SetChannelArchetype(channel, actor, archetype ? archetype : "");
-				} catch (...) { return false; }
-			},
-			[](std::uint64_t channel, RE::Actor* actor) {
-				if (!channel || !Util::NativeMainThreadQueue::IsDraining()) return false;
-				try {
-					return Scene::FacePerformance::ClearChannel(channel, actor);
-				} catch (...) { return false; }
-			},
-			[](std::uint64_t channel) {
-				if (!channel || !Util::NativeMainThreadQueue::IsDraining()) return false;
-				try {
-					return Scene::FacePerformance::CloseChannel(channel);
-				} catch (...) { return false; }
-			},
 			[](std::int32_t handle, const char* id, const char* const* roles, std::uint32_t count, const OSFTransitionOptions* opts) {
 				if ((!roles && count) || count > kOSFSceneMatchMaxActors) return false;
 				try {
@@ -666,27 +464,7 @@ namespace OSF::API::EngineServices
 					return Scene::SceneRuntime::GetSingleton().SetFollowUp(handle, id, names, options);
 				} catch (...) { return false; }
 			},
-			&ProbeClipPose,
-			&AttachSceneProp,
-			[](std::int32_t handle, const char* propId) {
-				if (!Util::NativeMainThreadQueue::IsDraining()) return false;
-				try {
-					return Scene::SceneRuntime::GetSingleton().DetachSceneProp(handle, propId ? propId : "");
-				} catch (...) { return false; }
-			},
-			&ActorStateAPI::ReadEquipmentVisibility,
-			[](std::uint64_t channel, AudioChannelAction action, std::uint32_t fadeMs) {
-				if (!channel) return false;
-				try {
-					auto& audio = Audio::SoundService::GetSingleton();
-					switch (action) {
-					case AudioChannelAction::Stop:   return audio.StopChannel(channel, fadeMs);
-					case AudioChannelAction::Pause:  return audio.PauseChannel(channel, fadeMs);
-					case AudioChannelAction::Resume: return audio.ResumeChannel(channel, fadeMs);
-					default:                         return false;
-					}
-				} catch (...) { return false; }
-			} };
+			&ActorStateAPI::ReadEquipmentVisibility };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

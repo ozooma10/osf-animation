@@ -150,7 +150,7 @@ target("osf-import-smoke-test")
     set_default(false)
     add_tests("default")
     add_packages("fastgltf", "ozz-animation", "zlib", "nlohmann_json")
-    add_files("../src/Serialization/GLTFImport.cpp", "../src/Serialization/ClipPoseProbe.cpp", "../src/Util/Gzip.cpp", "ImportSmokeTest.cpp")
+    add_files("../src/Serialization/GLTFImport.cpp", "../src/Util/Gzip.cpp", "ImportSmokeTest.cpp")
     add_includedirs("../src")
 
 target("osf-actor-state-test")
