@@ -247,7 +247,8 @@ released. `SetSceneFollowUp` queues a one-shot destination taken instead of endi
 completion (while intermediate bridge-chain edges still run normally). `ProbeClipPose` samples a clip's actor-local
 bone/pelvis transform and bind-relative heading at any timestamp, `AttachSceneProp` / `DetachSceneProp` manage
 ledger-tracked scene props programmatically, `ReadActorEquipmentVisibility` reports whether worn spacesuits and
-helmets are visually drawn on the actor, and `InputRouting` offers granular orbit-gamepad suppression plus
+helmets are visually drawn on the actor, `ControlAudioChannel` supports fade-stop, pause, and resume on owned audio
+channels, and `InputRouting` offers granular orbit-gamepad suppression plus
 opt-in `SuppressSceneMenu` (`DataMenu`/Inventory lock while keeping PauseMenu open). Per-save records use the separate persistence API.
 See [OSFEngineAPI.h](../src/API/OSFEngineAPI.h), [persistence](PERSISTENCE_API.md), and the
 [v2 migration guide](V2_MIGRATION.md) or [published 1.4 compatibility notes](V2_MIGRATION.md#published-14-compatibility).

@@ -36,6 +36,7 @@ namespace OSF::API
 		std::uint32_t latestPending{}; // 0/1; replace one waiting job for this channel before capacity checks
 		std::uint32_t maxAgeMs{}; // 0 disables expiry; otherwise measured from detection to submission
 	};
+	enum class AudioChannelAction : std::uint32_t { Stop = 0, Pause = 1, Resume = 2 };
 
 	struct FaceChannelOptions {
 		std::uint32_t size{sizeof(FaceChannelOptions)};
@@ -328,6 +329,9 @@ namespace OSF::API
 		// Verified frame. Evaluates vanilla spacesuit/helmet drawn visibility conditions (distinct from worn state).
 		// Output is written only on Ok; returns Unavailable on unsupported game versions or reshaped condition forms.
 		ActorStateStatus (*ReadActorEquipmentVisibility)(RE::Actor* actor, ActorEquipmentVisibility* out);
+		// Any thread. Stop (with optional fade-out ms, canceling queued work while keeping the handle open),
+		// Pause, or Resume the active voice on an owned audio channel. fadeMs clamps to 60000 ms.
+		bool (*ControlAudioChannel)(std::uint64_t channel, AudioChannelAction action, std::uint32_t fadeMs);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

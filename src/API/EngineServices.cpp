@@ -674,7 +674,19 @@ namespace OSF::API::EngineServices
 					return Scene::SceneRuntime::GetSingleton().DetachSceneProp(handle, propId ? propId : "");
 				} catch (...) { return false; }
 			},
-			&ActorStateAPI::ReadEquipmentVisibility };
+			&ActorStateAPI::ReadEquipmentVisibility,
+			[](std::uint64_t channel, AudioChannelAction action, std::uint32_t fadeMs) {
+				if (!channel) return false;
+				try {
+					auto& audio = Audio::SoundService::GetSingleton();
+					switch (action) {
+					case AudioChannelAction::Stop:   return audio.StopChannel(channel, fadeMs);
+					case AudioChannelAction::Pause:  return audio.PauseChannel(channel, fadeMs);
+					case AudioChannelAction::Resume: return audio.ResumeChannel(channel, fadeMs);
+					default:                         return false;
+					}
+				} catch (...) { return false; }
+			} };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

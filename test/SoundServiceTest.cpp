@@ -22,6 +22,7 @@ namespace
     std::unordered_set<std::uint64_t> emitterIds;
     std::vector<std::uint64_t> retiredEmitters;
     std::vector<std::uint32_t> posted, stopped;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> stoppedFades, pausedFades, resumedFades;
     std::uint32_t Post()
     {
         std::unique_lock l(fakeLock);
@@ -93,9 +94,24 @@ namespace OSF::Audio::Wwise
     }
     std::uint32_t PostPreparedFile(const PreparedMedia&, std::uint64_t) { return Post(); }
     std::uint32_t PostEvent(std::uint32_t, std::uint64_t) { return Post(); }
-    bool StopVoice(std::uint32_t voice)
+    bool StopVoice(std::uint32_t voice, std::uint32_t fadeMs)
     {
-        std::lock_guard l(fakeLock); stopped.push_back(voice); return true;
+        std::lock_guard l(fakeLock);
+        stopped.push_back(voice);
+        stoppedFades.emplace_back(voice, fadeMs);
+        return true;
+    }
+    bool PauseVoice(std::uint32_t voice, std::uint32_t fadeMs)
+    {
+        std::lock_guard l(fakeLock);
+        pausedFades.emplace_back(voice, fadeMs);
+        return true;
+    }
+    bool ResumeVoice(std::uint32_t voice, std::uint32_t fadeMs)
+    {
+        std::lock_guard l(fakeLock);
+        resumedFades.emplace_back(voice, fadeMs);
+        return true;
     }
 }
 
@@ -373,6 +389,54 @@ void TestSoundService()
     service.StopAll(); before = Posts(); service.Play(42,"event:test",emitter);
     Check(Stopped(resetSpatialVoice) && Posts() == before && emitterIds.empty(),
         "world reset stops spatial voices and unregisters emitters before stale submissions");
+
+    // Channel Stop (with fadeMs + in-flight job fence while keeping handle open) and Pause/Resume.
+    {
+        const auto ctrl = service.CreateChannel();
+        Check(ctrl != 0 && service.PlayChannel(ctrl, "event:test"), "control channel plays initial voice");
+        const auto v1 = Last();
+        const auto pausedBefore = [&] { std::lock_guard l(fakeLock); return pausedFades.size(); }();
+        const auto resumedBefore = [&] { std::lock_guard l(fakeLock); return resumedFades.size(); }();
+        Check(service.PauseChannel(ctrl, 50) && service.PauseChannel(ctrl, 99), "PauseChannel succeeds and is idempotent");
+        Check(service.ResumeChannel(ctrl, 75) && service.ResumeChannel(ctrl, 88), "ResumeChannel succeeds and is idempotent");
+        {
+            std::lock_guard l(fakeLock);
+            Check(pausedFades.size() == pausedBefore + 1 && pausedFades.back() == std::pair{ v1, 50u },
+                "PauseVoice fired once with requested fadeMs");
+            Check(resumedFades.size() == resumedBefore + 1 && resumedFades.back() == std::pair{ v1, 75u },
+                "ResumeVoice fired once with requested fadeMs");
+        }
+        // Replacing a paused voice resets paused state so the new voice can be paused again.
+        Check(service.PauseChannel(ctrl, 20), "re-pause before replacement");
+        Check(service.PlayChannel(ctrl, "event:test"), "replacement play supersedes paused voice");
+        const auto v2 = Last();
+        Check(Stopped(v1), "replacement play stopped paused predecessor");
+        const auto pausedAfterPlay = [&] { std::lock_guard l(fakeLock); return pausedFades.size(); }();
+        Check(service.PauseChannel(ctrl, 30), "new voice on channel can be paused");
+        {
+            std::lock_guard l(fakeLock);
+            Check(pausedFades.size() == pausedAfterPlay + 1 && pausedFades.back() == std::pair{ v2, 30u },
+                "replacement voice cleared paused state");
+        }
+        // StopChannel fences in-flight worker jobs, applies fadeMs to active voice, and keeps channel open.
+        Arm();
+        Check(service.PlayChannel(ctrl, "late.wav"), "in-flight file queued before StopChannel");
+        Await();
+        const auto postsBeforeStop = Posts();
+        Check(service.StopChannel(ctrl, 150), "StopChannel succeeds on live handle");
+        {
+            std::lock_guard l(fakeLock);
+            Check(!stoppedFades.empty() && stoppedFades.back() == std::pair{ v2, 150u },
+                "StopChannel passes fadeMs to backend");
+        }
+        Release();
+        Check(service.WaitIdleForTest() && Posts() == postsBeforeStop,
+            "StopChannel fenced already-in-flight worker submission");
+        Check(service.PlayChannel(ctrl, "event:test"), "StopChannel leaves channel handle open for reuse");
+        Check(service.CloseChannel(ctrl), "CloseChannel retires handle");
+        Check(!service.StopChannel(ctrl, 0) && !service.PauseChannel(ctrl, 0) && !service.ResumeChannel(ctrl, 0),
+            "control verbs reject retired channel handle");
+    }
 
     std::vector<std::uint64_t> handles;
     for (std::size_t i = 0; i < 4096; ++i) handles.push_back(service.CreateChannel());

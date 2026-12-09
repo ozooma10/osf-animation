@@ -33,6 +33,9 @@ namespace OSF::Audio
 		std::uint64_t CreateChannel(bool a_latestPending = false, std::uint32_t a_maxAgeMs = 0);
 		bool PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs = 0,
 			std::uint64_t a_gameObject = 0);
+		bool StopChannel(std::uint64_t a_channel, std::uint32_t a_fadeMs = 0);
+		bool PauseChannel(std::uint64_t a_channel, std::uint32_t a_fadeMs = 0);
+		bool ResumeChannel(std::uint64_t a_channel, std::uint32_t a_fadeMs = 0);
 		bool CloseChannel(std::uint64_t a_channel);
 		bool BindSlot(std::uint64_t a_slot, std::uint64_t a_channel);
 #ifdef OSF_AUDIO_TEST
@@ -87,6 +90,7 @@ namespace OSF::Audio
 			bool latestPending{};
 			std::uint32_t maxAgeMs{};
 			std::uint64_t latestAdmitted{};
+			bool paused{};
 		};
 
 		[[nodiscard]] PlayTicket BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs);

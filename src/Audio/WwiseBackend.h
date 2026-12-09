@@ -37,8 +37,10 @@ namespace OSF::Audio::Wwise
 	// gameObject 0 = listener. Returns the AkPlayingID (0 = rejected, usually an event not in a loaded bank). Any thread.
 	std::uint32_t PostEvent(std::uint32_t a_eventID, std::uint64_t a_gameObject = 0);
 
-	// Any thread; harmless on a retired playing ID. True when a stop was issued.
-	bool StopVoice(std::uint32_t a_playingID);
+	// Any thread; harmless on a retired playing ID. True when an action was issued.
+	bool StopVoice(std::uint32_t a_playingID, std::uint32_t a_fadeMs = 0);
+	bool PauseVoice(std::uint32_t a_playingID, std::uint32_t a_fadeMs = 0);
+	bool ResumeVoice(std::uint32_t a_playingID, std::uint32_t a_fadeMs = 0);
 
 	// .wem or a miniaudio-decodable format. A raw .wav posted as bytes is silent, hence the decode.
 	bool IsWwiseExternalSource(std::string_view a_path);

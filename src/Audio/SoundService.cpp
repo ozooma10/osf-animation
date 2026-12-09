@@ -187,7 +187,7 @@ namespace OSF::Audio
 			for (auto& [channel, voice] : channels) {
 				(void)channel;
 				if (voice.gameObject == id && voice.playingID) {
-					Wwise::StopVoice(voice.playingID); voice.playingID = 0;
+					Wwise::StopVoice(voice.playingID); voice.playingID = 0; voice.paused = false;
 				}
 			}
 		}
@@ -203,6 +203,49 @@ namespace OSF::Audio
 		channel.maxAgeMs = a_maxAgeMs;
 		channels.emplace(id, channel);
 		return id;
+	}
+
+	bool SoundService::StopChannel(std::uint64_t a_channel, std::uint32_t a_fadeMs)
+	{
+		std::lock_guard l{ lock };
+		const auto it = channels.find(a_channel);
+		if (it == channels.end()) return false;
+		if (it->second.playingID) {
+			Wwise::StopVoice(it->second.playingID, a_fadeMs);
+			it->second.playingID = 0;
+		}
+		it->second.paused = false;
+		if (nextSequence) {
+			const auto seq = nextSequence++;
+			it->second.sequence = seq;
+			it->second.latestAdmitted = std::max(it->second.latestAdmitted, seq);
+		}
+		AudioWorker::GetSingleton().Revoke(a_channel);
+		return true;
+	}
+
+	bool SoundService::PauseChannel(std::uint64_t a_channel, std::uint32_t a_fadeMs)
+	{
+		std::lock_guard l{ lock };
+		const auto it = channels.find(a_channel);
+		if (it == channels.end()) return false;
+		if (it->second.playingID && !it->second.paused) {
+			Wwise::PauseVoice(it->second.playingID, a_fadeMs);
+			it->second.paused = true;
+		}
+		return true;
+	}
+
+	bool SoundService::ResumeChannel(std::uint64_t a_channel, std::uint32_t a_fadeMs)
+	{
+		std::lock_guard l{ lock };
+		const auto it = channels.find(a_channel);
+		if (it == channels.end()) return false;
+		if (it->second.playingID && it->second.paused) {
+			Wwise::ResumeVoice(it->second.playingID, a_fadeMs);
+			it->second.paused = false;
+		}
+		return true;
 	}
 
 	bool SoundService::CloseChannel(std::uint64_t a_channel)
@@ -297,6 +340,7 @@ namespace OSF::Audio
 			voice.gameObject = a_gameObject;
 			voice.sequence = a_ticket.sequence;
 			voice.latestAdmitted = std::max(voice.latestAdmitted, a_ticket.sequence);
+			voice.paused = false;
 		} else PublishVoice(a_slot, playing, a_ticket, a_gameObject);
 #ifdef OSF_ANIMATION_SMOKE
 		Testing::D3AudioProbe::Point(Testing::D3AudioProbe::Current(), "publishedNs");
