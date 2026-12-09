@@ -29,7 +29,7 @@ function configure_engine_development()
     add_files("shared/Profiling/Profiler.cpp", "shared/Profiling/AllocationHooks.cpp")
     after_build(function (target)
         local mods = os.getenv("XSE_SF_MODS_PATH")
-        if not mods then
+        if not mods or has_config("test_asan") then
             return
         end
         -- DLL/PDB only; enable at higher MO2 priority than the normal mod, disable after profiling.

@@ -6,7 +6,7 @@ includes("lib/commonlibsf")
 -- never reach CommonLib's install directory, which is the normal mod.
 rule("commonlib.plugin")
     after_build(function (target)
-        if target:installdir() and not target:values("osf.profiling") then
+        if target:installdir() and not target:values("osf.profiling") and not has_config("test_asan") then
             import("core.project.task")
             task.run("install", {target = target:name()})
         end
@@ -29,6 +29,18 @@ add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 add_includedirs("shared")
 
+option("test_asan")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build desktop unit tests and CommonLibSF with MSVC AddressSanitizer (disables mod deploy)")
+option_end()
+
+if has_config("test_asan") then
+    set_policy("build.sanitizer.address", true)
+    add_cxxflags("/bigobj")
+    add_ldflags("/INCREMENTAL:NO", { force = true })
+end
+
 includes("tools/xmake-development.lua")
 
 target("OSF Animation")
@@ -47,7 +59,7 @@ target("OSF Animation")
     set_pcxxheader("src/pch.h")
 
     -- CommonLib deploys the DLL/PDB and these payloads through its install rule. The profiling override inherits every payload from the normal mod through MO2's virtual file system.
-    if not has_config("profiling") then
+    if not has_config("profiling") and not has_config("test_asan") then
         for _, script in ipairs({"OSF", "OSFTypes", "OSFAdvanced"}) do
             add_installfiles("dist/Scripts/" .. script .. ".pex", { prefixdir = "Scripts" })
             add_installfiles("dist/Scripts/Source/" .. script .. ".psc", { prefixdir = "Scripts/Source" })

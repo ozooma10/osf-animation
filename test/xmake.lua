@@ -54,6 +54,15 @@ target("osf-native-scene-event-test")
     add_includedirs("../src")
     set_pcxxheader("../src/pch.h")
 
+target("osf-hook-teardown-test")
+    set_kind("binary")
+    set_default(false)
+    add_tests("default")
+    add_deps("commonlibsf")
+    add_files("../src/Animation/AnimationHooks.cpp", "HookTeardownTest.cpp")
+    add_includedirs("../src")
+    set_pcxxheader("../src/pch.h")
+
 target("osf-scene-launcher-test")
     set_kind("binary")
     set_default(false)
@@ -163,6 +172,9 @@ target("osf-profiler-test")
     set_kind("binary")
     set_default(false)
     add_tests("default")
+    if has_config("test_asan") then
+        add_runenvs("ASAN_OPTIONS", "allocator_may_return_null=1")
+    end
     add_packages("zlib", "nlohmann_json")
     add_files("../shared/Profiling/Profiler.cpp", "../shared/Profiling/AllocationHooks.cpp",
               "../src/Util/Gzip.cpp", "ProfilerTest.cpp", { defines = "OSF_PROFILING=1" })

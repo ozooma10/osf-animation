@@ -17,6 +17,9 @@ target("OSF Animation Browser")
         prefixdir = "SFSE/Plugins/OSF/Settings/schemas"
     })
     after_build(function (target)
+        if has_config("test_asan") then
+            return
+        end
         local mods = os.getenv("XSE_SF_MODS_PATH")
         if mods then
             os.tryrm(path.join(mods, target:name(), "SFSE", "Plugins", "OSF", "Settings", "schemas", "osf.animation.json"))

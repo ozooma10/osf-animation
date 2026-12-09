@@ -3,7 +3,8 @@
     "feature": "Native ABI readiness, validation and callbacks",
     "native": [
       "osf-native-scene-event-test",
-      "osf-browser-boundary-test"
+      "osf-browser-boundary-test",
+      "osf-hook-teardown-test"
     ],
     "runtime": [
       "api.ready",
