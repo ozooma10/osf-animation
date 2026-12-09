@@ -74,6 +74,21 @@ namespace OSF::API
 		float          heading{0.0f};                      // bind-relative planar yaw (radians, +Y forward, +Z up)
 		std::uint32_t  hasPelvis{0};                       // 1 when resolved from pelvis/hips/COM, 0 on root fallback
 	};
+	struct ScenePropRequest
+	{
+		std::uint32_t       size{sizeof(ScenePropRequest)};
+		const char*         id{};                          // required scene-local prop identifier; reattaching moves it
+		RE::Actor*          actor{};                       // required live participant of the scene
+		RE::TESBoundObject* sourceObject{};                // optional direct form source (highest priority)
+		const char*         sourceForm{};                  // optional "Plugin.esm|0xID" source
+		const char* const*  equippedArmorKeywords{};       // optional worn ARMO keyword editor IDs (any-of)
+		std::uint32_t       equippedArmorKeywordCount{0};
+		const char*         targetNode{};                  // required bone/node name (or "$ActorRoot")
+		float               position[3]{};                 // local offset in meters
+		float               rotation[3]{};                 // local XYZ Euler degrees
+		float               scale{1.0f};                   // positive finite uniform scale
+		std::uint32_t       skeleton{0};                   // 0 = role default (else 3P), 1 = thirdPerson, 2 = firstPerson
+	};
 	// Exclusive external input channel. Zero restores normal scene input routing.
 	enum InputRouting : std::uint32_t {
 		SuppressRawMouse = 1, ConsumeThumbsticks = 2, ConsumeGamepadAfterDispatch = 4,
@@ -298,6 +313,11 @@ namespace OSF::API
 		// Samples boneName (or default pelvis/COM/root when null/empty) at timeSec (0 = first frame; < 0 = last frame).
 		bool (*ProbeClipPose)(const char* file, const char* animId, float timeSec, const char* boneName,
 			ClipPoseProbeResult* result);
+		// Verified frame. Attach or move a ledger-tracked render-only prop on a live participant of handle.
+		// Reattaching an existing id moves it without requiring a source. Destroyed automatically on SCENE_END / reset.
+		bool (*AttachSceneProp)(std::int32_t handle, const ScenePropRequest* request);
+		// Verified frame. Destroy one scene prop by id, or all props on handle when propId is null/empty.
+		bool (*DetachSceneProp)(std::int32_t handle, const char* propId);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

@@ -211,6 +211,13 @@ namespace OSF::Scene
 		bool HideEquipment(std::int32_t a_handle, RE::Actor* a_actor, std::uint32_t a_slotMask);
 		bool RestoreHiddenEquipment(std::int32_t a_handle);
 
+		// Verified frame. Ledger-tracked scene props; reattaching an existing prop id moves it.
+		bool AttachSceneProp(std::int32_t a_handle, std::string_view a_prop, RE::Actor* a_actor,
+			const Props::Source& a_source, const Props::Attachment& a_attachment,
+			std::optional<Animation::SkeletonTarget> a_skeletonOverride = std::nullopt);
+		// Verified frame. Empty a_prop destroys all props attached to the scene.
+		bool DetachSceneProp(std::int32_t a_handle, std::string_view a_prop = {});
+
 		// Game thread, SaveLoadEvent: serialize baseline equipment without consuming the scene ledger.
 		void OnSaveBegin();
 		void OnSaveEnd();

@@ -16,6 +16,7 @@
 #include "Input/InputService.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Packs/PackReload.h"
+#include "Props/PropTypes.h"
 #include "Registry/ContentRegistry.h"
 #include "Scene/AnchorResolve.h"
 #include "Scene/FacePerformance.h"
@@ -292,6 +293,45 @@ namespace OSF::API::EngineServices
 				}
 				*result = out;
 				return true;
+			} catch (...) { return false; }
+		}
+		bool AttachSceneProp(std::int32_t handle, const ScenePropRequest* request)
+		{
+			if (!Util::NativeMainThreadQueue::IsDraining() || !request ||
+				request->size < sizeof(ScenePropRequest) ||
+				!request->id || !*request->id || !request->actor ||
+				!request->targetNode || !*request->targetNode ||
+				request->skeleton > 2 || request->equippedArmorKeywordCount > 32 ||
+				(request->equippedArmorKeywordCount > 0 && !request->equippedArmorKeywords)) {
+				return false;
+			}
+			try {
+				Props::Source source;
+				if (request->sourceObject) {
+					source.kind = Props::SourceKind::kObject;
+					source.object = request->sourceObject;
+				} else if (request->sourceForm && *request->sourceForm) {
+					source.kind = Props::SourceKind::kForm;
+					source.form = request->sourceForm;
+				} else if (request->equippedArmorKeywordCount > 0) {
+					source.kind = Props::SourceKind::kEquippedArmor;
+					source.keywords.reserve(request->equippedArmorKeywordCount);
+					for (std::uint32_t i = 0; i < request->equippedArmorKeywordCount; ++i) {
+						if (!request->equippedArmorKeywords[i] || !*request->equippedArmorKeywords[i]) return false;
+						source.keywords.emplace_back(request->equippedArmorKeywords[i]);
+					}
+				}
+				Props::Attachment attachment;
+				attachment.targetNode = request->targetNode;
+				std::copy_n(request->position, 3, attachment.position.data());
+				std::copy_n(request->rotation, 3, attachment.rotation.data());
+				attachment.scale = request->scale;
+
+				std::optional<Animation::SkeletonTarget> skel;
+				if (request->skeleton == 1) skel = Animation::SkeletonTarget::kThirdPerson;
+				else if (request->skeleton == 2) skel = Animation::SkeletonTarget::kFirstPerson;
+				return Scene::SceneRuntime::GetSingleton().AttachSceneProp(
+					handle, request->id, request->actor, source, attachment, skel);
 			} catch (...) { return false; }
 		}
 		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context)
@@ -626,7 +666,14 @@ namespace OSF::API::EngineServices
 					return Scene::SceneRuntime::GetSingleton().SetFollowUp(handle, id, names, options);
 				} catch (...) { return false; }
 			},
-			&ProbeClipPose };
+			&ProbeClipPose,
+			&AttachSceneProp,
+			[](std::int32_t handle, const char* propId) {
+				if (!Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					return Scene::SceneRuntime::GetSingleton().DetachSceneProp(handle, propId ? propId : "");
+				} catch (...) { return false; }
+			} };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

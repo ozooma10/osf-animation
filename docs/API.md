@@ -245,6 +245,7 @@ and `CloseFaceChannel` drive `AnimFaceArchetype*` keywords on the verified frame
 save state, yielding to active authored `osf.face.*` cues and restoring the previous owner or vanilla baseline when
 released. `SetSceneFollowUp` queues a one-shot destination taken instead of ending the scene on the next terminal
 completion (while intermediate bridge-chain edges still run normally). `ProbeClipPose` samples a clip's actor-local
-bone/pelvis transform and bind-relative heading at any timestamp. Per-save records use the separate persistence API.
+bone/pelvis transform and bind-relative heading at any timestamp, and `AttachSceneProp` / `DetachSceneProp` manage
+ledger-tracked scene props programmatically. Per-save records use the separate persistence API.
 See [OSFEngineAPI.h](../src/API/OSFEngineAPI.h), [persistence](PERSISTENCE_API.md), and the
 [v2 migration guide](V2_MIGRATION.md) or [published 1.4 compatibility notes](V2_MIGRATION.md#published-14-compatibility).

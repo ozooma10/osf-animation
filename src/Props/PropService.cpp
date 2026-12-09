@@ -72,6 +72,8 @@ namespace OSF::Props
 				return Util::ResolveBoundObject(a_source.form);
 			case SourceKind::kEquippedArmor:
 				return ResolveEquippedArmor(a_actor, a_source.keywords);
+			case SourceKind::kObject:
+				return a_source.object;
 			default:
 				return nullptr;
 			}
