@@ -92,6 +92,8 @@ namespace OSF::Scene
 			std::int32_t stage = 0;
 			bool covered = false;
 			bool                 legacyPublication = false;  // translated 1.4 stage jumps retain their publication
+			std::optional<float> blendIn;                    // overrides destination segment blend-in when set (>= 0)
+			float                startTime = 0.0f;           // clip-local entry seconds (>= 0)
 		};
 		bool Replace(std::int32_t a_scene, std::string_view a_id, const std::vector<std::string>& a_roles,
 			const ReplaceOptions& a_options);
@@ -147,6 +149,15 @@ namespace OSF::Scene
 		};
 		// Snapshot-consistent control state read under a single _lock acquisition.
 		bool ReadControlState(std::int32_t a_scene, ControlStateSnapshot& a_out);
+
+		struct PlaybackTimeSnapshot
+		{
+			std::int32_t stage = -1;
+			float        time = 0.0f;
+			float        duration = 0.0f;
+			float        speed = 0.0f;
+		};
+		bool ReadPlaybackTime(std::int32_t a_scene, PlaybackTimeSnapshot& a_out);
 
 		// Advance edges of the current node. Sentinels: 0 / "" when invalid.
 		std::int32_t EdgeCount(std::int32_t a_scene);
@@ -311,6 +322,7 @@ namespace OSF::Scene
 			std::vector<RE::Actor*>                                        cast;
 			std::vector<RE::NiPointer<RE::Actor>>                          pins;
 			StartOverrides                                                 overrides;
+			float                                                          startTime = 0.0f;
 			WorldAnchor                                                    anchor, anchorBase;
 			RE::NiPointer<RE::TESObjectREFR>                               anchorRef;
 			std::optional<Animation::PlaybackPlan>                         plan;      // caller-supplied (ad hoc)

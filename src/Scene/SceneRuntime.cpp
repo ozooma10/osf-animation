@@ -549,6 +549,30 @@ namespace OSF::Scene
 		return true;
 	}
 
+	bool SceneRuntime::ReadPlaybackTime(std::int32_t a_scene, PlaybackTimeSnapshot& a_out)
+	{
+		RE::Actor*            first = nullptr;
+		Animation::PlaybackId playback = 0;
+		{
+			std::lock_guard l{ _lock };
+			const Slot* s = Resolve(a_scene);
+			if (!s || !s->playbackId || s->participants.empty()) {
+				return false;
+			}
+			first = s->participants.front();
+			playback = s->playbackId;
+		}
+		const auto state = Animation::GraphManager::GetSingleton().GetScenePlayback(first, playback);
+		if (!state) {
+			return false;
+		}
+		a_out.stage = state->stage;
+		a_out.time = state->time;
+		a_out.duration = state->duration;
+		a_out.speed = state->speed;
+		return true;
+	}
+
 	bool SceneRuntime::SetStage(std::int32_t a_scene, std::int32_t a_stage)
 	{
 		SlotView view;

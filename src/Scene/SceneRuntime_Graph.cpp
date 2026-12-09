@@ -263,9 +263,16 @@ namespace OSF::Scene
 			plan->autoAdvance = autoAdvance;
 			ApplyNodeMarks(*plan, *node);
 		}
-		if (p->context.kind == Preparation::Kind::Start &&
+		if ((p->context.kind == Preparation::Kind::Start || p->context.kind == Preparation::Kind::Transition) &&
 			p->overrides.blendIn && std::isfinite(*p->overrides.blendIn) && *p->overrides.blendIn >= 0.0f) {
 			plan->blendIn = *p->overrides.blendIn;
+			if (p->context.toStage >= 0 && static_cast<std::size_t>(p->context.toStage) < plan->stages.size()) {
+				plan->stages[static_cast<std::size_t>(p->context.toStage)].blendIn = *p->overrides.blendIn;
+			}
+		}
+		if (p->startTime > 0.0f && std::isfinite(p->startTime) &&
+			p->context.toStage >= 0 && static_cast<std::size_t>(p->context.toStage) < plan->stages.size()) {
+			plan->stages[static_cast<std::size_t>(p->context.toStage)].startTime = p->startTime;
 		}
 		ApplyScenePlacement(*plan, anchor, frozenAnchor, baseline, p->cast);
 		if (placementOverride) plan->SetWorldPlacementMode(*placementOverride);

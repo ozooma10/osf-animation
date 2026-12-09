@@ -71,6 +71,10 @@ namespace OSF::Scene
 				refuse("stage out of range");
 			} else if (options.headingRad && !std::isfinite(*options.headingRad)) {
 				refuse("non-finite anchor heading");
+			} else if (options.blendIn && (!std::isfinite(*options.blendIn) || *options.blendIn < 0.0f)) {
+				refuse("invalid transition blendIn");
+			} else if (!std::isfinite(options.startTime) || options.startTime < 0.0f) {
+				refuse("invalid transition startTime");
 			} else {
 				if (options.anchor) {
 					if (options.anchor != p->anchorRef.get()) p->anchorBase = MakeAnchorAt(options.anchor, std::nullopt);
@@ -91,6 +95,8 @@ namespace OSF::Scene
 				p->target = registry.ResolveLoopGlobals(next);
 				p->defaults = true;
 				p->playerInputLock = p->overrides.playerInputLock.value_or(next->playerInputLock);
+				p->overrides.blendIn = options.blendIn;
+				p->startTime = options.startTime;
 			}
 		}
 

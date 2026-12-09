@@ -187,6 +187,7 @@ namespace OSF::Animation
 			int32_t loops = 0;                             // clip loops; <= 0 = no auto-advance
 			float hold = -1.0f;                            // freeze at this clip position [0,1]; < 0 = play normally
 			float blendIn = -1.0f;                         // secs; < 0 = use plan blendIn
+			float startTime = 0.0f;                        // clip-local entry secs (>= 0); skips earlier one-shot marks
 			std::vector<TimedMark> marks;
 			std::optional<ContactAlignmentSpec> contactAlignment;
 			std::optional<HandContactSpec>      handContact;
@@ -285,6 +286,7 @@ class PlaybackSession : public std::enable_shared_from_this<PlaybackSession>
 			std::vector<PoseMode> poseModes;
 			std::vector<float> poseWeights;
 			float blendIn = 0.4f;
+			float startTime = 0.0f;                        // clip-local entry secs (>= 0); skips earlier one-shot marks
 			std::vector<TimedMark> marks;
 			std::optional<ContactAlignmentSpec> contactAlignment;
 			std::optional<HandContactSpec>      handContact;

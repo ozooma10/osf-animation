@@ -26,6 +26,7 @@ namespace OSF::Animation
 			stage.hold = std::isfinite(source.hold) && source.hold >= 0.0f ? std::min(source.hold, 1.0f) : -1.0f;
 			const float defaultBlend = std::isfinite(plan.blendIn) && plan.blendIn >= 0.0f ? plan.blendIn : 0.4f;
 			stage.blendIn = std::isfinite(source.blendIn) && source.blendIn >= 0.0f ? source.blendIn : defaultBlend;
+			stage.startTime = std::isfinite(source.startTime) && source.startTime > 0.0f ? source.startTime : 0.0f;
 			stage.placements = source.placements.empty() ? std::vector<ParticipantPlacement>(actorCount) : source.placements;
 			stage.masks = source.masks.empty() ? (plan.masks.empty() ? std::vector<std::string>(actorCount) : plan.masks) : source.masks;
 			stage.poseModes = source.poseModes.empty() ? (plan.poseModes.empty() ? std::vector<PoseMode>(actorCount, PoseMode::kOverride) : plan.poseModes) : source.poseModes;
@@ -323,11 +324,19 @@ namespace OSF::Animation
 
 		// Frozen segment shows its hold pose from the first sample; a ratio of exactly 1 wraps to frame 0.
 		holdMarksFired = false;
+		markFired.assign(stage.marks.size(), false);
 		if (stage.hold >= 0.0f && duration > 0.0f) {
 			clock.time = std::clamp(stage.hold * duration, 0.0f, std::nextafter(duration, 0.0f));
+		} else if (stage.startTime > 0.0f && duration > 0.0f) {
+			const float clampedStart = std::min(stage.startTime, std::nextafter(duration, 0.0f));
+			clock.time = clampedStart;
+			for (size_t i = 0; i < stage.marks.size(); ++i) {
+				const auto& mark = stage.marks[i];
+				if (!mark.atEnd && MarkTime(mark, duration) < clampedStart) {
+					markFired[i] = true;
+				}
+			}
 		}
-
-		markFired.assign(stage.marks.size(), false);
 
 	}
 }

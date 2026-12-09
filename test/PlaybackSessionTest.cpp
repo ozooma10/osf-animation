@@ -1415,5 +1415,39 @@ int main()
 			Near(*distance, -.2f, "dense fold signed distance");
 		}
 	});
+	Run("segment startTime enters mid-clip, skips earlier one-shot marks, and retains later and end marks", [] {
+		PlaybackSession s;
+		auto st = Segment(2.0f, 1);
+		st.startTime = 0.75f;
+		st.marks = {
+			{ .seconds = 0.0f, .token = "before0" },
+			{ .seconds = 0.50f, .token = "before50" },
+			{ .seconds = 0.75f, .token = "exact75" },
+			{ .seconds = 1.25f, .token = "after125" },
+			{ .atEnd = true, .token = "atEnd" }
+		};
+		s.stages = { st };
+		Check(s.SetSegment(0) != 0, "mid-clip startTime segment initializes");
+		Near(s.GetPlaybackSnapshot().time, 0.75f, "clock seeds directly at startTime");
+		s.Advance(&s, 0.25f);
+		auto first = Drain(s);
+		Check(first.size() == 1 && first[0].second == "exact75",
+			"marks strictly before startTime are skipped while mark at exact startTime fires");
+		s.Advance(&s, 0.50f);
+		auto second = Drain(s);
+		Check(second.size() == 1 && second[0].second == "after125", "later marks fire normally");
+		s.Advance(&s, 0.60f);
+		auto endMarks = Drain(s);
+		Check(endMarks.size() == 1 && endMarks[0].second == "atEnd" && s.ended,
+			"atEnd mark and one-shot completion trigger when the remainder finishes");
+
+		PlaybackSession clamped;
+		auto over = Segment(1.0f, 1);
+		over.startTime = 5.0f;
+		clamped.stages = { over };
+		Check(clamped.SetSegment(0) != 0, "oversized startTime is accepted and clamped");
+		Check(clamped.GetPlaybackSnapshot().time < 1.0f && clamped.GetPlaybackSnapshot().time > 0.999f,
+			"oversized startTime clamps just inside duration without immediate wrap");
+	});
 	return OSF::Test::Finish("Playback session");
 }
