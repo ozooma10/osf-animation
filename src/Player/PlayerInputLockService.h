@@ -26,6 +26,10 @@ namespace OSF::Player
 
 		void SetStandaloneLock(bool a_enable) { SetPlayerInputLock(a_enable); }
 
+		// Opt-in Menu/Inventory suppression while the scene player input lock is active
+		// (blocks Tab/DataMenu and Inventory while leaving Esc/PauseMenu enabled).
+		void SetSuppressSceneMenu(bool a_suppress);
+
 		// Lock-free, any-thread snapshot of whether the OSF player input lock is engaged.
 		[[nodiscard]] bool IsPlayerInputLocked() const noexcept
 		{
@@ -39,7 +43,7 @@ namespace OSF::Player
 		PlayerInputLockService();
 
 		bool EnsureLayer();
-		bool UpdateLayer(bool a_owned, bool a_saving);
+		bool UpdateLayer(bool a_owned, bool a_saving, bool a_suppressMenu);
 
 		std::mutex lock;
 		// Submission order keeps a new-world request behind the corresponding reset.

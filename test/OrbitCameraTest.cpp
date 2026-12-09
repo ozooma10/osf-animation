@@ -1114,6 +1114,29 @@ int main()
 			.captureMouse = false, .routingFlags = kBrowserFlags, .nativeFreeCamGamepad = true });
 		Check(!browserFreeCam.consumeThumbsticksPreDispatch && browserFreeCam.consumeGamepadPostDispatch,
 			"AllowNativeFreeCamera lets thumbsticks reach native FreeCam while Browser UI is open");
+
+		// Granular gamepad suppression: consumer claims DPad + shoulders while orbit keeps mouse, sticks, and triggers.
+		const auto partialPad = ComputeInputRouting({
+			.captureMouse = true,
+			.routingFlags = kRouteSuppressOrbitDpad | kRouteSuppressOrbitShoulders | kRouteSuppressSceneMenu });
+		Check(partialPad.captureOrbit && !partialPad.resetOrbitInputs &&
+			!partialPad.captureOrbitDpad && !partialPad.captureOrbitShoulders &&
+			partialPad.captureOrbitTriggers && partialPad.captureOrbitThumbsticks &&
+			partialPad.stopOrbitThumbsticks,
+			"granular gamepad flags release DPad/shoulders while preserving orbit mouse, triggers, and sticks");
+
+		// SuppressOrbitThumbsticks keeps mouse orbit active without stealing or stopping thumbsticks.
+		const auto noSticks = ComputeInputRouting({
+			.captureMouse = true,
+			.routingFlags = kRouteSuppressOrbitThumbsticks | kRouteSuppressOrbitTriggers });
+		Check(noSticks.captureOrbit && !noSticks.captureOrbitThumbsticks && !noSticks.stopOrbitThumbsticks &&
+			!noSticks.captureOrbitTriggers && noSticks.captureOrbitDpad && noSticks.captureOrbitShoulders,
+			"SuppressOrbitThumbsticks and SuppressOrbitTriggers leave mouse, DPad, and shoulders active");
+
+		// SuppressSceneMenu alone does not engage the input thunk when idle.
+		const auto menuOnly = ComputeInputRouting({ .routingFlags = kRouteSuppressSceneMenu });
+		Check(!menuOnly.engaged && !menuOnly.captureOrbit,
+			"SuppressSceneMenu alone keeps idle input thunk unengaged");
 	}
 
 	// 22. Non-finite inputs (NaN / Inf) in Enter and Step must not corrupt OrbitCamera state.

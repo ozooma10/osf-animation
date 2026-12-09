@@ -682,6 +682,32 @@ int main()
 		Check(update(false, true) && update(false, false) && !state.applied.load(), "release during a save cancels reapplication");
 		Check(writes == std::vector<bool>{true, false, true, false}, "input-layer transitions occur once");
 	}
+	{
+		// Optional menu suppression (Tab/DataMenu + Inventory) follows scene ownership & save suspension.
+		OSF::Player::InputLockState state;
+		std::vector<bool> baseWrites;
+		std::vector<bool> menuWrites;
+		const auto update = [&](bool owned, bool saving, bool suppressMenu) {
+			return state.Update(owned, saving, suppressMenu,
+				[] { return true; },
+				[&](bool d) { baseWrites.push_back(d); },
+				[&](bool m) { menuWrites.push_back(m); });
+		};
+		Check(update(false, false, true) && !state.applied.load() && !state.menuApplied.load(),
+			"menu suppression stays dormant while no scene owns the player lock");
+		Check(update(true, false, true) && state.applied.load() && state.menuApplied.load(),
+			"engaging scene lock activates requested menu suppression");
+		Check(update(true, true, true) && !state.applied.load() && !state.menuApplied.load(),
+			"save window suspends both base lock and menu suppression");
+		Check(update(true, false, true) && state.applied.load() && state.menuApplied.load(),
+			"save end restores both base lock and menu suppression");
+		Check(update(true, false, false) && state.applied.load() && !state.menuApplied.load(),
+			"clearing menu suppression mid-scene keeps base movement lock active");
+		Check(update(false, false, false) && !state.applied.load() && !state.menuApplied.load(),
+			"scene release clears base lock cleanly");
+		Check(baseWrites == std::vector<bool>{ true, false, true, false }, "base writes track ownership/save transitions");
+		Check(menuWrites == std::vector<bool>{ true, false, true, false }, "menu writes track active suppression transitions");
+	}
 
 	// Smoothstep easing and velocity-preserving dead-blending for responsive transitions.
 	{

@@ -5,6 +5,7 @@
 #include "Input/InputRouting.h"
 #include "Input/InputService.h"
 #include "Input/SceneKeymap.h"
+#include "Player/PlayerInputLockService.h"
 #include "API/EngineSettings.h"
 #include "API/OSFEngineAPI.h"
 
@@ -27,6 +28,11 @@ namespace OSF::Input
 	static_assert(kRouteConsumeThumbsticks == API::ConsumeThumbsticks);
 	static_assert(kRouteConsumeGamepadAfterDispatch == API::ConsumeGamepadAfterDispatch);
 	static_assert(kRouteAllowNativeFreeCamera == API::AllowNativeFreeCamera);
+	static_assert(kRouteSuppressOrbitDpad == API::SuppressOrbitDpad);
+	static_assert(kRouteSuppressOrbitShoulders == API::SuppressOrbitShoulders);
+	static_assert(kRouteSuppressOrbitTriggers == API::SuppressOrbitTriggers);
+	static_assert(kRouteSuppressOrbitThumbsticks == API::SuppressOrbitThumbsticks);
+	static_assert(kRouteSuppressSceneMenu == API::SuppressSceneMenu);
 
 	namespace
 	{
@@ -167,32 +173,43 @@ namespace OSF::Input
 			}
 		}
 
-		void CaptureGamepadButton(const RE::ButtonEvent* a_event, int& a_frameActorStep)
+		void CaptureGamepadButton(const RE::ButtonEvent* a_event, int& a_frameActorStep,
+			const InputRoutingDecision& a_route)
 		{
 			const float value = std::clamp(a_event->value, 0.0f, 1.0f);
 			switch (a_event->idCode) {
 			case kLeftTriggerId:
-				g_orbit.padLeftTrigger.store(value, std::memory_order_relaxed);
+				if (a_route.captureOrbitTriggers) {
+					g_orbit.padLeftTrigger.store(value, std::memory_order_relaxed);
+				}
 				break;
 			case kRightTriggerId:
-				g_orbit.padRightTrigger.store(value, std::memory_order_relaxed);
+				if (a_route.captureOrbitTriggers) {
+					g_orbit.padRightTrigger.store(value, std::memory_order_relaxed);
+				}
 				break;
 			case kLeftShoulderId:
-				g_orbit.padLeftShoulder.store(value != 0.0f, std::memory_order_relaxed);
+				if (a_route.captureOrbitShoulders) {
+					g_orbit.padLeftShoulder.store(value != 0.0f, std::memory_order_relaxed);
+				}
 				break;
 			case kRightShoulderId:
-				g_orbit.padRightShoulder.store(value != 0.0f, std::memory_order_relaxed);
+				if (a_route.captureOrbitShoulders) {
+					g_orbit.padRightShoulder.store(value != 0.0f, std::memory_order_relaxed);
+				}
 				break;
 			case kLeftThumbId:
-				g_orbit.padLeftThumb.store(value != 0.0f, std::memory_order_relaxed);
+				if (a_route.captureOrbitShoulders) {
+					g_orbit.padLeftThumb.store(value != 0.0f, std::memory_order_relaxed);
+				}
 				break;
 			case kDpadLeftId:
-				if (value > 0.0f && a_event->heldDownSecs == 0.0f) {
+				if (a_route.captureOrbitDpad && value > 0.0f && a_event->heldDownSecs == 0.0f) {
 					--a_frameActorStep;
 				}
 				break;
 			case kDpadRightId:
-				if (value > 0.0f && a_event->heldDownSecs == 0.0f) {
+				if (a_route.captureOrbitDpad && value > 0.0f && a_event->heldDownSecs == 0.0f) {
 					++a_frameActorStep;
 				}
 				break;
@@ -288,7 +305,8 @@ namespace OSF::Input
 			ctx.routingFlags = g_orbit.inputRouting.load(std::memory_order_relaxed);
 			ctx.nativeFreeCamGamepad = g_orbit.nativeFreeCamGamepad.load(std::memory_order_relaxed);
 			// Idle frames skip the menu query; every consumer below is gated on one of these.
-			const bool anyConsumer = ctx.legacyButtons || ctx.captureMouse || ctx.routingFlags != 0;
+			const bool anyConsumer = ctx.legacyButtons || ctx.captureMouse ||
+			                         (ctx.routingFlags & ~kRouteSuppressSceneMenu) != 0;
 			ctx.menuOwnsInput = anyConsumer && MenuOwnsInput();
 			ctx.cursorMenuOpen = ctx.captureMouse && !ctx.menuOwnsInput &&
 			                     (ctx.routingFlags & kRouteSuppressRawMouse) == 0 && CursorMenuOpen();
@@ -302,6 +320,22 @@ namespace OSF::Input
 				g_orbit.orbitRecenter.store(false, std::memory_order_relaxed);
 				g_orbit.lastRmbPressNs = 0;
 				g_orbit.rmbPressTravel = 0.0f;
+			} else if (route.captureOrbit) {
+				if (!route.captureOrbitThumbsticks) {
+					g_orbit.padLeftX.store(0.0f, std::memory_order_relaxed);
+					g_orbit.padLeftY.store(0.0f, std::memory_order_relaxed);
+					g_orbit.padRightX.store(0.0f, std::memory_order_relaxed);
+					g_orbit.padRightY.store(0.0f, std::memory_order_relaxed);
+				}
+				if (!route.captureOrbitShoulders) {
+					g_orbit.padLeftShoulder.store(false, std::memory_order_relaxed);
+					g_orbit.padRightShoulder.store(false, std::memory_order_relaxed);
+					g_orbit.padLeftThumb.store(false, std::memory_order_relaxed);
+				}
+				if (!route.captureOrbitTriggers) {
+					g_orbit.padLeftTrigger.store(0.0f, std::memory_order_relaxed);
+					g_orbit.padRightTrigger.store(0.0f, std::memory_order_relaxed);
+				}
 			}
 			if (route.engaged && !ctx.menuOwnsInput) {
 				OSF_PROFILE_SCOPE("Input.Engaged");
@@ -317,7 +351,7 @@ namespace OSF::Input
 						g_orbit.ResetGamepad();
 						frameActorStep = 0;
 					}
-					if (route.captureOrbit && et == RE::InputEvent::EventType::kThumbstick &&
+					if (route.captureOrbitThumbsticks && et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						CaptureThumbstick(event);
 						if (route.stopOrbitThumbsticks) {
@@ -350,7 +384,7 @@ namespace OSF::Input
 					} else if (et == RE::InputEvent::EventType::kButton) {
 						const auto* btn = static_cast<const RE::ButtonEvent*>(event);
 						if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
-							CaptureGamepadButton(btn, frameActorStep);
+							CaptureGamepadButton(btn, frameActorStep, route);
 						} else if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
 							const bool down = btn->value > 0.0f;
 							const bool pressed = down && btn->heldDownSecs == 0.0f;
@@ -575,7 +609,9 @@ namespace OSF::Input
 
 	void InputService::SetInputRouting(std::uint32_t a_flags)
 	{
-		g_orbit.inputRouting.store(a_flags & kRouteSupportedMask, std::memory_order_relaxed);
+		const auto masked = a_flags & kRouteSupportedMask;
+		g_orbit.inputRouting.store(masked, std::memory_order_relaxed);
+		Player::PlayerInputLockService::GetSingleton().SetSuppressSceneMenu((masked & kRouteSuppressSceneMenu) != 0);
 	}
 
 	void InputService::SetNativeFreeCamGamepad(bool a_on)

@@ -20,6 +20,10 @@ namespace OSF::Player
 			RE::OTHER_EVENT_FLAG::HandScanner |
 			RE::OTHER_EVENT_FLAG::Favorites;
 
+		// Optional menu suppression (Tab/DataMenu + Inventory); intentionally excludes Journal (PauseMenu/Esc).
+		constexpr auto kMenuUserEvents = RE::USER_EVENT_FLAG::Menu;
+		constexpr auto kMenuOtherEvents = RE::OTHER_EVENT_FLAG::Inventory;
+
 		// AI-driven persists in saves; only cleared here, never set (it blocks camera look). Via the Papyrus VM, any thread.
 		void SetPlayerAIDriven(bool a_driven)
 		{
@@ -69,7 +73,7 @@ namespace OSF::Player
 				return;
 			}
 			const bool wasOwned = state.owned;
-			UpdateLayer(false, false);
+			UpdateLayer(false, false, false);
 			if (wasOwned) {
 				REX::DEBUG("[Player] input lock restored for StopAll");
 			}
@@ -79,13 +83,13 @@ namespace OSF::Player
 	void PlayerInputLockService::OnSaveBegin()
 	{
 		std::scoped_lock guard{ lock };
-		UpdateLayer(state.owned, true);
+		UpdateLayer(state.owned, true, state.suppressMenu);
 	}
 
 	void PlayerInputLockService::OnSaveEnd()
 	{
 		std::scoped_lock guard{ lock };
-		UpdateLayer(state.owned, false);
+		UpdateLayer(state.owned, false, state.suppressMenu);
 	}
 
 	void PlayerInputLockService::ClearAIDriven()
@@ -102,7 +106,7 @@ namespace OSF::Player
 			if (taskEpoch.load(std::memory_order_acquire) != epoch || a_enable == state.owned) {
 				return;
 			}
-			if (!UpdateLayer(a_enable, state.saveSuspended)) {
+			if (!UpdateLayer(a_enable, state.saveSuspended, state.suppressMenu)) {
 				REX::WARN("[Player] input lock: failed to allocate input-disable layer");
 				return;
 			}
@@ -113,6 +117,19 @@ namespace OSF::Player
 				SetPlayerAIDriven(false);
 				REX::DEBUG("[Player] input lock released");
 			}
+		});
+	}
+
+	void PlayerInputLockService::SetSuppressSceneMenu(bool a_suppress)
+	{
+		std::scoped_lock requestGuard{ requestLock };
+		const auto epoch = taskEpoch.load(std::memory_order_acquire);
+		Util::NativeMainThreadQueue::Post([this, a_suppress, epoch]() {
+			std::scoped_lock guard{ lock };
+			if (taskEpoch.load(std::memory_order_acquire) != epoch || a_suppress == state.suppressMenu) {
+				return;
+			}
+			(void)UpdateLayer(state.owned, state.saveSuspended, a_suppress);
 		});
 	}
 
@@ -136,11 +153,18 @@ namespace OSF::Player
 		return inputLayer != nullptr;
 	}
 
-	bool PlayerInputLockService::UpdateLayer(bool a_owned, bool a_saving)
+	bool PlayerInputLockService::UpdateLayer(bool a_owned, bool a_saving, bool a_suppressMenu)
 	{
-		return state.Update(a_owned, a_saving, [this] { return EnsureLayer(); }, [this](bool disabled) {
-			inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
-			inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
-		});
+		return state.Update(
+			a_owned, a_saving, a_suppressMenu,
+			[this] { return EnsureLayer(); },
+			[this](bool disabled) {
+				inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+				inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+			},
+			[this](bool menuDisabled) {
+				inputLayer->EnableUserEvent(kMenuUserEvents, !menuDisabled, RE::USER_EVENT_SENDER_ID::Script);
+				inputLayer->EnableOtherEvent(kMenuOtherEvents, !menuDisabled, RE::USER_EVENT_SENDER_ID::Script);
+			});
 	}
 }

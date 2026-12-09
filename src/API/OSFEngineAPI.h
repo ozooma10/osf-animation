@@ -91,8 +91,15 @@ namespace OSF::API
 	};
 	// Exclusive external input channel. Zero restores normal scene input routing.
 	enum InputRouting : std::uint32_t {
-		SuppressRawMouse = 1, ConsumeThumbsticks = 2, ConsumeGamepadAfterDispatch = 4,
-		AllowNativeFreeCamera = 8
+		SuppressRawMouse            = 1,
+		ConsumeThumbsticks          = 2,
+		ConsumeGamepadAfterDispatch = 4,
+		AllowNativeFreeCamera       = 8,
+		SuppressOrbitDpad           = 16,  // stop orbit camera from reading DPad Left/Right
+		SuppressOrbitShoulders      = 32,  // stop orbit camera from reading LB/RB/L3
+		SuppressOrbitTriggers       = 64,  // stop orbit camera from reading LT/RT
+		SuppressOrbitThumbsticks    = 128, // stop orbit camera from reading/consuming thumbsticks (mouse orbit stays active)
+		SuppressSceneMenu           = 256  // while playerInputLock is active, also disable Tab/DataMenu & Inventory (keeps PauseMenu/Esc)
 	};
 	// Bitmask for SetSceneControlCapabilities. Matches Input::Capability.
 	enum SceneControlCapability : std::uint32_t {
