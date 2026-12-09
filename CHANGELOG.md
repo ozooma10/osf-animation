@@ -73,8 +73,9 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
   side, Hold-RMB screen-space framing and bone-locked focus shifting (with mouse/keyboard and gamepad
   D-pad parity), seamless MMB / R3 free-fly handoff and exit glides (available even when
   `sceneControlsMode` revokes playback controls), seamless third-person and first-person scene exit
-  handback, and OSF Settings camera options (`Orbit sensitivity`, `Camera smoothing`,
-  `Default orbit distance`, `Wall and ceiling collision`, `Seamless scene exit`, `Invert vertical look`).
+  handback, and OSF Settings camera options (`Orbit sensitivity`, `Camera smoothing`, and
+  under Advanced `Wall and ceiling collision` and `Seamless scene exit`). Vertical orbit look follows
+  Starfield's own invert setting.
   See [scene camera](docs/SCENE_CAMERA.md).
 - **Live alignment:** select a participant, nudge position/heading, reset or save offsets.
   Deltas apply over authored placement across revisits; the HUD marks unsaved changes.
@@ -132,8 +133,6 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
 - The Keybindings page in OSF Settings lists all scene hotkeys, including the twelve alignment controls.
   Each binding is active while the scene grants its capability. The alternate speed keys (top-row `=` / `-`)
   and free-camera toggle (middle mouse / R3) can also be rebound or cleared.
-- **OSF Animation → Playback → Playback speed step** sets how much each press of Speed up or
-  Speed down changes scene speed. Choose 0.05×, 0.10× or the original 0.25×.
 - Browser preferences are edited inside Browser and saved separately in `SFSE/OSF/browser-preferences.json`.
   It reopens on its last tab, unavailable entries sit behind the reveal button, and launch speed
   starts at 1x unless overridden for that launch. Stay open is the default after launch; existing

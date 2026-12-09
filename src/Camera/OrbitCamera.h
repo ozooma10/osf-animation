@@ -190,21 +190,12 @@ namespace OSF::Camera
 		kSilky
 	};
 
-	enum class OrbitInvertYMode : std::uint8_t
-	{
-		kGameDefault,
-		kNormal,
-		kInverted
-	};
-
 	struct OrbitUserSettings
 	{
 		float                sensitivity{ 1.0f };
 		OrbitSmoothingPreset smoothing{ OrbitSmoothingPreset::kCinematic };
-		float                defaultDistance{ 2.8f };
 		bool                 wallCollision{ true };
 		bool                 seamlessExit{ true };
-		OrbitInvertYMode     invertY{ OrbitInvertYMode::kGameDefault };
 	};
 
 	// Engine-free paired-animation orbit solver.

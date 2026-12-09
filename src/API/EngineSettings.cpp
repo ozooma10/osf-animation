@@ -1,7 +1,6 @@
 #include "API/EngineSettings.h"
 #include "API/OSFSettings.h"
 #include "Camera/CameraService.h"
-#include "Input/PlaybackSpeedStep.h"
 #include "Input/SceneKeymap.h"
 #include "Input/InputService.h"
 
@@ -55,13 +54,6 @@ namespace OSF::API
 			// Initial reads and SFSE worker callbacks may overlap. Read after subscribing.
 			std::lock_guard lock(g_refreshMutex);
 			const bool everyKey = a_key.empty();
-			if (everyKey || a_key == "playback.speedStep") {
-				std::string option;
-				if (g_settings.GetEnum(kModId, "playback.speedStep", option) == Status::Ok &&
-					!Input::g_playbackSpeedStep.Set(option)) {
-					REX::ERROR("[Config] Invalid playback speed step '{}'", option);
-				}
-			}
 			if (everyKey || a_key == "logLevel") {
 				std::string level;
 				if (g_settings.GetEnum(kModId, "logLevel", level) == Status::Ok) SetLogLevel(level);
@@ -89,13 +81,6 @@ namespace OSF::API
 					cameraChanged = true;
 				}
 			}
-			if (everyKey || a_key == "camera.defaultDistance") {
-				double value = g_cameraSettings.defaultDistance;
-				if (g_settings.GetFloat(kModId, "camera.defaultDistance", &value) == Status::Ok) {
-					g_cameraSettings.defaultDistance = static_cast<float>(value);
-					cameraChanged = true;
-				}
-			}
 			if (everyKey || a_key == "camera.wallCollision") {
 				bool value = g_cameraSettings.wallCollision;
 				if (g_settings.GetBool(kModId, "camera.wallCollision", &value) == Status::Ok) {
@@ -107,21 +92,6 @@ namespace OSF::API
 				bool value = g_cameraSettings.seamlessExit;
 				if (g_settings.GetBool(kModId, "camera.seamlessExit", &value) == Status::Ok) {
 					g_cameraSettings.seamlessExit = value;
-					cameraChanged = true;
-				}
-			}
-			if (everyKey || a_key == "camera.invertY") {
-				std::string option;
-				if (g_settings.GetEnum(kModId, "camera.invertY", option) == Status::Ok) {
-					if (option == "normal") {
-						g_cameraSettings.invertY = Camera::OrbitInvertYMode::kNormal;
-					} else if (option == "inverted") {
-						g_cameraSettings.invertY = Camera::OrbitInvertYMode::kInverted;
-					} else if (option == "game") {
-						g_cameraSettings.invertY = Camera::OrbitInvertYMode::kGameDefault;
-					} else {
-						REX::ERROR("[Config] Invalid camera.invertY '{}' — keeping current", option);
-					}
 					cameraChanged = true;
 				}
 			}

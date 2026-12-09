@@ -21,17 +21,17 @@ When a scene includes the player and uses OSF's default `scene_orbit` posture, t
 - **Seamless free-fly handoff (MMB / R3):** Toggling free-fly starts right at your live orbit shot with zero jump; toggling back swoops smoothly into your retained orbit framing (preserving actor focus, height, and offset). Ending a scene while in free-fly glides cleanly back into gameplay.
 - **Seamless scene exit:** Exiting to third-person glides back onto your character while preserving your orbit heading and prior zoom. Exiting to first-person swoops smoothly into eye level before switching to first-person view.
 
-## OSF Settings (`OSF Settings → OSF Animation → Camera`)
+## OSF Settings (`OSF Settings → OSF Animation`)
 
 All camera preferences update live (including mid-scene):
 
-| Setting | Default | Description |
-| --- | --- | --- |
-| **Orbit sensitivity** | `1.0` (`0.25–3.0`) | Multiplier on mouse and right-stick orbit speed (`1.0` matches Starfield's Controls sensitivity). |
-| **Camera smoothing** | `Cinematic` | Spring damping feel: **Snappy** (fastest response), **Cinematic** (balanced default), or **Silky** (heaviest glide). |
-| **Default orbit distance** | `2.8 m` (`1.0–6.0 m`) | Opening orbit distance (automatically expands to fit wider multi-actor casts). |
-| **Wall and ceiling collision** | `On` | Swept-sphere wall/ceiling pull-in and smart unobstructed entry side. Turn off for unrestricted clipping in tight interiors. |
-| **Seamless scene exit** | `On` | Smooth third-person / first-person exit glides. Turn off for instant POV restoration. |
-| **Invert vertical look** | `Follow game setting` | Uses Starfield's Controls menu by default, or force **Normal** / **Inverted** for scene orbit independently. |
+| Setting | Section | Default | Description |
+| --- | --- | --- | --- |
+| **Orbit sensitivity** | Camera | `1.0` (`0.25–3.0`) | Multiplier on mouse and right-stick orbit speed (`1.0` matches Starfield's Controls sensitivity). |
+| **Camera smoothing** | Camera | `Cinematic` | Spring damping feel: **Snappy** (fastest response), **Cinematic** (balanced default), or **Silky** (heaviest glide). |
+| **Wall and ceiling collision** | Advanced | `On` | Swept-sphere wall/ceiling pull-in and smart unobstructed entry side. Turn off for unrestricted clipping in tight interiors. |
+| **Seamless scene exit** | Advanced | `On` | Smooth third-person / first-person exit glides. Turn off for instant POV restoration. |
+
+Vertical orbit look follows the invert setting in Starfield's Controls menu. The orbit opens at 2.8 m and widens automatically to fit larger casts.
 
 The **Toggle free camera** binding itself lives under **OSF Settings → OSF Animation → Controls - Playback** (defaults to `Mouse 3` / `R3`).

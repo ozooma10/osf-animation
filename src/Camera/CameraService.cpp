@@ -871,18 +871,7 @@ namespace OSF::Camera
 		orbitIn.mouseWheel = wheel;
 		orbitIn.mouseSensScale = Bridge::MouseSensitivityScale();
 		orbitIn.mousePanHeld = input.MouseRightHeld();
-		switch (userSettings.invertY) {
-		case OrbitInvertYMode::kNormal:
-			orbitIn.invertY = false;
-			break;
-		case OrbitInvertYMode::kInverted:
-			orbitIn.invertY = true;
-			break;
-		case OrbitInvertYMode::kGameDefault:
-		default:
-			orbitIn.invertY = Bridge::InvertLookY();
-			break;
-		}
+		orbitIn.invertY = Bridge::InvertLookY();
 
 		orbitIn.padRightX = pad.rightX;
 		orbitIn.padRightY = pad.rightY;

@@ -36,18 +36,6 @@
         "id": "testAnimation",
         "label": "Test Animation",
         "hint": "Close Settings and return to the game to watch your character cower for five seconds. A notification shows the result."
-      },
-      {
-        "key": "playback.speedStep",
-        "type": "enum",
-        "label": "Playback speed step",
-        "hint": "How much one press of Speed up or Speed down changes scene speed. At 0.05×, one press of Speed up takes normal speed to 1.05×.",
-        "default": "0.25",
-        "options": {
-          "0.05": "0.05×",
-          "0.10": "0.10×",
-          "0.25": "0.25×"
-        }
       }
     ],
     "Camera": [
@@ -72,42 +60,6 @@
         },
         "label": "Camera smoothing",
         "hint": "Controls spring damping for orbit rotation, zoom, and framing. Snappy responds fastest; Silky glides smoothest."
-      },
-      {
-        "key": "camera.defaultDistance",
-        "type": "float",
-        "default": 2.8,
-        "min": 1.0,
-        "max": 6.0,
-        "step": 0.2,
-        "label": "Default orbit distance",
-        "hint": "Opening distance in meters for the scene orbit camera (automatically expands to frame wider casts)."
-      },
-      {
-        "key": "camera.wallCollision",
-        "type": "bool",
-        "default": true,
-        "label": "Wall and ceiling collision",
-        "hint": "Pull the scene orbit camera smoothly in front of walls and ceilings, and pick an open starting side."
-      },
-      {
-        "key": "camera.seamlessExit",
-        "type": "bool",
-        "default": true,
-        "label": "Seamless scene exit",
-        "hint": "Glide smoothly back into third-person (preserving your look angle) or first-person when a scene ends."
-      },
-      {
-        "key": "camera.invertY",
-        "type": "enum",
-        "default": "game",
-        "options": {
-          "game": "Follow game setting",
-          "normal": "Normal",
-          "inverted": "Inverted"
-        },
-        "label": "Invert vertical look",
-        "hint": "Vertical orbit look direction. Follow game setting uses Starfield's Controls menu."
       }
     ],
     "Controls - Playback": [
@@ -272,6 +224,22 @@
         "label": "Save offsets",
         "allowUnbound": true,
         "hint": "Write the working offsets to the scene file. Unsaved offsets are discarded when the scene ends."
+      }
+    ],
+    "Advanced - Camera": [
+      {
+        "key": "camera.wallCollision",
+        "type": "bool",
+        "default": true,
+        "label": "Wall and ceiling collision",
+        "hint": "Pull the scene orbit camera smoothly in front of walls and ceilings, and pick an open starting side."
+      },
+      {
+        "key": "camera.seamlessExit",
+        "type": "bool",
+        "default": true,
+        "label": "Seamless scene exit",
+        "hint": "Glide smoothly back into third-person (preserving your look angle) or first-person when a scene ends."
       }
     ],
     "Advanced - Diagnostics": [

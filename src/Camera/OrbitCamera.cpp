@@ -449,9 +449,6 @@ namespace OSF::Camera
 		if (std::isfinite(a_settings.sensitivity)) {
 			_cfg.userSensitivity = std::clamp(a_settings.sensitivity, 0.25f, 3.0f);
 		}
-		if (std::isfinite(a_settings.defaultDistance)) {
-			_cfg.defaultRadius = std::clamp(a_settings.defaultDistance, _cfg.minRadius, _cfg.maxRadius);
-		}
 		struct SmoothingPresetParams
 		{
 			float angleSmoothTime;

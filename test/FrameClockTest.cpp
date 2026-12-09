@@ -7,7 +7,6 @@
 #include "Util/NativeMainThreadQueue.h"
 #include "Util/RegistryFiles.h"
 #include "Input/SceneKeymap.h"
-#include "Input/PlaybackSpeedStep.h"
 
 #include <algorithm>
 #include <array>
@@ -66,19 +65,6 @@ int main()
 		const auto unlockedPlayer = ResolveSceneControls(true, kAllCapabilities, false, false, false);
 		Check(!unlockedPlayer.enabled && unlockedPlayer.capabilities == 0,
 			"sceneControlsMode=0 disables controls when player input is not locked");
-	}
-	{
-		OSF::Input::PlaybackSpeedStep step;
-		Check(step.Increase(1.0f) == 1.25f && step.Decrease(1.0f) == 0.75f, "default playback hotkey step");
-		Check(step.Set("0.05") && step.Increase(1.0f) == 1.05f && step.Decrease(1.0f) == 0.95f,
-			"fine speed step applies to both hotkeys");
-		Check(step.Increase(0.0f) == 0.1f && step.Decrease(0.12f) == 0.1f && step.Increase(4.98f) == 5.0f,
-			"fine speed adjustments respect the hotkey limits, including from pause");
-		Check(step.Set("0.10") && step.Increase(1.0f) == 1.10f && step.Decrease(1.0f) == 0.90f,
-			"changing the option takes effect on the next adjustment");
-		Check(!step.Set("invalid") && step.Increase(1.0f) == 1.10f, "unknown option preserves the current step");
-		Check(step.Set("0.25") && step.Increase(1.0f) == 1.25f && step.Decrease(6.0f) == 5.75f,
-			"restoring the default keeps gradual slowdown from an authored speed above the hotkey range");
 	}
 	OSF::Animation::FrameClock clock;
 	int ownerToken = 0;

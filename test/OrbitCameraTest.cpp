@@ -14,7 +14,6 @@ using OSF::Camera::OrbitDirectionToAngles;
 using OSF::Camera::OrbitEnterSeed;
 using OSF::Camera::OrbitExitGlide;
 using OSF::Camera::OrbitInput;
-using OSF::Camera::OrbitInvertYMode;
 using OSF::Camera::OrbitLookDirection;
 using OSF::Camera::OrbitPose;
 using OSF::Camera::OrbitSmoothingPreset;
@@ -953,13 +952,12 @@ int main()
 	}
 
 	// 19. ApplyUserSettings: sensitivity scales mouse & stick steering, smoothing presets tune spring
-	//     damping, defaultDistance controls opening radius, and extreme/NaN values clamp safely.
+	//     damping, and extreme/NaN values clamp safely.
 	{
 		OrbitCamera cam;
 		OrbitUserSettings settings;
 		settings.smoothing = OrbitSmoothingPreset::kSnappy;
 		settings.sensitivity = 2.0f;
-		settings.defaultDistance = 4.2f;
 		cam.ApplyUserSettings(settings);
 		const float snappyTau = cam.Config().angleSmoothTime;
 
@@ -974,14 +972,10 @@ int main()
 		Check(snappyTau < cinematicTau && cinematicTau < silkyTau,
 			"smoothing presets order spring time constants strictly: Snappy < Cinematic < Silky");
 
-		// Opening distance reflects defaultDistance for a compact solo cast.
 		OrbitEnterSeed solo;
 		solo.castCentroid = { 0.0f, 0.0f, 1.0f };
 		solo.castFloorZ = 0.0f;
 		solo.castSpread = 0.0f;
-		cam.Enter(solo);
-		Check(Near(cam.TargetRadius(), 4.2f, 1e-3f),
-			"ApplyUserSettings defaultDistance controls opening orbit radius");
 
 		// Sensitivity scales mouse and right-stick deltas proportionally (2.0x vs 1.0x).
 		OrbitCamera cam1x, cam2x;
@@ -1021,17 +1015,14 @@ int main()
 		// Out-of-range and NaN values clamp safely without corrupting config.
 		OrbitUserSettings extreme;
 		extreme.sensitivity = 99.0f;
-		extreme.defaultDistance = 0.05f;
 		cam1x.ApplyUserSettings(extreme);
-		Check(Near(cam1x.Config().userSensitivity, 3.0f, 1e-4f) &&
-			Near(cam1x.Config().defaultRadius, cam1x.Config().minRadius, 1e-4f),
-			"ApplyUserSettings clamps extreme sensitivity and distance values");
+		Check(Near(cam1x.Config().userSensitivity, 3.0f, 1e-4f),
+			"ApplyUserSettings clamps extreme sensitivity");
 
 		OrbitUserSettings nanSettings;
 		nanSettings.sensitivity = std::numeric_limits<float>::quiet_NaN();
-		nanSettings.defaultDistance = std::numeric_limits<float>::quiet_NaN();
 		cam1x.ApplyUserSettings(nanSettings);
-		Check(std::isfinite(cam1x.Config().userSensitivity) && std::isfinite(cam1x.Config().defaultRadius),
+		Check(std::isfinite(cam1x.Config().userSensitivity),
 			"ApplyUserSettings ignores NaN fields safely");
 	}
 

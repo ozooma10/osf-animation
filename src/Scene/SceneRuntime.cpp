@@ -4,7 +4,6 @@
 #include "Animation/GraphManager.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
-#include "Input/PlaybackSpeedStep.h"
 #include "Profiling/Profile.h"
 #include "Registry/ContentRegistry.h"
 #include "Util/MonotonicClock.h"
@@ -35,6 +34,9 @@ namespace OSF::Scene
 				REX::DEBUG("[Scene] input verb {} dropped — scene {:#010x} grant expired", static_cast<int>(a_verb), a_grant.handle);
 				return;
 			}
+			constexpr float kSpeedStep = 0.25f;
+			constexpr float kSpeedMin = 0.1f;
+			constexpr float kSpeedMax = 5.0f;
 			switch (a_verb) {
 			case Input::Verb::kAdvance: {
 				// Single-stage: advance cancels, undebounced; same locked gate as kEnd.
@@ -80,11 +82,12 @@ namespace OSF::Scene
 			case Input::Verb::kEnd:
 				rt.Stop(a_grant.handle);  // Grant.locked enforced in InputService
 				break;
+			// Speed down has no upper clamp, so an authored speed above kSpeedMax still slows gradually.
 			case Input::Verb::kSpeedUp:
-				rt.SetSpeed(a_grant.handle, Input::g_playbackSpeedStep.Increase(rt.GetSpeed(a_grant.handle)));
+				rt.SetSpeed(a_grant.handle, std::clamp(rt.GetSpeed(a_grant.handle) + kSpeedStep, kSpeedMin, kSpeedMax));
 				break;
 			case Input::Verb::kSpeedDown:
-				rt.SetSpeed(a_grant.handle, Input::g_playbackSpeedStep.Decrease(rt.GetSpeed(a_grant.handle)));
+				rt.SetSpeed(a_grant.handle, std::max(rt.GetSpeed(a_grant.handle) - kSpeedStep, kSpeedMin));
 				break;
 			case Input::Verb::kSpeedReset:
 				rt.SetSpeed(a_grant.handle, 1.0f);
