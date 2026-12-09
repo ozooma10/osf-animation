@@ -55,6 +55,25 @@ int main()
 		Check(keys.Lookup(0x20) == Verb::kNone && keys.Lookup(0x41) == Verb::kAdvance, "rebind replaces original key");
 		keys.Set(0, 0xFF);
 		Check(keys.Lookup(0x41) == Verb::kNone && keys.Lookup(0xFF) == Verb::kNone, "unbound is inert");
+
+		const auto revoked = ResolveSceneControls(true, kAllCapabilities, false, false, true);
+		Check(revoked.enabled && revoked.locked &&
+			revoked.capabilities == (static_cast<std::uint32_t>(Capability::kFreecam) | static_cast<std::uint32_t>(Capability::kAlign)),
+			"sceneControlsMode=0 retains freecam and alignment when player input is locked");
+		const auto noAlignAuthored = ResolveSceneControls(true, kAllCapabilities & ~CapabilityBit("align"), false, false, true);
+		Check(noAlignAuthored.enabled && noAlignAuthored.capabilities == static_cast<std::uint32_t>(Capability::kFreecam),
+			"sceneControlsMode=0 never re-enables alignment when the authored node disabled it");
+		const auto unlockedPlayer = ResolveSceneControls(true, kAllCapabilities, false, false, false);
+		Check(!unlockedPlayer.enabled && unlockedPlayer.capabilities == 0,
+			"sceneControlsMode=0 disables controls when player input is not locked");
+		const auto explicitMask = ResolveSceneControls(false, 0, false, false, false,
+			CapabilityBit("align") | CapabilityBit("speed"), true);
+		Check(explicitMask.enabled && explicitMask.locked &&
+			explicitMask.capabilities == (CapabilityBit("align") | CapabilityBit("speed")),
+			"explicit capability override sets the exact mask and lock state");
+		const auto explicitZero = ResolveSceneControls(true, kAllCapabilities, false, true, true, 0u, false);
+		Check(!explicitZero.enabled && explicitZero.capabilities == 0,
+			"explicit zero capability override disables scene controls");
 	}
 	{
 		OSF::Input::PlaybackSpeedStep step;

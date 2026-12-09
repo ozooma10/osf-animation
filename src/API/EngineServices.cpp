@@ -29,6 +29,14 @@ namespace OSF::API::EngineServices
 {
 	namespace
 	{
+		static_assert(ControlAdvance == static_cast<std::uint32_t>(Input::Capability::kAdvance));
+		static_assert(ControlNavigate == static_cast<std::uint32_t>(Input::Capability::kNavigate));
+		static_assert(ControlSpeed == static_cast<std::uint32_t>(Input::Capability::kSpeed));
+		static_assert(ControlAlign == static_cast<std::uint32_t>(Input::Capability::kAlign));
+		static_assert(ControlFreecam == static_cast<std::uint32_t>(Input::Capability::kFreecam));
+		static_assert(ControlEnd == static_cast<std::uint32_t>(Input::Capability::kEnd));
+		static_assert(ControlAll == Input::kAllCapabilities);
+
 		EngineServiceState g_state;
 		using json = nlohmann::json;
 		bool Send(const json& value, TextCallback callback, void* context)
@@ -408,6 +416,11 @@ namespace OSF::API::EngineServices
 					out->duration = snapshot.duration;
 					out->speed = snapshot.speed;
 					return true;
+				} catch (...) { return false; }
+			},
+			[](std::int32_t handle, std::uint32_t capabilities, bool locked) {
+				try {
+					return Scene::SceneRuntime::GetSingleton().SetControlCapabilities(handle, capabilities, locked);
 				} catch (...) { return false; }
 			} };
 	}

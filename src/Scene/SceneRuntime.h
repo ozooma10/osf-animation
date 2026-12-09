@@ -79,6 +79,7 @@ namespace OSF::Scene
 		// Game thread. Caller policy for every node; retained across transitions.
 		bool SetAutoAdvance(std::int32_t a_scene, bool a_enabled);
 		bool GetAutoAdvance(std::int32_t a_scene);
+		bool SetControlCapabilities(std::int32_t a_scene, std::uint32_t a_capabilities, bool a_locked);
 		bool SetAlignment(std::int32_t a_scene, std::string_view a_role, const Alignment::Delta& a_delta);
 		std::optional<Alignment::Delta> GetAlignment(std::int32_t a_scene, std::string_view a_role);
 		bool SaveAlignment(std::int32_t a_scene);
@@ -286,7 +287,9 @@ namespace OSF::Scene
 			std::optional<Animation::WorldPlacementMode> worldPlacement;
 			bool                    autoAdvance = true;
 			bool                    singleStage = false;
-			std::optional<bool>     playerInputLockOverride, sceneControlsOverride;
+			std::optional<bool>          playerInputLockOverride, sceneControlsOverride;
+			std::optional<std::uint32_t> sceneControlCapabilitiesOverride;
+			std::optional<bool>          sceneControlLockedOverride;
 			bool                    cameraOverridden = false;  // authored node cameras stand down
 			std::vector<Mechanism>  ledger;  // at most one entry per Mechanism
 			std::vector<RE::Actor*> sheathedWeapon;

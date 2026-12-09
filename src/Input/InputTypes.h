@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 // Types only, so the scene registry can use them without depending on InputService.
@@ -30,6 +31,50 @@ namespace OSF::Input
 		static_cast<std::uint32_t>(Capability::kAlign) |
 		static_cast<std::uint32_t>(Capability::kFreecam) |
 		static_cast<std::uint32_t>(Capability::kEnd);
+
+	// Capabilities kept when sceneControlsMode=0 revokes playback/progression keys for a consumer HUD.
+	inline constexpr std::uint32_t kConsumerRetainedCapabilities =
+		static_cast<std::uint32_t>(Capability::kFreecam) |
+		static_cast<std::uint32_t>(Capability::kAlign);
+
+	struct ResolvedControls
+	{
+		bool          enabled = false;
+		std::uint32_t capabilities = 0;
+		bool          locked = false;
+	};
+
+	inline ResolvedControls ResolveSceneControls(
+		bool a_authoredEnabled, std::uint32_t a_authoredCapabilities, bool a_authoredLocked,
+		std::optional<bool> a_controlOverride, bool a_playerInputLock,
+		std::optional<std::uint32_t> a_explicitCapabilities = std::nullopt,
+		std::optional<bool> a_explicitLocked = std::nullopt) noexcept
+	{
+		if (a_explicitCapabilities.has_value()) {
+			const auto mask = *a_explicitCapabilities & kAllCapabilities;
+			return { mask != 0, mask, a_explicitLocked.value_or(a_authoredLocked) };
+		}
+		ResolvedControls out{ a_authoredEnabled, a_authoredCapabilities & kAllCapabilities, a_authoredLocked };
+		if (a_controlOverride.has_value()) {
+			if (*a_controlOverride) {
+				out.enabled = true;
+			} else {
+				const auto retained = out.capabilities & kConsumerRetainedCapabilities;
+				if (a_playerInputLock && out.enabled && retained != 0) {
+					out.capabilities = retained;
+					out.locked = true;
+				} else {
+					out.enabled = false;
+					out.capabilities = 0;
+				}
+			}
+		}
+		if (!out.enabled || out.capabilities == 0) {
+			out.enabled = false;
+			out.capabilities = 0;
+		}
+		return out;
+	}
 
 	// 0 if unrecognized (caller warns).
 	inline std::uint32_t CapabilityBit(std::string_view a_name)

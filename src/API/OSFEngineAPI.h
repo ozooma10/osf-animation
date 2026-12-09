@@ -60,6 +60,16 @@ namespace OSF::API
 		SuppressRawMouse = 1, ConsumeThumbsticks = 2, ConsumeGamepadAfterDispatch = 4,
 		AllowNativeFreeCamera = 8
 	};
+	// Bitmask for SetSceneControlCapabilities. Matches Input::Capability.
+	enum SceneControlCapability : std::uint32_t {
+		ControlAdvance  = 1u << 0,
+		ControlNavigate = 1u << 1,
+		ControlSpeed    = 1u << 2,
+		ControlAlign    = 1u << 3,
+		ControlFreecam  = 1u << 4,
+		ControlEnd      = 1u << 5,
+		ControlAll      = 0x3Fu
+	};
 	enum class EngineEvent : std::uint32_t { WorldReset = 1, CatalogChanged = 2, ScenesChanged = 4, ContentReloaded = 8 };
 	using EngineCallback = void (*)(EngineEvent, void*);
 	using TextCallback = void (*)(const char*, void*);
@@ -226,6 +236,9 @@ namespace OSF::API
 		bool (*PlayRoleAudioChannelAt)(std::uint64_t channel, RE::Actor* actor, const char* spec, std::uint64_t detectedNs);
 		// Any thread. Live playback stage, clip-local time, duration, and speed for a scene handle.
 		bool (*ReadScenePlayback)(std::int32_t handle, ScenePlaybackTime* out);
+		// Game thread. Override this session's scene-control capability mask across transitions.
+		// Zero disables OSF scene controls; unknown bits are rejected. Retained across handoffs.
+		bool (*SetSceneControlCapabilities)(std::int32_t handle, std::uint32_t capabilities, bool locked);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept
