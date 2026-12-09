@@ -63,6 +63,17 @@ namespace OSF::API
 		std::uint64_t bytes{};
 		std::int64_t modified{};
 	};
+	enum class ClipPoseStatus : std::uint32_t { Missing, Available, Unprobeable };
+	struct ClipPoseProbeResult
+	{
+		std::uint32_t  size{sizeof(ClipPoseProbeResult)};
+		ClipPoseStatus status{ClipPoseStatus::Missing};
+		float          duration{0.0f};
+		float          position[3]{};                      // actor-local Z-up meters
+		float          rotation[4]{ 0.0f, 0.0f, 0.0f, 1.0f }; // xyzw in actor-local space
+		float          heading{0.0f};                      // bind-relative planar yaw (radians, +Y forward, +Z up)
+		std::uint32_t  hasPelvis{0};                       // 1 when resolved from pelvis/hips/COM, 0 on root fallback
+	};
 	// Exclusive external input channel. Zero restores normal scene input routing.
 	enum InputRouting : std::uint32_t {
 		SuppressRawMouse = 1, ConsumeThumbsticks = 2, ConsumeGamepadAfterDispatch = 4,
@@ -283,6 +294,10 @@ namespace OSF::API
 		// Intermediate authored edges still run first; caller Replace/Navigate/Stop or null/"" nodeId clears it.
 		bool (*SetSceneFollowUp)(std::int32_t handle, const char* nodeId, const char* const* roles,
 			std::uint32_t roleCount, const OSFTransitionOptions* options);
+		// Any thread for loose clips and base-game .af; verified frame also reads mod BA2 clips via BSResource.
+		// Samples boneName (or default pelvis/COM/root when null/empty) at timeSec (0 = first frame; < 0 = last frame).
+		bool (*ProbeClipPose)(const char* file, const char* animId, float timeSec, const char* boneName,
+			ClipPoseProbeResult* result);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

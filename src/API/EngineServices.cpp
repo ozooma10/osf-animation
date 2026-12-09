@@ -10,6 +10,7 @@
 #include "API/SceneQuery.h"
 #include "ActorState/Service.h"
 #include "Animation/GraphManager.h"
+#include "Animation/GraphManagerClipLoad.h"
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
@@ -19,11 +20,17 @@
 #include "Scene/AnchorResolve.h"
 #include "Scene/FacePerformance.h"
 #include "Scene/SceneRuntime.h"
+#include "Serialization/AFImport.h"
 #include "Serialization/ClipDurationProbe.h"
 #include "Serialization/ClipDurations.h"
+#include "Serialization/ClipPoseProbe.h"
+#include "Serialization/GLTFImport.h"
+#include "Util/Ba2.h"
+#include "Util/ClipPath.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "Util/Species.h"
+#include "Util/StringUtil.h"
 
 namespace OSF::API::EngineServices
 {
@@ -168,6 +175,124 @@ namespace OSF::API::EngineServices
 			if (opts->autoAdvanceMode == 0) out.autoAdvance = false;
 			else if (opts->autoAdvanceMode == 1) out.autoAdvance = true;
 			return true;
+		}
+		bool ProbeClipPose(const char* file, const char* animId, float timeSec, const char* boneName, ClipPoseProbeResult* result)
+		{
+			if (!file || !*file || !std::isfinite(timeSec) || !result || result->size < sizeof(ClipPoseProbeResult))
+				return false;
+			try {
+				ClipPoseProbeResult out{};
+				const std::string_view animView = animId ? animId : "";
+				const auto spec = Util::ResolveClipSpec(std::filesystem::path{ file });
+				std::shared_ptr<const Animation::OzzSkeleton> skeleton;
+				std::shared_ptr<const Animation::OzzAnimation> anim;
+				bool found = false;
+
+				if (Util::NativeMainThreadQueue::IsDraining()) {
+					auto loaded = Animation::GraphManagerClipLoad::Load(spec, animView);
+					if (loaded.ok && loaded.skeleton && loaded.anim) {
+						found = true;
+						skeleton = std::move(loaded.skeleton);
+						anim = std::move(loaded.anim);
+					} else if (!loaded.source.empty()) {
+						found = true;
+					}
+				} else {
+					const bool isAf = Util::ToLower(std::filesystem::path{ file }.extension().string()) == ".af";
+					const auto makeRigProvider = [](std::string_view animPath) -> std::pair<std::string, Serialization::AFImport::RigBytesProvider> {
+						const std::string species = Util::SpeciesFromAnimPath(animPath);
+						if (!species.empty() && species != "human" && Util::IsKnownSpecies(species)) {
+							if (std::string rigRes = Util::RigResourcePathFromAnimPath(animPath); !rigRes.empty()) {
+								return { rigRes, [rigRes]() {
+									if (auto b = Util::Ba2::ReadGameFile(rigRes)) return b;
+									return Util::Ba2::ReadGameFile("meshes\\actors\\human\\characterassets\\skeleton.rig");
+								} };
+							}
+						}
+						return { "human-skeleton", []() {
+							return Util::Ba2::ReadGameFile("meshes\\actors\\human\\characterassets\\skeleton.rig");
+						} };
+					};
+					for (const auto& cand : spec.candidates) {
+						if (!cand.resource) {
+							std::error_code ec;
+							if (!std::filesystem::is_regular_file(cand.filePath, ec)) continue;
+							found = true;
+							if (isAf) {
+								const auto [rigKey, rigProv] = makeRigProvider(cand.filePath.string());
+								auto r = Serialization::AFImport::LoadAnimation(cand.filePath, rigKey, rigProv);
+								if (r.error == Serialization::AFError::kSuccess) {
+									skeleton = std::move(r.skeleton);
+									anim = std::move(r.anim);
+								}
+							} else {
+								auto r = Serialization::GLTFImport::LoadAnimation(cand.filePath, animView);
+								if (r.error == Serialization::GLTFError::kSuccess) {
+									skeleton = std::move(r.skeleton);
+									anim = std::move(r.anim);
+								}
+							}
+							break;
+						}
+					}
+					if (!found && !isAf) {
+						for (const auto& cand : spec.candidates) {
+							if (!cand.resource) continue;
+							if (auto cached = Serialization::GLTFImport::TryCached(cand.resourcePath, animView)) {
+								found = true;
+								if (cached->error == Serialization::GLTFError::kSuccess) {
+									skeleton = std::move(cached->skeleton);
+									anim = std::move(cached->anim);
+								}
+								break;
+							}
+						}
+					}
+					if (!found && isAf) {
+						for (const auto& cand : spec.candidates) {
+							if (!cand.resource) continue;
+							const auto [rigKey, rigProv] = makeRigProvider(cand.resourcePath);
+							if (auto cached = Serialization::AFImport::TryCached(cand.resourcePath, rigKey)) {
+								found = true;
+								if (cached->error == Serialization::AFError::kSuccess) {
+									skeleton = std::move(cached->skeleton);
+									anim = std::move(cached->anim);
+								}
+								break;
+							}
+							if (auto bytes = Util::Ba2::ReadGameFile(cand.resourcePath, "Starfield - Animations.ba2")) {
+								found = true;
+								auto r = Serialization::AFImport::LoadAnimation(cand.resourcePath, *bytes, rigKey, rigProv);
+								if (r.error == Serialization::AFError::kSuccess) {
+									skeleton = std::move(r.skeleton);
+									anim = std::move(r.anim);
+								}
+								break;
+							}
+						}
+					}
+				}
+
+				if (!found) {
+					out.status = ClipPoseStatus::Missing;
+				} else if (!skeleton || !anim) {
+					out.status = ClipPoseStatus::Unprobeable;
+				} else {
+					const auto sampled = Serialization::ClipPoseProbe::Sample(*skeleton, *anim, timeSec, boneName ? boneName : "");
+					if (sampled.valid) {
+						out.status = ClipPoseStatus::Available;
+						out.duration = sampled.duration;
+						std::copy_n(sampled.position.data(), 3, out.position);
+						std::copy_n(sampled.rotation.data(), 4, out.rotation);
+						out.heading = sampled.heading;
+						out.hasPelvis = sampled.hasPelvis ? 1u : 0u;
+					} else {
+						out.status = ClipPoseStatus::Unprobeable;
+					}
+				}
+				*result = out;
+				return true;
+			} catch (...) { return false; }
 		}
 		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context)
 		{
@@ -500,7 +625,8 @@ namespace OSF::API::EngineServices
 					if (!ParseTransitionOptions(opts, options)) return false;
 					return Scene::SceneRuntime::GetSingleton().SetFollowUp(handle, id, names, options);
 				} catch (...) { return false; }
-			} };
+			},
+			&ProbeClipPose };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }
