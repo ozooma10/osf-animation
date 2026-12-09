@@ -1,6 +1,16 @@
 Scriptname ArchiveFinalCheck Hidden
+; AISS 5.0 playback plus registered-gear auto-equip for the Cumstellation
+; add-on and OSF Attachments.
 Function Check(string label, string name, bool passed) Global
     Debug.TraceUser(label,"CHECK "+name+" "+passed)
+EndFunction
+bool Function WaitPlaying(Actor subject) Global
+    int ticks = 0
+    while !OSF.IsPlaying(subject) && ticks < 80
+        Utility.Wait(0.1)
+        ticks += 1
+    endwhile
+    return OSF.IsPlaying(subject)
 EndFunction
 Function Run(string label) Global
     Debug.OpenUserLog(label)
@@ -28,7 +38,8 @@ Function Run(string label) Global
     Utility.Wait(0.5)
     Check(label,"attachments_start_unworn",attachment && !player.IsEquipped(attachment) && player.GetItemCount(attachment)>0)
     int h = OSF.StartScene(cast,"osfautonomous.solo.standing_touch")
-    Utility.Wait(2.0)
+    WaitPlaying(player)
+    Utility.Wait(1.0)
     Check(label,"overlay_scene_playing",h > 0 && OSF.IsPlaying(player))
     Check(label,"overlay_registered_gear_equipped",player.IsEquipped(gear))
     Check(label,"attachments_registered_gear_equipped",player.IsEquipped(attachment))
@@ -36,15 +47,17 @@ Function Run(string label) Global
     Utility.Wait(1.0)
     Check(label,"overlay_scene_cleanup",!OSF.IsPlaying(player))
     h = User:x2357aissactions.AISSStartSceneById(cast,"x2357.animo.club.type01",None,"","",player,peer,false)
-    Utility.Wait(1.0)
-    Check(label,"aiss5_dance",h>0 && OSF.IsPlaying(player) && OSF.GetNode(h)=="x2357.animo.club.type01")
+    WaitPlaying(player)
+    Check(label,"aiss5_dance",h>0 && OSF.IsPlaying(player))
+    Check(label,"aiss5_dance_node",OSF.GetNode(h)=="x2357.animo.club.type01")
     OSF.StopScene(h)
     Utility.Wait(1.0)
     Actor[] pair = new Actor[2]
     pair[0] = peer
     pair[1] = player
     h = User:x2357aissactions.AISSStartSceneById(pair,"x2357.social.walkup_brief_hug",None,"","",player,peer,false)
-    Utility.Wait(1.0)
+    WaitPlaying(player)
+    WaitPlaying(peer)
     Check(label,"aiss5_pair",h>0 && OSF.IsPlaying(player) && OSF.IsPlaying(peer))
     OSF.StopScene(h)
     Utility.Wait(1.0)
