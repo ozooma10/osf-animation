@@ -101,6 +101,75 @@ namespace OSF::Animation::PoseMath
 		return Normalize(MatrixToQuat(unit));
 	}
 
+	inline float SmoothStep(float a_t) noexcept
+	{
+		const float u = std::isfinite(a_t) ? std::clamp(a_t, 0.0f, 1.0f) : 0.0f;
+		return u * u * (3.0f - 2.0f * u);
+	}
+
+	// Outgoing joint local velocity captured across the previous composed frame for dead-blending.
+	// Angular velocity (wx, wy, wz) is a parent-space rotation vector (rad/s) left-multiplied onto q.
+	struct PoseVelocity
+	{
+		float vx = 0.0f, vy = 0.0f, vz = 0.0f;
+		float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+
+		[[nodiscard]] bool NonZero() const noexcept
+		{
+			return vx != 0.0f || vy != 0.0f || vz != 0.0f ||
+				wx != 0.0f || wy != 0.0f || wz != 0.0f;
+		}
+	};
+
+	inline PoseVelocity ComputePoseVelocity(const float* a_prev, const float* a_curr, float a_dt) noexcept
+	{
+		constexpr float kMinDt = 0.002f;
+		constexpr float kMaxDt = 0.100f;
+		constexpr float kMaxLinearSpeed = 2.5f;   // m/s
+		constexpr float kMaxAngularSpeed = 10.0f; // rad/s
+		if (!a_prev || !a_curr || !std::isfinite(a_dt) || a_dt < kMinDt || a_dt > kMaxDt) {
+			return {};
+		}
+		PoseVelocity vel{};
+		const float dx = a_curr[12] - a_prev[12];
+		const float dy = a_curr[13] - a_prev[13];
+		const float dz = a_curr[14] - a_prev[14];
+		if (std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz)) {
+			const float invDt = 1.0f / a_dt;
+			vel.vx = dx * invDt;
+			vel.vy = dy * invDt;
+			vel.vz = dz * invDt;
+			const float linSq = vel.vx * vel.vx + vel.vy * vel.vy + vel.vz * vel.vz;
+			if (linSq < 1e-8f || !std::isfinite(linSq)) {
+				vel.vx = vel.vy = vel.vz = 0.0f;
+			} else if (linSq > kMaxLinearSpeed * kMaxLinearSpeed) {
+				const float scale = kMaxLinearSpeed / std::sqrt(linSq);
+				vel.vx *= scale;
+				vel.vy *= scale;
+				vel.vz *= scale;
+			}
+		}
+
+		const Quat qPrev = MatrixToUnitQuat(a_prev);
+		const Quat qCurr = MatrixToUnitQuat(a_curr);
+		Quat dq = Multiply(qCurr, InverseUnit(qPrev));
+		if (dq.w < 0.0f) {
+			dq = { -dq.w, -dq.x, -dq.y, -dq.z };
+		}
+		const float sinHalf = std::sqrt(dq.x * dq.x + dq.y * dq.y + dq.z * dq.z);
+		if (sinHalf > 1e-6f && std::isfinite(sinHalf)) {
+			const float angle = 2.0f * std::atan2(sinHalf, dq.w);
+			const float angSpeed = std::min(angle / a_dt, kMaxAngularSpeed);
+			if (angSpeed > 1e-4f && std::isfinite(angSpeed)) {
+				const float scale = angSpeed / sinHalf;
+				vel.wx = dq.x * scale;
+				vel.wy = dq.y * scale;
+				vel.wz = dq.z * scale;
+			}
+		}
+		return vel;
+	}
+
 	inline float EffectiveWeight(float a_transitionWeight, float a_poseWeight)
 	{
 		const float transition = std::isfinite(a_transitionWeight) ? std::clamp(a_transitionWeight, 0.0f, 1.0f) : 0.0f;
@@ -123,6 +192,54 @@ namespace OSF::Animation::PoseMath
 		a_m[8] = 2.0f * (xz + wy);          // m02
 		a_m[9] = 2.0f * (yz - wx);          // m12
 		a_m[10] = 1.0f - 2.0f * (xx + yy);  // m22
+	}
+
+	// Coast an outgoing joint pose forward with exponentially damped inertia (dead-blending).
+	// Matches exact position and velocity at a_elapsed == 0, with bounded overshoot.
+	inline void ExtrapolateDeadBlend(float* a_out, const float* a_pose, const PoseVelocity& a_vel,
+		float a_elapsed, float a_blendDuration) noexcept
+	{
+		if (!a_vel.NonZero() || !std::isfinite(a_elapsed) || a_elapsed <= 0.0f) {
+			std::memcpy(a_out, a_pose, 16 * sizeof(float));
+			return;
+		}
+		constexpr float kMaxCoastMeters = 0.06f;
+		constexpr float kMaxCoastRadians = 0.35f;
+		const float lambda = (std::isfinite(a_blendDuration) && a_blendDuration > 1e-4f)
+			? (4.0f / a_blendDuration)
+			: 16.0f;
+		const float tau = (1.0f - std::exp(-lambda * a_elapsed)) / lambda;
+
+		float dx = a_vel.vx * tau;
+		float dy = a_vel.vy * tau;
+		float dz = a_vel.vz * tau;
+		const float distSq = dx * dx + dy * dy + dz * dz;
+		if (distSq > kMaxCoastMeters * kMaxCoastMeters) {
+			const float scale = kMaxCoastMeters / std::sqrt(distSq);
+			dx *= scale;
+			dy *= scale;
+			dz *= scale;
+		}
+
+		Quat q = MatrixToUnitQuat(a_pose);
+		const float angSpeed = std::sqrt(a_vel.wx * a_vel.wx + a_vel.wy * a_vel.wy + a_vel.wz * a_vel.wz);
+		if (angSpeed > 1e-6f && std::isfinite(angSpeed)) {
+			const float theta = std::min(angSpeed * tau, kMaxCoastRadians);
+			if (theta > 1e-6f) {
+				const float half = 0.5f * theta;
+				const float s = std::sin(half) / angSpeed;
+				const Quat qCoast{ std::cos(half), a_vel.wx * s, a_vel.wy * s, a_vel.wz * s };
+				q = Multiply(qCoast, q);
+			}
+		}
+		QuatToMatrix3x3(q, a_out);
+		a_out[3] = a_pose[3];
+		a_out[7] = a_pose[7];
+		a_out[11] = a_pose[11];
+		a_out[12] = a_pose[12] + dx;
+		a_out[13] = a_pose[13] + dy;
+		a_out[14] = a_pose[14] + dz;
+		a_out[15] = a_pose[15];
 	}
 
 	inline Quat Nlerp(const Quat& a_from, Quat a_to, float a_t)

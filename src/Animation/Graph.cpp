@@ -20,13 +20,55 @@ namespace OSF::Animation
 	{
 		if (participant.hasBlendFromPlacement && layer.blendPhase == BlendPhase::kIn && layer.blendFromValid) {
 			const float w = layer.blendDuration > 0.0f
-				? std::clamp(layer.blendClock.time / layer.blendDuration, 0.0f, 1.0f)
+				? PoseMath::SmoothStep(layer.blendClock.time / layer.blendDuration)
 				: 1.0f;
 			if (w < 1.0f) {
 				return LerpPlacement(participant.blendFromPlacement, participant.scenePlacement, w);
 			}
 		}
 		return participant.scenePlacement;
+	}
+
+	void Graph::CaptureDisplayedVelocities(std::vector<PoseMath::PoseVelocity>& a_out) const
+	{
+		const std::size_t jointCount = layer.displayedPose.size();
+		if (!layer.hasPose || jointCount == 0 || layer.displayedDriven.size() != jointCount) {
+			a_out.clear();
+			return;
+		}
+		if (layer.hasPrevDisplayed &&
+			layer.prevDisplayedPose.size() == jointCount &&
+			layer.prevDisplayedDriven.size() == jointCount &&
+			layer.displayedPoseMs > layer.prevDisplayedPoseMs) {
+			const float dt = static_cast<float>(layer.displayedPoseMs - layer.prevDisplayedPoseMs) * 0.001f;
+			if (dt >= 0.002f && dt <= 0.100f) {
+				a_out.resize(jointCount);
+				for (std::size_t i = 0; i < jointCount; ++i) {
+					if (layer.displayedDriven[i] && layer.prevDisplayedDriven[i]) {
+						a_out[i] = PoseMath::ComputePoseVelocity(
+							reinterpret_cast<const float*>(&layer.prevDisplayedPose[i]),
+							reinterpret_cast<const float*>(&layer.displayedPose[i]),
+							dt);
+					} else {
+						a_out[i] = {};
+					}
+				}
+				return;
+			}
+		}
+		// Back-to-back replacement before a second frame composes: carry decayed prior velocity.
+		if (!layer.hasPrevDisplayed && layer.blendPhase == BlendPhase::kIn && layer.blendFromValid &&
+			layer.blendFromVelocity.size() == jointCount) {
+			const float lambda = layer.blendDuration > 1e-4f ? (4.0f / layer.blendDuration) : 16.0f;
+			const float decay = layer.blendClock.time > 0.0f ? std::exp(-lambda * layer.blendClock.time) : 1.0f;
+			a_out.resize(jointCount);
+			for (std::size_t i = 0; i < jointCount; ++i) {
+				const auto& v = layer.blendFromVelocity[i];
+				a_out[i] = { v.vx * decay, v.vy * decay, v.vz * decay, v.wx * decay, v.wy * decay, v.wz * decay };
+			}
+			return;
+		}
+		a_out.clear();
 	}
 
 	void Graph::PrepareBlendSource()
@@ -36,7 +78,9 @@ namespace OSF::Animation
 			participant.hasPreparedBlendWorld = false;
 			return;
 		}
-		layer.preparedBlendSource.Capture(layer.displayedPose, layer.displayedDriven);
+		std::vector<PoseMath::PoseVelocity> velocities;
+		CaptureDisplayedVelocities(velocities);
+		layer.preparedBlendSource.Capture(layer.displayedPose, layer.displayedDriven, &velocities);
 		if (participant.playbackSession && participant.playbackSession->anchored && participant.hasLiveScenePlacement) {
 			const auto active = EffectiveScenePlacement();
 			participant.preparedBlendWorld = PlacementToWorld(
@@ -74,17 +118,25 @@ namespace OSF::Animation
 			rig.liveBaseCache.ResetJoints(nextJointCount);
 		}
 		// Crossfade from the on-screen pose: prepared before teardown on replacement, else captured live.
-		if (layer.preparedBlendSource.Consume(nextJointCount, layer.blendFromPose, layer.blendFromDriven)) {
+		if (layer.preparedBlendSource.Consume(nextJointCount, layer.blendFromPose, layer.blendFromDriven, &layer.blendFromVelocity)) {
 			layer.blendFromValid = true;
 		} else if (sameJointLayout && layer.hasPose && layer.displayedPose.size() == nextJointCount) {
+			CaptureDisplayedVelocities(layer.blendFromVelocity);
 			layer.blendFromPose = layer.displayedPose;
 			layer.blendFromDriven = layer.displayedDriven;
 			layer.blendFromValid = true;
 		} else {
 			layer.blendFromPose.clear();
 			layer.blendFromDriven.clear();
+			layer.blendFromVelocity.clear();
 			layer.blendFromValid = false;
 		}
+		layer.prevDisplayedPose.clear();
+		layer.prevDisplayedDriven.clear();
+		layer.displayedPoseRevision = 0;
+		layer.displayedPoseMs = 0;
+		layer.prevDisplayedPoseMs = 0;
+		layer.hasPrevDisplayed = false;
 		layer.blendFromDrivesLowerBody = false;
 		if (layer.blendFromValid) {
 			for (const auto& [jointName, jointIdx] : a_skeleton->jointMap) {
@@ -234,6 +286,13 @@ namespace OSF::Animation
 		layer.preparedBlendSource.Clear();
 		layer.blendFromPose.clear();
 		layer.blendFromDriven.clear();
+		layer.blendFromVelocity.clear();
+		layer.prevDisplayedPose.clear();
+		layer.prevDisplayedDriven.clear();
+		layer.displayedPoseRevision = 0;
+		layer.displayedPoseMs = 0;
+		layer.prevDisplayedPoseMs = 0;
+		layer.hasPrevDisplayed = false;
 		layer.blendFromValid = false;
 		layer.blendFromDrivesLowerBody = false;
 		layer.hasPose = false;
@@ -670,12 +729,14 @@ namespace OSF::Animation
 	{
 		float weight = 1.0f;
 		if (layer.blendPhase == BlendPhase::kIn) {
-			weight = layer.blendDuration > 0.0f ? std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 1.0f;
+			const float raw = layer.blendDuration > 0.0f ? std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 1.0f;
+			weight = PoseMath::SmoothStep(raw);
 		} else if (layer.blendPhase == BlendPhase::kOut) {
-			weight = layer.blendDuration > 0.0f ? 1.0f - std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 0.0f;
-			if (weight <= 0.0f) {
+			const float raw = layer.blendDuration > 0.0f ? 1.0f - std::min(layer.blendClock.time / layer.blendDuration, 1.0f) : 0.0f;
+			if (raw <= 0.0f) {
 				return false;
 			}
+			weight = PoseMath::SmoothStep(raw);
 		}
 		const float duration = layer.anim->data->duration();
 		if (duration <= 0.0f) {
@@ -721,6 +782,12 @@ namespace OSF::Animation
 	template <class Binding, class ValidFn>
 	bool Graph::ComposeDisplayedPose(const Binding& a_binding, float a_weight, ValidFn&& a_isValid)
 	{
+		if (layer.hasPose && layer.displayedPoseRevision != 0 && rig.enginePoseRevision != layer.displayedPoseRevision) {
+			layer.prevDisplayedPose = layer.displayedPose;
+			layer.prevDisplayedDriven = layer.displayedDriven;
+			layer.prevDisplayedPoseMs = layer.displayedPoseMs;
+			layer.hasPrevDisplayed = true;
+		}
 		std::fill(layer.displayedDriven.begin(), layer.displayedDriven.end(), 0);
 		std::fill(layer.stagedWrite.begin(), layer.stagedWrite.end(), 0);
 		layer.hasPose = false;
@@ -734,6 +801,8 @@ namespace OSF::Animation
 		const auto& referencePose = layer.skeleton->referencePose;
 		const float effectiveWeight = PoseMath::EffectiveWeight(a_weight, layer.poseWeight);
 		const bool hasSnapshot = layer.blendPhase == BlendPhase::kIn && layer.blendFromValid;
+		const bool hasVelocities = hasSnapshot && layer.blendClock.time > 0.0f &&
+			layer.blendFromVelocity.size() == layer.blendFromPose.size();
 		for (const auto& bound : a_binding) {
 			if (!a_isValid(bound)) {
 				allHaveBase = false;
@@ -761,9 +830,20 @@ namespace OSF::Animation
 				// A snapshot can hold an outgoing joint before the new binding is evaluated.
 				const bool  fromSnapshot = hasSnapshot && layer.blendFromDriven[bound.jointIndex];
 				const float strength = layer.poseWeight * bound.weight;
+				float       extrapolated[16];
+				const float* outgoing = nullptr;
+				if (fromSnapshot) {
+					const float* snap = reinterpret_cast<const float*>(&layer.blendFromPose[bound.jointIndex]);
+					if (hasVelocities && layer.blendFromVelocity[bound.jointIndex].NonZero()) {
+						PoseMath::ExtrapolateDeadBlend(extrapolated, snap,
+							layer.blendFromVelocity[bound.jointIndex], layer.blendClock.time, layer.blendDuration);
+						outgoing = extrapolated;
+					} else {
+						outgoing = snap;
+					}
+				}
 				if (PoseMath::WriteOverrideTransition(dst, base, sample,
-					fromSnapshot ? reinterpret_cast<const float*>(&layer.blendFromPose[bound.jointIndex]) : nullptr,
-					a_weight, strength, &layer.overrideBlendStates[bound.jointIndex])) {
+					outgoing, a_weight, strength, &layer.overrideBlendStates[bound.jointIndex])) {
 					layer.stagedWrite[bound.jointIndex] = 1;
 					if (strength > 0.0f || (fromSnapshot && (a_weight < 1.0f || !base))) {
 						layer.displayedDriven[bound.jointIndex] = 1;
@@ -775,6 +855,10 @@ namespace OSF::Animation
 
 		// Keep procedural twist bones locked to the final blended/additive driver pose before flushing.
 		ApplyTwistDrivers(layer.displayedPose, /*a_requireDriven*/ true);
+		if (layer.hasPose && rig.enginePoseRevision != layer.displayedPoseRevision) {
+			layer.displayedPoseMs = static_cast<std::int64_t>(Util::MonotonicMs());
+			layer.displayedPoseRevision = rig.enginePoseRevision;
+		}
 		return allHaveBase;
 	}
 

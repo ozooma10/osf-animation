@@ -229,6 +229,13 @@ namespace OSF::Animation
 
 			std::vector<ozz::math::Float4x4>            blendFromPose;
 			std::vector<std::uint8_t>                   blendFromDriven;
+			std::vector<PoseMath::PoseVelocity>         blendFromVelocity;
+			std::vector<ozz::math::Float4x4>            prevDisplayedPose;
+			std::vector<std::uint8_t>                   prevDisplayedDriven;
+			std::uint64_t                               displayedPoseRevision{ 0 };
+			std::int64_t                                displayedPoseMs{ 0 };
+			std::int64_t                                prevDisplayedPoseMs{ 0 };
+			bool                                        hasPrevDisplayed{ false };
 			BlendSource::Prepared<ozz::math::Float4x4>  preparedBlendSource;
 			bool                                        blendFromValid{ false };
 			bool                                        blendFromDrivesLowerBody{ false };
@@ -244,6 +251,8 @@ namespace OSF::Animation
 
 		// Call before replacement teardown clears the binding.
 		void PrepareBlendSource();
+		// Captures per-joint local velocity from the previous composed frame for dead-blending.
+		void CaptureDisplayedVelocities(std::vector<PoseMath::PoseVelocity>& a_out) const;
 		// Blends scenePlacement across BlendPhase::kIn so offset-changing transitions never snap.
 		[[nodiscard]] ParticipantPlacement EffectiveScenePlacement() const;
 		// a_file is the clip spec: diagnostics, and the key a registered clip pose callback binds by.

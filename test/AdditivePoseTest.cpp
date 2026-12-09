@@ -683,5 +683,76 @@ int main()
 		Check(writes == std::vector<bool>{true, false, true, false}, "input-layer transitions occur once");
 	}
 
+	// Smoothstep easing and velocity-preserving dead-blending for responsive transitions.
+	{
+		Check(Near(SmoothStep(-0.5f), 0.0f) && Near(SmoothStep(0.0f), 0.0f) &&
+			Near(SmoothStep(0.5f), 0.5f) && Near(SmoothStep(1.0f), 1.0f) &&
+			Near(SmoothStep(1.5f), 1.0f) && Near(SmoothStep(std::numeric_limits<float>::quiet_NaN()), 0.0f),
+			"SmoothStep clamps cleanly and hits 0/0.5/1");
+		Check(SmoothStep(0.25f) < 0.25f && SmoothStep(0.75f) > 0.75f,
+			"SmoothStep eases gently out of 0 and into 1");
+
+		// Linear + angular velocity capture and exact C0/C1 continuity at t = 0.
+		const Matrix prev = Transform(AxisAngle(0.0f, 0.0f, 1.0f, 0.20f), 0.0f, 0.0f, 1.00f);
+		const Matrix curr = Transform(AxisAngle(0.0f, 0.0f, 1.0f, 0.30f), 0.0f, 0.0f, 1.02f);
+		const PoseVelocity vel = ComputePoseVelocity(prev.data(), curr.data(), 0.02f);
+		Check(Near(vel.vz, 1.0f, 1e-3f) && Near(vel.vx, 0.0f) && Near(vel.vy, 0.0f),
+			"linear velocity matches displacement/dt with zero drift on stationary axes");
+		Check(Near(vel.wz, 5.0f, 1e-2f) && Near(vel.wx, 0.0f, 1e-3f) && Near(vel.wy, 0.0f, 1e-3f),
+			"angular velocity matches rotation/dt around Z");
+
+		Matrix atZero{};
+		ExtrapolateDeadBlend(atZero.data(), curr.data(), vel, 0.0f, 0.28f);
+		Check(atZero == curr, "dead-blend extrapolation at t=0 preserves pose byte-for-byte");
+
+		Matrix early{};
+		ExtrapolateDeadBlend(early.data(), curr.data(), vel, 0.001f, 0.28f);
+		Check(Near((early[14] - curr[14]) / 0.001f, vel.vz, 0.05f),
+			"dead-blend extrapolation preserves outgoing linear velocity at t=0+");
+
+		// Reversal apex: outgoing moves upward (+1 m/s) while target immediately moves downward (-1 m/s).
+		// Dead-blending smoothly decelerates to a slight apex above 1.02 before reversing downward.
+		float peakZ = curr[14];
+		float prevZ = curr[14];
+		float maxStep = 0.0f;
+		constexpr float blendDur = 0.28f;
+		for (int step = 1; step <= 28; ++step) {
+			const float t = step * 0.01f;
+			Matrix ghost{}, incoming = Transform({}, 0.0f, 0.0f, curr[14] - 1.0f * t), blended{};
+			ExtrapolateDeadBlend(ghost.data(), curr.data(), vel, t, blendDur);
+			WriteOverrideTransition(blended.data(), incoming.data(), incoming.data(), ghost.data(),
+				SmoothStep(t / blendDur), 1.0f);
+			peakZ = std::max(peakZ, blended[14]);
+			maxStep = std::max(maxStep, std::abs(blended[14] - prevZ));
+			prevZ = blended[14];
+		}
+		Check(peakZ > curr[14] + 0.005f && peakZ < curr[14] + 0.06f,
+			"dead-blending creates a bounded weighty turnaround apex on velocity reversal");
+		Check(Near(prevZ, curr[14] - blendDur, 1e-3f) && maxStep < 0.025f,
+			"dead-blending arrives smoothly onto the moving target pose with no jump");
+
+		// Extreme spike / degenerate dt safely clamps and never produces non-finite values.
+		const Matrix teleport = Transform(AxisAngle(1.0f, 0.0f, 0.0f, 1.5f), 50.0f, 0.0f, 0.0f);
+		const PoseVelocity badDt = ComputePoseVelocity(prev.data(), teleport.data(), 0.0001f);
+		Check(!badDt.NonZero(), "tiny dt produces zero velocity");
+		const PoseVelocity spike = ComputePoseVelocity(prev.data(), teleport.data(), 0.016f);
+		Matrix clamped{};
+		ExtrapolateDeadBlend(clamped.data(), teleport.data(), spike, 1.0f, 0.28f);
+		Check(clamped[12] - teleport[12] <= 0.0601f && std::isfinite(clamped[0]),
+			"velocity spikes clamp to bounded coast distance");
+
+		// Prepared blend source preserves per-joint velocities across teardown.
+		OSF::Animation::BlendSource::Prepared<Matrix> preparedVel;
+		const std::vector<Matrix> poses{ curr };
+		const std::vector<std::uint8_t> driven{ 1 };
+		const std::vector<PoseVelocity> vels{ vel };
+		Check(preparedVel.Capture(poses, driven, &vels), "prepared source accepts velocities");
+		std::vector<Matrix> outPoses;
+		std::vector<std::uint8_t> outDriven;
+		std::vector<PoseVelocity> outVels;
+		Check(preparedVel.Consume(1, outPoses, outDriven, &outVels) && outVels.size() == 1 && Near(outVels[0].vz, vel.vz),
+			"prepared source hands off velocities intact");
+	}
+
 	return Finish("Additive pose");
 }
