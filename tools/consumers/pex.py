@@ -22,7 +22,7 @@ class Pex(NativePex):
   f={'name':name,'result':result,'parameters':params,'locals':locals_,'flags':flags,'instructions':instructions}
   self.functions.append(f);return f
  def read(self):
-  self.functions=[];self.members=[];self.variables=[];self.objects=[]
+  self.functions=[];self.members=[];self.variables=[];self.objects=[];self.parents=[]
   assert self.number('I')==0xFA57C0DE
   assert self.number('B')==3
   self.number('B');assert self.number('H')==4
@@ -35,7 +35,7 @@ class Pex(NativePex):
    for _ in range(self.number('H')):self.skip(4);self.skip(2*self.number('H'))
   self.skip(3*self.number('H'))
   for _ in range(self.number('H')):
-   obj=self.name();size=self.number('I');self.name();self.name();self.skip(5);self.name();self.objects.append(obj)
+   obj=self.name();size=self.number('I');parent=self.name();self.name();self.skip(5);self.name();self.objects.append(obj);self.parents.append(parent)
    for _ in range(self.number('H')):
     st=self.name()
     for _ in range(self.number('H')):
@@ -54,4 +54,4 @@ class Pex(NativePex):
     state=self.name()
     for _ in range(self.number('H')):self.function(self.name())
   assert self.pos==len(self.data),(self.pos,len(self.data))
-  return {'objects':self.objects,'functions':self.functions,'members':self.members,'variables':self.variables}
+  return {'objects':self.objects,'parents':self.parents,'functions':self.functions,'members':self.members,'variables':self.variables}

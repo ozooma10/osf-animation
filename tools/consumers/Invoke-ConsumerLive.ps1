@@ -30,7 +30,7 @@ $h = Join-Path $base 'OSF Test Harness'
 . "$h/scripts/Reports.ps1"
 
 $manifest = Get-Content -LiteralPath (Join-Path $here 'manifest.json') -Raw | ConvertFrom-Json
-$spec = $manifest.liveScenarios.$Scenario
+$spec = $manifest.liveScenarios.PSObject.Properties[$Scenario]?.Value
 if (-not $spec) { throw "Unknown scenario '$Scenario'; manifest defines: $(@($manifest.liveScenarios.PSObject.Properties.Name | Where-Object { $_ -ne 'comment' }) -join ', ')" }
 if (-not $UiPath) { $UiPath = Join-Path $base 'MO2/mods/OSF UI' }
 foreach ($required in $EnginePath, $UiPath) {
@@ -40,6 +40,14 @@ foreach ($required in $EnginePath, $UiPath) {
 function Resolve-WorkspacePath([string]$Relative) {
     if ([IO.Path]::IsPathRooted($Relative)) { return $Relative }
     return Join-Path $base $Relative
+}
+
+# The harness scripts run under strict mode, where reading an absent JSON
+# property throws; optional manifest step fields go through this instead.
+function Get-StepValue($Object, [string]$Name) {
+    $property = $Object.PSObject.Properties[$Name]
+    if ($property) { return $property.Value }
+    return $null
 }
 
 $lock = [IO.File]::Open((Join-Path $script:StateRoot 'runner.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
@@ -100,7 +108,8 @@ try {
             'copyTree' {
                 $from = Resolve-WorkspacePath $step.from
                 if (-not (Test-Path -LiteralPath $from)) { throw "copyTree source missing: $from" }
-                $to = if ($step.to) { Join-Path $mod $step.to } else { $mod }
+                $stepTo = Get-StepValue $step 'to'
+                $to = if ($stepTo) { Join-Path $mod $stepTo } else { $mod }
                 Copy-Tree $from $to
             }
             'copyFile' {
@@ -111,15 +120,18 @@ try {
                 Copy-Item -LiteralPath $from -Destination $to -Force
             }
             'expandCopy' {
-                $archive = if ($step.archiveGlob) {
-                    $matches2 = @(Get-ChildItem (Resolve-WorkspacePath $step.archiveGlob))
-                    if ($matches2.Count -ne 1) { throw "Expected exactly one archive for $($step.archiveGlob), found $($matches2.Count)" }
-                    $matches2[0].FullName
+                $archiveGlob = Get-StepValue $step 'archiveGlob'
+                $archive = if ($archiveGlob) {
+                    $candidates = @(Get-ChildItem (Resolve-WorkspacePath $archiveGlob))
+                    if ($candidates.Count -ne 1) { throw "Expected exactly one archive for $archiveGlob, found $($candidates.Count)" }
+                    $candidates[0].FullName
                 } else { Resolve-WorkspacePath $step.archive }
                 $expanded = Join-Path $script:Run.path ('expand-' + [IO.Path]::GetFileNameWithoutExtension($archive))
                 Expand-Archive -LiteralPath $archive -DestinationPath $expanded
-                $from = if ($step.inner) { Join-Path $expanded $step.inner } else { $expanded }
-                $to = if ($step.to) { Join-Path $mod $step.to } else { $mod }
+                $inner = Get-StepValue $step 'inner'
+                $from = if ($inner) { Join-Path $expanded $inner } else { $expanded }
+                $stepTo = Get-StepValue $step 'to'
+                $to = if ($stepTo) { Join-Path $mod $stepTo } else { $mod }
                 Copy-Tree $from $to
             }
             'enginePacks' {
@@ -134,16 +146,28 @@ try {
     $probeSource = Join-Path $here ('probes/' + $probe + '.psc')
     if (-not (Test-Path -LiteralPath $probeSource)) { throw "Probe source missing: $probeSource" }
     $compiler = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield\Tools\Papyrus Compiler\PapyrusCompiler.exe'
-    $imports = @((Join-Path $here 'probes'), (Join-Path $here 'probes/imports'), (Join-Path $mod 'Scripts/Source'), (Join-Path $repo 'dist/Scripts/Source'), (Join-Path $base 'PapyrusSource')) | Where-Object { Test-Path -LiteralPath $_ }
+    # Stubs generated from the exact staged .pex come first, so the probe's
+    # calls match the consumer version actually installed in this run.
+    $generatedStubs = Join-Path $script:Run.path 'compile-stubs'
+    $stubSources = @(Get-StepValue $spec 'compileStubs' | Where-Object { $_ } | ForEach-Object { Join-Path $mod $_ })
+    if ($stubSources.Count) {
+        foreach ($s in $stubSources) { if (-not (Test-Path -LiteralPath $s)) { throw "compileStubs source missing from staged mod: $s" } }
+        $python = (Get-Command python -ErrorAction SilentlyContinue) ?? (Get-Command py -ErrorAction Stop)
+        & $python.Source -I (Join-Path $here 'stubgen.py') $generatedStubs @stubSources *> (Join-Path $script:Run.path 'compile-stubs.log')
+        if ($LASTEXITCODE) { throw "Stub generation failed; see compile-stubs.log" }
+    }
+    $imports = @($generatedStubs, (Join-Path $here 'probes'), (Join-Path $here 'probes/imports'), (Join-Path $mod 'Scripts/Source'), (Join-Path $repo 'dist/Scripts/Source'), (Join-Path $base 'PapyrusSource')) | Where-Object { Test-Path -LiteralPath $_ }
     $probeOut = Join-Path $script:Run.path 'probe'
     [IO.Directory]::CreateDirectory($probeOut) | Out-Null
     $compileLog = Join-Path $script:Run.path 'probe-compile.log'
-    # The compiler implicitly imports its working directory; keep that the
-    # empty output folder so it never recurses into the repository.
-    Push-Location $probeOut
-    try {
-        & $compiler $probeSource -i=($imports -join ';') -o=$probeOut -f=(Join-Path $base 'PapyrusSource/Starfield_Papyrus_Flags.flg') *> $compileLog
-    } finally { Pop-Location }
+    $compilerArgs = @(
+        $probeSource
+        ('-i=' + ($imports -join ';'))
+        ('-o=' + $probeOut)
+        ('-f=' + (Join-Path $base 'PapyrusSource/Starfield_Papyrus_Flags.flg'))
+        '-ignorecwd'  # never treat the runner's working directory as an import root
+    )
+    & $compiler @compilerArgs *> $compileLog
     if ($LASTEXITCODE -or -not (Test-Path (Join-Path $probeOut ($probe + '.pex')))) { throw "Probe $probe failed to compile; see $compileLog" }
     Copy-Item (Join-Path $probeOut ($probe + '.pex')) (Join-Path $mod 'Scripts')
 

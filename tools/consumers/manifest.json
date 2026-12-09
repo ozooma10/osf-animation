@@ -201,6 +201,7 @@
     "Consumers": {
       "probe": "NexusAnimationCheck",
       "plugins": ["OSFAutonomous.esm"],
+      "compileStubs": ["Scripts/User/x2357aissactions.pex"],
       "steps": [
         { "kind": "writeNeutralScene" },
         { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },
