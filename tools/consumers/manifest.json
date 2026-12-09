@@ -226,6 +226,10 @@
     "Wide": {
       "probe": "WideAnimationCheck",
       "plugins": ["OSFAutonomous.esm", "OSFSeduce.esm", "OSFCompanions.esm", "OSFOutpostSiege.esm"],
+      "knownFailures": {
+        "seduce_playing": "OSF Intimacy/OSF Seduce skew, not the engine: Intimacy retired playerCutEntry (04e909d) and PROGRESSION_MANUAL (ae37e8e) that the installed Seduce still uses, so it rejects 8/12 Seduce nodes (REFUSED_NO_CONTENT). Found 2026-12-09.",
+        "seduce_owner": "Follows from seduce_playing: no encounter is created."
+      },
       "steps": [
         { "kind": "writeNeutralScene" },
         { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },
@@ -246,6 +250,10 @@
     "Hosts": {
       "probe": "HostCompareCheck",
       "plugins": ["Haters Body.esm", "OSFAutonomous.esm", "OSFSeduce.esm", "OSFCompanions.esm", "OSFOutpostSiege.esm"],
+      "knownFailures": {
+        "seduce_playing": "OSF Intimacy/OSF Seduce skew, not the engine: Intimacy retired playerCutEntry (04e909d) and PROGRESSION_MANUAL (ae37e8e) that the installed Seduce still uses, so it rejects 8/12 Seduce nodes (REFUSED_NO_CONTENT). Found 2026-12-09.",
+        "seduce_owner": "Follows from seduce_playing: no encounter is created."
+      },
       "steps": [
         { "kind": "writeNeutralScene" },
         { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },

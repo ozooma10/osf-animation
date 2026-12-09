@@ -32,7 +32,8 @@ $repo = Split-Path $PSScriptRoot -Parent
 $here = Join-Path $PSScriptRoot 'consumers'
 $manifest = Get-Content -LiteralPath (Join-Path $here 'manifest.json') -Raw | ConvertFrom-Json
 $allScenarios = @($manifest.liveScenarios.PSObject.Properties.Name | Where-Object { $_ -ne 'comment' })
-$Live = @($Live | Where-Object { $_ })
+# pwsh -File passes "A,B" as one string, so split it here as well.
+$Live = @($Live | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($Live -contains 'All') { $Live = $allScenarios }
 foreach ($s in $Live) { if ($s -notin $allScenarios) { throw "Unknown live scenario '$s'. Known: $($allScenarios -join ', ')" } }
 
@@ -95,8 +96,11 @@ try {
             Write-Host "=== Live scenario: $scenario ==="
             $scenarioArgs = @('-NoProfile', '-File', (Join-Path $here 'Invoke-ConsumerLive.ps1'), '-Scenario', $scenario, '-EnginePath', $EnginePath, '-ArtifactRoot', (Join-Path $run 'live'))
             if ($UiPath) { $scenarioArgs += @('-UiPath', $UiPath) }
-            & pwsh @scenarioArgs
-            $liveResults += [pscustomobject]@{ scenario = $scenario; passed = ($LASTEXITCODE -eq 0) }
+            $scenarioOutput = @(& pwsh @scenarioArgs 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+            $liveResults += [pscustomobject]@{
+                scenario = $scenario; passed = ($LASTEXITCODE -eq 0)
+                notes = @($scenarioOutput | Where-Object { $_ -match '^(KNOWN-FAILURE|NOW-PASSING): ' })
+            }
         }
     }
 
@@ -121,7 +125,10 @@ try {
     if ($Live) {
         $lines += '## Live scenarios'
         $lines += ''
-        foreach ($r in $liveResults) { $lines += "- $($r.scenario): $(if ($r.passed) { 'passed' } else { 'FAILED (see live/ artifacts)' })" }
+        foreach ($r in $liveResults) {
+            $lines += "- $($r.scenario): $(if ($r.passed) { 'passed' } else { 'FAILED (see live/ artifacts)' })"
+            foreach ($n in $r.notes) { $lines += "  - $n" }
+        }
         $lines += ''
     }
     $untested = @($manifest.consumers | Where-Object { -not $_.payload })

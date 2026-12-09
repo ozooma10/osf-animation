@@ -195,12 +195,27 @@ try {
     $lines = @(Get-Content -LiteralPath $observed)
     Copy-Item -LiteralPath $observed -Destination (Join-Path $script:Run.path 'consumer.log')
     $checks = @($lines | Where-Object { $_ -match '\] CHECK ' })
-    $bad = @($checks | Where-Object { $_ -notmatch ' True\s*$' })
     foreach ($l in $checks) { Add-Evidence 'consumer' $l @{ passed = ($l -match ' True\s*$') } }
+    # knownFailures: check name -> reason, for consumer-side breaks tracked
+    # elsewhere. They are reported, not failed; one that passes is flagged so
+    # its stale entry gets removed.
+    $known = Get-StepValue $spec 'knownFailures'
+    $knownNames = if ($known) { @($known.PSObject.Properties.Name) } else { @() }
+    $nameOf = { param($line) ([regex]::Match($line, '\] CHECK (\S+) ')).Groups[1].Value }
+    $failing = @($checks | Where-Object { $_ -notmatch ' True\s*$' })
+    $bad = @($failing | Where-Object { (& $nameOf $_) -notin $knownNames })
+    foreach ($l in $failing | Where-Object { (& $nameOf $_) -in $knownNames }) {
+        $n = & $nameOf $l
+        Write-Host "KNOWN-FAILURE: $Scenario/$n - $($known.$n)"
+    }
+    foreach ($l in $checks | Where-Object { $_ -match ' True\s*$' -and (& $nameOf $_) -in $knownNames }) {
+        Write-Host "NOW-PASSING: $Scenario/$(& $nameOf $l) - remove it from knownFailures"
+    }
     $expected = @(Select-String -Path $probeSource -Pattern 'Check\((?:logName|label),"([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value })
-    $actual = @($checks | ForEach-Object { ([regex]::Match($_, '\] CHECK (\S+) ')).Groups[1].Value })
+    $actual = @($checks | ForEach-Object { & $nameOf $_ })
     if (@(Compare-Object $expected $actual).Count -or $bad.Count) { throw ("[failed] " + $checks.Count + " checks recorded, failures: " + ($bad -join ' / ')) }
-    $outcome = 'passed'; $message = "$($checks.Count) consumer checks passed"
+    $knownCount = $failing.Count
+    $outcome = 'passed'; $message = "$($checks.Count - $knownCount) consumer checks passed$(if ($knownCount) { ", $knownCount known failures" })"
 } catch {
     $message = $_.Exception.Message
     if ($message.StartsWith('[failed]')) { $outcome = 'failed' }

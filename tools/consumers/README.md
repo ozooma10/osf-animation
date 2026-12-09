@@ -52,9 +52,27 @@ No game session; covers every consumer with a local payload:
 Background disposable game sessions through the sibling `OSF Test Harness`
 (private MO2 profile, pinned save fixture, console-launched compiled probe,
 `CHECK <name> <bool>` assertions). Scenario staging recipes and plugin lists
-live in `manifest.json` → `liveScenarios`; probe sources in `probes/`
-(compile-only stubs for scripts that ship no source in `probes/imports/` —
-never deploy those).
+live in `manifest.json` → `liveScenarios`; probe sources in `probes/`.
+
+Probes call consumer scripts that ship no source. Prefer `compileStubs` (a
+scenario lists the staged `.pex` files, and `stubgen.py` writes the stubs from
+them) over hand-written stubs in `probes/imports/`: a hand stub drifts when the
+consumer updates, and Papyrus then rejects the compiled call at runtime. Never
+deploy either kind.
+
+`knownFailures` maps a check name to the reason it fails for causes outside
+the engine (tracked elsewhere). Those checks are reported as `KNOWN-FAILURE`
+without failing the scenario; one that passes is reported as `NOW-PASSING` so
+the stale entry gets removed.
+
+Consumers can start their own scenes after load (Suit Protocol's automatic
+mode stows the player's helmet ~3s after every load). Probes call `Settle`,
+which requires 5s of continuous idle, before claiming actors.
+
+Launch from an interactive shell (a normal terminal). A sandboxed or service
+shell can stage everything and then fail when MO2 starts `sfse_loader.exe`
+from Program Files (access denied in `MO2/logs/mo_interface.log`), which
+leaves MO2 open and blocks the remaining scenarios.
 
 | Scenario  | Covers |
 | --- | --- |
