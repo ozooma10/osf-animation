@@ -99,6 +99,9 @@ namespace OSF::Scene
 		};
 		bool Replace(std::int32_t a_scene, std::string_view a_id, const std::vector<std::string>& a_roles,
 			const ReplaceOptions& a_options);
+		// Verified frame. Re-runs preparation/equipment (optionally under fade cover) on the active node/stage
+		// without restarting playback or emitting node lifecycle events.
+		bool RefreshPreparation(std::int32_t a_scene, bool a_covered);
 		// Matchmade handoff for the same cast. a_roles[i] constrains current participant i (GetParticipants order).
 		// A non-null a_anchor replaces the retained anchor reference for both the match and the handoff.
 		bool ReplaceByQuery(std::int32_t a_scene, const Matchmaking::TagQuery& a_query,

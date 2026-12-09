@@ -138,6 +138,7 @@ namespace OSF::Scene
 		e.node = std::string(a_node);
 		e.edge = std::string(a_edge);
 		e.trackPosition = std::string(a_trackPosition);
+		e.nativeOnly = (a_event == Event::kCoverBlack);
 		SceneEventRelay::GetSingleton().Dispatch(e);
 
 		if (a_event == Event::kNodeEnter) {

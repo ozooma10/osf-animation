@@ -431,6 +431,12 @@ namespace OSF::API::EngineServices
 				try {
 					return Scene::SceneRuntime::GetSingleton().SetSpeedRamped(handle, targetSpeed, durationSec);
 				} catch (...) { return false; }
+			},
+			[](std::int32_t handle, bool covered) {
+				if (!Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					return Scene::SceneRuntime::GetSingleton().RefreshPreparation(handle, covered);
+				} catch (...) { return false; }
 			} };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }

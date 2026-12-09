@@ -8,7 +8,8 @@ namespace OSF::API
 	{
 		Start,
 		Transition,
-		Stage
+		Stage,
+		Refresh
 	};
 	enum class PreparationOrigin : std::uint32_t { Caller, ManualEdge, TimedCue, PlaybackCompletion };
 	enum class PreparationDecision : std::uint32_t

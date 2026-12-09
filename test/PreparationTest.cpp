@@ -164,7 +164,7 @@ int main()
         raw += 50; clock.Advance(); c.Tick();
         CHECK(!c.PendingCount() && got == Outcome::TimedOut);
     }
-    for (auto kind : {Kind::Start, Kind::Transition, Kind::Stage}) {
+    for (auto kind : {Kind::Start, Kind::Transition, Kind::Stage, Kind::Refresh}) {
         Coordinator c{ [] { return 0; } }; std::vector<int> calls; int polls=0; Outcome result=Outcome::Failed;
         auto provider=c.Register({0,5000,
             [&](const Context& ctx, Phase phase) {
@@ -336,7 +336,7 @@ int main()
 
     // Final validation is a barrier for all four entry paths. The production coordinator
     // must never publish after a later provider, reconciliation, or guard changes state.
-    for (auto kind : {Kind::Start,Kind::Transition,Kind::Stage}) for (int fault=0;fault<13;++fault) {
+    for (auto kind : {Kind::Start,Kind::Transition,Kind::Stage,Kind::Refresh}) for (int fault=0;fault<13;++fault) {
         Coordinator c{ [] { return 0; } }; Token provider{}; int revision=1, validated{}, leases{}, commits{}, releases{}, finishes{};
         Outcome result=Outcome::Committed; std::vector<int> order;
         provider=c.Register({100,5000,[&](const Context&,Phase phase) {
@@ -394,6 +394,12 @@ int main()
 			c.Tick();
 			CHECK(commits==(drain==3) && polls==2*drain);
 		}
+	}
+	// Refresh resumes untouched source on preflight refusal, and terminates conservatively once applied or cancelled.
+	{
+		CHECK(OSF::Scene::MayResumePreparedSource(Kind::Refresh, false, false, false, false));
+		CHECK(!OSF::Scene::MayResumePreparedSource(Kind::Refresh, false, false, true, false));
+		CHECK(!OSF::Scene::MayResumePreparedSource(Kind::Refresh, false, true, false, false));
 	}
 	return OSF::Test::Finish("preparation");
 }

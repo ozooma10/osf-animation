@@ -12,6 +12,7 @@ namespace OSF::Scene
 		inline constexpr std::int32_t kSceneEnd = 0x10;
 		inline constexpr std::int32_t kSceneBegin = 0x20;
 		inline constexpr std::int32_t kNodeTransition = 0x40;
+		inline constexpr std::int32_t kCoverBlack = 0x80;
 		inline constexpr std::int32_t kAll = 0xFFFF;
 	}
 

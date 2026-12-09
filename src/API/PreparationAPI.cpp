@@ -6,6 +6,11 @@ namespace OSF::API::PreparationAPI
 {
 	namespace
 	{
+		static_assert(static_cast<std::uint32_t>(Preparation::Kind::Start) == static_cast<std::uint32_t>(PreparationKind::Start));
+		static_assert(static_cast<std::uint32_t>(Preparation::Kind::Transition) == static_cast<std::uint32_t>(PreparationKind::Transition));
+		static_assert(static_cast<std::uint32_t>(Preparation::Kind::Stage) == static_cast<std::uint32_t>(PreparationKind::Stage));
+		static_assert(static_cast<std::uint32_t>(Preparation::Kind::Refresh) == static_cast<std::uint32_t>(PreparationKind::Refresh));
+
 		PreparationContext View(const Preparation::Context& c, bool withResults = false)
 		{
 			PreparationContext view;

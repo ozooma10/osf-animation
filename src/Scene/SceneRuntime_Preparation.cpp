@@ -257,7 +257,7 @@ namespace OSF::Scene
 		// Past the budget the attempt proceeds and decodes whatever is still cold inline.
 		if (!p->clipsRequested) {
 			p->clipsRequested = true;
-			if (p->context.kind != Kind::Stage)
+			if (p->context.kind != Kind::Stage && p->context.kind != Kind::Refresh)
 				p->clipsWarm = WarmDestinationClips(p->plan, p->nodePlan, p->target, p->cast.size());
 			p->clipsWarmUntil = now + kClipWarmBudgetMs;
 		}
@@ -275,7 +275,7 @@ namespace OSF::Scene
 		hooks.preflight = [this, p] { return BuildPreparationPlan(p); };
 		hooks.apply = [this, p] {
 			// Exit effects precede entry equipment. A callback can cancel/reset before any target mutation.
-			if (p->context.kind != Kind::Start && p->context.kind != Kind::Stage) {
+			if (p->context.kind != Kind::Start && p->context.kind != Kind::Stage && p->context.kind != Kind::Refresh) {
 				p->exitFired = true;
 				Fire(p->context.scene, Event::kNodeExit, p->old.node, "exit");
 				if (!PreparationValid(p))
@@ -287,7 +287,14 @@ namespace OSF::Scene
 				for (auto& [provider, plan] : p->equipment) plan.Applied(outcomes);
 			if (result != ActorState::Status::Ok && p->failureReason.empty())
 				p->failureReason = "equipment application failed (status " + std::to_string(static_cast<unsigned>(result)) + ")";
-			return result == ActorState::Status::Ok;
+			if (result != ActorState::Status::Ok)
+				return false;
+			if (p->covered) {
+				Fire(p->context.scene, Event::kCoverBlack, p->context.toNode, "black", p->old.node);
+				if (!PreparationValid(p))
+					return false;
+			}
+			return true;
 		};
 		hooks.ready = [p] {
 			switch (CheckCast(p->cast, p->plan, p->target)) {
@@ -387,7 +394,8 @@ namespace OSF::Scene
 			}
 			return true;
 		};
-		if (p->context.kind != Kind::Start && p->context.kind != Kind::Stage && !actions(p->old.definition, p->old.participants, Registry::ActionPos::kExit))
+		if (p->context.kind != Kind::Start && p->context.kind != Kind::Stage && p->context.kind != Kind::Refresh &&
+			!actions(p->old.definition, p->old.participants, Registry::ActionPos::kExit))
 			return false;
 		// Required consumer claims precede optional gear and hides. Prior claims are released
 		// only by explicit exit actions or by the same provider's destination replacement.
@@ -428,7 +436,7 @@ namespace OSF::Scene
 				if (!hide(actor, apparel)) return false;
 		}
 		const auto beforeEntry = p->changes.size();
-		if (p->context.kind != Kind::Stage && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
+		if (p->context.kind != Kind::Stage && p->context.kind != Kind::Refresh && !actions(p->target, p->cast, Registry::ActionPos::kEnter))
 			return false;
 		std::vector<ActorState::Store::Change> gear;
 		if (p->defaults && p->target && !p->target->legacyScene.empty()) {
@@ -477,7 +485,15 @@ namespace OSF::Scene
 			return false;
 		}
 		const auto handle = p->context.scene;
-		if (p->context.kind == Kind::Stage) {
+		if (p->context.kind == Kind::Refresh) {
+			{
+				std::lock_guard l{ _lock };
+				const auto*     s = Resolve(handle);
+				if (!s || s->preparation != p || s->playbackId != p->old.playbackId)
+					return false;
+			}
+			p->published = p->old.playbackId;
+		} else if (p->context.kind == Kind::Stage) {
 			if (!Animation::GraphManager::GetSingleton().CommitSceneStage(p->cast, p->context.toStage, p->old.playbackId))
 				return false;
 			p->published = p->old.playbackId;
@@ -582,8 +598,8 @@ namespace OSF::Scene
 			Animation::GraphManager::GetSingleton().HoldForPreparation(p->cast.front(), p->published, p->covered);
 			if (p->context.kind == Kind::Start) {
 				CompleteStart(p->context.scene, p->context.toNode, p->cast, p->playerInputLock, p->fade, p->overrides);
-			} else if (p->context.kind == Kind::Stage) {
-				// An internal segment has no node-enter event to refresh the scene controls.
+			} else if (p->context.kind == Kind::Stage || p->context.kind == Kind::Refresh) {
+				// Internal segments and in-place refreshes keep the active node without emitting node lifecycle events.
 				if (!p->covered) NotifySceneObserver();
 			} else {
 				if (p->context.kind == Kind::Transition) {
@@ -687,6 +703,47 @@ namespace OSF::Scene
 		p->context.toStage = stage;
 		p->automatic = automatic;
 		return QueuePreparation(p);
+	}
+	bool SceneRuntime::RefreshPreparation(std::int32_t a_scene, bool a_covered)
+	{
+		auto p = std::make_shared<PreparedTransition>();
+		{
+			std::lock_guard l{ _lock };
+			auto*           s = Resolve(a_scene);
+			if (!s || !s->playbackId || s->participants.empty() || s->transitioning || s->preparation || s->cover)
+				return false;
+			p->old = s->MakeView();
+			p->cast = s->participants;
+			p->target = s->definition;
+			p->anchor = s->anchor;
+			p->anchorBase = s->anchorBase;
+			p->anchorRef = s->anchorRef;
+			s->transitioning = true;
+		}
+		const auto current = Animation::GraphManager::GetSingleton().GetScenePlayback(p->old.participants.front(), p->old.playbackId);
+		if (!current) {
+			std::lock_guard l{ _lock };
+			if (auto* s = Resolve(a_scene); s && !s->preparation && !s->cover &&
+				s->playbackId == p->old.playbackId && s->node == p->old.node)
+				s->transitioning = false;
+			return false;
+		}
+		p->context.scene = a_scene;
+		p->context.kind = Kind::Refresh;
+		p->context.origin = Origin::Caller;
+		p->context.fromNode = p->context.toNode = p->old.node;
+		p->context.fromStage = p->context.toStage = current->stage;
+		p->automatic = false;
+		p->covered = a_covered;
+		p->defaults = false;
+		if (!QueuePreparation(p)) {
+			std::lock_guard l{ _lock };
+			if (auto* s = Resolve(a_scene); s && !s->preparation && !s->cover &&
+				s->playbackId == p->old.playbackId && s->node == p->old.node)
+				s->transitioning = false;
+			return false;
+		}
+		return true;
 	}
 	void SceneRuntime::ResetPreparation()
 	{

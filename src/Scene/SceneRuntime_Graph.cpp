@@ -227,7 +227,8 @@ namespace OSF::Scene
 	bool SceneRuntime::PreparePlayback(const std::shared_ptr<PreparedTransition>& p)
 	{
 		OSF_PROFILE_SCOPE("Scene.PreparePlayback");
-		if (p->context.kind == Preparation::Kind::Stage) return true; // this session already owns every segment
+		if (p->context.kind == Preparation::Kind::Stage || p->context.kind == Preparation::Kind::Refresh)
+			return true; // this session already owns its active playback timeline
 		if (p->cast.empty() || !PreparationValid(p)) return false;
 		// Definitions and destination cast are pinned by the attempt. No slot identity or
 		// alignment state changes until the prepared resources pass final admission.

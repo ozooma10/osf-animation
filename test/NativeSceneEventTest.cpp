@@ -341,9 +341,9 @@ int main()
 		NativeSceneEventRegistry registry;
 		std::vector<std::string> received;
 		const auto token = registry.Register([](const OSFSceneEvent* e, void* context) {
-			static_cast<std::vector<std::string>*>(context)->push_back(std::format("{}:{}:{}:{}",
-				e->eventType, e->node, e->edge, e->cause));
-		}, &received, 42, SceneEventType::kSceneEnd | SceneEventType::kNodeTransition);
+			static_cast<std::vector<std::string>*>(context)->push_back(std::format("{}:{}:{}:{}:{}",
+				e->eventType, e->node, e->edge, e->anchor, e->cause));
+		}, &received, 42, SceneEventType::kSceneEnd | SceneEventType::kNodeTransition | SceneEventType::kCoverBlack);
 		CHECK(token != 0);
 		OSF::Scene::SceneEvent event;
 		event.detectedNs = 123456789;
@@ -355,7 +355,12 @@ int main()
 		}
 		event.event = OSF::Scene::Event::kNodeTransition; event.node = "new/entry"; event.edge = "old/entry"; event.cause = -1;
 		CHECK(registry.Dispatch(NativeEventPayload(event)) == 0);
-		CHECK(received == std::vector<std::string>({ "16:old/entry::0", "16:old/entry::1", "16:old/entry::2", "64:new/entry:old/entry:-1" }));
+		event.event = OSF::Scene::Event::kCoverBlack; event.node = "new/entry"; event.edge = "old/entry"; event.trackPosition = "black"; event.cause = -1;
+		CHECK(registry.Dispatch(NativeEventPayload(event)) == 0);
+		CHECK(received == std::vector<std::string>({
+			"16:old/entry:::0", "16:old/entry:::1", "16:old/entry:::2",
+			"64:new/entry:old/entry::-1", "128:new/entry:old/entry:black:-1"
+		}));
 	}
 	TestLoadBeginFaceRelease();
 	TestFilterMaskAndUnregister();

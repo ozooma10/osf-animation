@@ -243,6 +243,9 @@ namespace OSF::API
 		// Game thread. Smoothly ramp scene speed to targetSpeed over durationSec (0 snaps immediately).
 		// Retained across transitions; canceled by SetSceneSpeed. Rejects negative or non-finite values.
 		bool (*SetSceneSpeedRamped)(std::int32_t handle, float targetSpeed, float durationSec);
+		// Verified frame. Re-run H3/H2 preparation (optionally under fade cover) on the active node/stage
+		// without restarting playback or emitting node exit/transition/enter events.
+		bool (*RefreshScenePreparation)(std::int32_t handle, bool covered);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

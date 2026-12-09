@@ -14,7 +14,7 @@
 namespace OSF::Preparation
 {
     using Token = std::uint64_t;
-    enum class Kind : std::uint32_t { Start, Transition, Stage };
+    enum class Kind : std::uint32_t { Start, Transition, Stage, Refresh };
     enum class Origin : std::uint32_t { Caller, ManualEdge, TimedCue, PlaybackCompletion };
     enum class Phase : std::uint32_t { Plan, Ready, Commit };
     enum class Decision : std::uint32_t { Approve, Pending, Veto };

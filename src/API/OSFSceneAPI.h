@@ -180,6 +180,7 @@ namespace OSF::API
 		inline constexpr std::int32_t kSceneEnd = 0x10;
 		inline constexpr std::int32_t kSceneBegin = 0x20;
 		inline constexpr std::int32_t kNodeTransition = 0x40; // node=new global ID, edge=previous global ID
+		inline constexpr std::int32_t kCoverBlack = 0x80;     // native-only: covered transition/refresh applied under full black
 		inline constexpr std::int32_t kAll = 0xFFFF;
 	}
 

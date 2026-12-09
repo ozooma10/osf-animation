@@ -180,9 +180,9 @@ namespace OSF::Scene
 			OSF_PROFILE_SCOPE("Scene.Relay.Native");
 			API::DispatchNativeSceneEvent(a_event);
 		}
-		// Opt-in cues stop before collecting VM targets or allocating a Papyrus payload.
+		// Opt-in cues and native-only cover notifications stop before collecting VM targets or allocating a Papyrus payload.
 		// Lifecycle events retain their ordinary delivery regardless of this internal flag.
-		if (a_event.event == Event::kCue && a_event.nativeOnly) {
+		if (a_event.nativeOnly && (a_event.event == Event::kCue || a_event.event == Event::kCoverBlack)) {
 			return;
 		}
 
