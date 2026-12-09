@@ -74,6 +74,7 @@ namespace OSF::Scene
 		bool Stop(std::int32_t a_scene);
 		bool StopForActor(RE::Actor* a_actor);
 		bool SetSpeed(std::int32_t a_scene, float a_speed);
+		bool SetSpeedRamped(std::int32_t a_scene, float a_targetSpeed, float a_durationSec);
 		float GetSpeed(std::int32_t a_scene);
 		bool TogglePause(std::int32_t a_scene);
 		// Game thread. Caller policy for every node; retained across transitions.
@@ -157,6 +158,7 @@ namespace OSF::Scene
 			float        time = 0.0f;
 			float        duration = 0.0f;
 			float        speed = 0.0f;
+			std::int32_t loopIndex = 0;
 		};
 		bool ReadPlaybackTime(std::int32_t a_scene, PlaybackTimeSnapshot& a_out);
 
@@ -197,6 +199,8 @@ namespace OSF::Scene
 		// Frame drain only, once per frame: admits waiting transitions, advances the preparation
 		// coordinator and drives transition covers.
 		void TickPreparation();
+		// Frame drain only, once per frame: advances active smooth speed ramps.
+		void TickSpeedRamps();
 
 		std::string LegacyEventNode(std::int32_t handle, std::string_view node);
 
@@ -284,6 +288,7 @@ namespace OSF::Scene
 			bool                    alignFine = false;
 			float                   loopScale = 1.0f;
 			SceneSpeed              speed;
+			SceneSpeedRamp          speedRamp;
 			std::optional<Animation::WorldPlacementMode> worldPlacement;
 			bool                    autoAdvance = true;
 			bool                    singleStage = false;
@@ -492,5 +497,6 @@ namespace OSF::Scene
 		std::deque<std::int32_t> _retiredHandles;
 		std::uint16_t     _nextGen = 1;
 		Animation::PlaybackSinkId _playbackSinkId = 0;
+		std::atomic<bool> _hasActiveSpeedRamps{ false };
 	};
 }

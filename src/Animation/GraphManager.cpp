@@ -740,7 +740,8 @@ namespace OSF::Animation
 			const auto snapshot = scene->GetPlaybackSnapshot();
 			return SynchronizedPlaybackState{
 				snapshot.time, snapshot.duration, snapshot.speed, static_cast<int32_t>(snapshot.stage),
-				scene->playbackId, scene->anchorPos, scene->anchorHeading, static_cast<int32_t>(scene->stages.size())
+				scene->playbackId, scene->anchorPos, scene->anchorHeading, static_cast<int32_t>(scene->stages.size()),
+				snapshot.loopIndex
 			};
 		});
 	}

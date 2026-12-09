@@ -97,6 +97,7 @@ namespace OSF::Animation
 			RE::NiPoint3 anchorPos{};
 			float anchorHeading = 0.0f;
 			int32_t      stageCount = 0;
+			int32_t      loopIndex = 0;
 		};
 
 		std::optional<SynchronizedPlaybackState> GetScenePlayback(RE::Actor* a_actor, PlaybackId a_expectedPlayback = 0);

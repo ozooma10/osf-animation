@@ -27,6 +27,7 @@ namespace OSF::API
 		float time{0.0f};
 		float duration{0.0f};
 		float speed{0.0f};
+		std::int32_t loopIndex{0};
 	};
 
 	struct AudioChannelOptions {
@@ -239,6 +240,9 @@ namespace OSF::API
 		// Game thread. Override this session's scene-control capability mask across transitions.
 		// Zero disables OSF scene controls; unknown bits are rejected. Retained across handoffs.
 		bool (*SetSceneControlCapabilities)(std::int32_t handle, std::uint32_t capabilities, bool locked);
+		// Game thread. Smoothly ramp scene speed to targetSpeed over durationSec (0 snaps immediately).
+		// Retained across transitions; canceled by SetSceneSpeed. Rejects negative or non-finite values.
+		bool (*SetSceneSpeedRamped)(std::int32_t handle, float targetSpeed, float durationSec);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

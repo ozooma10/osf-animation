@@ -1449,5 +1449,45 @@ int main()
 		Check(clamped.GetPlaybackSnapshot().time < 1.0f && clamped.GetPlaybackSnapshot().time > 0.999f,
 			"oversized startTime clamps just inside duration without immediate wrap");
 	});
+	Run("playback snapshot reports 0-based loopIndex across wraps and stage resets", [] {
+		PlaybackSession s;
+		s.stages = { Segment(1.0f, 0), Segment(1.0f, 0) };
+		Check(s.SetSegment(0) != 0, "looping stage initializes");
+		Check(s.GetPlaybackSnapshot().loopIndex == 0, "loopIndex starts at zero");
+		s.Advance(&s, 0.75f);
+		Check(s.GetPlaybackSnapshot().loopIndex == 0, "loopIndex stays zero before first wrap");
+		s.Advance(&s, 0.50f);
+		Check(s.GetPlaybackSnapshot().loopIndex == 1, "loopIndex increments after first wrap");
+		s.Advance(&s, 2.10f);
+		Check(s.GetPlaybackSnapshot().loopIndex == 3, "multi-wrap advance accumulates loopIndex");
+		Check(s.SetSegment(1) != 0, "changing stage resets loopIndex");
+		Check(s.GetPlaybackSnapshot().loopIndex == 0, "new stage starts at loopIndex zero");
+	});
+	Run("SceneSpeedRamp interpolates linearly, clamps bounds, and cancels cleanly", [] {
+		using OSF::Scene::SceneSpeedRamp;
+		SceneSpeedRamp ramp;
+		Check(!ramp.Start(1.0f, -0.5f, 100, 0.4f), "negative target speed is rejected");
+		Check(!ramp.Start(1.0f, 1.5f, 100, -0.1f), "negative duration is rejected");
+		Check(!ramp.Start(1.0f, std::numeric_limits<float>::quiet_NaN(), 100, 0.4f), "NaN target is rejected");
+		Check(!ramp.Start(1.0f, 1.5f, 100, std::numeric_limits<float>::infinity()), "Inf duration is rejected");
+
+		Check(ramp.Start(1.0f, 1.0f, 100, 0.4f) && !ramp.active, "equal start and target snaps without arming");
+		Check(ramp.Start(1.0f, 2.0f, 100, 0.0f) && !ramp.active, "zero duration snaps without arming");
+		Check(ramp.Start(0.8f, 1.6f, 1000, 0.4f) && ramp.active, "positive duration arms ramp");
+		const auto atStart = ramp.Advance(1000);
+		Near(atStart.speed, 0.8f, "same-frame advance stays at start speed");
+		Check(!atStart.finished && ramp.active, "ramp stays active at start");
+		const auto half = ramp.Advance(1200);
+		Near(half.speed, 1.2f, "midpoint reaches halfway linearly");
+		Check(!half.finished && ramp.active, "ramp stays active at midpoint");
+		const auto end = ramp.Advance(1400);
+		Near(end.speed, 1.6f, "end hits exact target speed");
+		Check(end.finished && !ramp.active, "ramp deactivates at completion");
+
+		Check(ramp.Start(1.0f, 250.0f, 2000, 0.2f) && ramp.active && ramp.to == 100.0f,
+			"target speed clamps to engine maximum");
+		ramp.Cancel();
+		Check(!ramp.active, "Cancel immediately disarms an active ramp");
+	});
 	return OSF::Test::Finish("Playback session");
 }

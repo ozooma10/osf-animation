@@ -68,9 +68,13 @@ namespace OSF::Maintenance
 					// One frame-time step per frame; every deadline below reads the same value.
 					Util::FrameTime::Get().Advance();
 					Serialization::SaveSafety::Tick();
-					// Pending scene preparation advances once per frame, after the queued commands
-					// and still on the drain its provider callbacks require.
-					Util::NativeMainThreadQueue::Drain([] { Scene::SceneRuntime::GetSingleton().TickPreparation(); });
+					// Pending scene preparation and smooth speed ramps advance once per frame, after
+					// the queued commands and still on the drain provider callbacks require.
+					Util::NativeMainThreadQueue::Drain([] {
+						auto& rt = Scene::SceneRuntime::GetSingleton();
+						rt.TickPreparation();
+						rt.TickSpeedRamps();
+					});
 					API::HostRequirements::Tick();
 					Audio::SoundService::GetSingleton().TickRoleEmitters();
 				}

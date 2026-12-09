@@ -2,6 +2,11 @@
 
 #include "Animation/Scene.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
 namespace OSF::Scene
 {
 	struct WorldAnchor
@@ -31,6 +36,61 @@ namespace OSF::Scene
 		}
 		float ToggleValue() const { return value > 0.0f ? 0.0f : (prePause > 0.0f ? prePause : 1.0f); }
 		void Apply(Animation::PlaybackPlan& a_plan) const { a_plan.speed = value; }
+	};
+
+	// Frame-clocked linear speed ramp; zero allocations per frame and hitch-bounded via Util::FrameTime.
+	struct SceneSpeedRamp
+	{
+		bool          active = false;
+		float         from = 1.0f;
+		float         to = 1.0f;
+		std::uint64_t startMs = 0;
+		std::uint64_t durationMs = 0;
+
+		void Cancel() noexcept { active = false; }
+
+		bool Start(float a_current, float a_target, std::uint64_t a_nowMs, float a_durationSec) noexcept
+		{
+			if (!std::isfinite(a_current) || !std::isfinite(a_target) || a_target < 0.0f ||
+				!std::isfinite(a_durationSec) || a_durationSec < 0.0f) {
+				return false;
+			}
+			const float clampedFrom = std::clamp(a_current, 0.0f, 100.0f);
+			const float clampedTo = std::clamp(a_target, 0.0f, 100.0f);
+			const double rawMs = static_cast<double>(a_durationSec) * 1000.0;
+			const auto durMs = rawMs >= static_cast<double>(std::numeric_limits<std::uint64_t>::max())
+				? std::numeric_limits<std::uint64_t>::max()
+				: static_cast<std::uint64_t>(std::llround(rawMs));
+			from = clampedFrom;
+			to = clampedTo;
+			startMs = a_nowMs;
+			durationMs = durMs;
+			active = durMs > 0 && clampedFrom != clampedTo;
+			return true;
+		}
+
+		struct Step
+		{
+			float speed = 1.0f;
+			bool  finished = true;
+		};
+
+		Step Advance(std::uint64_t a_nowMs) noexcept
+		{
+			if (!active) {
+				return { to, true };
+			}
+			if (a_nowMs <= startMs) {
+				return { from, false };
+			}
+			const std::uint64_t elapsed = a_nowMs - startMs;
+			if (elapsed >= durationMs || durationMs == 0) {
+				active = false;
+				return { to, true };
+			}
+			const float t = static_cast<float>(static_cast<double>(elapsed) / static_cast<double>(durationMs));
+			return { from + (to - from) * t, false };
+		}
 	};
 
 	// Identity, rather than role position, owns the original transform across role swaps.

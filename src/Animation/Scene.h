@@ -333,6 +333,7 @@ class PlaybackSession : public std::enable_shared_from_this<PlaybackSession>
 			float speed;
 			uint32_t stage;
 			std::uint64_t stageRevision;
+			int32_t loopIndex = 0;
 		};
 
 		std::mutex lock;

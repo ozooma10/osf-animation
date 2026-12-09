@@ -5,7 +5,9 @@
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
 #include "Input/PlaybackSpeedStep.h"
+#include "Profiling/Profile.h"
 #include "Registry/ContentRegistry.h"
+#include "Util/MonotonicClock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -337,6 +339,7 @@ namespace OSF::Scene
 			std::lock_guard l{ _lock };
 			auto* s = Resolve(a_scene);
 			if (!s || s->participants.empty()) return false;
+			s->speedRamp.Cancel();
 			next = s->speed;
 			next.Set(a_speed);
 			if (!s->playbackId) {
@@ -352,8 +355,80 @@ namespace OSF::Scene
 		std::lock_guard l{ _lock };
 		auto* s = Resolve(a_scene);
 		if (!s || s->playbackId != playbackId) return false;
+		s->speedRamp.Cancel();
 		s->speed = next;
 		return true;
+	}
+
+	bool SceneRuntime::SetSpeedRamped(std::int32_t a_scene, float a_targetSpeed, float a_durationSec)
+	{
+		if (!std::isfinite(a_targetSpeed) || a_targetSpeed < 0.0f ||
+			!std::isfinite(a_durationSec) || a_durationSec < 0.0f) {
+			return false;
+		}
+		if (a_durationSec == 0.0f) {
+			return SetSpeed(a_scene, a_targetSpeed);
+		}
+		const auto now = Util::FrameTime::Get().ActiveNow();
+		bool       snapImmediate = false;
+		{
+			std::lock_guard l{ _lock };
+			auto* s = Resolve(a_scene);
+			if (!s || s->participants.empty()) return false;
+			SceneSpeedRamp ramp;
+			if (!ramp.Start(s->speed.value, a_targetSpeed, now, a_durationSec)) {
+				return false;
+			}
+			if (!ramp.active) {
+				snapImmediate = true;
+			} else {
+				if (ramp.to <= 0.0f && s->speed.value > 0.0f) {
+					s->speed.prePause = s->speed.value;
+				}
+				s->speedRamp = ramp;
+				_hasActiveSpeedRamps.store(true, std::memory_order_release);
+				return true;
+			}
+		}
+		return snapImmediate ? SetSpeed(a_scene, a_targetSpeed) : false;
+	}
+
+	void SceneRuntime::TickSpeedRamps()
+	{
+		if (!_hasActiveSpeedRamps.load(std::memory_order_acquire)) {
+			return;
+		}
+		OSF_PROFILE_SCOPE("Scene.TickSpeedRamps");
+		const auto now = Util::FrameTime::Get().ActiveNow();
+		struct PendingUpdate
+		{
+			RE::Actor*            actor;
+			Animation::PlaybackId playbackId;
+			float                 speed;
+		};
+		std::vector<PendingUpdate> updates;
+		{
+			std::lock_guard l{ _lock };
+			bool anyActive = false;
+			for (auto& s : _slots) {
+				if (s.generation == 0 || s.ended || !s.speedRamp.active) {
+					continue;
+				}
+				const auto step = s.speedRamp.Advance(now);
+				s.speed.value = std::clamp(step.speed, 0.0f, 100.0f);
+				if (s.playbackId && !s.participants.empty()) {
+					updates.push_back({ s.participants.front(), s.playbackId, s.speed.value });
+				}
+				if (s.speedRamp.active) {
+					anyActive = true;
+				}
+			}
+			_hasActiveSpeedRamps.store(anyActive, std::memory_order_release);
+		}
+		auto& gm = Animation::GraphManager::GetSingleton();
+		for (const auto& u : updates) {
+			gm.SetPlaybackSpeed(u.actor, u.playbackId, u.speed);
+		}
 	}
 
 	float SceneRuntime::GetSpeed(std::int32_t a_scene)
@@ -570,6 +645,7 @@ namespace OSF::Scene
 		a_out.time = state->time;
 		a_out.duration = state->duration;
 		a_out.speed = state->speed;
+		a_out.loopIndex = state->loopIndex;
 		return true;
 	}
 
@@ -631,6 +707,7 @@ namespace OSF::Scene
 			}
 			_slots.clear();
 			_retiredHandles.clear();
+			_hasActiveSpeedRamps.store(false, std::memory_order_relaxed);
 		}
 		// Load teardown suppresses SCENE_END, so destroy props here while actor roots are valid.
 		for (auto& prop : props) {

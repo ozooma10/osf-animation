@@ -415,12 +415,21 @@ namespace OSF::API::EngineServices
 					out->time = snapshot.time;
 					out->duration = snapshot.duration;
 					out->speed = snapshot.speed;
+					out->loopIndex = snapshot.loopIndex;
 					return true;
 				} catch (...) { return false; }
 			},
 			[](std::int32_t handle, std::uint32_t capabilities, bool locked) {
 				try {
 					return Scene::SceneRuntime::GetSingleton().SetControlCapabilities(handle, capabilities, locked);
+				} catch (...) { return false; }
+			},
+			[](std::int32_t handle, float targetSpeed, float durationSec) {
+				if (!std::isfinite(targetSpeed) || targetSpeed < 0.0f ||
+					!std::isfinite(durationSec) || durationSec < 0.0f)
+					return false;
+				try {
+					return Scene::SceneRuntime::GetSingleton().SetSpeedRamped(handle, targetSpeed, durationSec);
 				} catch (...) { return false; }
 			} };
 	}

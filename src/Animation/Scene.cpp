@@ -271,7 +271,7 @@ namespace OSF::Animation
 	PlaybackSession::PlaybackSnapshot PlaybackSession::GetPlaybackSnapshot()
 	{
 		std::scoped_lock l{ lock };
-		return { clock.time, duration, speed.load(std::memory_order_relaxed), currentSegment, contactTracking.stageRevision };
+		return { clock.time, duration, speed.load(std::memory_order_relaxed), currentSegment, contactTracking.stageRevision, stageLoops };
 	}
 
 	uint32_t PlaybackSession::CurrentSegment()
