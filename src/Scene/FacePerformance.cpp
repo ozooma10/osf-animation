@@ -1,6 +1,7 @@
 #include "Scene/FacePerformance.h"
 
 #include "Scene/SceneEventRelay.h"
+#include "Scene/SceneRuntime.h"
 #include "RE/B/BGSKeyword.h"
 #include "Util/OptionalRelocation.h"
 
@@ -15,7 +16,6 @@ namespace OSF::Scene::FacePerformance
 		GetController getController{};
 		SetArchetype setArchetype{};
 		RefreshArchetype refreshArchetype{};
-		constexpr std::string_view kPrefix = "osf.face.";
 
 		// 1.16.244 Actor.ChangeAnimFaceArchetype calls 100510 to replace actor keywords,
 		// then 100511 to resolve them. That resolver submits the keyword editor ID to 102388.
@@ -26,27 +26,13 @@ namespace OSF::Scene::FacePerformance
 			return *reinterpret_cast<const RE::BSFixedString*>(a_controller + 0x3B0);
 		}
 
-		struct Track
-		{
-			std::int32_t scene;
-			std::string node;
-			RE::Actor* identity;
-			Controller* controller;
-			RE::BSFixedString previous;
-			RE::BSFixedString applied;
-			bool yielded{};
-		};
-		struct State
-		{
-			std::mutex                                mutex;
-			std::unordered_map<RE::TESFormID, Track> tracks;
-		};
+		using Store = detail::ChannelStore<RE::TESFormID, RE::Actor*, Controller*, RE::BSFixedString>;
 
-		State& TracksState()
+		Store& FaceStore()
 		{
-			// Process lifetime: Track holds RE::BSFixedString and must not run during DLL_PROCESS_DETACH.
-			static auto* const state = new State();
-			return *state;
+			// Process lifetime: tracks hold RE::BSFixedString and must not run during DLL_PROCESS_DETACH.
+			static auto* const store = new Store();
+			return *store;
 		}
 
 		Controller* ControllerFor(RE::Actor* a_actor)
@@ -59,77 +45,92 @@ namespace OSF::Scene::FacePerformance
 			return getController(a_actor->currentProcess, a_actor);
 		}
 
-		bool Owns(const Track& a_track, Controller* a_controller)
-		{
-			return detail::Owns(a_track, a_controller, Active);
-		}
-
-		void Restore(RE::TESFormID a_id, const Track& a_track)
+		void RestoreActor(RE::TESFormID a_id, const Store::ActorTrack& a_track)
 		{
 			auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
 			auto* controller = actor == a_track.identity ? ControllerFor(actor) : nullptr;
-			if (!Owns(a_track, controller)) {
-				REX::INFO("[Face] released scene={:#010x} actor={:08X} superseded or unloaded", a_track.scene, a_id);
+			if (!detail::Owns(a_track, controller, Active)) {
+				if (a_track.lastScene != 0) {
+					REX::INFO("[Face] released scene={:#010x} actor={:08X} superseded or unloaded", a_track.lastScene, a_id);
+				} else {
+					REX::INFO("[Face] released actor={:08X} superseded or unloaded", a_id);
+				}
 				return;
 			}
 			const bool accepted = setArchetype(actor->currentProcess, actor, a_track.previous);
 			const auto* after = ControllerFor(actor);
 			if (accepted && after == controller && Active(after) == a_track.previous) {
-				REX::INFO("[Face] restored scene={:#010x} actor={:08X} previous='{}' active='{}'",
-					a_track.scene, a_id, a_track.previous.c_str(), Active(after).c_str());
+				if (a_track.lastScene != 0) {
+					REX::INFO("[Face] restored scene={:#010x} actor={:08X} previous='{}' active='{}'",
+						a_track.lastScene, a_id, a_track.previous.c_str(), Active(after).c_str());
+				} else {
+					REX::INFO("[Face] restored actor={:08X} previous='{}' active='{}'",
+						a_id, a_track.previous.c_str(), Active(after).c_str());
+				}
 			} else {
-				REX::WARN("[Face] restore refused scene={:#010x} actor={:08X} previous='{}'",
-					a_track.scene, a_id, a_track.previous.c_str());
+				if (a_track.lastScene != 0) {
+					REX::WARN("[Face] restore refused scene={:#010x} actor={:08X} previous='{}'",
+						a_track.lastScene, a_id, a_track.previous.c_str());
+				} else {
+					REX::WARN("[Face] restore refused actor={:08X} previous='{}'",
+						a_id, a_track.previous.c_str());
+				}
 			}
 		}
 
-		void Apply(const SceneEvent& a_event)
+		struct RuntimeBackend
 		{
-			auto* actor = a_event.actor;
-			auto* controller = ControllerFor(actor);
-			if (!controller) return;
-			const auto editorID = std::string_view(a_event.cue).substr(kPrefix.size());
-			if (!editorID.starts_with("AnimFaceArchetype")) return;
-			auto* keyword = RE::TESForm::LookupByEditorID<RE::BGSKeyword>(RE::BSFixedString(editorID));
-			if (!keyword || keyword->formEditorID.empty()) {
-				REX::WARN("[Face] unknown keyword '{}'", editorID);
-				return;
-			}
-			const auto id = actor->GetFormID();
-			const RE::BSFixedString desired(keyword->formEditorID.c_str());
-			RE::BSFixedString previous = Active(controller);
-			auto& tracks = TracksState().tracks;
-			if (!tracks.contains(id) && previous.empty()) {
+			const RE::BSFixedString& (*readActive)(const Controller*) = &Active;
+
+			Controller* controllerFor(RE::Actor* a_actor) const { return ControllerFor(a_actor); }
+			RE::Actor*  lookupActor(RE::TESFormID a_id) const { return RE::TESForm::LookupByID<RE::Actor>(a_id); }
+
+			void refreshBaseline(RE::Actor* a_actor) const
+			{
 				// The asset resolver compares the requested C string against "AnimFaceArchetype".
 				// Its null-string path is unsafe. Let vanilla resolve the actor's own keywords
 				// (or its Neutral fallback) before taking ownership of an uninitialized face.
-				refreshArchetype(actor);
-				controller = ControllerFor(actor);
-				previous = controller ? Active(controller) : RE::BSFixedString{};
-				if (previous.empty()) {
-					REX::WARN("[Face] skipped actor={:08X}: vanilla could not resolve a baseline", id);
-					return;
+				refreshArchetype(a_actor);
+			}
+
+			void onMissingBaseline(RE::TESFormID a_id) const
+			{
+				REX::WARN("[Face] skipped actor={:08X}: vanilla could not resolve a baseline", a_id);
+			}
+
+			void onResolvedBaseline(RE::TESFormID a_id, const RE::BSFixedString& a_previous) const
+			{
+				REX::INFO("[Face] vanilla baseline actor={:08X} active='{}'", a_id, a_previous.c_str());
+			}
+
+			bool apply(RE::Actor* a_actor, Controller* a_controller, const RE::BSFixedString& a_desired) const
+			{
+				const bool accepted = setArchetype(a_actor->currentProcess, a_actor, a_desired);
+				const auto* after = ControllerFor(a_actor);
+				if (!accepted || after != a_controller || Active(after) != a_desired) {
+					REX::WARN("[Face] refused actor={:08X} target='{}'", a_actor->GetFormID(), a_desired.c_str());
+					return false;
 				}
-				REX::INFO("[Face] vanilla baseline actor={:08X} active='{}'", id, previous.c_str());
+				REX::DEBUG("[Face] applied actor={:08X} active='{}'", a_actor->GetFormID(), Active(after).c_str());
+				return true;
 			}
-			auto [it, fresh] = tracks.try_emplace(id, a_event.scene, a_event.node, actor, controller,
-				previous, previous);
-			auto& track = it->second;
-			if (track.scene != a_event.scene || track.node != a_event.node) return;
-			if (track.identity != actor || !Owns(track, controller)) {
-				track.yielded = true; // another owner changed the face; yield for the rest of this node
-				return;
+
+			void restore(RE::TESFormID a_id, const Store::ActorTrack& a_track) const
+			{
+				RestoreActor(a_id, a_track);
 			}
-			const bool accepted = setArchetype(actor->currentProcess, actor, desired);
-			const auto* after = ControllerFor(actor);
-			if (!accepted || after != controller || Active(after) != desired) {
-				REX::WARN("[Face] refused scene={:#010x} actor={:08X} target='{}'", track.scene, id, desired.c_str());
-				if (fresh) tracks.erase(it);
-				return;
+		};
+
+		std::optional<RE::BSFixedString> ResolveArchetypeKeyword(std::string_view a_input)
+		{
+			const auto editorID = detail::NormalizeArchetype(a_input);
+			if (editorID.empty()) return std::nullopt;
+			auto* keyword = RE::TESForm::LookupByEditorID<RE::BGSKeyword>(RE::BSFixedString(editorID));
+			if (!keyword || keyword->formEditorID.empty()) {
+				REX::WARN("[Face] unknown keyword '{}'", editorID);
+				return std::nullopt;
 			}
-			track.applied = desired;
-			REX::INFO("[Face] applied scene={:#010x} actor={:08X} role={} previous='{}' active='{}'",
-				track.scene, id, a_event.role, track.previous.c_str(), Active(after).c_str());
+			return RE::BSFixedString(keyword->formEditorID.c_str());
 		}
 	}
 
@@ -141,35 +142,73 @@ namespace OSF::Scene::FacePerformance
 		refreshArchetype = reinterpret_cast<RefreshArchetype>(Util::CodeAddress(REL::ID(100511)));
 	}
 
+	bool IsAvailable() noexcept
+	{
+		return getController && setArchetype && refreshArchetype;
+	}
+
 	void OnEvent(const SceneEvent& a_event)
 	{
-		if (!getController || !setArchetype || !refreshArchetype) return;
-		auto& state = TracksState();
+		if (!IsAvailable()) return;
+		RuntimeBackend backend;
 		if (a_event.event == Event::kCue) {
-			if (!a_event.cue.starts_with(kPrefix) || a_event.role.empty()) return;
-			std::lock_guard lock(state.mutex);
-			Apply(a_event);
-		} else if (a_event.event == Event::kNodeExit || a_event.event == Event::kSceneEnd) {
-			std::lock_guard lock(state.mutex);
-			std::erase_if(state.tracks, [&](const auto& entry) {
-				const auto& track = entry.second;
-				if (track.scene != a_event.scene || (a_event.event == Event::kNodeExit && track.node != a_event.node)) return false;
-				Restore(entry.first, track);
-				return true;
-			});
+			if (!a_event.actor || !a_event.cue.starts_with(detail::kCuePrefix) || a_event.role.empty()) return;
+			const auto desired = ResolveArchetypeKeyword(a_event.cue);
+			if (!desired) return;
+			RE::BSFixedString previous;
+			if (FaceStore().ApplyAuthored(a_event.scene, a_event.node, a_event.actor->GetFormID(), a_event.actor, *desired, backend, &previous)) {
+				REX::INFO("[Face] applied scene={:#010x} actor={:08X} role={} previous='{}' active='{}'",
+					a_event.scene, a_event.actor->GetFormID(), a_event.role, previous.c_str(), desired->c_str());
+			}
+		} else if (a_event.event == Event::kNodeExit) {
+			FaceStore().OnNodeExit(a_event.scene, a_event.node, backend);
+		} else if (a_event.event == Event::kSceneEnd) {
+			FaceStore().OnSceneEnd(a_event.scene, backend);
 		}
+	}
+
+	std::uint64_t CreateChannel(std::int32_t a_scene, std::int32_t a_priority)
+	{
+		if (!IsAvailable()) return 0;
+		return FaceStore().CreateChannel(a_scene, a_priority,
+			[](std::int32_t a_id) { return SceneRuntime::GetSingleton().IsLive(a_id); });
+	}
+
+	bool SetChannelArchetype(std::uint64_t a_channel, RE::Actor* a_actor, std::string_view a_archetype)
+	{
+		if (!IsAvailable() || !a_channel || !a_actor) return false;
+		RuntimeBackend backend;
+		if (a_archetype.empty()) {
+			return FaceStore().ClearChannel(a_channel, a_actor->GetFormID(), backend);
+		}
+		const auto desired = ResolveArchetypeKeyword(a_archetype);
+		if (!desired) return false;
+		return FaceStore().SetChannelArchetype(a_channel, a_actor->GetFormID(), a_actor, *desired, backend);
+	}
+
+	bool ClearChannel(std::uint64_t a_channel, RE::Actor* a_actor)
+	{
+		if (!IsAvailable() || !a_channel) return false;
+		RuntimeBackend backend;
+		return FaceStore().ClearChannel(a_channel,
+			a_actor ? std::optional<RE::TESFormID>{ a_actor->GetFormID() } : std::nullopt, backend);
+	}
+
+	bool CloseChannel(std::uint64_t a_channel)
+	{
+		if (!IsAvailable() || !a_channel) return false;
+		RuntimeBackend backend;
+		return FaceStore().CloseChannel(a_channel, backend);
 	}
 
 	void ReleaseBeforeLoad()
 	{
-		auto& state = TracksState();
-		detail::ReleaseBeforeLoad(state.tracks, state.mutex, Restore);
+		if (!IsAvailable()) return;
+		FaceStore().ReleaseBeforeLoad(&RestoreActor);
 	}
 
 	void WorldReset()
 	{
-		auto& state = TracksState();
-		std::lock_guard lock(state.mutex);
-		state.tracks.clear(); // the old actors and their face controllers are being discarded
+		FaceStore().WorldReset(); // the old actors and their face controllers are being discarded
 	}
 }

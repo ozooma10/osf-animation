@@ -181,6 +181,7 @@ namespace OSF::Scene
 		std::string  EdgeLabel(std::int32_t a_scene, std::int32_t a_index);
 
 		// Sentinels: "" / -1 / 0 when invalid.
+		bool         IsLive(std::int32_t a_scene);
 		std::string  GetNode(std::int32_t a_scene);
 		std::int32_t GetStage(std::int32_t a_scene);  // current timeline segment
 		std::int32_t GetSceneForActor(RE::Actor* a_actor);

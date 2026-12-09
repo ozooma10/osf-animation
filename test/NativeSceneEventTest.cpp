@@ -141,6 +141,170 @@ namespace
 		CHECK(visited == 5 && writes == 1);
 	}
 
+	void TestFacePerformanceChannels()
+	{
+		using namespace OSF::Scene::FacePerformance::detail;
+
+		CHECK(NormalizeArchetype("AnimFaceArchetypePositive") == "AnimFaceArchetypePositive");
+		CHECK(NormalizeArchetype("osf.face.AnimFaceArchetypeHappy") == "AnimFaceArchetypeHappy");
+		CHECK(NormalizeArchetype("osf.face.Other").empty());
+		CHECK(NormalizeArchetype("NotAFace").empty());
+		CHECK(NormalizeArchetype("").empty());
+
+		using Store = ChannelStore<int, int*, std::string*, std::string>;
+		struct MockBackend
+		{
+			std::map<int, int*>         actors;
+			std::map<int*, std::string> controllers;
+			std::map<int*, std::string> vanillaRefresh;
+			std::string                 rejectTarget;
+			int                         applyWrites = 0;
+			int                         restoreWrites = 0;
+			int                         missingBaselines = 0;
+			std::int32_t                lastRestoredScene = -1;
+
+			static const std::string& ReadActive(const std::string* c) { return *c; }
+			const std::string& (*readActive)(const std::string*) = &ReadActive;
+
+			std::string* controllerFor(int* a)
+			{
+				const auto it = controllers.find(a);
+				return it == controllers.end() ? nullptr : &it->second;
+			}
+			int* lookupActor(int id)
+			{
+				const auto it = actors.find(id);
+				return it == actors.end() ? nullptr : it->second;
+			}
+			void refreshBaseline(int* a)
+			{
+				if (const auto it = vanillaRefresh.find(a); it != vanillaRefresh.end()) {
+					controllers[a] = it->second;
+				}
+			}
+			void onMissingBaseline(int) { ++missingBaselines; }
+			void onResolvedBaseline(int, const std::string&) {}
+			bool apply(int*, std::string* c, const std::string& target)
+			{
+				if (target == rejectTarget) return false;
+				*c = target;
+				++applyWrites;
+				return true;
+			}
+			void restore(int id, const Store::ActorTrack& track)
+			{
+				lastRestoredScene = track.lastScene;
+				auto* actor = lookupActor(id);
+				auto* c = actor == track.identity ? controllerFor(actor) : nullptr;
+				if (Owns(track, c, readActive)) {
+					*c = track.previous;
+					++restoreWrites;
+				}
+			}
+		};
+
+		int a1 = 1, a2 = 2;
+		MockBackend b;
+		b.actors = { { 1, &a1 }, { 2, &a2 } };
+		b.controllers = { { &a1, "Neutral" }, { &a2, "" } };
+		b.vanillaRefresh = { { &a2, "VanillaBase" } };
+
+		Store store;
+
+		// 1. Standalone channel lifecycle + uninitialized baseline refresh + clear/close.
+		const auto ch1 = store.CreateChannel(0, 0);
+		CHECK(ch1 != 0 && store.LiveChannelCount() == 1);
+		CHECK(store.SetChannelArchetype(ch1, 1, &a1, "Positive", b));
+		CHECK(b.controllers[&a1] == "Positive" && b.applyWrites == 1);
+		CHECK(store.SetChannelArchetype(ch1, 2, &a2, "Happy", b));
+		CHECK(b.controllers[&a2] == "Happy" && b.applyWrites == 2);
+		// Empty desired clears just actor 1.
+		CHECK(store.SetChannelArchetype(ch1, 1, &a1, "", b));
+		CHECK(b.controllers[&a1] == "Neutral" && b.controllers[&a2] == "Happy" && b.restoreWrites == 1);
+		// ClearChannel(ch, nullopt) clears all remaining actors without closing handle.
+		CHECK(store.ClearChannel(ch1, std::nullopt, b));
+		CHECK(b.controllers[&a2] == "VanillaBase" && b.restoreWrites == 2 && store.TrackedActorCount() == 0);
+		CHECK(store.SetChannelArchetype(ch1, 1, &a1, "Positive", b));
+		CHECK(store.CloseChannel(ch1, b) && !store.CloseChannel(ch1, b));
+		CHECK(b.controllers[&a1] == "Neutral" && store.LiveChannelCount() == 0);
+		CHECK(!store.SetChannelArchetype(ch1, 1, &a1, "Positive", b));
+
+		// 2. Authored cue wins over programmatic channel and falls back cleanly on node exit.
+		const auto chProg = store.CreateChannel(0, 5);
+		CHECK(store.SetChannelArchetype(chProg, 1, &a1, "Positive", b));
+		CHECK(b.controllers[&a1] == "Positive");
+		std::string authoredPrev;
+		CHECK(store.ApplyAuthored(10, "node.a", 1, &a1, "AuthoredHappy", b, &authoredPrev));
+		CHECK(authoredPrev == "Neutral" && b.controllers[&a1] == "AuthoredHappy");
+		const int writesBeforeSuppressed = b.applyWrites;
+		CHECK(store.SetChannelArchetype(chProg, 1, &a1, "Excited", b));
+		CHECK(b.controllers[&a1] == "AuthoredHappy" && b.applyWrites == writesBeforeSuppressed);
+		store.OnNodeExit(10, "node.a", b);
+		CHECK(b.controllers[&a1] == "Excited"); // seamless handback to live programmatic channel
+		CHECK(store.CloseChannel(chProg, b));
+		CHECK(b.controllers[&a1] == "Neutral" && b.lastRestoredScene == 0 && store.TrackedActorCount() == 0);
+
+		// 3. Multi-channel priority & channel-ID tiebreak arbitration.
+		const auto low = store.CreateChannel(0, 0);
+		const auto highA = store.CreateChannel(0, 10);
+		const auto highB = store.CreateChannel(0, 10);
+		CHECK(store.SetChannelArchetype(low, 1, &a1, "Gentle", b));
+		CHECK(b.controllers[&a1] == "Gentle");
+		CHECK(store.SetChannelArchetype(highA, 1, &a1, "Excited", b));
+		CHECK(b.controllers[&a1] == "Excited");
+		CHECK(store.SetChannelArchetype(low, 1, &a1, "Tender", b));
+		CHECK(b.controllers[&a1] == "Excited"); // lower priority suppressed
+		CHECK(store.SetChannelArchetype(highB, 1, &a1, "Climax", b));
+		CHECK(b.controllers[&a1] == "Climax"); // higher channel ID wins tie
+		CHECK(store.ClearChannel(highB, 1, b) && b.controllers[&a1] == "Excited");
+		CHECK(store.CloseChannel(highA, b) && b.controllers[&a1] == "Tender");
+		CHECK(store.CloseChannel(low, b) && b.controllers[&a1] == "Neutral");
+		CHECK(store.CloseChannel(highB, b));
+
+		// 4. Scene-bound channel rejects dead/ending scenes and auto-closes live ones on OnSceneEnd in one restore.
+		CHECK(store.CreateChannel(99, 0, [](std::int32_t) { return false; }) == 0);
+		CHECK(store.LiveChannelCount() == 0);
+		const auto sceneCh = store.CreateChannel(77, 0, [](std::int32_t s) { return s == 77; });
+		const auto standaloneCh = store.CreateChannel(0, 0);
+		CHECK(store.SetChannelArchetype(sceneCh, 1, &a1, "Positive", b));
+		CHECK(store.ApplyAuthored(77, "node.s", 1, &a1, "AuthoredPeak", b));
+		CHECK(store.SetChannelArchetype(standaloneCh, 2, &a2, "Calm", b));
+		const int restoresBeforeEnd = b.restoreWrites;
+		store.OnSceneEnd(77, b);
+		CHECK(b.controllers[&a1] == "Neutral" && b.restoreWrites == restoresBeforeEnd + 1 && b.lastRestoredScene == 77);
+		CHECK(!store.CloseChannel(sceneCh, b)); // already retired by scene end
+		CHECK(b.controllers[&a2] == "Calm" && store.LiveChannelCount() == 1);
+
+		// 5. External owner superseding yields without restoring over external state.
+		b.controllers[&a2] = "ExternalDialogue";
+		CHECK(!store.SetChannelArchetype(standaloneCh, 2, &a2, "Happy", b));
+		CHECK(b.controllers[&a2] == "ExternalDialogue");
+		CHECK(store.CloseChannel(standaloneCh, b));
+		CHECK(b.controllers[&a2] == "ExternalDialogue" && store.TrackedActorCount() == 0);
+		// Fresh channel after prior release captures new baseline cleanly.
+		const auto afterYield = store.CreateChannel(0, 0);
+		CHECK(store.SetChannelArchetype(afterYield, 2, &a2, "Positive", b) && b.controllers[&a2] == "Positive");
+
+		// 6. Refused apply rolls back fresh track cleanly; ReleaseBeforeLoad restores outside lock; WorldReset revokes handles.
+		b.rejectTarget = "Rejected";
+		CHECK(!store.SetChannelArchetype(afterYield, 1, &a1, "Rejected", b));
+		CHECK(b.controllers[&a1] == "Neutral" && store.TrackedActorCount() == 1);
+		b.rejectTarget.clear();
+		store.ReleaseBeforeLoad([&](int id, const Store::ActorTrack& track) {
+			CHECK(store.TrackedActorCount() == 0);
+			b.restore(id, track);
+		});
+		CHECK(b.controllers[&a2] == "ExternalDialogue" && store.LiveChannelCount() == 1);
+		// Refused load left channel handle intact; WorldReset permanently revokes it and never recycles IDs.
+		CHECK(store.SetChannelArchetype(afterYield, 1, &a1, "Positive", b) && b.controllers[&a1] == "Positive");
+		store.WorldReset();
+		CHECK(store.LiveChannelCount() == 0 && store.TrackedActorCount() == 0);
+		CHECK(b.controllers[&a1] == "Positive"); // WorldReset never touches discarded actors
+		CHECK(!store.SetChannelArchetype(afterYield, 1, &a1, "Happy", b));
+		const auto postReset = store.CreateChannel(0, 0);
+		CHECK(postReset > afterYield);
+	}
+
 	void TestFilterMaskAndUnregister()
 	{
 		using namespace OSF::API;
@@ -363,6 +527,7 @@ int main()
 		}));
 	}
 	TestLoadBeginFaceRelease();
+	TestFacePerformanceChannels();
 	TestFilterMaskAndUnregister();
 	TestSelfUnregisterAndGeneration();
 	TestZeroMaskAndExceptionIsolation();

@@ -450,7 +450,32 @@ namespace OSF::API::EngineServices
 						handle, static_cast<Scene::SceneRuntime::TerminationCause>(cause));
 				} catch (...) { return false; }
 			},
-			[](FrameCallback callback, void* context) -> bool { return g_state.PostPersistent(callback, context); } };
+			[](FrameCallback callback, void* context) -> bool { return g_state.PostPersistent(callback, context); },
+			[](const FaceChannelOptions* options) -> std::uint64_t {
+				if (options && options->size < sizeof(FaceChannelOptions)) return 0;
+				try {
+					return Scene::FacePerformance::CreateChannel(
+						options ? options->scene : 0, options ? options->priority : 0);
+				} catch (...) { return 0; }
+			},
+			[](std::uint64_t channel, RE::Actor* actor, const char* archetype) {
+				if (!channel || !actor || !Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					return Scene::FacePerformance::SetChannelArchetype(channel, actor, archetype ? archetype : "");
+				} catch (...) { return false; }
+			},
+			[](std::uint64_t channel, RE::Actor* actor) {
+				if (!channel || !Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					return Scene::FacePerformance::ClearChannel(channel, actor);
+				} catch (...) { return false; }
+			},
+			[](std::uint64_t channel) {
+				if (!channel || !Util::NativeMainThreadQueue::IsDraining()) return false;
+				try {
+					return Scene::FacePerformance::CloseChannel(channel);
+				} catch (...) { return false; }
+			} };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

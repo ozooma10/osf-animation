@@ -37,6 +37,12 @@ namespace OSF::API
 		std::uint32_t maxAgeMs{}; // 0 disables expiry; otherwise measured from detection to submission
 	};
 
+	struct FaceChannelOptions {
+		std::uint32_t size{sizeof(FaceChannelOptions)};
+		std::int32_t  scene{0};    // optional scene handle (0 = standalone); auto-closes on SCENE_END
+		std::int32_t  priority{0}; // higher wins among programmatic channels; channel ID breaks ties; authored cues always win
+	};
+
 	inline constexpr bool EngineRequestSupported(std::uint32_t requested, std::uint32_t provided) noexcept
 	{
 		return (requested >> 16) == (provided >> 16) &&
@@ -259,6 +265,19 @@ namespace OSF::API
 		// Any thread. Deferred onto the verified frame drain like Post, but survives WorldReset / DiscardWorldTasks.
 		// Use for process-scoped registrations (e.g. RegisterScenePreparer). false retains ownership in caller.
 		bool (*PostPersistent)(FrameCallback, void*);
+		// Any thread. Opaque, process-local facial-expression channel; 0 when unavailable, exhausted (4096 live max),
+		// or bound to an invalid/ended/ending scene. Null options default to standalone (scene=0, priority=0).
+		// Scene-bound channels auto-close on kSceneEnd. World replacement revokes every channel; IDs never recycle.
+		std::uint64_t (*CreateFaceChannel)(const FaceChannelOptions* options);
+		// Verified frame (including native scene callbacks). Apply an AnimFaceArchetype* keyword (optional "osf.face." prefix)
+		// to actor for this channel, or pass null/"" to clear this channel's claim on actor. Authored node cues always win
+		// while active; programmatic channels arbitrate by (priority, channel) and restore the prior owner or vanilla baseline.
+		bool (*SetFaceChannelArchetype)(std::uint64_t channel, RE::Actor* actor, const char* archetype);
+		// Verified frame. Clear this channel's claim on actor (or all actors claimed by this channel when actor is null)
+		// without closing the handle.
+		bool (*ClearFaceChannel)(std::uint64_t channel, RE::Actor* actor);
+		// Verified frame. Permanently retire the handle and release/restore every actor it claimed.
+		bool (*CloseFaceChannel)(std::uint64_t channel);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept
