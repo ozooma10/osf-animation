@@ -233,7 +233,12 @@ registered-node and ad-hoc starts (subsequent node transitions keep their defaul
 callbacks also apply to first-person clips (`roles[].skeleton: "firstPerson"`).
 See [OSFSceneAPI.h](../src/API/OSFSceneAPI.h) for signatures.
 
-For catalog reads, node replacement, and scene preparation, request engine services with
-`OSF::API::RequestEngineAPI()`. Services 1.2 adds `PlayRoleAudioChannelAt`. A native cue handler can pass its owned channel, the bound actor, a literal sound spec and the cue's `detectedNs` to play a response on the actor's moving emitter. For untimed callbacks, obtain a timestamp with `AudioClockNs`. Close the channel at the end of its scope. A separate channel lets authored Foley overlap the response. Services 1.0 and 1.1 clients can request their original table prefix. Per-save records use the separate persistence API.
+For catalog reads, node replacement, live playback queries, and scene preparation, request engine services with
+`OSF::API::RequestEngineAPI()`. `ReplaceNode` accepts optional `blendIn` and `startTime` overrides in
+`OSFTransitionOptions`, and `ReadScenePlayback` exposes the live stage, clip-local time, duration, and speed for a
+scene handle. `PlayRoleAudioChannelAt` lets a native cue handler pass its owned channel, the bound actor, a literal
+sound spec and the cue's `detectedNs` to play a response on the actor's moving emitter. For untimed callbacks, obtain
+a timestamp with `AudioClockNs`. Close the channel at the end of its scope. A separate channel lets authored Foley
+overlap the response. Per-save records use the separate persistence API.
 See [OSFEngineAPI.h](../src/API/OSFEngineAPI.h), [persistence](PERSISTENCE_API.md), and the
 [v2 migration guide](V2_MIGRATION.md) or [published 1.4 compatibility notes](V2_MIGRATION.md#published-14-compatibility).

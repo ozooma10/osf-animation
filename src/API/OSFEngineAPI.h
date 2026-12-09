@@ -8,7 +8,7 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010002;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010000;
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -17,6 +17,16 @@ namespace OSF::API
 		float headingRad{};
 		bool hasHeading{};
 		bool covered{}; // exclusive fade; bounded preparation and stamped-pose reveal
+		float blendIn{-1.0f};   // secs; < 0 inherits default blend duration
+		float startTime{0.0f};  // clip-local entry secs (>= 0); skips marks strictly before startTime
+	};
+
+	struct ScenePlaybackTime {
+		std::uint32_t size{sizeof(ScenePlaybackTime)};
+		std::int32_t stage{-1};
+		float time{0.0f};
+		float duration{0.0f};
+		float speed{0.0f};
 	};
 
 	struct AudioChannelOptions {
@@ -202,7 +212,7 @@ namespace OSF::API
 		bool (*RegisterClipSourceProvider)(const char* owner, ClipSceneProvider, void*);
 		// Output written only on Ok; overflow fails without a partial inventory.
 		ActorStateStatus (*ReadActorInventory)(RE::Actor*, ActorInventory*);
-		// Services 1.1. Borrowed arrays and strings last through one synchronous callback,
+		// Borrowed arrays and strings last through one synchronous callback,
 		// including an empty array for a valid match with no results.
 		bool (*ReadControlState)(std::int32_t, ControlsCallback, void*);
 		bool (*ReadCastMatches)(RE::Actor* const*, std::uint32_t, MatchesCallback, void*);
@@ -210,17 +220,16 @@ namespace OSF::API
 		// Verified frame. Pending includes cover-only transitions. Ended handles retain their reason.
 		// Pass a null reason callback for scalar-only polling. Outputs are written on success.
 		bool (*ReadPreparationState)(std::int32_t, bool* pending, std::uint64_t* cover, TextCallback reason, void*);
-		// Services 1.2. Verified frame, including native timed scene callbacks. Submit a literal
+		// Verified frame, including native timed scene callbacks. Submit a literal
 		// on the actor's moving emitter, using this channel's lifetime, replacement and deadline.
 		// The channel may be independent of authored actor sounds. Missing emitters return false.
 		bool (*PlayRoleAudioChannelAt)(std::uint64_t channel, RE::Actor* actor, const char* spec, std::uint64_t detectedNs);
+		// Any thread. Live playback stage, clip-local time, duration, and speed for a scene handle.
+		bool (*ReadScenePlayback)(std::int32_t handle, ScenePlaybackTime* out);
 	};
 
-	// 1.0 consumers only require the prefix ending at ReadActorInventory.
-	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
+	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept
 	{
-		if (version == 0x00010000) return offsetof(OSFEngineAPI, ReadControlState);
-		if (version == 0x00010001) return offsetof(OSFEngineAPI, PlayRoleAudioChannelAt);
 		return sizeof(OSFEngineAPI);
 	}
 

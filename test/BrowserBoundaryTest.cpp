@@ -435,13 +435,13 @@ int main(int argc, char** argv)
 	OSFEngineAPI api{};
 	api.size=sizeof(api); api.version=kOSFEngineAPIVersion+1;
 	Check(EngineClient::Connect(&api), "newer compatible minor accepted");
-	api.size = EngineRequiredSize(0x00010000);
+	api.size = static_cast<std::uint32_t>(EngineRequiredSize(0x00010000));
 	api.version = 0x00010000;
-	Check(EngineClient::Connect(&api), "Browser accepts a complete 1.0 prefix");
-	Check(!EngineTableSupported(kOSFEngineAPIVersion, api.version, api.size, sizeof(OSFEngineAPI)),
-		"typed 1.1 consumers reject the old prefix");
+	Check(EngineClient::Connect(&api), "Browser accepts a complete 1.0 table");
 	--api.size;
-	Check(!EngineClient::Connect(&api), "Browser rejects an incomplete 1.0 prefix");
+	Check(!EngineClient::Connect(&api), "Browser rejects an incomplete 1.0 table");
+	Check(!EngineTableSupported(kOSFEngineAPIVersion, api.version, api.size, sizeof(OSFEngineAPI)),
+		"services 1.0 consumers reject a truncated table");
 	api.size = sizeof(api);
 	api.version=0x00070000;
 	Check(!EngineClient::Connect(&api), "different services major refused");

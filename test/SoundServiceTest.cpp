@@ -102,11 +102,16 @@ namespace OSF::Audio::Wwise
 void TestSoundService()
 {
     using namespace OSF::API;
-    Check(EngineTableSupported(0x00010001u, kOSFEngineAPIVersion,
-        offsetof(OSFEngineAPI, PlayRoleAudioChannelAt), EngineRequiredSize(0x00010001u)) &&
-        !EngineTableSupported(0x00010002u, kOSFEngineAPIVersion,
-        offsetof(OSFEngineAPI, PlayRoleAudioChannelAt), EngineRequiredSize(0x00010002u)),
-        "services 1.1 and 1.2 validate their own table boundaries");
+    Check(kOSFEngineAPIVersion == 0x00010000u &&
+        EngineTableSupported(0x00010000u, kOSFEngineAPIVersion,
+        sizeof(OSFEngineAPI), EngineRequiredSize(0x00010000u)) &&
+        !EngineTableSupported(0x00010000u, kOSFEngineAPIVersion,
+        sizeof(OSFEngineAPI) - 1, EngineRequiredSize(0x00010000u)) &&
+        EngineTableSupported(0x00010000u, kOSFEngineAPIVersion + 1,
+        sizeof(OSFEngineAPI), EngineRequiredSize(0x00010000u)) &&
+        !EngineTableSupported(0x00010001u, kOSFEngineAPIVersion,
+        sizeof(OSFEngineAPI), EngineRequiredSize(0x00010001u)),
+        "services 1.0 validates its full table boundary and minor compatibility");
     {
         OSF::Testing::D3QualificationState::CpuWindow window;
         Check(!window.Started() && !window.Snapshot(), "D3 CPU baseline is unavailable until the render thread is known");

@@ -5,7 +5,7 @@ SFSE plugin - the **engine** of **OSF**, a scene framework for Starfield (NAFSF 
 voice/sound, camera hold).
 
 The current release is **2.0.0**: motion schema 2 global nodes, scene ABI 2.0,
-services ABI 1.0 (1.1 typed control/match queries), catalog schema 1 and compact provider input 1. The unpublished 1.5 baseline
+services ABI 1.0, catalog schema 1 and compact provider input 1. The unpublished 1.5 baseline
 was superseded. Published 1.4 content and clients have a bounded boundary adapter; see
 `docs/V2_MIGRATION.md#published-14-compatibility` (asynchronous admission remains, live compatibility is unqualified). Use `docs/V2_MIGRATION.md` and `docs/internal/RELEASE_2.0.0_ACCEPTANCE.md` for the
 implemented contract and candidate-specific evidence; dated design/profiling records are historical.

@@ -270,6 +270,10 @@ namespace OSF::API::EngineServices
 					options.stage = opts->stage;
 					options.covered = opts->covered;
 					if (opts->hasHeading) options.headingRad = opts->headingRad;
+					if (!std::isfinite(opts->blendIn)) return false;
+					if (opts->blendIn >= 0.0f) options.blendIn = opts->blendIn;
+					if (!std::isfinite(opts->startTime) || opts->startTime < 0.0f) return false;
+					options.startTime = opts->startTime;
 				}
 				return Scene::SceneRuntime::GetSingleton().Replace(handle, id, names, options);
 			},
@@ -391,6 +395,18 @@ namespace OSF::API::EngineServices
 					if (!emitter || !audio.PlayChannel(channel, spec, detectedNs, emitter)) return false;
 					REX::DEBUG("[Sound] role channel={:#x} actor={:08X} emitter={:#x} spec='{}'",
 						channel, actor->GetFormID(), emitter, spec);
+					return true;
+				} catch (...) { return false; }
+			},
+			[](std::int32_t handle, ScenePlaybackTime* out) {
+				if (!out || out->size < sizeof(ScenePlaybackTime)) return false;
+				try {
+					Scene::SceneRuntime::PlaybackTimeSnapshot snapshot;
+					if (!Scene::SceneRuntime::GetSingleton().ReadPlaybackTime(handle, snapshot)) return false;
+					out->stage = snapshot.stage;
+					out->time = snapshot.time;
+					out->duration = snapshot.duration;
+					out->speed = snapshot.speed;
 					return true;
 				} catch (...) { return false; }
 			} };

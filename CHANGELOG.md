@@ -42,7 +42,7 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
 - The nested scene/node address, `entry`, `linearStages`, node `use` splice and synthetic `#s`
   addresses are retired. A single-node `id` plus `clip`/`stages` shorthand remains. Prop-template
   `use` remains supported. Stage indices address actual playback segments inside a node.
-- **Scene ABI 2.0, engine services ABI 1.0 (with 1.1 typed control/match queries), catalog schema 1 and compact provider input schema 1**
+- **Scene ABI 2.0, engine services ABI 1.0, catalog schema 1 and compact provider input schema 1**
   are the new baselines; engine services and the catalog are published for the first time. Development
   native consumers built against the interim numbers must rebuild; update Papyrus and authored content
   together. The persistence C ABI is unchanged, and Animation remains its host. Browser, Intimacy, Seduce
