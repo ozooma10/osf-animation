@@ -243,6 +243,7 @@ overlap the response. For programmatic facial expressions, `CreateFaceChannel` a
 scene-bound channel (auto-closed on `kSceneEnd`, revoked on world reset); `SetFaceChannelArchetype`, `ClearFaceChannel`,
 and `CloseFaceChannel` drive `AnimFaceArchetype*` keywords on the verified frame without mutating actor keywords or
 save state, yielding to active authored `osf.face.*` cues and restoring the previous owner or vanilla baseline when
-released. Per-save records use the separate persistence API.
+released. `SetSceneFollowUp` queues a one-shot destination taken instead of ending the scene on the next terminal
+completion (while intermediate bridge-chain edges still run normally). Per-save records use the separate persistence API.
 See [OSFEngineAPI.h](../src/API/OSFEngineAPI.h), [persistence](PERSISTENCE_API.md), and the
 [v2 migration guide](V2_MIGRATION.md) or [published 1.4 compatibility notes](V2_MIGRATION.md#published-14-compatibility).

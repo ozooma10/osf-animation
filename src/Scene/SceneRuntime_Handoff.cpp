@@ -13,6 +13,39 @@ namespace OSF::Scene
 		return AdmitTransition(handle, id, roles, options, TransitionOrigin::Caller);
 	}
 
+	bool SceneRuntime::SetFollowUp(std::int32_t handle, std::string_view id,
+		const std::vector<std::string>& roles, const ReplaceOptions& options)
+	{
+		if (id.empty()) {
+			std::lock_guard l{ _lock };
+			auto* s = Resolve(handle);
+			if (!s || s->ending) return false;
+			s->followUp.Clear();
+			return true;
+		}
+		if (options.stage < 0 ||
+			(options.headingRad && !std::isfinite(*options.headingRad)) ||
+			(options.blendIn && (!std::isfinite(*options.blendIn) || *options.blendIn < 0.0f)) ||
+			!std::isfinite(options.startTime) || options.startTime < 0.0f) {
+			return false;
+		}
+		const auto next = Registry::ContentRegistry::GetSingleton().Find(id);
+		if (!next || static_cast<std::size_t>(options.stage) >= next->stages.size()) {
+			return false;
+		}
+		std::lock_guard l{ _lock };
+		auto* s = Resolve(handle);
+		if (!s || s->ending) return false;
+		Slot::FollowUpTarget target;
+		target.nodeId = next->id;
+		target.roles = roles;
+		target.options = options;
+		target.options.globalLookup = true;
+		target.anchorPin.reset(options.anchor);
+		s->followUp.Set(std::move(target));
+		return true;
+	}
+
 	bool SceneRuntime::AdmitTransition(std::int32_t handle, std::string_view id,
 		const std::vector<std::string>& roles, const ReplaceOptions& options,
 		TransitionOrigin origin, const SlotView* expected)
@@ -46,14 +79,18 @@ namespace OSF::Scene
 			p->overrides.playerInputLock = s->playerInputLockOverride;
 			p->overrides.sceneControls = s->sceneControlsOverride;
 			slotPlacementOverride = s->worldPlacement;
+			if (origin == TransitionOrigin::Caller || origin == TransitionOrigin::ManualEdge) {
+				s->followUp.Clear();
+			}
 			s->transitioning = true;
 		}
 
 		// Resolve destination definition, roles, anchor acceptance, and loop globals outside _lock.
 		auto& registry = Registry::ContentRegistry::GetSingleton();
 		// Authored edges stay within the source's immutable publication across reloads.
-		// Exact requests resolve the currently published destination through the same admission.
-		const auto next = registry.Find(id, (expected || options.legacyPublication) ? p->old.definition : Registry::NodeRef{});
+		// Exact requests and dynamic follow-ups resolve the currently published destination through the same admission.
+		const auto next = registry.Find(id,
+			((expected && !options.globalLookup) || options.legacyPublication) ? p->old.definition : Registry::NodeRef{});
 		const auto refuse = [&](std::string reason) { p->failureReason = std::move(reason); };
 		if (!next) {
 			refuse("unknown destination node");

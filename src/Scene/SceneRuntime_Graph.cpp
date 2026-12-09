@@ -635,6 +635,7 @@ namespace OSF::Scene
 				return false;
 			if (s->ending)
 				return true;
+			s->followUp.Clear();
 			if (s->cover) {
 				s->cover->cancelled = true;
 				RecordStopCause(s->cover->cancelCause, a_cause, TerminationCause::kInterrupted);
@@ -828,6 +829,8 @@ namespace OSF::Scene
 		bool end = false;
 		bool covered = false;
 		bool tookEdge = false;
+		std::optional<Slot::FollowUpTarget> followUp;
+		SlotView oldView;
 		{
 			std::lock_guard l{ _lock };
 
@@ -877,8 +880,22 @@ namespace OSF::Scene
 					end = true;  // terminal completion
 				}
 			}
+			if (auto consumed = s->followUp.ConsumeOnCompletion(
+					end, a_reason == Animation::PlaybackEndReason::kInterrupted, s->singleStage)) {
+				end = false;
+				oldView = s->MakeView();
+				followUp = std::move(consumed);
+			}
 			s->transitioning = true;
 			if (end) s->ending = true;
+		}
+
+		if (followUp) {
+			REX::DEBUG("[Scene] scene {:#010x} auto-end node '{}' -> follow-up '{}'",
+				handle, oldNode, followUp->nodeId);
+			AdmitTransition(handle, followUp->nodeId, followUp->roles, followUp->options,
+				TransitionOrigin::PlaybackCompletion, &oldView);
+			return true;
 		}
 
 		const char* reasonStr = a_reason == Animation::PlaybackEndReason::kTimerComplete ? "timer"

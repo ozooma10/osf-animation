@@ -1506,5 +1506,37 @@ int main()
 		ramp.Cancel();
 		Check(!ramp.active, "Cancel immediately disarms an active ramp");
 	});
+	Run("PendingFollowUp survives intermediate edges, consumes once on terminal end, and cancels on interrupt/singleStage", [] {
+		using OSF::Scene::PendingFollowUp;
+		PendingFollowUp<std::string> follow;
+		Check(!follow.Active(), "starts inactive");
+		follow.Set("dest.node");
+		Check(follow.Active(), "Set arms follow-up");
+
+		// Non-terminal authored edge (wouldEnd = false) keeps the follow-up intact for bridge chains.
+		Check(!follow.ConsumeOnCompletion(/*wouldEnd*/ false, /*interrupted*/ false, /*singleStage*/ false).has_value() &&
+			follow.Active(), "intermediate authored edge preserves queued follow-up");
+
+		// Single-stage emote end does not hijack termination.
+		Check(!follow.ConsumeOnCompletion(/*wouldEnd*/ true, /*interrupted*/ false, /*singleStage*/ true).has_value() &&
+			follow.Active(), "single-stage end skips follow-up consumption");
+
+		// Terminal normal completion consumes once and disarms.
+		const auto taken = follow.ConsumeOnCompletion(/*wouldEnd*/ true, /*interrupted*/ false, /*singleStage*/ false);
+		Check(taken.has_value() && *taken == "dest.node" && !follow.Active(),
+			"terminal completion consumes follow-up exactly once");
+		Check(!follow.ConsumeOnCompletion(true, false, false).has_value(),
+			"second completion does not replay consumed follow-up");
+
+		// Interruption clears any queued follow-up without consuming it.
+		follow.Set("other.node");
+		Check(!follow.ConsumeOnCompletion(true, /*interrupted*/ true, false).has_value() && !follow.Active(),
+			"interruption clears queued follow-up instead of chaining");
+
+		// Explicit clear disarms cleanly.
+		follow.Set("manual.node");
+		follow.Clear();
+		Check(!follow.Active(), "Clear disarms follow-up");
+	});
 	return OSF::Test::Finish("Playback session");
 }

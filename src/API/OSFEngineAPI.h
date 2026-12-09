@@ -278,6 +278,11 @@ namespace OSF::API
 		bool (*ClearFaceChannel)(std::uint64_t channel, RE::Actor* actor);
 		// Verified frame. Permanently retire the handle and release/restore every actor it claimed.
 		bool (*CloseFaceChannel)(std::uint64_t channel);
+		// Game thread (safe while preparing/transitioning). Queue a one-shot destination taken instead of ending the
+		// scene on the next terminal completion (authored "$end" edge or finite node with no matching auto-edge).
+		// Intermediate authored edges still run first; caller Replace/Navigate/Stop or null/"" nodeId clears it.
+		bool (*SetSceneFollowUp)(std::int32_t handle, const char* nodeId, const char* const* roles,
+			std::uint32_t roleCount, const OSFTransitionOptions* options);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

@@ -150,6 +150,25 @@ namespace OSF::API::EngineServices
 			try { *result = Serialization::ClipDurationProbe::Probe(file, animId ? animId : "", previous); return true; }
 			catch (...) { return false; }
 		}
+		bool ParseTransitionOptions(const OSFTransitionOptions* opts, Scene::SceneRuntime::ReplaceOptions& out)
+		{
+			if (!opts) return true;
+			if (opts->size < sizeof(OSFTransitionOptions)) return false;
+			out.anchor = opts->anchor;
+			out.stage = opts->stage;
+			out.covered = opts->covered;
+			if (opts->hasHeading) {
+				if (!std::isfinite(opts->headingRad)) return false;
+				out.headingRad = opts->headingRad;
+			}
+			if (!std::isfinite(opts->blendIn)) return false;
+			if (opts->blendIn >= 0.0f) out.blendIn = opts->blendIn;
+			if (!std::isfinite(opts->startTime) || opts->startTime < 0.0f) return false;
+			out.startTime = opts->startTime;
+			if (opts->autoAdvanceMode == 0) out.autoAdvance = false;
+			else if (opts->autoAdvanceMode == 1) out.autoAdvance = true;
+			return true;
+		}
 		bool RegisterClipProvider(const char* owner, ClipSceneProvider provider, void* context)
 		{
 			if (!owner || !provider) return false;
@@ -269,25 +288,14 @@ namespace OSF::API::EngineServices
 			[](std::int32_t handle) { return Scene::SceneRuntime::GetSingleton().SaveAlignment(handle); }, [](std::int32_t handle, const char* role) { return role && Scene::SceneRuntime::GetSingleton().SetAlignment(handle, role, {}); },
 			[](std::int32_t handle, const char* id, const char* const* roles, std::uint32_t count, const OSFTransitionOptions* opts) {
 				if (!Util::NativeMainThreadQueue::IsDraining() || !id || !*id || (!roles && count) ||
-					count > kOSFSceneMatchMaxActors || (opts && opts->size < sizeof(OSFTransitionOptions))) return false;
+					count > kOSFSceneMatchMaxActors) return false;
 				std::vector<std::string> names;
 				for (std::uint32_t i=0; i<count; ++i) {
 					if (!roles[i]) return false;
 					names.emplace_back(roles[i]);
 				}
 				Scene::SceneRuntime::ReplaceOptions options;
-				if (opts) {
-					options.anchor = opts->anchor;
-					options.stage = opts->stage;
-					options.covered = opts->covered;
-					if (opts->hasHeading) options.headingRad = opts->headingRad;
-					if (!std::isfinite(opts->blendIn)) return false;
-					if (opts->blendIn >= 0.0f) options.blendIn = opts->blendIn;
-					if (!std::isfinite(opts->startTime) || opts->startTime < 0.0f) return false;
-					options.startTime = opts->startTime;
-					if (opts->autoAdvanceMode == 0) options.autoAdvance = false;
-					else if (opts->autoAdvanceMode == 1) options.autoAdvance = true;
-				}
+				if (!ParseTransitionOptions(opts, options)) return false;
 				return Scene::SceneRuntime::GetSingleton().Replace(handle, id, names, options);
 			},
 			[](std::int32_t handle, const OSFSceneQuery* query) {
@@ -474,6 +482,23 @@ namespace OSF::API::EngineServices
 				if (!channel || !Util::NativeMainThreadQueue::IsDraining()) return false;
 				try {
 					return Scene::FacePerformance::CloseChannel(channel);
+				} catch (...) { return false; }
+			},
+			[](std::int32_t handle, const char* id, const char* const* roles, std::uint32_t count, const OSFTransitionOptions* opts) {
+				if ((!roles && count) || count > kOSFSceneMatchMaxActors) return false;
+				try {
+					if (!id || !*id) {
+						return Scene::SceneRuntime::GetSingleton().SetFollowUp(handle, {}, {}, {});
+					}
+					std::vector<std::string> names;
+					names.reserve(count);
+					for (std::uint32_t i = 0; i < count; ++i) {
+						if (!roles[i]) return false;
+						names.emplace_back(roles[i]);
+					}
+					Scene::SceneRuntime::ReplaceOptions options;
+					if (!ParseTransitionOptions(opts, options)) return false;
+					return Scene::SceneRuntime::GetSingleton().SetFollowUp(handle, id, names, options);
 				} catch (...) { return false; }
 			} };
 	}

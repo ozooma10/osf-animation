@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace OSF::Scene
 {
@@ -90,6 +91,34 @@ namespace OSF::Scene
 			}
 			const float t = static_cast<float>(static_cast<double>(elapsed) / static_cast<double>(durationMs));
 			return { from + (to - from) * t, false };
+		}
+	};
+
+	// One-shot dynamic destination taken instead of ending the scene on the next terminal completion
+	// (authored "$end" auto-edge or finite node with no matching auto-edge). Non-terminal authored
+	// edges continue normally first; interrupts, single-stage emotes, and explicit clears drop it.
+	template <class Target>
+	struct PendingFollowUp
+	{
+		std::optional<Target> target;
+
+		void Set(Target a_target) { target = std::move(a_target); }
+		void Clear() noexcept { target.reset(); }
+		[[nodiscard]] bool Active() const noexcept { return target.has_value(); }
+
+		[[nodiscard]] std::optional<Target> ConsumeOnCompletion(
+			bool a_wouldEnd, bool a_interrupted, bool a_singleStage)
+		{
+			if (a_interrupted) {
+				target.reset();
+				return std::nullopt;
+			}
+			if (!a_wouldEnd || a_singleStage || !target) {
+				return std::nullopt;
+			}
+			auto out = std::move(target);
+			target.reset();
+			return out;
 		}
 	};
 

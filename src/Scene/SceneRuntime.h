@@ -106,8 +106,13 @@ namespace OSF::Scene
 			std::optional<float> blendIn;                    // overrides destination segment blend-in when set (>= 0)
 			float                startTime = 0.0f;           // clip-local entry seconds (>= 0)
 			std::optional<bool>  autoAdvance;                // updates session autoAdvance on commit when set
+			bool                 globalLookup = false;       // bypass source publication pinning (dynamic caller follow-up)
 		};
 		bool Replace(std::int32_t a_scene, std::string_view a_id, const std::vector<std::string>& a_roles,
+			const ReplaceOptions& a_options);
+		// Game thread (safe while preparing/transitioning). Queues a one-shot follow-up destination
+		// taken instead of ending the scene on the next terminal completion. Empty a_id clears it.
+		bool SetFollowUp(std::int32_t a_scene, std::string_view a_id, const std::vector<std::string>& a_roles,
 			const ReplaceOptions& a_options);
 		// Verified frame. Re-runs preparation/equipment (optionally under fade cover) on the active node/stage
 		// without restarting playback or emitting node lifecycle events.
@@ -274,6 +279,14 @@ namespace OSF::Scene
 			bool                    transitioning = false;
 			bool                    ending = false;
 			PendingStopLatch<TerminationCause> pendingStop{};
+			struct FollowUpTarget
+			{
+				std::string                      nodeId;
+				std::vector<std::string>         roles;
+				ReplaceOptions                   options;
+				RE::NiPointer<RE::TESObjectREFR> anchorPin;
+			};
+			PendingFollowUp<FollowUpTarget>    followUp{};
 			ActorState::Handle                               equipmentScope{};
 			std::shared_ptr<PreparedTransition>              preparation;
 			std::shared_ptr<PreparedTransition>              cover;
