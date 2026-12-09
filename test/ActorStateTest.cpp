@@ -1,9 +1,11 @@
 #include "ActorState/Store.h"
+#include "API/ActorStateAPI.h"
 #include "Check.h"
 #include "Preparation/Coordinator.h"
 #include "Preparation/EquipmentPlan.h"
 
 #include <algorithm>
+#include <array>
 #include <map>
 using namespace OSF::ActorState;
 
@@ -546,6 +548,31 @@ int main()
 		CHECK(s.ApplyPlan({release,{scene,Hide(2,5)},{scene,Equip(2)}})==Status::Missing);
 		CHECK(s.ApplyPlan({release,{scene,Equip(2)},{scene,Hide(2,5)}})==Status::Ok && f.Get(10,2).count==1 && f.Get(10,2).worn);
 		CHECK(s.CloseScope(scene)==Status::Ok && !f.Get(10,2).count);
+	}
+	// Spacesuit/helmet drawn-visibility boolean algebra matches Starfield.esm condition forms.
+	{
+		using OSF::API::ActorStateAPI::detail::EvaluateSpacesuitVisibility;
+		using OSF::API::VisibilityHelmetDrawn;
+		using OSF::API::VisibilitySpacesuitDrawn;
+
+		int helmetEvals = 0;
+		const auto eval = [&](std::array<bool, 7> suit, std::array<bool, 4> helmet) {
+			helmetEvals = 0;
+			return EvaluateSpacesuitVisibility(
+				[&](std::size_t i) { return suit[i]; },
+				[&](std::size_t i) { ++helmetEvals; return helmet[i]; });
+		};
+		// Suit hidden (all OR items 3..6 false) -> helmet is never drawn and short-circuits.
+		CHECK(eval({ true, true, true, false, false, false, false }, { true, true, true, true }) == 0u && helmetEvals == 0);
+		// Suit hidden by any required AND item 0..2 -> 0.
+		CHECK(eval({ true, false, true, true, false, false, false }, { true, true, true, true }) == 0u && helmetEvals == 0);
+		// Suit shown via any one of OR items 3..6, helmet hidden by one AND item -> suit only.
+		for (std::size_t k = 3; k < 7; ++k) {
+			std::array<bool, 7> suit{ true, true, true, false, false, false, false };
+			suit[k] = true;
+			CHECK(eval(suit, { true, true, false, true }) == VisibilitySpacesuitDrawn);
+			CHECK(eval(suit, { true, true, true, true }) == (VisibilitySpacesuitDrawn | VisibilityHelmetDrawn));
+		}
 	}
 	return OSF::Test::Finish("actor-state");
 }

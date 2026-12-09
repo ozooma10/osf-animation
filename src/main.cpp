@@ -7,6 +7,7 @@
 #include "API/HostRequirements.h"
 #include "API/MinimumVersion.h"
 #include "API/SceneAPIControl.h"
+#include "API/ActorStateAPI.h"
 #include "API/EngineSettings.h"
 #include "Animation/GraphManager.h"
 #include "Camera/CameraService.h"
@@ -118,6 +119,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	const auto runtime = a_sfse->RuntimeVersion();
 	const bool verifiedGameVersion = runtime == kVerifiedGameVersion;
 	OSF::Scene::FacePerformance::Initialize(verifiedGameVersion);
+	OSF::API::ActorStateAPI::InitializeVisibility(verifiedGameVersion);
 	OSF::Audio::Wwise::InitializeRoleEmitters(runtime);
 	OSF::Util::InitializeSceneGraphSupport(verifiedGameVersion);
 	OSF::Camera::CameraService::GetSingleton().SetRawLayoutSupport(verifiedGameVersion);

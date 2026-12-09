@@ -673,7 +673,8 @@ namespace OSF::API::EngineServices
 				try {
 					return Scene::SceneRuntime::GetSingleton().DetachSceneProp(handle, propId ? propId : "");
 				} catch (...) { return false; }
-			} };
+			},
+			&ActorStateAPI::ReadEquipmentVisibility };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

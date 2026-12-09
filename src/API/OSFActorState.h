@@ -16,6 +16,14 @@ namespace OSF::API
 		std::uint64_t slots{}, conflictingWornSlots{};
 		std::uint32_t worn{};
 	};
+	enum ActorEquipmentVisibilityFlags : std::uint32_t {
+		VisibilitySpacesuitDrawn = 1, // ActorShouldShowSpacesuit holds (spacesuit visually shown)
+		VisibilityHelmetDrawn    = 2  // ActorShouldShowSpacesuitHelmet AND ActorShouldShowSpacesuit hold
+	};
+	struct ActorEquipmentVisibility {
+		std::uint32_t size{sizeof(ActorEquipmentVisibility)};
+		std::uint32_t flags{}; // ActorEquipmentVisibilityFlags
+	};
 	// Runtime-only revisions. Equipment includes observed inventory/availability changes and
 	// attempted H2 writes, even on failure; it is not an operation count or a mesh-ready flag.
 	struct ActorStateRevision {

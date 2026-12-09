@@ -325,6 +325,9 @@ namespace OSF::API
 		bool (*AttachSceneProp)(std::int32_t handle, const ScenePropRequest* request);
 		// Verified frame. Destroy one scene prop by id, or all props on handle when propId is null/empty.
 		bool (*DetachSceneProp)(std::int32_t handle, const char* propId);
+		// Verified frame. Evaluates vanilla spacesuit/helmet drawn visibility conditions (distinct from worn state).
+		// Output is written only on Ok; returns Unavailable on unsupported game versions or reshaped condition forms.
+		ActorStateStatus (*ReadActorEquipmentVisibility)(RE::Actor* actor, ActorEquipmentVisibility* out);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept
