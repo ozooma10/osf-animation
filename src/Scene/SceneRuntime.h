@@ -71,7 +71,16 @@ namespace OSF::Scene
 		void OnTimedMarks(Animation::PlaybackId a_playbackId, const std::vector<RE::Actor*>& a_participants,
 			const std::vector<Animation::FiredMark>& a_marks);
 
+		// Distinct from PlaybackEndReason, which is the Layer-A condition behind an auto-end.
+		enum class TerminationCause : std::uint8_t
+		{
+			kCompleted,
+			kCancelled,
+			kInterrupted
+		};
+
 		bool Stop(std::int32_t a_scene);
+		bool StopWithCause(std::int32_t a_scene, TerminationCause a_cause);
 		bool StopForActor(RE::Actor* a_actor);
 		bool SetSpeed(std::int32_t a_scene, float a_speed);
 		bool SetSpeedRamped(std::int32_t a_scene, float a_targetSpeed, float a_durationSec);
@@ -225,14 +234,6 @@ namespace OSF::Scene
 			kProps
 		};
 
-		// Distinct from PlaybackEndReason, which is the Layer-A condition behind an auto-end.
-		enum class TerminationCause : std::uint8_t
-		{
-			kCompleted,
-			kCancelled,
-			kInterrupted
-		};
-
 		static constexpr std::string_view TerminationCauseName(TerminationCause a_cause) noexcept
 		{
 			switch (a_cause) {
@@ -269,6 +270,8 @@ namespace OSF::Scene
 			// One transition at a time: ApplyTransition runs outside _lock, and overlapping triggers
 			// (Papyrus advance vs auto-end) orphaned a graph and froze the player. Claimed under _lock.
 			bool                    transitioning = false;
+			bool                    ending = false;
+			PendingStopLatch<TerminationCause> pendingStop{};
 			ActorState::Handle                               equipmentScope{};
 			std::shared_ptr<PreparedTransition>              preparation;
 			std::shared_ptr<PreparedTransition>              cover;
@@ -345,6 +348,7 @@ namespace OSF::Scene
 			std::uint64_t                                                  clipsWarmUntil{};
 			std::string                                                    failureReason;
 			std::atomic<bool>                                              automatic{}, cancelled{}, reset{}, interrupted{}, timedOut{};
+			std::optional<TerminationCause>                                cancelCause;
 			bool                                                           defaults{}, exitFired{}, committed{}, sourceHeld{};
 			bool                                                           playerInputLock{ true }, fade{};
 			Animation::PlaybackId                                          published{};
@@ -486,11 +490,12 @@ namespace OSF::Scene
 		// NODE_EXIT, then end or play a_newNode + NODE_ENTER. Call outside _lock with a snapshot.
 		void ApplyTransition(std::int32_t a_handle, std::string_view a_oldNode, std::string_view a_newNode, bool a_end, TransitionOrigin a_origin, bool a_covered = false);
 
-		// Releases Slot::transitioning after a non-terminal transition. Takes _lock.
+		// Releases Slot::transitioning after a non-terminal transition and flushes any latched stop.
 		void EndTransition(std::int32_t a_handle);
+		// Consumes a latched stop once transitioning/preparation/cover have cleared.
+		bool FlushPendingStop(std::int32_t a_handle);
 
 		bool TakeEdge(std::int32_t a_scene, const std::function<const Registry::SceneEdge*(const Registry::NodeDef&)>& a_selectEdge);
-		bool StopWithCause(std::int32_t a_scene, TerminationCause a_cause);
 
 		// Invoked outside _lock; the observer may re-enter via ListScenes.
 		void NotifySceneObserver();

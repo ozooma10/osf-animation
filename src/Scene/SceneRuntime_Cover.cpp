@@ -21,6 +21,7 @@ namespace OSF::Scene {
             Animation::GraphManager::GetSingleton().HoldForPreparation(p->cast.front(),p->published,false);
             if (!p->cancelled) NotifySceneObserver();
         }
+        if (!p->cancelled && !p->reset) FlushPendingStop(p->context.scene);
     }
     bool SceneRuntime::PollCover(const std::shared_ptr<PreparedTransition>& p) {
         OSF_PROFILE_SCOPE("Scene.PollCover");
@@ -43,7 +44,8 @@ namespace OSF::Scene {
             if (!p->committed && p->context.attempt)
                 _preparers.Cancel(p->context.attempt, expired ? Preparation::Outcome::TimedOut : Preparation::Outcome::Cancelled);
             ReleaseCover(p);
-            if (p->committed) StopWithCause(p->context.scene, expired ? TerminationCause::kInterrupted : TerminationCause::kCancelled);
+            if (p->committed) StopWithCause(p->context.scene,
+                expired ? TerminationCause::kInterrupted : p->cancelCause.value_or(TerminationCause::kCancelled));
             // A not-yet-admitted preparation observes cancellation on its next StartPreparation.
             return false;
         }

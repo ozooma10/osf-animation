@@ -36,6 +36,9 @@ namespace OSF::API::EngineServices
 		static_assert(ControlFreecam == static_cast<std::uint32_t>(Input::Capability::kFreecam));
 		static_assert(ControlEnd == static_cast<std::uint32_t>(Input::Capability::kEnd));
 		static_assert(ControlAll == Input::kAllCapabilities);
+		static_assert(TerminationCompleted == static_cast<std::int32_t>(Scene::SceneRuntime::TerminationCause::kCompleted));
+		static_assert(TerminationCancelled == static_cast<std::int32_t>(Scene::SceneRuntime::TerminationCause::kCancelled));
+		static_assert(TerminationInterrupted == static_cast<std::int32_t>(Scene::SceneRuntime::TerminationCause::kInterrupted));
 
 		EngineServiceState g_state;
 		using json = nlohmann::json;
@@ -436,6 +439,13 @@ namespace OSF::API::EngineServices
 				if (!Util::NativeMainThreadQueue::IsDraining()) return false;
 				try {
 					return Scene::SceneRuntime::GetSingleton().RefreshPreparation(handle, covered);
+				} catch (...) { return false; }
+			},
+			[](std::int32_t handle, std::int32_t cause) {
+				if (cause < TerminationCompleted || cause > TerminationInterrupted) return false;
+				try {
+					return Scene::SceneRuntime::GetSingleton().StopWithCause(
+						handle, static_cast<Scene::SceneRuntime::TerminationCause>(cause));
 				} catch (...) { return false; }
 			} };
 	}

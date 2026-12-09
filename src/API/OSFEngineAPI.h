@@ -71,6 +71,12 @@ namespace OSF::API
 		ControlEnd      = 1u << 5,
 		ControlAll      = 0x3Fu
 	};
+	// Matches OSFSceneEvent::cause and StopSceneWithCause.
+	enum SceneTerminationCause : std::int32_t {
+		TerminationCompleted   = 0,
+		TerminationCancelled   = 1,
+		TerminationInterrupted = 2
+	};
 	enum class EngineEvent : std::uint32_t { WorldReset = 1, CatalogChanged = 2, ScenesChanged = 4, ContentReloaded = 8 };
 	using EngineCallback = void (*)(EngineEvent, void*);
 	using TextCallback = void (*)(const char*, void*);
@@ -246,6 +252,9 @@ namespace OSF::API
 		// Verified frame. Re-run H3/H2 preparation (optionally under fade cover) on the active node/stage
 		// without restarting playback or emitting node exit/transition/enter events.
 		bool (*RefreshScenePreparation)(std::int32_t handle, bool covered);
+		// Game thread. Stop a live scene with an explicit OSFSceneEvent::cause (0=completed, 1=cancelled, 2=interrupted).
+		// Latches cleanly if a non-terminal transition is in flight. Rejects invalid handles or unknown causes.
+		bool (*StopSceneWithCause)(std::int32_t handle, std::int32_t cause);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

@@ -174,10 +174,12 @@ namespace OSF::Scene
 			acquiredCoverToken = UI::FadeService::GetSingleton().BeginTransition();
 		}
 		bool queued = false;
+		bool flushPendingStop = false;
 		{
 			std::lock_guard l{ _lock };
 			auto*           s = Resolve(p->context.scene);
-			if (s && !s->preparation && !s->cover && s->playbackId == p->old.playbackId && s->node == p->old.node) {
+			if (s && !s->ending && !s->pendingStop.pending && !s->preparation && !s->cover &&
+				s->playbackId == p->old.playbackId && s->node == p->old.node) {
 				if (p->covered && p->failureReason.empty()) {
 					if (!acquiredCoverToken) {
 						p->failureReason = "transition-cover-unavailable";
@@ -193,11 +195,18 @@ namespace OSF::Scene
 				s->preparationResult = "pending";
 				s->preparationError.clear();
 				queued = true;
+			} else if (s && s->pendingStop.pending && !s->ending && !s->preparation && !s->cover &&
+				s->playbackId == p->old.playbackId && s->node == p->old.node) {
+				s->transitioning = false;
+				flushPendingStop = true;
 			}
 		}
 		if (!queued) {
 			if (acquiredCoverToken) {
 				UI::FadeService::GetSingleton().EndTransition(acquiredCoverToken);
+			}
+			if (flushPendingStop) {
+				FlushPendingStop(p->context.scene);
 			}
 			return false;
 		}
@@ -622,6 +631,7 @@ namespace OSF::Scene
 				if (shouldFireEnter)
 					Fire(p->context.scene, Event::kNodeEnter, p->context.toNode, "enter");
 			}
+			if (!p->covered) FlushPendingStop(p->context.scene);
 			return;
 		}
 		REX::WARN("[Scene] preparation {} for scene {:#010x} ended: {}", p->context.attempt, p->context.scene, OutcomeName(outcome));
@@ -635,8 +645,11 @@ namespace OSF::Scene
 		if (p->context.kind == Kind::Start) {
 			{
 				std::lock_guard l{ _lock };
-				if (auto* s = Resolve(p->context.scene))
-					s->terminationCause = p->cancelled && !p->interrupted ? TerminationCause::kCancelled : TerminationCause::kInterrupted;
+				if (auto* s = Resolve(p->context.scene)) {
+					s->ending = true;
+					s->terminationCause = p->cancelCause.value_or(
+						p->cancelled && !p->interrupted ? TerminationCause::kCancelled : TerminationCause::kInterrupted);
+				}
 			}
 			// The caller already owns a reserved handle. Give it a terminal acknowledgement
 			// even though no SCENE_BEGIN/NODE_ENTER was published.
@@ -649,7 +662,9 @@ namespace OSF::Scene
 					s->node = p->old.node;
 					s->participants = p->old.participants;
 					s->definition = p->old.definition;
-					s->terminationCause = p->cancelled && !p->interrupted ? TerminationCause::kCancelled : TerminationCause::kInterrupted;
+					s->ending = true;
+					s->terminationCause = p->cancelCause.value_or(
+						p->cancelled && !p->interrupted ? TerminationCause::kCancelled : TerminationCause::kInterrupted);
 				}
 			}
 			StopGraph(p->old.participants, p->old.playbackId);
@@ -690,6 +705,7 @@ namespace OSF::Scene
 				auto* s = Resolve(p->context.scene);
 				if (!s || s->transitioning || s->playbackId != playback || s->node != p->old.node) return false;
 				s->transitioning = true;
+				s->ending = true;
 				s->terminationCause = automatic ? TerminationCause::kCompleted : TerminationCause::kCancelled;
 			}
 			ApplyTransition(p->context.scene, p->old.node, {}, true,
@@ -722,10 +738,13 @@ namespace OSF::Scene
 		}
 		const auto current = Animation::GraphManager::GetSingleton().GetScenePlayback(p->old.participants.front(), p->old.playbackId);
 		if (!current) {
-			std::lock_guard l{ _lock };
-			if (auto* s = Resolve(a_scene); s && !s->preparation && !s->cover &&
-				s->playbackId == p->old.playbackId && s->node == p->old.node)
-				s->transitioning = false;
+			{
+				std::lock_guard l{ _lock };
+				if (auto* s = Resolve(a_scene); s && !s->preparation && !s->cover &&
+					s->playbackId == p->old.playbackId && s->node == p->old.node)
+					s->transitioning = false;
+			}
+			FlushPendingStop(a_scene);
 			return false;
 		}
 		p->context.scene = a_scene;
@@ -737,10 +756,13 @@ namespace OSF::Scene
 		p->covered = a_covered;
 		p->defaults = false;
 		if (!QueuePreparation(p)) {
-			std::lock_guard l{ _lock };
-			if (auto* s = Resolve(a_scene); s && !s->preparation && !s->cover &&
-				s->playbackId == p->old.playbackId && s->node == p->old.node)
-				s->transitioning = false;
+			{
+				std::lock_guard l{ _lock };
+				if (auto* s = Resolve(a_scene); s && !s->preparation && !s->cover &&
+					s->playbackId == p->old.playbackId && s->node == p->old.node)
+					s->transitioning = false;
+			}
+			FlushPendingStop(a_scene);
 			return false;
 		}
 		return true;

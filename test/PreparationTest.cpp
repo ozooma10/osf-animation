@@ -401,5 +401,25 @@ int main()
 		CHECK(!OSF::Scene::MayResumePreparedSource(Kind::Refresh, false, false, true, false));
 		CHECK(!OSF::Scene::MayResumePreparedSource(Kind::Refresh, false, true, false, false));
 	}
+	// Pending stop latch preserves first explicit cause, escalates Interrupted, and consumes once.
+	{
+		enum class Cause { Completed = 0, Cancelled = 1, Interrupted = 2 };
+		OSF::Scene::PendingStopLatch<Cause> latch;
+		Cause out = Cause::Cancelled;
+		CHECK(!latch.Consume(out));
+		latch.Latch(Cause::Completed, Cause::Interrupted);
+		latch.Latch(Cause::Cancelled, Cause::Interrupted); // earlier explicit Completed is not downgraded
+		CHECK(latch.pending && latch.cause == Cause::Completed);
+		latch.Latch(Cause::Interrupted, Cause::Interrupted); // emergency Interrupted escalates
+		CHECK(latch.Consume(out) && out == Cause::Interrupted && !latch.pending);
+		CHECK(!latch.Consume(out));
+
+		std::optional<Cause> slot;
+		OSF::Scene::RecordStopCause(slot, Cause::Completed, Cause::Interrupted);
+		OSF::Scene::RecordStopCause(slot, Cause::Cancelled, Cause::Interrupted);
+		CHECK(slot && *slot == Cause::Completed);
+		OSF::Scene::RecordStopCause(slot, Cause::Interrupted, Cause::Interrupted);
+		CHECK(slot && *slot == Cause::Interrupted);
+	}
 	return OSF::Test::Finish("preparation");
 }

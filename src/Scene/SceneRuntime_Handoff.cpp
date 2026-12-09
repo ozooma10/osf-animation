@@ -107,9 +107,12 @@ namespace OSF::Scene
 		// Admission refusals use the same terminal/resume policy as preparation vetoes.
 		// An automatic source already consumed its boundary and must not be stranded.
 		if (!QueuePreparation(p)) {
-			std::lock_guard l{ _lock };
-			if (auto* s = Resolve(handle); s && !s->preparation && !s->cover &&
-				s->playbackId == p->old.playbackId && s->node == p->old.node) s->transitioning = false;
+			{
+				std::lock_guard l{ _lock };
+				if (auto* s = Resolve(handle); s && !s->preparation && !s->cover &&
+					s->playbackId == p->old.playbackId && s->node == p->old.node) s->transitioning = false;
+			}
+			FlushPendingStop(handle);
 			return false;
 		}
 		return true; // accepted attempt; ReadPreparation reports its eventual result

@@ -212,6 +212,7 @@ namespace OSF::Scene
 								newNode = edge->to;
 							}
 							s->transitioning = true;
+							if (end) s->ending = true;
 							break;
 						}
 					}
@@ -472,10 +473,35 @@ namespace OSF::Scene
 
 	void SceneRuntime::EndTransition(std::int32_t a_handle)
 	{
-		std::lock_guard l{ _lock };
-		if (Slot* s = Resolve(a_handle)) {
-			s->transitioning = false;
+		{
+			std::lock_guard l{ _lock };
+			if (Slot* s = Resolve(a_handle)) {
+				s->transitioning = false;
+			}
 		}
+		FlushPendingStop(a_handle);
+	}
+
+	bool SceneRuntime::FlushPendingStop(std::int32_t a_handle)
+	{
+		std::string oldNode;
+		{
+			std::lock_guard l{ _lock };
+			Slot*           s = Resolve(a_handle);
+			if (!s || s->ending || s->preparation || s->cover || s->transitioning) {
+				return false;
+			}
+			TerminationCause cause = TerminationCause::kCancelled;
+			if (!s->pendingStop.Consume(cause)) {
+				return false;
+			}
+			s->terminationCause = cause;
+			s->transitioning = true;
+			s->ending = true;
+			oldNode = s->node;
+		}
+		ApplyTransition(a_handle, oldNode, "", true, TransitionOrigin::Caller);
+		return true;
 	}
 
 	std::int32_t SceneRuntime::QueueStartSlot(
@@ -607,24 +633,32 @@ namespace OSF::Scene
 			Slot*           s = Resolve(a_scene);
 			if (!s)
 				return false;
+			if (s->ending)
+				return true;
 			if (s->cover) {
 				s->cover->cancelled = true;
+				RecordStopCause(s->cover->cancelCause, a_cause, TerminationCause::kInterrupted);
 				if (!s->preparation) s->transitioning = false;
 			}
 			if (s->preparation) {
 				const auto p = s->preparation;
 				p->cancelled = true;
+				RecordStopCause(p->cancelCause, a_cause, TerminationCause::kInterrupted);
+				if (a_cause == TerminationCause::kInterrupted) p->interrupted = true;
 				Util::NativeMainThreadQueue::Post([this, p] {
 					if (p->context.attempt)
 						_preparers.Cancel(p->context.attempt, p->reset ? Preparation::Outcome::WorldReset : Preparation::Outcome::Cancelled);
 				});
 				return true;
 			}
-			if (s->transitioning)
-				return false;
+			if (s->transitioning) {
+				s->pendingStop.Latch(a_cause, TerminationCause::kInterrupted);
+				return true;
+			}
 			oldNode = s->node;
 			s->terminationCause = a_cause;
 			s->transitioning = true;
+			s->ending = true;
 		}
 
 		ApplyTransition(a_scene, oldNode, /*a_newNode*/ "", /*a_end*/ true, TransitionOrigin::Caller);
@@ -716,6 +750,7 @@ namespace OSF::Scene
 				newNode = edge->to;
 			}
 			s->transitioning = true;
+			if (end) s->ending = true;
 		}
 
 		ApplyTransition(a_scene, oldNode, newNode, end, TransitionOrigin::ManualEdge, covered);
@@ -764,6 +799,7 @@ namespace OSF::Scene
 			auto* s = Resolve(a_scene);
 			if (!s || s->transitioning || s->playbackId != view.playbackId || s->node != view.node) return false;
 			s->transitioning = true;
+			s->ending = true;
 		}
 		ApplyTransition(a_scene, view.node, {}, true, TransitionOrigin::Caller);
 		return true;
@@ -842,6 +878,7 @@ namespace OSF::Scene
 				}
 			}
 			s->transitioning = true;
+			if (end) s->ending = true;
 		}
 
 		const char* reasonStr = a_reason == Animation::PlaybackEndReason::kTimerComplete ? "timer"
