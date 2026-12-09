@@ -285,6 +285,8 @@ namespace OSF::API::EngineServices
 					if (opts->blendIn >= 0.0f) options.blendIn = opts->blendIn;
 					if (!std::isfinite(opts->startTime) || opts->startTime < 0.0f) return false;
 					options.startTime = opts->startTime;
+					if (opts->autoAdvanceMode == 0) options.autoAdvance = false;
+					else if (opts->autoAdvanceMode == 1) options.autoAdvance = true;
 				}
 				return Scene::SceneRuntime::GetSingleton().Replace(handle, id, names, options);
 			},
@@ -447,7 +449,8 @@ namespace OSF::API::EngineServices
 					return Scene::SceneRuntime::GetSingleton().StopWithCause(
 						handle, static_cast<Scene::SceneRuntime::TerminationCause>(cause));
 				} catch (...) { return false; }
-			} };
+			},
+			[](FrameCallback callback, void* context) -> bool { return g_state.PostPersistent(callback, context); } };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

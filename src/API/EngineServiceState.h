@@ -40,6 +40,17 @@ namespace OSF::API
 		}
 		bool Post(void (*callback)(void*, bool), void* context)
 		{
+			return PostImpl(callback, context, false);
+		}
+		bool PostPersistent(void (*callback)(void*, bool), void* context)
+		{
+			return PostImpl(callback, context, true);
+		}
+		std::uint64_t Epoch() const { return m_epoch.load(std::memory_order_acquire); }
+		void ResetWorld() { m_epoch.fetch_add(1, std::memory_order_acq_rel); Notify(1); }
+	private:
+		bool PostImpl(void (*callback)(void*, bool), void* context, bool persistent)
+		{
 			if (!callback) return false;
 			struct PostedCallback
 			{
@@ -58,10 +69,15 @@ namespace OSF::API
 			};
 			std::shared_ptr<PostedCallback> posted;
 			try {
-				const auto epoch = Epoch();
 				posted = std::make_shared<PostedCallback>(callback, context);
-				Util::NativeMainThreadQueue::Post(OSF_PROFILE_TASK("API.FrameCallback",
-					[posted, epoch, this] { posted->Invoke(epoch == Epoch()); }));
+				if (persistent) {
+					Util::NativeMainThreadQueue::PostPersistent(OSF_PROFILE_TASK("API.PersistentFrameCallback",
+						[posted] { posted->Invoke(true); }));
+				} else {
+					const auto epoch = Epoch();
+					Util::NativeMainThreadQueue::Post(OSF_PROFILE_TASK("API.FrameCallback",
+						[posted, epoch, this] { posted->Invoke(epoch == Epoch()); }));
+				}
 				return true;
 			} catch (...) {
 				// Queue rejected/threw before taking ownership; caller keeps context.
@@ -69,9 +85,6 @@ namespace OSF::API
 				return false;
 			}
 		}
-		std::uint64_t Epoch() const { return m_epoch.load(std::memory_order_acquire); }
-		void ResetWorld() { m_epoch.fetch_add(1, std::memory_order_acq_rel); Notify(1); }
-	private:
 		std::recursive_mutex m_mutex;
 		std::map<std::uint64_t, std::shared_ptr<Callback>> m_callbacks;
 		std::uint64_t m_next{};

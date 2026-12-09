@@ -494,18 +494,27 @@ namespace OSF::Scene
 			return false;
 		}
 		const auto handle = p->context.scene;
+		bool       committedAutoAdvance = true;
 		if (p->context.kind == Kind::Refresh) {
 			{
 				std::lock_guard l{ _lock };
 				const auto*     s = Resolve(handle);
 				if (!s || s->preparation != p || s->playbackId != p->old.playbackId)
 					return false;
+				committedAutoAdvance = s->autoAdvance;
 			}
 			p->published = p->old.playbackId;
 		} else if (p->context.kind == Kind::Stage) {
 			if (!Animation::GraphManager::GetSingleton().CommitSceneStage(p->cast, p->context.toStage, p->old.playbackId))
 				return false;
 			p->published = p->old.playbackId;
+			{
+				std::lock_guard l{ _lock };
+				const auto*     s = Resolve(handle);
+				if (!s || s->preparation != p)
+					return false;
+				committedAutoAdvance = s->autoAdvance;
+			}
 		} else {
 			float speed = 1.0f;
 			std::optional<std::vector<Alignment::Delta>> alignment;
@@ -544,6 +553,10 @@ namespace OSF::Scene
 					s->node = p->context.toNode;
 					s->participants = p->cast;
 					s->definition = p->target;
+					if (p->autoAdvanceOverride.has_value()) {
+						s->autoAdvance = *p->autoAdvanceOverride;
+					}
+					committedAutoAdvance = s->autoAdvance;
 					if (p->context.kind == Kind::Transition) {
 						s->anchor = p->anchor;
 						s->anchorBase = p->anchorBase;
@@ -562,6 +575,10 @@ namespace OSF::Scene
 				StopGraph(p->cast, p->published);
 				return false;
 			}
+		}
+		if (!p->cast.empty()) {
+			(void)Animation::GraphManager::GetSingleton().SetSceneAutoAdvance(
+				p->cast.front(), committedAutoAdvance, p->published);
 		}
 		p->committed = true;
 		return true;

@@ -452,19 +452,27 @@ namespace OSF::Scene
 
 	bool SceneRuntime::SetAutoAdvance(std::int32_t a_scene, bool a_enabled)
 	{
+		SlotView view;
 		{
 			std::lock_guard l{ _lock };
-			const auto* s = Resolve(a_scene);
-			if (!s || s->transitioning) return false;
+			auto* s = Resolve(a_scene);
+			if (!s || s->ending) return false;
+			if (!s->playbackId || s->transitioning) {
+				s->autoAdvance = a_enabled;
+				if (s->preparation) {
+					s->preparation->autoAdvanceOverride.reset();
+				}
+				return true;
+			}
+			view = s->MakeView();
 		}
-		SlotView view;
-		if (!SnapshotSlot(a_scene, view) || view.participants.empty()) return false;
+		if (view.participants.empty()) return false;
 
 		if (!Animation::GraphManager::GetSingleton().SetSceneAutoAdvance(
 			view.participants.front(), a_enabled, view.playbackId)) return false;
 		std::lock_guard l{ _lock };
 		auto* s = Resolve(a_scene);
-		if (!s || s->transitioning || s->playbackId != view.playbackId) return false;
+		if (!s || s->ending || s->playbackId != view.playbackId) return false;
 		s->autoAdvance = a_enabled;
 		return true;
 	}

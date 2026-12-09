@@ -19,6 +19,7 @@ namespace OSF::API
 		bool covered{}; // exclusive fade; bounded preparation and stamped-pose reveal
 		float blendIn{-1.0f};   // secs; < 0 inherits default blend duration
 		float startTime{0.0f};  // clip-local entry secs (>= 0); skips marks strictly before startTime
+		std::int32_t autoAdvanceMode{-1}; // -1 = retain session policy, 0 = off, 1 = on (applied on commit)
 	};
 
 	struct ScenePlaybackTime {
@@ -255,6 +256,9 @@ namespace OSF::API
 		// Game thread. Stop a live scene with an explicit OSFSceneEvent::cause (0=completed, 1=cancelled, 2=interrupted).
 		// Latches cleanly if a non-terminal transition is in flight. Rejects invalid handles or unknown causes.
 		bool (*StopSceneWithCause)(std::int32_t handle, std::int32_t cause);
+		// Any thread. Deferred onto the verified frame drain like Post, but survives WorldReset / DiscardWorldTasks.
+		// Use for process-scoped registrations (e.g. RegisterScenePreparer). false retains ownership in caller.
+		bool (*PostPersistent)(FrameCallback, void*);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept

@@ -105,6 +105,7 @@ namespace OSF::Scene
 			bool                 legacyPublication = false;  // translated 1.4 stage jumps retain their publication
 			std::optional<float> blendIn;                    // overrides destination segment blend-in when set (>= 0)
 			float                startTime = 0.0f;           // clip-local entry seconds (>= 0)
+			std::optional<bool>  autoAdvance;                // updates session autoAdvance on commit when set
 		};
 		bool Replace(std::int32_t a_scene, std::string_view a_id, const std::vector<std::string>& a_roles,
 			const ReplaceOptions& a_options);
@@ -337,6 +338,7 @@ namespace OSF::Scene
 			std::vector<RE::NiPointer<RE::Actor>>                          pins;
 			StartOverrides                                                 overrides;
 			float                                                          startTime = 0.0f;
+			std::optional<bool>                                            autoAdvanceOverride;
 			WorldAnchor                                                    anchor, anchorBase;
 			RE::NiPointer<RE::TESObjectREFR>                               anchorRef;
 			std::optional<Animation::PlaybackPlan>                         plan;      // caller-supplied (ad hoc)

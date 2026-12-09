@@ -247,7 +247,7 @@ namespace OSF::Scene
 			frozenAnchor = s->frozenAnchor;
 			baseline = s->baseline;
 			loopScale = s->loopScale;
-			autoAdvance = s->autoAdvance;
+			autoAdvance = p->autoAdvanceOverride.value_or(s->autoAdvance);
 			placementOverride = s->worldPlacement;
 		}
 		auto plan = p->plan;

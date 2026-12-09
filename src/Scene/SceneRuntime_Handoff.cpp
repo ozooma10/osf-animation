@@ -97,6 +97,7 @@ namespace OSF::Scene
 				p->playerInputLock = p->overrides.playerInputLock.value_or(next->playerInputLock);
 				p->overrides.blendIn = options.blendIn;
 				p->startTime = options.startTime;
+				p->autoAdvanceOverride = options.autoAdvance;
 			}
 		}
 
