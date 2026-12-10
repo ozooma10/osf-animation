@@ -1,11 +1,12 @@
+#include "Util/NativeMainThreadQueue.h"
 #include "Player/PlayerInputLockService.h"
 
 namespace OSF::Player
 {
 	namespace
 	{
-		// POVSwitch stays ENABLED: in Starfield the mouse wheel rides the POV control (one continuous first<->third zoom axis), so blocking it kills scroll-zoom during the lock.
-		// CameraService::Tick bounces the camera back to third person if the player zooms/keys all the way into first person.
+		// POVSwitch stays enabled: the mouse wheel rides the POV control, so blocking it kills scroll-zoom.
+		// CameraService::Tick bounces a full zoom-in back to third person.
 		constexpr auto kSceneUserEvents =
 			RE::USER_EVENT_FLAG::Movement |
 			RE::USER_EVENT_FLAG::Fighting |
@@ -19,15 +20,14 @@ namespace OSF::Player
 			RE::OTHER_EVENT_FLAG::HandScanner |
 			RE::OTHER_EVENT_FLAG::Favorites;
 
-		// Clears the player's AI-driven flag via the Papyrus VM (Game.SetPlayerAIDriven). The input lock
-		// NO LONGER engages AI-driven -- it blocked camera look (an AI-driven actor is non-controllable)
-		// WITHOUT decoupling the rig (GraphManager's compose-root rotation pin does that). This remains only
-		// to clear a STALE flag: AI-driven is PERSISTENT (serialized into saves), so a save made by an older
-		// build that set it would reload AI-driven; OnStopAll clears it on every load. No native binding;
-		// queued via SFSE task, any-thread.
+		// Optional menu suppression (Tab/DataMenu + Inventory); intentionally excludes Journal (PauseMenu/Esc).
+		constexpr auto kMenuUserEvents = RE::USER_EVENT_FLAG::Menu;
+		constexpr auto kMenuOtherEvents = RE::OTHER_EVENT_FLAG::Inventory;
+
+		// AI-driven persists in saves; only cleared here, never set (it blocks camera look). Via the Papyrus VM, any thread.
 		void SetPlayerAIDriven(bool a_driven)
 		{
-			SFSE::GetTaskInterface()->AddTask([a_driven]() {
+			Util::NativeMainThreadQueue::Post([a_driven]() {
 				auto* game = RE::GameVM::GetSingleton();
 				auto* vm = game ? game->GetVM() : nullptr;
 				if (!vm) {
@@ -62,70 +62,74 @@ namespace OSF::Player
 
 	void PlayerInputLockService::OnStopAll()
 	{
+		std::scoped_lock requestGuard{ requestLock };
 		const auto epoch = taskEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
-		// Defensively clear the PERSISTENT AI-driven flag on every load. The input lock no longer sets it,
-		// but a save made by an OLDER build (which did) would reload the player AI-driven with no in-process
-		// memory of it, leaving them non-controllable. OnStopAll runs only on a load (every
-		// GraphManager::StopAll caller is a save-load/revert/manual-load sink). The runtime input-disable
-		// layer below is non-persistent.
+		// OnStopAll runs only on a load; clear a persisted AI-driven flag.
 		SetPlayerAIDriven(false);
 
-		SFSE::GetTaskInterface()->AddTask([this, epoch]() {
+		Util::NativeMainThreadQueue::Post([this, epoch]() {
+			std::scoped_lock guard{ lock };
 			if (taskEpoch.load(std::memory_order_acquire) != epoch) {
 				return;
 			}
-			std::scoped_lock l{ lock };
-			if (playerInputLockActive) {
-				playerInputLockActive = false;
-				RestoreEnabled();
+			const bool wasOwned = state.owned;
+			UpdateLayer(false, false, false);
+			if (wasOwned) {
 				REX::DEBUG("[Player] input lock restored for StopAll");
 			}
 		});
 	}
 
+	void PlayerInputLockService::OnSaveBegin()
+	{
+		std::scoped_lock guard{ lock };
+		UpdateLayer(state.owned, true, state.suppressMenu);
+	}
+
+	void PlayerInputLockService::OnSaveEnd()
+	{
+		std::scoped_lock guard{ lock };
+		UpdateLayer(state.owned, false, state.suppressMenu);
+	}
+
 	void PlayerInputLockService::ClearAIDriven()
 	{
-		// Decoupled from the input lock on purpose. Posts the same VM clear used on release/load.
 		SetPlayerAIDriven(false);
 	}
 
 	void PlayerInputLockService::SetPlayerInputLock(bool a_enable)
 	{
+		std::scoped_lock requestGuard{ requestLock };
 		const auto epoch = taskEpoch.load(std::memory_order_acquire);
-		SFSE::GetTaskInterface()->AddTask([this, a_enable, epoch]() {
-			if (taskEpoch.load(std::memory_order_acquire) != epoch) {
+		Util::NativeMainThreadQueue::Post([this, a_enable, epoch]() {
+			std::scoped_lock guard{ lock };
+			if (taskEpoch.load(std::memory_order_acquire) != epoch || a_enable == state.owned) {
 				return;
 			}
-			std::scoped_lock l{ lock };
+			if (!UpdateLayer(a_enable, state.saveSuspended, state.suppressMenu)) {
+				REX::WARN("[Player] input lock: failed to allocate input-disable layer");
+				return;
+			}
 			if (a_enable) {
-				if (playerInputLockActive) {
-					return;  // already held -- idempotent
-				}
-				if (!EnsureLayer()) {
-					REX::WARN("[Player] input lock: failed to allocate input-disable layer");
-					return;
-				}
-				playerInputLockActive = true;
-				ApplyDisabled();
-				// No AI-driven: it blocked camera look (an AI-driven actor is non-controllable) without
-				// actually decoupling the rig -- the GraphManager compose-root rotation pin handles rig-spin.
-				// The input layer disables Movement/Fighting/Sneaking/Activation only; Looking stays free.
 				REX::DEBUG("[Player] input lock engaged (movement only -- camera look stays free)");
 			} else {
-				if (!playerInputLockActive) {
-					return;  // not held -- nothing to release
-				}
-				playerInputLockActive = false;
-				RestoreEnabled();
-				// Clear any persistent AI-driven flag at the player-unlock point. The input lock itself never
-				// sets it, BUT the native free cam (MMB -> ToggleFreeCameraMode / `tfc`) does -- to freeze
-				// the player while the camera flies -- and toggling tfc back off doesn't reliably clear it
-				// for a pinned scene participant. Without this, that flag survives SCENE_END (it's only
-				// otherwise cleared on a game load via OnStopAll), leaving the player unlocked at OSF's
-				// level but still AI-driven (= unable to move). Idempotent: a no-op when nothing set it.
+				// tfc can leave AI-driven set on a pinned participant after toggling off.
 				SetPlayerAIDriven(false);
 				REX::DEBUG("[Player] input lock released");
 			}
+		});
+	}
+
+	void PlayerInputLockService::SetSuppressSceneMenu(bool a_suppress)
+	{
+		std::scoped_lock requestGuard{ requestLock };
+		const auto epoch = taskEpoch.load(std::memory_order_acquire);
+		Util::NativeMainThreadQueue::Post([this, a_suppress, epoch]() {
+			std::scoped_lock guard{ lock };
+			if (taskEpoch.load(std::memory_order_acquire) != epoch || a_suppress == state.suppressMenu) {
+				return;
+			}
+			(void)UpdateLayer(state.owned, state.saveSuspended, a_suppress);
 		});
 	}
 
@@ -149,29 +153,18 @@ namespace OSF::Player
 		return inputLayer != nullptr;
 	}
 
-	void PlayerInputLockService::ApplyDisabled()
+	bool PlayerInputLockService::UpdateLayer(bool a_owned, bool a_saving, bool a_suppressMenu)
 	{
-		if (!inputLayer) {
-			return;
-		}
-		if (userMask) {
-			inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), false, RE::USER_EVENT_SENDER_ID::Script);
-		}
-		if (otherMask) {
-			inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), false, RE::USER_EVENT_SENDER_ID::Script);
-		}
-	}
-
-	void PlayerInputLockService::RestoreEnabled()
-	{
-		if (!inputLayer) {
-			return;
-		}
-		if (userMask) {
-			inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), true, RE::USER_EVENT_SENDER_ID::Script);
-		}
-		if (otherMask) {
-			inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), true, RE::USER_EVENT_SENDER_ID::Script);
-		}
+		return state.Update(
+			a_owned, a_saving, a_suppressMenu,
+			[this] { return EnsureLayer(); },
+			[this](bool disabled) {
+				inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+				inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+			},
+			[this](bool menuDisabled) {
+				inputLayer->EnableUserEvent(kMenuUserEvents, !menuDisabled, RE::USER_EVENT_SENDER_ID::Script);
+				inputLayer->EnableOtherEvent(kMenuOtherEvents, !menuDisabled, RE::USER_EVENT_SENDER_ID::Script);
+			});
 	}
 }

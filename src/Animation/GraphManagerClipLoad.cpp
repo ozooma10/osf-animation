@@ -1,18 +1,24 @@
 #include "Animation/GraphManagerClipLoad.h"
+#include "Profiling/Profile.h"
 
 #include "Animation/GraphManager.h"
 #include "Serialization/AFImport.h"
 #include "Serialization/ClipDurations.h"
 #include "Serialization/GLTFImport.h"
 #include "Util/ClipPath.h"
+#include "Util/Gzip.h"
 #include "Util/Species.h"
 #include "Util/StringUtil.h"
 
-#include "RE/S/StreamBase.h"
+#include "RE/B/BSResourceNiBinaryStream.h"
 
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <format>
+#include <functional>
 #include <mutex>
+#include <thread>
 #include <unordered_set>
 
 namespace OSF::Animation
@@ -21,8 +27,7 @@ namespace OSF::Animation
 	{
 		void WarnImplicitClipFallback(std::string_view a_spec, std::string_view a_resolved)
 		{
-			// A pack can reuse one clip across many scenes/stages. Keep this migration warning useful
-			// without flooding the shipped Info-level log on every playback.
+			// Warn once per spec: packs reuse a clip across many scenes.
 			static std::mutex warnedLock;
 			static std::unordered_set<std::string> warnedSpecs;
 			bool first = false;
@@ -36,61 +41,27 @@ namespace OSF::Animation
 			}
 		}
 
-		class ResourceBinaryStream
-		{
-		public:
-			ResourceBinaryStream() = delete;
-
-			explicit ResourceBinaryStream(const char* a_path)
-			{
-				using func_t = void (*)(ResourceBinaryStream*, const char*);
-				static REL::Relocation<func_t> func{ REL::ID(147134) };  // BSResourceNiBinaryStream ctor
-				func(this, a_path);
-			}
-
-			ResourceBinaryStream(const ResourceBinaryStream&) = delete;
-			ResourceBinaryStream& operator=(const ResourceBinaryStream&) = delete;
-
-			virtual ~ResourceBinaryStream()
-			{
-				using func_t = void (*)(ResourceBinaryStream*);
-				static REL::Relocation<func_t> func{ REL::ID(147137) };  // BSResourceNiBinaryStream dtor
-				func(this);
-			}
-
-			[[nodiscard]] bool good() const noexcept { return stream != nullptr; }
-			[[nodiscard]] std::uint32_t size() const noexcept { return stream ? stream->totalSize : 0; }
-
-			std::uint64_t read(void* a_buffer, std::uint64_t a_bytes)
-			{
-				using func_t = std::uint64_t (*)(ResourceBinaryStream*, void*, std::uint64_t);
-				static REL::Relocation<func_t> func{ REL::ID(147139) };  // BSResourceNiBinaryStream::DoRead
-				return func(this, a_buffer, a_bytes);
-			}
-
-			std::uint64_t                absolutePos = 0;  // NiBinaryStream base
-			RE::BSResource::StreamBase* stream = nullptr;
-			void*                        buffer = nullptr;
-			std::uint64_t                streamPos = 0;
-			RE::BSResource::ErrorCode    lastError = RE::BSResource::ErrorCode::kNone;
-		};
-		static_assert(sizeof(ResourceBinaryStream) == 0x30);
-
 		std::optional<std::vector<std::uint8_t>> ReadResourceFile(std::string_view a_relPath)
 		{
+			OSF_PROFILE_SCOPE("Load.ReadResource");
 			const auto relPath = Util::NormalizeResourcePath(a_relPath);
 			if (relPath.empty()) {
 				return std::nullopt;
 			}
 
-			ResourceBinaryStream stream{ relPath.c_str() };
-			if (!stream.good()) {
+			RE::BSResourceNiBinaryStream stream{ relPath.c_str() };
+			if (!stream.Good()) {
 				return std::nullopt;
 			}
 
-			std::vector<std::uint8_t> bytes(stream.size());
+			const auto size = stream.GetSize();
+			if (size > Util::kMaxClipBytes) {
+				REX::ERROR("[Anim] resource '{}' exceeds the {}-byte clip size limit", relPath, Util::kMaxClipBytes);
+				return std::nullopt;
+			}
+			std::vector<std::uint8_t> bytes(size);
 			if (!bytes.empty()) {
-				const auto read = stream.read(bytes.data(), bytes.size());
+				const auto read = stream.DoRead(bytes.data(), bytes.size());
 				if (read != bytes.size()) {
 					return std::nullopt;
 				}
@@ -98,10 +69,10 @@ namespace OSF::Animation
 			return bytes;
 		}
 
-		// Raw bytes of the human skeleton.rig for the .af importer. BSResource preserves the
-		// engine's loose-file-over-archive precedence, so an extracted rig still overrides BA2.
+		// Loose files override BA2 via BSResource, so an extracted rig still wins.
 		std::optional<std::vector<std::uint8_t>> LoadHumanRigBytes()
 		{
+			OSF_PROFILE_SCOPE("Load.RigBytes.Human");
 			const char* candidates[] = {
 				"OSF\\skeleton.rig",
 				"OSF\\Animations\\skeleton.rig",
@@ -117,11 +88,22 @@ namespace OSF::Animation
 			return std::nullopt;
 		}
 
-		// A non-human species' skeleton.rig, at a_rigResPath (derived from the clip's own path by
-		// Util::RigResourcePathFromAnimPath). Falls back to the human rig if the species rig can't
-		// be read, so an unexpected path degrades to a (wrong-but-safe) bind instead of no clip.
+		// First-person human clips decode strictly against the 1P arm rig (never fall back to 3P).
+		std::optional<std::vector<std::uint8_t>> LoadFirstPersonHumanRigBytes()
+		{
+			OSF_PROFILE_SCOPE("Load.RigBytes.Human1P");
+			if (auto bytes = ReadResourceFile(Util::kFirstPersonHumanRigPath); bytes && !bytes->empty()) {
+				REX::TRACE("[Anim] rig: 1P resource {} ({} bytes)", Util::kFirstPersonHumanRigPath, bytes->size());
+				return bytes;
+			}
+			REX::ERROR("[Anim] rig: first-person '{}' unavailable through BSResource", Util::kFirstPersonHumanRigPath);
+			return std::nullopt;
+		}
+
+		// Falls back to the human rig so an unexpected path binds wrong-but-safe instead of failing.
 		std::optional<std::vector<std::uint8_t>> LoadSpeciesRigBytes(const std::string& a_rigResPath)
 		{
+			OSF_PROFILE_SCOPE("Load.RigBytes.Species");
 			if (auto bytes = ReadResourceFile(a_rigResPath); bytes && !bytes->empty()) {
 				REX::TRACE("[Anim] rig: species resource {} ({} bytes)", a_rigResPath, bytes->size());
 				return bytes;
@@ -138,6 +120,99 @@ namespace OSF::Animation
 			}
 			return out;
 		}
+
+		bool IsAf(const Util::ClipCandidate& a_candidate)
+		{
+			const auto path = a_candidate.resource ? std::filesystem::path{ a_candidate.resourcePath } : a_candidate.filePath;
+			return Util::ToLower(path.extension().string()) == ".af";
+		}
+
+		// Creature clips under meshes\actors\<species>\animations decode against their own skeleton.rig
+		// (keyed by rig path so the AFImport cache partitions per species); everything else uses the human rig.
+		struct RigSource
+		{
+			std::string                               key = "human-skeleton";
+			Serialization::AFImport::RigBytesProvider provider = &LoadHumanRigBytes;
+		};
+
+		RigSource RigFor(const Util::ClipCandidate& a_candidate, SkeletonTarget a_skeleton)
+		{
+			if (a_skeleton == SkeletonTarget::kFirstPerson) {
+				return { std::string(Util::kFirstPersonHumanRigPath), &LoadFirstPersonHumanRigBytes };
+			}
+			RigSource rig;
+			const std::string animPath = a_candidate.resource ? a_candidate.resourcePath : a_candidate.filePath.string();
+			const std::string species = Util::SpeciesFromAnimPath(animPath);
+			if (!species.empty() && species != "human" && Util::IsKnownSpecies(species)) {
+				if (std::string rigRes = Util::RigResourcePathFromAnimPath(animPath); !rigRes.empty()) {
+					rig.key = rigRes;
+					rig.provider = [rigRes]() { return LoadSpeciesRigBytes(rigRes); };
+				}
+			}
+			return rig;
+		}
+
+		// A cache miss whose engine resources are already in memory; decoding it is engine-free.
+		struct ColdClip
+		{
+			bool                                     af = false;
+			std::string                              key;
+			std::string                              animId;
+			std::string                              rigKey;
+			std::filesystem::path                    parent;
+			std::vector<std::uint8_t>                bytes;
+			std::optional<std::vector<std::uint8_t>> rig;
+			std::uint64_t                            generation = 0;  // the importer's CacheGeneration() at read time
+		};
+
+		// Leaked on purpose, like the audio worker: a detached decoder must not race static destruction.
+		class ClipWorker
+		{
+		public:
+			static ClipWorker& GetSingleton()
+			{
+				static auto* instance = new ClipWorker();
+				return *instance;
+			}
+
+			void Post(std::function<void()> a_job)
+			{
+				{
+					std::lock_guard lock{ _mutex };
+					_jobs.push_back(std::move(a_job));
+				}
+				_wake.notify_one();
+			}
+
+		private:
+			ClipWorker()
+			{
+				std::thread([this] { Run(); }).detach();
+			}
+
+			void Run()
+			{
+				OSF_PROFILE_THREAD_NAME("OSF Clip Decode");
+				for (;;) {
+					std::function<void()> job;
+					{
+						std::unique_lock lock{ _mutex };
+						_wake.wait(lock, [&] { return !_jobs.empty(); });
+						job = std::move(_jobs.front());
+						_jobs.pop_front();
+					}
+					try {
+						job();
+					} catch (...) {
+						REX::ERROR("[Anim] background clip decode failed with an exception");
+					}
+				}
+			}
+
+			std::mutex                        _mutex;
+			std::condition_variable           _wake;
+			std::deque<std::function<void()>> _jobs;
+		};
 	}
 
 	bool ResourceExists(std::string_view a_relPath)
@@ -146,39 +221,23 @@ namespace OSF::Animation
 		if (relPath.empty()) {
 			return false;
 		}
-		ResourceBinaryStream stream{ relPath.c_str() };
-		return stream.good();
+		RE::BSResourceNiBinaryStream stream{ relPath.c_str() };
+		return stream.Good();
 	}
 
 	namespace GraphManagerClipLoad
 	{
-		// Unified clip load for the ozz path: a `.af` goes through AFImport (engine-native clip decoded
-		// against its species rig); anything else (`.glb`/`.gltf`) through GLTFImport. Both yield
-		// an ozz {skeleton, anim} the Graph sampler consumes identically.
-		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId)
+		// `.af` -> AFImport (against its species or 1P rig); anything else (`.glb`/`.gltf`) -> GLTFImport.
+		Result Load(const Util::ClipSpec& a_spec, std::string_view a_animId, SkeletonTarget a_skeleton)
 		{
+			OSF_PROFILE_SCOPE("Load.Clip");
 			Result out;
 			for (std::size_t candidateIndex = 0; candidateIndex < a_spec.candidates.size(); candidateIndex++) {
 				const auto& cand = a_spec.candidates[candidateIndex];
-				const auto extPath = cand.resource ? std::filesystem::path{ cand.resourcePath } : cand.filePath;
-				const bool isAf = Util::ToLower(extPath.extension().string()) == ".af";
-
-				// Pick the rig this .af decodes against from its OWN path. Creature/alien clips live
-				// under meshes\actors\<species>\animations and ship their own skeleton.rig (keyed by
-				// that rig path so the AFImport cache partitions per species). Human and any loose /
-				// unrecognized clip keeps the shipped human rig + its OSF loose-file overrides.
-				std::string                               rigKey = "human-skeleton";
-				Serialization::AFImport::RigBytesProvider rigProvider = &LoadHumanRigBytes;
-				if (isAf) {
-					const std::string animPath = cand.resource ? cand.resourcePath : cand.filePath.string();
-					const std::string species = Util::SpeciesFromAnimPath(animPath);
-					if (!species.empty() && species != "human" && Util::IsKnownSpecies(species)) {
-						if (std::string rigRes = Util::RigResourcePathFromAnimPath(animPath); !rigRes.empty()) {
-							rigKey = rigRes;
-							rigProvider = [rigRes]() { return LoadSpeciesRigBytes(rigRes); };
-						}
-					}
-				}
+				const bool isAf = IsAf(cand);
+				const auto rig = isAf ? RigFor(cand, a_skeleton) : RigSource{};
+				const auto& rigKey = rig.key;
+				const auto& rigProvider = rig.provider;
 
 				if (!cand.resource) {
 					if (isAf) {
@@ -209,29 +268,54 @@ namespace OSF::Animation
 					return out;
 				}
 
-				auto bytes = ReadResourceFile(cand.resourcePath);
-				if (!bytes) {
-					continue;
+				// Every node transition re-prepares the plan's clips; a cache hit skips the resource read entirely.
+				// Keys match the byte overloads below, so a hit is exactly what those calls would return.
+				bool cached = false;
+				if (isAf) {
+					if (auto hit = Serialization::AFImport::TryCached(cand.resourcePath, rigKey)) {
+						out.skeleton = std::move(hit->skeleton);
+						out.anim = std::move(hit->anim);
+						cached = true;
+					}
+				} else if (auto hit = Serialization::GLTFImport::TryCached(cand.resourcePath, a_animId)) {
+					out.skeleton = std::move(hit->skeleton);
+					out.anim = std::move(hit->anim);
+					cached = true;
 				}
 
-				if (isAf) {
-					auto r = Serialization::AFImport::LoadAnimation(cand.resourcePath, *bytes, rigKey, rigProvider);
-					if (r.error != Serialization::AFError::kSuccess) {
-						out.detail = std::format("af error {}: {}", static_cast<int>(r.error), r.detail);
-						out.source = cand.resourcePath;
-						return out;
-					}
-					out.skeleton = std::move(r.skeleton);
-					out.anim = std::move(r.anim);
+				if (cached) {
+					OSF_PROFILE_COUNTER("Load.Clip.CacheHit", 1);
 				} else {
-					auto r = Serialization::GLTFImport::LoadAnimation(cand.resourcePath, ToByteVector(*bytes), cand.filePath.parent_path(), a_animId);
-					if (r.error != Serialization::GLTFError::kSuccess) {
-						out.detail = std::format("gltf error {}: {}", static_cast<int>(r.error), r.detail);
-						out.source = cand.resourcePath;
-						return out;
+					OSF_PROFILE_COUNTER("Load.Clip.CacheMiss", 1);
+				}
+				if (!cached) {
+					const auto generation = isAf ? Serialization::AFImport::CacheGeneration() :
+						Serialization::GLTFImport::CacheGeneration();
+					auto bytes = ReadResourceFile(cand.resourcePath);
+					if (!bytes) {
+						continue;
 					}
-					out.skeleton = std::move(r.skeleton);
-					out.anim = std::move(r.anim);
+					OSF_PROFILE_GAUGE("Load.Clip.Bytes", bytes->size());
+
+					if (isAf) {
+						auto r = Serialization::AFImport::LoadAnimation(cand.resourcePath, *bytes, rigKey, rigProvider, generation);
+						if (r.error != Serialization::AFError::kSuccess) {
+							out.detail = std::format("af error {}: {}", static_cast<int>(r.error), r.detail);
+							out.source = cand.resourcePath;
+							return out;
+						}
+						out.skeleton = std::move(r.skeleton);
+						out.anim = std::move(r.anim);
+					} else {
+						auto r = Serialization::GLTFImport::LoadAnimation(cand.resourcePath, ToByteVector(*bytes), cand.filePath.parent_path(), a_animId, generation);
+						if (r.error != Serialization::GLTFError::kSuccess) {
+							out.detail = std::format("gltf error {}: {}", static_cast<int>(r.error), r.detail);
+							out.source = cand.resourcePath;
+							return out;
+						}
+						out.skeleton = std::move(r.skeleton);
+						out.anim = std::move(r.anim);
+					}
 				}
 				out.ok = true;
 				out.source = cand.resourcePath;
@@ -253,21 +337,67 @@ namespace OSF::Animation
 			return out;
 		}
 
-		Result LoadAfBytes(std::string_view a_clipKey, const std::vector<std::uint8_t>& a_bytes)
+		std::shared_ptr<const std::atomic<bool>> Warm(const std::vector<AnimationClipSpec>& a_clips)
 		{
-			constexpr std::string_view kRigKey = "human-skeleton";
-			auto loaded = Serialization::AFImport::LoadAnimation(a_clipKey, a_bytes, kRigKey, &LoadHumanRigBytes);
-			Serialization::AFImport::EvictAnimation(a_clipKey, kRigKey);
-
-			Result out;
-			if (loaded.error != Serialization::AFError::kSuccess) {
-				out.detail = std::move(loaded.detail);
-				return out;
+			OSF_PROFILE_SCOPE("Load.Warm");
+			std::vector<ColdClip>           cold;
+			std::unordered_set<std::string> seen, rigs;
+			for (const auto& clip : a_clips) {
+				const std::string seenKey = clip.resourcePath + '|' + clip.animationId + '|' +
+					(clip.skeleton == SkeletonTarget::kFirstPerson ? "1p" : "3p");
+				if (clip.resourcePath.empty() || !seen.insert(seenKey).second) {
+					continue;
+				}
+				const auto spec = Util::ResolveClipSpec(std::filesystem::path{ clip.resourcePath });
+				// Same candidate walk as Load, stopping at the first candidate Load would settle on.
+				for (const auto& cand : spec.candidates) {
+					if (!cand.resource) {
+						break;  // loose absolute paths are a development route; Load reads them inline
+					}
+					const bool af = IsAf(cand);
+					const auto rig = af ? RigFor(cand, clip.skeleton) : RigSource{};
+					if (af ? Serialization::AFImport::TryCached(cand.resourcePath, rig.key).has_value() :
+							 Serialization::GLTFImport::TryCached(cand.resourcePath, clip.animationId).has_value()) {
+						break;
+					}
+					auto bytes = ReadResourceFile(cand.resourcePath);
+					if (!bytes) {
+						continue;
+					}
+					ColdClip entry{ af, cand.resourcePath, clip.animationId, rig.key, cand.filePath.parent_path(), std::move(*bytes), std::nullopt,
+						af ? Serialization::AFImport::CacheGeneration() : Serialization::GLTFImport::CacheGeneration() };
+					// The rig is an engine resource too: read it here, once per batch, never on the worker.
+					if (af && !Serialization::AFImport::RigCached(rig.key) && rigs.insert(rig.key).second) {
+						entry.rig = rig.provider();
+					}
+					cold.push_back(std::move(entry));
+					break;
+				}
 			}
-			out.skeleton = std::move(loaded.skeleton);
-			out.anim = std::move(loaded.anim);
-			out.ok = true;
-			return out;
+			if (cold.empty()) {
+				return {};
+			}
+			OSF_PROFILE_COUNTER("Load.Warm.Cold", cold.size());
+			auto done = std::make_shared<std::atomic<bool>>(false);
+			ClipWorker::GetSingleton().Post([cold = std::move(cold), done] {
+				struct Finished
+				{
+					std::atomic<bool>& flag;
+					~Finished() { flag.store(true, std::memory_order_release); }
+				} finished{ *done };
+				OSF_PROFILE_SCOPE("Load.Warm.Decode");
+				// Successes land in the import caches. A failure caches nothing, so Load repeats it and reports it.
+				// Bytes read before a content reload are stale: the importer keeps those results out of the cache.
+				for (const auto& clip : cold) {
+					if (clip.af) {
+						if (clip.generation == Serialization::AFImport::CacheGeneration())
+							(void)Serialization::AFImport::LoadAnimation(clip.key, clip.bytes, clip.rigKey, [&clip] { return clip.rig; }, clip.generation);
+					} else if (clip.generation == Serialization::GLTFImport::CacheGeneration()) {
+						(void)Serialization::GLTFImport::LoadAnimation(clip.key, ToByteVector(clip.bytes), clip.parent, clip.animId, clip.generation);
+					}
+				}
+			});
+			return done;
 		}
 	}
 }

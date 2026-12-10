@@ -1,6 +1,9 @@
 #include "Audio/SoundService.h"
 
 #include "Audio/WwiseBackend.h"
+#include "Profiling/Profile.h"
+#include "Testing/D3AudioProbe.h"
+#include "Util/MonotonicClock.h"
 
 #include <condition_variable>
 #include <filesystem>
@@ -17,8 +20,7 @@ namespace OSF::Audio
 		constexpr std::size_t kMaxTrackedSlottedVoices = 4096;
 		constexpr std::size_t kMaxSlotOrderRecords = 8192;
 
-		// Process-lifetime worker pool. SFSE plugins are not unloaded during play, and deliberately
-		// leaking the pool avoids static-destruction races with decoder/Wwise code at process exit.
+		// Leaked on purpose: avoids static-destruction races with decoder/Wwise code at process exit.
 		class AudioWorker
 		{
 		public:
@@ -28,18 +30,82 @@ namespace OSF::Audio
 				return *instance;
 			}
 
-			bool Enqueue(std::function<void()> a_job)
+			struct Job {
+				std::uint64_t channel{}; // owner for cancellation; zero only for legacy playback
+				std::uint64_t coalescingKey{}; // nonzero only for latest-pending channels
+				std::function<void()> run;
+#ifdef OSF_ANIMATION_SMOKE
+				std::uint64_t d3{};
+#endif
+			};
+			bool Enqueue(Job a_job)
 			{
 				{
+#ifdef OSF_ANIMATION_SMOKE
+					const auto d3 = a_job.d3;
+#endif
 					std::lock_guard lock{ _mutex };
+					if (a_job.coalescingKey) {
+						for (auto& waiting : _jobs) if (waiting.coalescingKey == a_job.coalescingKey) {
+#ifdef OSF_ANIMATION_SMOKE
+							{
+								Testing::D3AudioProbe::AudioContext context(waiting.d3);
+								Testing::D3AudioProbe::Point(waiting.d3, "coalescedNs");
+							}
+#endif
+							waiting = std::move(a_job); // retains FIFO position; no extra queue slot
+#ifdef OSF_ANIMATION_SMOKE
+							Testing::D3AudioProbe::Point(d3, "queueDepth", _jobs.size());
+#endif
+							return true;
+						}
+					}
 					if (_jobs.size() >= kMaxPendingAudioJobs) {
+#ifdef OSF_ANIMATION_SMOKE
+						Testing::D3AudioProbe::Point(d3, "queueDepth", _jobs.size());
+#endif
 						return false;
 					}
 					_jobs.push_back(std::move(a_job));
+					OSF_PROFILE_GAUGE("Audio.QueueDepth", _jobs.size());
+#ifdef OSF_ANIMATION_SMOKE
+					Testing::D3AudioProbe::Point(d3, "queueDepth", _jobs.size());
+#endif
+#ifdef OSF_AUDIO_TEST
+					++_pending;
+#endif
 				}
 				_cv.notify_one();
 				return true;
 			}
+
+			void Revoke(std::uint64_t channel = 0) {
+				std::lock_guard l{_mutex};
+				std::erase_if(_jobs, [&](const Job& job) {
+					if (channel && job.channel != channel) return false;
+#ifdef OSF_ANIMATION_SMOKE
+					{
+						Testing::D3AudioProbe::AudioContext context(job.d3);
+						Testing::D3AudioProbe::Point(job.d3, "cancelledBeforePrepareNs");
+					}
+#endif
+#ifdef OSF_AUDIO_TEST
+					--_pending;
+#endif
+					return true;
+				});
+#ifdef OSF_AUDIO_TEST
+				_idle.notify_all();
+#endif
+			}
+
+#ifdef OSF_AUDIO_TEST
+			bool WaitIdle()
+			{
+				std::unique_lock l{ _mutex };
+				return _idle.wait_for(l, std::chrono::seconds(5), [&] { return _pending == 0; });
+			}
+#endif
 
 		private:
 			AudioWorker()
@@ -51,8 +117,9 @@ namespace OSF::Audio
 
 			void Run()
 			{
+				OSF_PROFILE_THREAD_NAME("OSF Audio Worker");
 				for (;;) {
-					std::function<void()> job;
+					Job job;
 					{
 						std::unique_lock lock{ _mutex };
 						_cv.wait(lock, [&] { return !_jobs.empty(); });
@@ -60,78 +127,201 @@ namespace OSF::Audio
 						_jobs.pop_front();
 					}
 					try {
-						job();
+						OSF_PROFILE_SCOPE("Audio.Job");
+						job.run();
 					} catch (const std::exception& e) {
 						REX::ERROR("[Audio] background audio job failed: {}", e.what());
 					} catch (...) {
 						REX::ERROR("[Audio] background audio job failed with an unknown exception");
 					}
+#ifdef OSF_AUDIO_TEST
+					{ std::lock_guard l{ _mutex }; --_pending; }
+					_idle.notify_all();
+#endif
 				}
 			}
 
 			std::mutex _mutex;
 			std::condition_variable _cv;
-			std::deque<std::function<void()>> _jobs;
+			std::deque<Job> _jobs;
+#ifdef OSF_AUDIO_TEST
+			std::condition_variable _idle;
+			std::size_t _pending{};
+#endif
 		};
 	}
 
 	SoundService& SoundService::GetSingleton()
 	{
-		// Jobs capture the service from detached process-lifetime workers.
+		// Leaked: detached workers capture it.
 		static auto* instance = new SoundService();
 		return *instance;
 	}
+#ifdef OSF_AUDIO_TEST
+	bool SoundService::WaitIdleForTest() { return AudioWorker::GetSingleton().WaitIdle(); }
+#endif
 
 	std::uint64_t SoundService::PrepareRoleEmitter(RE::Actor* a_actor)
 	{
-		(void)a_actor;
-		return 0;
+		std::lock_guard l{ lock };
+		return Wwise::PrepareRoleEmitter(a_actor);
 	}
 
-	SoundService::PlayTicket SoundService::BeginPlay()
+	void SoundService::TickRoleEmitters()
 	{
 		std::lock_guard l{ lock };
-		const auto sequence = nextSequence++;
-		if (nextSequence == 0) {
-			nextSequence = 1;
+		for (const auto id : Wwise::TickRoleEmitters()) {
+			// No pending decoder may post to an unregistered object. Commit checks the
+			// same registry under this lock; already-published voices stop by playing ID.
+			for (auto& [slot, voice] : slots) {
+				(void)slot;
+				if (voice.gameObject == id && voice.playingID) {
+					Wwise::StopVoice(voice.playingID); voice.playingID = 0;
+				}
+			}
+			for (auto& voice : unslottedVoices) {
+				if (voice.gameObject == id && voice.playingID) {
+					Wwise::StopVoice(voice.playingID); voice.playingID = 0;
+				}
+			}
+			for (auto& [channel, voice] : channels) {
+				(void)channel;
+				if (voice.gameObject == id && voice.playingID) {
+					Wwise::StopVoice(voice.playingID); voice.playingID = 0;
+				}
+			}
 		}
-		return { teardownEpoch, sequence };
 	}
 
-	bool SoundService::TicketCurrent(const PlayTicket& a_ticket)
+	std::uint64_t SoundService::CreateChannel(bool a_latestPending, std::uint32_t a_maxAgeMs)
 	{
 		std::lock_guard l{ lock };
-		return a_ticket.epoch == teardownEpoch;
+		if (!nextChannel || channels.size() >= kMaxTrackedSlottedVoices) return 0;
+		const auto id = nextChannel++;
+		Channel channel;
+		channel.latestPending = a_latestPending;
+		channel.maxAgeMs = a_maxAgeMs;
+		channels.emplace(id, channel);
+		return id;
 	}
 
-	bool SoundService::PublishVoice(
-		std::uint64_t a_slot, std::uint32_t a_playingID, const PlayTicket& a_ticket)
+	bool SoundService::CloseChannel(std::uint64_t a_channel)
 	{
 		std::lock_guard l{ lock };
-		if (a_ticket.epoch != teardownEpoch) {
-			Wwise::StopVoice(a_playingID);
+		const auto it = channels.find(a_channel);
+		if (it == channels.end()) return false;
+		if (it->second.playingID) Wwise::StopVoice(it->second.playingID);
+		channels.erase(it);
+		AudioWorker::GetSingleton().Revoke(a_channel);
+		std::erase_if(bindings, [=](const auto& entry) { return entry.second == a_channel; });
+		return true;
+	}
+
+	bool SoundService::BindSlot(std::uint64_t a_slot, std::uint64_t a_channel)
+	{
+		std::lock_guard l{ lock };
+		if (!a_slot || !channels.contains(a_channel) || !nextSequence) return false;
+		if (const auto it = bindings.find(a_slot); it != bindings.end()) return it->second == a_channel;
+		if (bindings.size() >= kMaxTrackedSlottedVoices) return false;
+		bindings.emplace(a_slot, a_channel);
+		// Fence earlier legacy completions and stop any published legacy tail on opt-in.
+		PublishVoice(a_slot, 0, {teardownEpoch, nextSequence++});
+		return true;
+	}
+
+	bool SoundService::PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs,
+		std::uint64_t a_gameObject)
+	{
+		if (!a_detectedNs) a_detectedNs = Util::MonotonicNs();
+		if (!a_channel || a_spec.empty() || a_spec.size() > 4096 || a_spec.front() == '$') return false;
+		if (!a_spec.starts_with("event:")) {
+			const std::filesystem::path path(a_spec);
+			if (path.has_root_path()) return false;
+			for (const auto& part : path) if (part == "..") return false;
+		}
+		return PlayImpl(0, a_channel, a_spec, a_gameObject, a_detectedNs);
+	}
+
+	SoundService::PlayTicket SoundService::BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs)
+	{
+		if (!a_channel) if (const auto it = bindings.find(a_slot); it != bindings.end()) a_channel = it->second;
+		if (!nextSequence || (a_channel && !channels.contains(a_channel))) return {};
+		const auto now = Util::MonotonicNs();
+		if (a_detectedNs > now) return {};
+		if (!a_detectedNs) a_detectedNs = now;
+		const auto sequence = nextSequence++;
+		const auto age = a_channel ? channels.at(a_channel).maxAgeMs : 0;
+		return { teardownEpoch, sequence, age ? a_detectedNs + static_cast<std::uint64_t>(age) * 1000000 : 0 };
+	}
+
+	bool SoundService::TicketCurrent(std::uint64_t a_slot, std::uint64_t a_channel, const PlayTicket& a_ticket) const
+	{
+		if (!a_ticket.sequence || a_ticket.epoch != teardownEpoch) return false;
+		if (a_channel) {
+			const auto it = channels.find(a_channel);
+			return it != channels.end() && it->second.sequence <= a_ticket.sequence;
+		}
+		const auto it = slots.find(a_slot);
+		return !a_slot || (!bindings.contains(a_slot) && (it == slots.end() || it->second.sequence <= a_ticket.sequence));
+	}
+
+	bool SoundService::Ready(std::uint64_t slot, std::uint64_t channel, const PlayTicket& ticket, const char* cancelPoint) const {
+		const char* reason = nullptr;
+		if (!TicketCurrent(slot, channel, ticket)) reason = cancelPoint;
+		else if (channel && channels.at(channel).latestPending && channels.at(channel).latestAdmitted > ticket.sequence)
+			reason = "supersededNs";
+		else if (ticket.deadlineNs && Util::MonotonicNs() >= ticket.deadlineNs) reason = "expiredNs";
+#ifdef OSF_ANIMATION_SMOKE
+		if (reason) Testing::D3AudioProbe::Point(Testing::D3AudioProbe::Current(), reason);
+#endif
+		return !reason;
+	}
+
+	bool SoundService::Commit(std::uint64_t a_slot, std::uint64_t a_channel, const PlayTicket& a_ticket,
+		std::string_view a_spec, std::uint64_t a_gameObject, const std::function<std::uint32_t()>& a_post)
+	{
+		// Preparation must finish before this lock. Close/StopAll cannot interleave the
+		// final validity check, Wwise submission and publication; no user callbacks run here.
+		std::unique_lock l{ lock };
+		if (!Ready(a_slot, a_channel, a_ticket, "cancelledBeforePostNs") || !Wwise::RoleEmitterCurrent(a_gameObject)) return false;
+		const auto playing = a_post();
+		if (!playing) {
+			l.unlock();
+			REX::WARN("[Audio] Wwise rejected '{}' — cue skipped", a_spec);
 			return false;
 		}
+		if (a_channel) {
+			auto& voice = channels.at(a_channel);
+			if (voice.playingID) Wwise::StopVoice(voice.playingID);
+			voice.playingID = playing;
+			voice.gameObject = a_gameObject;
+			voice.sequence = a_ticket.sequence;
+			voice.latestAdmitted = std::max(voice.latestAdmitted, a_ticket.sequence);
+		} else PublishVoice(a_slot, playing, a_ticket, a_gameObject);
+#ifdef OSF_ANIMATION_SMOKE
+		Testing::D3AudioProbe::Point(Testing::D3AudioProbe::Current(), "publishedNs");
+#endif
+		return true;
+	}
 
+	void SoundService::PublishVoice(
+		std::uint64_t a_slot, std::uint32_t a_playingID, const PlayTicket& a_ticket, std::uint64_t a_gameObject)
+	{
 		if (a_slot == 0) {
-			unslottedVoices.push_back(a_playingID);
+			unslottedVoices.push_back({a_ticket.sequence, a_playingID, a_gameObject});
 			if (unslottedVoices.size() > kMaxTrackedUnslottedVoices) {
-				Wwise::StopVoice(unslottedVoices.front());
+				Wwise::StopVoice(unslottedVoices.front().playingID);
 				unslottedVoices.pop_front();
 			}
-			return true;
+			return;
 		}
 
 		if (const auto it = slots.find(a_slot); it != slots.end()) {
-			if (it->second.sequence > a_ticket.sequence) {
-				Wwise::StopVoice(a_playingID);
-				return false;  // a later Play call published first
-			}
 			if (it->second.playingID != 0) {
 				Wwise::StopVoice(it->second.playingID);
 			}
 		}
-		slots[a_slot] = SlotVoice{ a_ticket.sequence, a_playingID };
+		slots[a_slot] = SlotVoice{ a_ticket.sequence, a_playingID, a_gameObject };
 		slotOrder.push_back({ a_slot, a_ticket.sequence });
 		if (slotOrder.size() > kMaxSlotOrderRecords) {
 			std::erase_if(slotOrder, [&](const SlotOrderEntry& a_entry) {
@@ -149,53 +339,92 @@ namespace OSF::Audio
 			Wwise::StopVoice(it->second.playingID);
 			slots.erase(it);
 		}
-		return true;
 	}
 
 	void SoundService::Play(std::uint64_t a_slot, const std::string& a_dataRelPath, std::uint64_t a_gameObject)
 	{
-		const PlayTicket ticket = BeginPlay();
+		(void)PlayImpl(a_slot, 0, a_dataRelPath, a_gameObject);
+	}
 
-		// Baked events need no file work; post immediately through the engine command queue.
-		if (const auto eventID = Wwise::ParseEventSpec(a_dataRelPath)) {
-			const auto playingID = Wwise::PostEvent(*eventID, a_gameObject);
-			if (playingID == 0) {
-				REX::WARN("[Audio] Wwise rejected '{}' (event 0x{:08X} not in any loaded bank?) — cue skipped", a_dataRelPath, *eventID);
-				return;
-			}
-			if (PublishVoice(a_slot, playingID, ticket)) {
-				REX::DEBUG("[Audio] posted Wwise event '{}' (0x{:08X}) -> playingID {} (slot {:#x}, emitter {})",
-					a_dataRelPath, *eventID, playingID, a_slot, a_gameObject != 0 ? "role" : "listener");
-			}
-			return;
+	bool SoundService::PlayImpl(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath, std::uint64_t a_gameObject, std::uint64_t a_detectedNs)
+	{
+		OSF_PROFILE_SCOPE("Audio.PlayImpl");
+		if (!a_detectedNs) a_detectedNs = Util::MonotonicNs();
+		const auto eventID = Wwise::ParseEventSpec(a_dataRelPath);
+		if (a_dataRelPath.starts_with("event:") && !eventID) return false;
+		if (!eventID && !Wwise::IsWwiseExternalSource(a_dataRelPath)) {
+			REX::WARN("[Audio] unsupported sound spec '{}' — cue skipped", a_dataRelPath);
+			return false;
 		}
+		// Admission, queue replacement and latest-admitted publication are one operation.
+		// Workers release the queue mutex before acquiring this service mutex.
+		std::unique_lock admission{lock};
+		const PlayTicket ticket = BeginPlay(a_slot, a_channel, a_detectedNs);
+		if (!ticket.sequence) return false;
 
-		if (!Wwise::Available() || !Wwise::IsWwiseExternalSource(a_dataRelPath)) {
-			REX::WARN("[Audio] no engine path for '{}' (Wwise {}; unsupported codec?) — cue skipped",
-				a_dataRelPath, Wwise::Available() ? "available" : "unavailable");
-			return;
+		if (eventID) {
+			admission.unlock();
+			return Commit(a_slot, a_channel, ticket, a_dataRelPath, a_gameObject, [&] { return Wwise::PostEvent(*eventID, a_gameObject); });
 		}
 
 		const auto rel = (std::filesystem::path("Data") / a_dataRelPath).make_preferred().wstring();
+#ifdef OSF_ANIMATION_SMOKE
+		const auto d3 = Testing::D3AudioProbe::CaptureAudio(a_dataRelPath, a_slot);
+		if (a_channel) Testing::D3AudioProbe::Point(d3, "channel", a_channel);
+		Testing::D3AudioProbe::Point(d3, "requestSequence", ticket.sequence);
+		if (ticket.deadlineNs) Testing::D3AudioProbe::Point(d3, "deadlineNs", ticket.deadlineNs);
+		if (a_detectedNs) Testing::D3AudioProbe::Point(d3, "detectedNs", a_detectedNs);
+#endif
+		if (ticket.deadlineNs && Util::MonotonicNs() >= ticket.deadlineNs) {
+#ifdef OSF_ANIMATION_SMOKE
+			Testing::D3AudioProbe::AudioContext context(d3);
+			Testing::D3AudioProbe::Point(d3, "expiredNs");
+#endif
+			return false; // never admitted; does not supersede a pending replacement
+		}
+		const auto key = a_channel && channels.at(a_channel).latestPending ? a_channel : 0;
 		const bool queued = AudioWorker::GetSingleton().Enqueue(
-			[this, ticket, a_slot, a_gameObject, rel, path = a_dataRelPath]() {
-				if (!TicketCurrent(ticket)) {
-					return;  // queued before a world-replacing teardown
+			{a_channel, key,
+			[this, ticket, a_slot, a_channel, a_gameObject, rel, path = a_dataRelPath
+#ifdef OSF_ANIMATION_SMOKE
+			, d3
+#endif
+			]() {
+#ifdef OSF_ANIMATION_SMOKE
+				Testing::D3AudioProbe::AudioContext context(d3);
+				Testing::D3AudioProbe::Point(d3, "workerNs");
+				Testing::D3AudioProbe::Checkpoint(d3, "worker");
+#endif
+				{
+					std::lock_guard l{ lock };
+					if (!Ready(a_slot, a_channel, ticket, "cancelledBeforePrepareNs")) return;
 				}
-				const auto playingID = Wwise::PostExternalFile(rel, a_gameObject);
-				if (playingID == 0) {
-					REX::WARN("[Audio] Wwise external-source post rejected '{}' — cue skipped", path);
+				const auto media = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareExternalFile(rel));
+				if (!media.data) {
+					REX::WARN("[Audio] media preparation failed '{}' — cue skipped", path);
 					return;
 				}
-				if (PublishVoice(a_slot, playingID, ticket)) {
-					REX::DEBUG("[Audio] posted external '{}' -> playingID {} (engine-mixed, slot {:#x}, emitter {})",
-						path, playingID, a_slot, a_gameObject != 0 ? "role" : "listener");
-				}
+				OSF_PROFILE_SCOPE("Audio.Job.Commit");
+				(void)Commit(a_slot, a_channel, ticket, path, a_gameObject, [&] { return Wwise::PostPreparedFile(media, a_gameObject); });
+			}
+#ifdef OSF_ANIMATION_SMOKE
+			, d3
+#endif
 			});
+		if (queued && key) channels.at(key).latestAdmitted = ticket.sequence;
+#ifdef OSF_ANIMATION_SMOKE
+		if (queued) Testing::D3AudioProbe::Point(d3, "admittedNs");
+#endif
+		admission.unlock();
 		if (!queued) {
+#ifdef OSF_ANIMATION_SMOKE
+			Testing::D3AudioProbe::AudioContext context(d3);
+			Testing::D3AudioProbe::Point(d3, "queueRejectedNs");
+#endif
 			REX::WARN("[Audio] background audio queue is full ({} jobs) — '{}' skipped",
 				kMaxPendingAudioJobs, a_dataRelPath);
 		}
+		return queued;
 	}
 
 	void SoundService::StopAll()
@@ -204,6 +433,13 @@ namespace OSF::Audio
 		if (++teardownEpoch == 0) {
 			teardownEpoch = 1;
 		}
+		for (const auto& [id, voice] : channels) {
+			(void)id;
+			if (voice.playingID) Wwise::StopVoice(voice.playingID);
+		}
+		channels.clear();
+		AudioWorker::GetSingleton().Revoke();
+		bindings.clear();
 		for (const auto& [key, voice] : slots) {
 			(void)key;
 			if (voice.playingID != 0) {
@@ -212,11 +448,12 @@ namespace OSF::Audio
 		}
 		slots.clear();
 		slotOrder.clear();
-		for (const auto playingID : unslottedVoices) {
-			if (playingID != 0) {
-				Wwise::StopVoice(playingID);
+		for (const auto& voice : unslottedVoices) {
+			if (voice.playingID != 0) {
+				Wwise::StopVoice(voice.playingID);
 			}
 		}
 		unslottedVoices.clear();
+		Wwise::ResetRoleEmitters();
 	}
 }

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/dev/sdk/osf-settings.schema.json",
+  "schemaVersion": 1,
+  "title": "OSF Animation Browser",
+  "description": "Browser and wheel hotkeys. Configure browsing and launch preferences inside the animation browser.",
+  "version": "2.0.0",
+  "dependencies": {
+    "osfsettings": "1.2.0",
+    "osfui": "2.1.0",
+    "osf.animation.engine": "2.0.0"
+  },
+  "groups": {
+    "General - Hotkeys": []
+  },
+  "hotkeys": {
+    "openBrowser": {
+      "label": "Open animation browser"
+    },
+    "openWheel": {
+      "label": "Open animation wheel"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "stripActors": true,
+  "lockPlayer": false,
+  "inPlace": true,
+  "unlisted": true,
+  "scenes": [
+    {
+      "id": "osf.smoke.legacy.strip",
+      "stages": [{ "loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"] }]
+    },
+    {
+      "id": "osf.smoke.legacy.clothed",
+      "stripActors": false,
+      "stages": [{ "loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"] }]
+    }
+  ]
+}

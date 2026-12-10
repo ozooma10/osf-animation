@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "id": "legacygear.authored",
+  "roles": [{ "name": "actor", "equip": "Starfield.esm|0x28A5" }],
+  "stages": [{ "loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"] }]
+}

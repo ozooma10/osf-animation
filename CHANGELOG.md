@@ -2,65 +2,179 @@
 
 All notable changes to OSF Animation are documented here.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-07
 
-### Changed
-- Shared per-save persistence now comes from OSF Settings. Animation registers as its `OSFA`
-  client and forwards its existing persistence API export to Settings. Existing `.osf` files
-  remain compatible. Install the matching OSF Settings update for per-save records; Animation
-  still tears down scenes when Settings is absent, but does not provide a sidecar host.
+This release includes the work previously planned as 1.5.0, which was superseded before
+publication. The previous published release is 1.4.0. See [installing or upgrading](README.md#installing-or-upgrading-to-200),
+[content/API migration](docs/V2_MIGRATION.md), [scene camera controls](docs/SCENE_CAMERA.md), and
+[release acceptance](docs/internal/RELEASE_2.0.0_ACCEPTANCE.md).
+
+### Published 1.4 compatibility
+
+- Added a [bounded compatibility layer](docs/V2_MIGRATION.md#published-14-compatibility): schema-1 import,
+  original scene launch IDs and stage mappings, local Papyrus callback node names,
+  legacy SceneOptions members, and a frozen native scene ABI-1.2 adapter (including
+  its older request/prefix support). All paths use the current runtime.
+- A schema-1 role `equip` naming a plugin that is not installed is skipped with a log
+  warning, as in 1.4, instead of refusing the scene during preparation.
+- Registered schema-1 scenes now automatically equip eligible gear participants already carry.
+  This replaces the global checkbox. Per-actor gear overrides still apply.
+- Starts and transitions retain asynchronous preparation. Existing compiled mods
+  still require in-game qualification. Unpublished 1.5 APIs and old settings/alignment
+  persistence are outside this layer. The breaking changes below describe canonical 2.0.
+
+### Upgrade requirements and breaking changes
+
+- Install **OSF Animation 2.0.0** for the engine and, optionally, the separate
+  **OSF Animation Browser 2.0.0** archive for the Browser and emote wheel. The Browser installer
+  includes Photo Mode poses with every install and offers the full vanilla/creature library and wheel emotes as options. Replace old payloads rather than
+  merging incompatible files; preserve custom content, saves and user data.
+- **OSF Settings 1.2.0+** owns engine settings, hotkeys, launchers and Mod Issues.
+  A native HUD warning names missing or outdated hosts once per launch, including when Settings itself is unavailable.
+  The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus
+  consumers do not require Browser or UI. Rebind the two Browser hotkeys after leaving the combined
+  settings provider; old combined settings are not imported.
+- **Motion schema 2:** each registry entry is one globally named node with one clip timeline.
+  File defaults resolve onto each node, and edges can connect nodes across files and packs.
+  The running scene handle retains cast, preparation and cleanup ownership across transitions.
+  Schema 2 also moves equipment policy out of Animation (below). Published schema-1 files
+  import through the 1.4 layer.
+- The nested scene/node address, `entry`, `linearStages`, node `use` splice and synthetic `#s`
+  addresses are retired. A single-node `id` plus `clip`/`stages` shorthand remains. Prop-template
+  `use` remains supported. Stage indices address actual playback segments inside a node.
+- **Scene ABI 2.0, engine services ABI 1.0, catalog schema 1 and compact provider input schema 1**
+  are the new baselines; engine services and the catalog are published for the first time. Development
+  native consumers built against the interim numbers must rebuild; update Papyrus and authored content
+  together. The persistence C ABI is unchanged, and Animation remains its host. Browser, Intimacy, Seduce
+  and workspace examples have been migrated; downstream consumer acceptance remains separate.
+- **Equipment is neutral by default.** Current-format scenes and ad-hoc playback no longer
+  strip apparel, clear held items or select gear. Literal authored equipment and explicit
+  `osf.equipment` actions remain. OSF Intimacy owns the gear registry, apparel providers and encounter
+  preparation policy for current-format scenes. Registered schema-1 scenes retain their published
+  `stripActors` defaults, per-start `StripMode` overrides, gear registrations and per-actor gear
+  overrides. The Browser's `launch.strip` preference is retired.
+  See [equipment migration](docs/V2_MIGRATION.md#equipment-ownership).
+- Use `playerInputLock`, `hideApparel`, `placement`, `sceneControls` and `attachmentNode`.
+  Retired policy/placement/prop aliases produce migration diagnostics. Runtime C++ playback
+  aliases `Stage`/`StageData` are replaced by `Segment`/`SegmentData`.
+- Manual progression is caller policy for every node: `SetSceneAutoAdvance(false)` suppresses
+  automatic boundaries while animation and cues continue. The `allowManualHold` content grant
+  is removed. Events carry global node identity; bit 64 is `EVENT_NODE_TRANSITION`.
+- Alignment storage uses **formatVersion 2**, keyed by global node/role. Old files are preserved
+  and diagnosed but refused by the reader and blocked from saving until migrated. Review pins
+  and saved content choices whose IDs changed.
+- Validation rejects invalid default/track/template values and non-integer or out-of-range loop
+  counts. `loops` and `loops.default` must be JSON integers in `[0, 2147483647]`.
 
 ### Added
-- **Persistent actor overlay routes (native ABI 1.0).** External SFSE plugins can own one masked,
-  content-neutral route per actor, request zero-animation or animated stations, acknowledge exact
-  commit handoffs, and receive typed marker, external-prop, reached, and failure outcomes without
-  consuming a SceneRuntime slot. Route start itself has a structured accepted/pending/rejected result,
-  and owner callbacks reject reentrant API calls. Routes use deterministic authored-order BFS, strict
-  decoded-duration timing, explicit prop lifetimes, one-shot sound and instantaneous marker semantics,
-  owner-held capability handles, immediate scene suspension, actor-3D suspension, and world-load cleanup.
-  The Animation Browser import report now includes accepted/declared/rejected route counts. See
-  [`docs/ROUTE_SCHEMA.md`](docs/ROUTE_SCHEMA.md).
 
-## [1.5.0] - 2026-07-31
+- **Overhauled scene orbit camera:** lockstep FreeFly-driven orbit with critically damped smoothing
+  (`Snappy`, `Cinematic`, `Silky`), wall/ceiling collision with asymmetric pull-in and smart entry
+  side, Hold-RMB screen-space framing and bone-locked focus shifting (with mouse/keyboard and gamepad
+  D-pad parity), seamless MMB / R3 free-fly handoff and exit glides (available even when
+  `sceneControlsMode` revokes playback controls), seamless third-person and first-person scene exit
+  handback, and OSF Settings camera options (`Orbit sensitivity`, `Camera smoothing`, and
+  under Advanced `Wall and ceiling collision` and `Seamless scene exit`). Vertical orbit look follows
+  Starfield's own invert setting.
+  See [scene camera](docs/SCENE_CAMERA.md).
+- **Live alignment:** select a participant, nudge position/heading, reset or save offsets.
+  Deltas apply over authored placement across revisits; the HUD marks unsaved changes.
+- **Same-cast transitions and role swaps:** query or exact-node requests retain the handle,
+  speed/pause, anchor and owned mechanisms. Authored edges and caller requests share admission
+  and preparation. Optional cover is a per-boundary requirement, with a bounded deadline and
+  destination-pose reveal gate. Refusal before mutation can preserve an untouched manual source.
+- **Shared actor-state ownership and preparation:** equipment/preservation/hide claims, selective
+  release, save suspension, resource reservations, readiness, cancellation and rollback are public
+  services. Starts return reserved handles; successful lifecycle events follow committed admission.
+  Ownership confirms inventory state, not exact item-instance provenance or mesh readiness.
+  Services 1.0 gives each preparer its own scene-owned equipment lane, typed per-request results and
+  a version-3 preparer context. See [preparation](docs/PREPARATION.md).
+- **Pair contact alignment:** a stage can name one contact between two roles. Animation keeps the
+  reference role at its authored placement and moves the other within `maxDistance`, during a declared
+  window. Targets can be a constant offset, sampled phases, or derived from both clips through shared
+  `contactLandmarks`; standing feet can stay planted, and a declared segment can aim at the reference.
+- **Partial-body masks:** upper body, arms, hands or lower body can animate while other bones remain
+  engine-driven. Feathered seams work with additive poses, `poseWeight` and `preserveBones`.
+  Additive playback itself was already available in 1.4.
+- **Scene-owned render props**, reusable file-level prop templates, held final/normalized poses,
+  frame-positioned tracks via `atFrame`, role-addressed cues, and optional held-item preservation.
+- **First-person skeleton and prop support:** roles can set `skeleton: "firstPerson"` to drive the
+  player's first-person viewmodel skeleton (with partial-body masks, `OSF_RegisterClipPoseV1` pose
+  callbacks, and first-person depth-layer scene props). Native `OSFStartOptions::blendIn` also
+  applies to initial registered-scene starts.
+- **Global-backed loops:** `{ "global": "Plugin.esm|0xID", "default": N }`, captured per node
+  admission with fallback and overflow-safe loop scaling.
+- **Native synchronous scene callbacks**, termination causes, version requirements, per-actor
+  role constraints and query-based launch/replacement. A compiled Papyrus query/alignment/handoff
+  example accompanies the API.
+- **Owned audio channels** with cancellation and world-reset revocation. Explicit `emitter: "role"`
+  sounds use an OSF-owned Wwise object that follows the actor; the default remains listener-relative.
+  Unavailable role emitters skip the cue instead of falling back to centered audio. Actor unload
+  retires its emitter/voices; ordinary scene completion can retain moving sound tails.
+- **Browser import diagnostics:** inspect every discovered file, including empty/rejected files,
+  search problems and repair hints, reload, compare results, and copy a report.
+- **Development-only profiler** for scopes, lock waits, allocations, per-frame cost and trace dumps.
+  Its separate override build is excluded from normal deployment and release packages.
+- **Repeatable release validation:** 16 native suites, Browser verification, private Papyrus/import
+  fixtures, archive verification, five repeated installer combinations and an optional 71-case
+  disposable game suite. Exact results and acceptance limits live in each retained report.
+
+### Changed
+
+- Browser is independently linked under `extensions/browser` and owns browsing, wheel/pins,
+  picking, preferences, derived inspection entries, duration scanning/cache and launch placement.
+  Core retains authored registrations, playback, runtime and reusable services.
+- Catalog refresh uses a coalescing Browser worker with stale-publication rejection. Catalog JSON
+  streams from owned values, Browser decodes directly into typed snapshots, and derived providers
+  use compact pinned base data. This removes the measured catalog callback hitch; it does not
+  promise stall-free reloads or an FPS increase.
+- Browser uses the local Vite/Octane build and native UI visibility callbacks. Bounded chunked
+  transfers support large catalogs. Hidden/replaced presentations invalidate queued work.
+- The Keybindings page in OSF Settings lists all scene hotkeys, including the twelve alignment controls.
+  Each binding is active while the scene grants its capability. The alternate speed keys (top-row `=` / `-`)
+  and free-camera toggle (middle mouse / R3) can also be rebound or cleared.
+- Browser preferences are edited inside Browser and saved separately in `SFSE/OSF/browser-preferences.json`.
+  It reopens on its last tab, unavailable entries sit behind the reveal button, and launch speed
+  starts at 1x unless overridden for that launch. Stay open is the default after launch; existing
+  saved close behavior remains. Old `openTo` and `unavailableScenes` preferences are ignored.
+- Frame maintenance drains a finite FIFO batch on the normal game update, then advances pending
+  scene preparation once. Sampling/stamping stay in animation hooks; related marks and end commands
+  remain ordered. A task that throws is logged and skipped instead of stopping the batch.
+- Preparation, transition-cover and held-fade deadlines share one frame clock, advanced once per
+  frame. A pause, focus loss or long hitch counts at most 100 ms.
+- Uncached destination clips decode on a worker before a start or transition begins, so preparation
+  no longer stalls the frame on a cold clip. After two seconds the remainder loads inline as before.
 
 ### Fixed
-- **A model-update hook no longer loses Starfield's output-transform argument.** The bad forward could make the engine write through an invalid destination during ordinary actor model updates, even before an OSF scene started.
-- **Alternative equipped-armor prop keywords no longer create false warnings.** A prop source may name several keyword editor IDs as any-of fallbacks; an unavailable alternative is now author-debug detail, while a warning is reserved for the action actually failing to resolve a source.
-- **Masked and additive playback no longer flashes back to the full vanilla pose during a live actor-3D rebuild.** When equipment or cosmetic visibility replaces the current model node between animation evaluation and composition, the compose hook now verifies the new node against the managed actor, rebuilds the bone binding, and stamps that same pass instead of waiting several frames for a later animation update.
-- **Sound authoring now describes what the engine actually does.** OSF's current Wwise external-source route posts at the listener and cannot apply per-cue volume, so the inert position/volume plumbing and misleading schema claims were removed. `role` still selects the voice channel, `{gender}` substitution, and subtitle speaker; legacy `volume` keys remain harmless unknown data.
-- **Background scans and health diagnostics now have safe ownership boundaries.** Detached duration/audio jobs retain process-lifetime state through shutdown, registry traversal reports root-relative labels, health context strips quoted absolute paths defensively, and Data-relative clip resolution now follows Windows case-insensitivity without rejecting legitimate names that begin with two dots.
-- **Scene track dispatch now stays typed after import.** Authored action and camera identifiers are parsed once into enums instead of being repeatedly lowercased and compared during playback, while the browser's duplicated animation-keyword label formatter is now one tested helper.
-- **One-shot scenes no longer snap back to the clip's first frame at the end.** A final stage finishing by loop count (including the untimed play-once default) reset the scene clock to zero while the deferred stop crossed to the game thread, so the cast flashed the clip's *start* pose — for an equip-style gesture, near-vanilla arms — for anywhere from one frame to a quarter second of task-queue jitter, and the fade-out then blended from that wrong pose (wrapping onward as it ran). The scene now holds the clip's **final** frame through the stop window, and the fade-out samples that held end pose instead of wrapping. This was the "sporadic one-or-two-frame snap" visible at the end of masked upper-body transitions.
-- **Two more rare one-frame pose snaps during masked/partial-body playback.** An in-place skeleton mutation (helmet-visibility patches or prop geometry changing the node table *without* replacing the model node) could leave one compose stamping a stale binding into remapped rig slots; the stamp now detects the changed node-table identity and re-binds on that same compose. Separately, the feathered-seam/additive live base could be recaptured from OSF's own previous write when a compose repeated without a fresh engine evaluation, popping the spine as it re-blended over itself; the capture now verifies the buffer actually changed since our last stamped write (a probe of the last written slot) before adopting it. Both formerly-silent paths — plus mid-play same-node re-binds and failed compose recoveries — now emit rate-limited trace diagnostics.
-- **The feathered spine seam keeps its live base through a compose-time rig rebuild.** Helmet visibility and other equipment changes can rebind the actor before Starfield has evaluated the replacement rig; OSF now carries the last proven engine pose across that window by skeleton-joint identity and refuses to capture the replacement buffer until its own post-engine update, preventing a few-frame blend against the rig's rest pose.
-- **Clips a pack registers through `clipLibrary` now appear in the browser for everyone.** They were being treated as the engine's own raw-clip debug entries and hidden unless **Show author details** was on, so a pack shipping a curated clip library and no scenes — Moods of Andromas, for one — loaded perfectly (no errors, clips found) and still showed nothing. Registered clips and the entries OSF derives automatically from a scene's stages share an id namespace; the catalog now marks a registration explicitly, and only the derived entries stay author-only. Scene ids are unchanged, so animation-wheel pins survive.
 
-### Changed
-- **The Animation Browser now stays open after launching a scene.** *After launching a scene* defaults to **Stay open** instead of collapsing to the live-controls bar, so browsing straight into a second scene no longer costs a re-expand. **Live controls** and **Close browser** remain available in Settings → Browser → Behavior, and an existing saved choice is untouched.
+- Anchors stay fixed across transitions, and explicitly anchored participants restore by actor
+  identity even after role swaps. Session speed and pause survive node changes.
+- Saving during playback suspends scene-owned equipment/input state for serialization, then
+  reapplies live demands. World replacement revokes active state; sidecars follow save-path settings.
+- A save no longer cancels or times out a pending start or transition, even when it spans many
+  frames: preparation pauses and its deadlines stand still for the save. A save window whose end
+  event never arrives is closed after 30 seconds of running frames.
+- The source of a transition holds its pose while the destination prepares, so its timed cues are
+  not dropped and it cannot finish mid-transition.
+- Role-positioned sounds are no longer cut 60 seconds after their last cue. Emitters now retire
+  when their actor unloads, or the least recently used one when all 256 are in use.
+- A content reload during clip warm-up no longer leaves clips decoded from the old files in the cache.
+- Camera handback waits for queued holds, restores captured third-person zoom, and recovers stale
+  scene camera state. A historical intermittent first-person restoration failure remains unexplained;
+  later clean-input repetitions passed only on their recorded binary.
+- Override rotations no longer snap at the half-turn boundary. Masked/additive playback keeps its
+  base across rig rebuilds; transitions retain the outgoing pose and one-shot stops hold the final pose.
+- The model-update hook forwards the output-transform argument. Props use the authored rotation
+  convention; expected alternative equipped-armor lookup misses stay quiet.
+- Deferred wheel requests cannot reopen canceled UI. Authored clip-library entries are visible
+  without author-detail mode. Worker lifetimes, path handling and diagnostic redaction are hardened.
 
-### Added
-- **Scene and prop preview inspection in the Animation Browser.** Inspecting an animation opens a
-  scrubbable, paused preview of the actual scene stage — cast placed, props attached, authored
-  track lanes (cues / actions / sounds / camera) drawn on the timeline — and the stage strip
-  switches stages without leaving inspection. Previews are side-effect-free and restore the cast's
-  original positions on stop.
-- **Studio Link preview inbox.** Enable **Studio Link** under Settings → OSF Animation → Advanced →
-  Authoring to create `Documents\My Games\Starfield\SFSE\OSF\Studio Link`: an authoring tool can
-  drop a request file there to play a raw `.af` clip or helmet transition preview on the player
-  in-game and read the reply back, without a scene definition. It is off by default and fully stops
-  its worker when disabled.
-- **OSF UI 2.0.0 is now the minimum host.** The browser view targets the OSF UI 2.x runtime; older
-  hosts show an update prompt on the browser's status line.
-- **A stage can freeze on one frame instead of playing.** `"hold": true` parks a stage on its clips' last frame (`"hold": 0.4` on any normalized clip position), giving a scene a genuine static hold state — "carrying it", "waiting" — between two animations. Freezing the previous stage's own final frame costs nothing at the seam, where borrowing an unrelated idle re-poses the body to whatever that clip was authored against (with a `mask`, the masked part visibly pops to a different orientation). The clock does not advance, so a frozen clip never loops: `hold` is rejected alongside `loops`, `timer` is the only automatic way out, and otherwise the stage holds until a manual advance or an edge. Marks at or before the hold position fire once on entry, so an `action` at `at: 0` still runs. See [`docs/SCENE_SCHEMA.md`](docs/SCENE_SCHEMA.md).
-- **The Animation Browser can play a paused preview.** Inspecting an animation now offers ▶ / Ⅱ next to the frame steppers: the preview runs at authored speed and loops, with its temporary props stepping along, so an animation can be watched end to end without leaving inspection or starting the scene for real. It stays side-effect-free — no cues, sounds, cameras, or scene actions — and any scrub or frame step takes the transport back to paused.
-- **Track lanes can be positioned by clip frame.** Any `cue` / `action` / `sound` / `camera` entry may use `"atFrame": 24` instead of `"at": 0.2424` — a zero-based clip frame at the 30 fps convention `.af` clips decode at. A frame is an absolute clip-local time rather than a proportion, so it stays on the moment you picked in your animation tool even if the clip is later re-exported at a different length, and it removes the divide-by-clip-length step from authoring by hand. Sound ladders accept `atFrame` for their position list too, and a per-hit override can still opt back into a fraction. `at` and `atFrame` are mutually exclusive, a non-integer or negative frame is rejected at load, and a frame past the end of its clip never fires. See [`docs/SCENE_SCHEMA.md`](docs/SCENE_SCHEMA.md).
-- **Props can be declared once per file and referenced by id.** A file may carry a top-level `props` registry mapping an id to a prop definition (`source`, `node`, and optionally `position`/`rotation`/`scale`); an `osf.prop.attach` then inherits it, using its own `prop` id as the lookup key — so a repeated attach collapses to `{ "at": 0.058, "type": "osf.prop.attach", "role": "player", "prop": "helmet" }`. Any key authored on the action still wins, `use` names a different template when two prop ids share one definition, and a template may be partial (carry only `source` and let each action pick its own `node`). An authored `source` replaces the inherited selector whole rather than merging into it, so overriding an `equippedArmor` template with a `form` works. Templates hold only those five keys — timing and dispatch are never inheritable — and a malformed one rejects its file while a dangling `use` rejects only its scene. Files without `props` are entirely unaffected. See [`docs/SCENE_SCHEMA.md`](docs/SCENE_SCHEMA.md).
-- **Mods can report the minimum OSF Animation version they require.** The copyable native header and Papyrus API now expose a shared reporter that compares semantic versions, deduplicates requests by consumer, surfaces an actionable HUD/System Health warning when OSF is too old, and retains a native fallback for OSF builds predating the reporter. See [`docs/API.md`](docs/API.md).
-- **Synchronous native C++ scene-event callbacks.** Scene API ABI 1.3 lets SFSE plugins register a process-lifetime callback for scene begin/end, node, cue, and action events. Delivery occurs at the authored runtime mark before the equivalent Papyrus event is queued; registration is thread-safe, unregistration is quiescent, and one consumer's exception cannot prevent later callbacks. See [`docs/API.md`](docs/API.md).
-- **Scenes can preserve equipped held items.** The new file/scene policy `clearHeldItems` defaults to `true`, retaining OSF's automatic cleanup of weapons, slates, tools, and other equipped non-apparel, while `false` lets partial-body equipment gestures leave those items untouched.
-- **Scene-scoped render props.** Scene action tracks can now use `osf.prop.attach` to clone either a fixed form or a role actor's equipped armor, attach it to an actor node with a local transform, and address it by a scene-local id; `osf.prop.destroy` removes it at an authored handoff. Remaining props are ledger-owned and destroyed before scene-end dispatch on every termination path, with explicit load-teardown cleanup. See [`docs/SCENE_SCHEMA.md`](docs/SCENE_SCHEMA.md).
-- **Named bone masks for partial-body playback.** A scene role may set `"mask": "upperBody"` (or `arms`, `leftArm`, `rightArm`, `lowerBody`, `hands`) to drive **only** that bone set while Starfield's own locomotion keeps the rest of the body — the behavior-graph "equip/gesture while moving" look, instead of arms that keep running under an additive layer. Masked bones at full weight take the authored pose absolutely; `upperBody` feathers a spine seam (`C_Spine` 0.25 → `C_Chest` 1.0) so run/walk torso sway survives underneath, blending against an immutable post-engine base so repeated composes cannot creep toward a full override. Masks compose with `preserveBones` (still a hard exclusion) and with `"poseMode": "additive"` (the mask scales each bone's delta); unknown names are rejected at load with the known list. `poseWeight` is now honored in override mode too, as the documented persistent layer strength. See [`docs/SCENE_SCHEMA.md`](docs/SCENE_SCHEMA.md).
-- **An Import Workshop in the Animation Browser.** **IMPORTS** now treats pack repair as a first-class edit → reload → compare workflow. Every discovered `*.osf.json` is grouped by pack/folder and classified as clean, empty, missing assets, partial, or rejected, with exact authored/accepted/rejected scene counts and a plain-language result. Structured diagnostics carry stable codes, scene/node/role/clip context, repair hints, and missing-clip examples; technical counters stay behind disclosure. Authors can reload every scene/sound/gear registry and clip cache in place, see new and resolved diagnostics plus changed files, jump to content that did load, or copy the authoritative untruncated report to the Windows clipboard. Outcome tabs and full-text search keep large installations tractable. `OSFAdvanced.GetSceneLoadErrors`, the log, and System Health remain additive surfaces.
+### Removed
+
+- Studio Link's live preview inbox and Suit Protocol bridge.
+- Unreleased actor-overlay routes/debugger and Browser scene-inspection previews. Ordinary scenes,
+  masks/additive playback, props and held poses remain available.
+- Embedded Tracy support and the retired UI authoring CLI.
 
 ## [1.4.0] - 2026-07-30
 
@@ -72,7 +186,7 @@ All notable changes to OSF Animation are documented here.
 - **The scene browser can now stay open when playback starts.** A new Interface > **Auto-Minimize** setting controls whether a successful browser launch collapses to the compact live controls; it defaults on to preserve the existing behavior.
 - **Actors and furniture can now be selected by clicking them in the world.** Press PICK in Crew or Location, then click the visible object; a small drag still orbits the camera, and Escape cancels selection. SCAN remains available for crowded scenes and invisible AI markers.
 - **World selection shows pick markers.** While actor PICK is armed, a bobbing diamond reticle floats over the head of whichever actor the cursor is on. Furniture PICK marks every pickable furniture nearby with a muted reticle, and the one the cursor is on lights up in accent. Both use the same acceptance geometry as the click itself — if a marker is hot, the click will select that target.
-- **Problems now show up in OSF UI's System Health page** instead of only in the log. A scene or sound pack that could not be read gets a card naming the file and the first few reasons, so a broken pack stops being an invisible "why is this animation missing?" — one card per file, however many scenes it lost. Also reported: running on a Starfield version this build was not tested against, wheel pin customization that cannot be saved to disk, and screen fades disabling themselves after a game patch. Cards clear themselves when the condition goes away — fix a pack, run `OSF.ReloadScenes`, and its card moves to **Resolved this session** — and they ride along in System Health's **Copy diagnostic report**. Needs an OSF UI new enough to carry native ABI 1.7 (the release after 1.4.0); on anything older nothing changes and the log keeps every line, exactly as before. See [`docs/HEALTH_REPORTING.md`](docs/HEALTH_REPORTING.md).
+- **Problems now show up in OSF UI's System Health page** instead of only in the log. A scene or sound pack that could not be read gets a card naming the file and the first few reasons, so a broken pack stops being an invisible "why is this animation missing?" — one card per file, however many scenes it lost. Also reported: running on a Starfield version this build was not tested against, wheel pin customization that cannot be saved to disk, and screen fades disabling themselves after a game patch. Cards clear themselves when the condition goes away — fix a pack, run `OSF.ReloadScenes`, and its card moves to **Resolved this session** — and they ride along in System Health's **Copy diagnostic report**. Needs an OSF UI new enough to carry native ABI 1.7 (the release after 1.4.0); on anything older nothing changes and the log keeps every line, exactly as before.
 - **OSF Studio**, a local-first web authoring workspace for OSF content. It imports and edits `*.osf.json` files with form and raw-JSON views, validation, undo/redo, browser-local drafts, and JSON export; previews GLB/GLTF and Starfield `.af` animation with orbit, scrubbing, animation selection, and skeleton-only rendering; and can create FK animation projects from `skeleton.rig`, key local bone rotations on a frame timeline, and export validated GLBs into its local clip library. Scene editing covers identity, policy, roles, placement, stages, timing, and clips, while graph scenes are preserved for JSON editing.
 - **Curated clip libraries for content packs.** An `*.osf.json` file can now declare `clipLibrary` entries—with friendly names, tags, optional GLB animation ids, and slash-delimited folders—alongside scenes or by themselves. Each registered GLB/AF becomes a one-actor, in-place item under **Animations** without requiring a dummy scene; explicit metadata wins when the same clip is also referenced by a scene, missing clips are hidden and reported, and duplicate registrations are diagnosed. A file-level `folder` also organizes automatically exposed scene clips. See [`docs/SCENE_SCHEMA.md`](docs/SCENE_SCHEMA.md).
 - **Scene location selection in the animation browser.** Free-space scenes can launch at Cast A, the player, a selected cast member, about ten feet in front of the player, or a picked furniture/marker reference. Actor and furniture choices use their rendered world transform so attached ship/interior references resolve where they visibly are; front placement follows the current camera/player view; in-place scenes offer only their meaningful location; and duplicate choices are removed. Furniture-authored scenes still require a compatible furniture target.

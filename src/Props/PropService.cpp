@@ -1,5 +1,7 @@
 #include "Props/PropService.h"
+#include "Profiling/Profile.h"
 
+#include "Util/Actor3D.h"
 #include "Util/FormRef.h"
 #include "Util/SceneGraph.h"
 
@@ -21,18 +23,6 @@ namespace OSF::Props
 			}
 		}
 
-		::RE::NiPointer<::RE::NiAVObject> ResolveActorRoot(::RE::Actor* a_actor)
-		{
-			::RE::NiPointer<::RE::NiAVObject> root;
-			if (a_actor) {
-				const auto loaded = a_actor->loadedData.LockRead();
-				if (*loaded) {
-					root = (*loaded)->data3D;
-				}
-			}
-			return root;
-		}
-
 		::RE::TESBoundObject* ResolveEquippedArmor(
 			::RE::Actor* a_actor, const std::vector<std::string>& a_keywords)
 		{
@@ -48,9 +38,7 @@ namespace OSF::Props
 				if (keyword) {
 					keywords.push_back(keyword);
 				} else {
-					// The list is any-of: a missing fallback is expected when another
-					// editor ID resolves on this load order. The enclosing prop action
-					// emits the actionable warning if none of the alternatives works.
+					// Any-of list: a missing alternative is expected; the prop action warns if none resolves.
 					REX::DEBUG("[Scene] equipped-armor prop source alternative keyword '{}' was not found", editorID);
 				}
 			}
@@ -89,19 +77,8 @@ namespace OSF::Props
 			}
 		}
 
-		// Authored XYZ degrees, in the authoring tool's sense of them.
-		//
-		// The body builds the textbook right-handed Rz*Ry*Rx for column vectors,
-		// but the engine reads local.rotate in the transposed (frame-orientation)
-		// convention and therefore renders that matrix's INVERSE. Proven in game
-		// 2026-07-30 on the Suit Protocol helmet proxy, which shares this exact
-		// builder: identity matched the authoring tool while Rx/Ry/Rz(+90) each
-		// rendered as their negative, and all three matched after transposing.
-		// For a pure rotation the inverse IS the transpose, so transposing at
-		// this authored-euler boundary makes an authored angle mean the same
-		// thing in Blender, Studio, and the running game. Do not "fix" a
-		// mirrored angle by flipping its sign in a scene file - the correction
-		// belongs here, once.
+		// Authored XYZ degrees. The engine reads local.rotate transposed (renders the inverse of Rz*Ry*Rx),
+		// so the transpose happens here, once; don't flip signs in scene files.
 		::RE::NiMatrix3 RotationFromDegrees(
 			const std::array<float, 3>& a_rotation)
 		{
@@ -146,7 +123,7 @@ namespace OSF::Props
 		}
 
 		::RE::NiNode* ResolveAttachmentNode(
-			::RE::NiAVObject* a_root, std::string_view a_name)
+			::RE::NiAVObject* a_root, const std::string& a_name)
 		{
 			if (!a_root) {
 				return nullptr;
@@ -154,10 +131,77 @@ namespace OSF::Props
 			if (a_name == "$ActorRoot") {
 				return a_root->GetAsNiNode();
 			}
-			const std::string name{ a_name };
-			const ::RE::BSFixedString nodeName{ name.c_str() };
+			const ::RE::BSFixedString nodeName{ a_name.c_str() };
 			auto* target = a_root->GetObjectByName(nodeName);
 			return target ? target->GetAsNiNode() : nullptr;
+		}
+
+		bool ResolveTarget(
+			::RE::Actor*                       a_actor,
+			const Attachment&                  a_attachment,
+			Animation::SkeletonTarget          a_skeleton,
+			::RE::NiPointer<::RE::NiAVObject>& a_outRoot,
+			::RE::NiNode*&                     a_outTarget,
+			std::string*                       a_error)
+		{
+			a_outRoot = OSF::Util::ResolveActor3D(a_actor, a_skeleton);
+			if (!a_outRoot) {
+				Fail(a_error, a_skeleton == Animation::SkeletonTarget::kFirstPerson
+					? "actor first-person 3D root is unavailable"
+					: "actor 3D root is unavailable");
+				return false;
+			}
+			a_outTarget = ResolveAttachmentNode(a_outRoot.get(), a_attachment.targetNode);
+			if (!a_outTarget) {
+				Fail(a_error, "attachment node '" + a_attachment.targetNode +
+					"' was not found or is not an NiNode");
+				a_outRoot.reset();
+				return false;
+			}
+			return true;
+		}
+
+		bool AttachToResolvedTarget(
+			Instance&                         a_instance,
+			::RE::NiPointer<::RE::NiAVObject> a_actorRoot,
+			::RE::NiNode*                     a_target,
+			const Attachment&                 a_attachment,
+			std::string*                      a_error,
+			Animation::SkeletonTarget         a_skeleton)
+		{
+			const bool want1P = a_skeleton == Animation::SkeletonTarget::kFirstPerson;
+			auto* current = a_instance.object->parent;
+			if (current != a_target) {
+				const bool attached = current ?
+					OSF::RE::Reparent(a_instance.object.get(), a_target, a_error) :
+					OSF::RE::AttachChild(a_target, a_instance.object.get(), a_error);
+				if (!attached) {
+					return false;
+				}
+			}
+
+			ApplyTransform(*a_instance.object, a_attachment);
+			if (want1P != a_instance.firstPersonFlags) {
+				OSF::Util::ApplyFirstPersonRenderFlags(a_instance.object.get(), want1P);
+				a_instance.firstPersonFlags = want1P;
+			}
+			if (want1P) {
+				OSF::Util::UpdateSubtree(a_instance.object.get());
+				if (current != a_target) {
+					::RE::BSFadeNode* fadeRoot = nullptr;
+					for (::RE::NiAVObject* n = a_target; n; n = n->parent) {
+						if (auto* fade = OSF::Util::GetAsFadeNode(n)) {
+							fadeRoot = fade;
+							break;
+						}
+					}
+					if (fadeRoot) {
+						OSF::Util::RegisterFadeNodeModel(fadeRoot);
+					}
+				}
+			}
+			a_instance.actorRoot = std::move(a_actorRoot);
+			return true;
 		}
 	}
 
@@ -167,25 +211,22 @@ namespace OSF::Props
 		return instance;
 	}
 
-	bool PropService::Available()
-	{
-		return OSF::RE::EnsureResolved();
-	}
-
 	Instance PropService::CreateAttached(
 		::RE::Actor* a_actor, const Source& a_source,
-		const Attachment& a_attachment, std::string* a_error)
+		const Attachment& a_attachment, std::string* a_error,
+		Animation::SkeletonTarget a_skeleton)
 	{
 		Instance result;
+		OSF_PROFILE_SCOPE("Prop.CreateAttached");
 		if (!a_actor) {
 			Fail(a_error, "role resolved no actor");
 			return result;
 		}
-		if (!Available()) {
-			Fail(a_error, OSF::RE::StatusText());
+		::RE::NiPointer<::RE::NiAVObject> actorRoot;
+		::RE::NiNode*                     target = nullptr;
+		if (!ResolveTarget(a_actor, a_attachment, a_skeleton, actorRoot, target, a_error)) {
 			return result;
 		}
-
 		auto* source = ResolveSource(a_actor, a_source);
 		if (!source) {
 			Fail(a_error, "prop source resolved no equipped or loaded form");
@@ -197,51 +238,32 @@ namespace OSF::Props
 		result.sourceForm = source->formID;
 		result.object->name = "OSF_SceneProp";
 
-		if (!Attach(result, a_actor, a_attachment, a_error)) {
+		if (!AttachToResolvedTarget(result, std::move(actorRoot), target, a_attachment, a_error, a_skeleton)) {
 			result.object.reset();
 			result.actorRoot.reset();
 			result.sourceForm = 0;
 			return {};
 		}
+		OSF_PROFILE_COUNTER("Prop.Attached", 1);
 		return result;
 	}
 
 	bool PropService::Attach(
 		Instance& a_instance, ::RE::Actor* a_actor,
 		const Attachment& a_attachment,
-		std::string* a_error)
+		std::string* a_error,
+		Animation::SkeletonTarget a_skeleton)
 	{
 		if (!a_instance.object) {
 			Fail(a_error, "scene prop instance is empty");
 			return false;
 		}
-		auto actorRoot = ResolveActorRoot(a_actor);
-		if (!actorRoot) {
-			Fail(a_error, "actor 3D root is unavailable");
+		::RE::NiPointer<::RE::NiAVObject> actorRoot;
+		::RE::NiNode*                     target = nullptr;
+		if (!ResolveTarget(a_actor, a_attachment, a_skeleton, actorRoot, target, a_error)) {
 			return false;
 		}
-		auto* target = ResolveAttachmentNode(actorRoot.get(), a_attachment.targetNode);
-		if (!target) {
-			Fail(a_error, "attachment node '" + a_attachment.targetNode +
-				"' was not found or is not an NiNode");
-			return false;
-		}
-
-		auto* current = OSF::RE::GetParent(a_instance.object.get());
-		ApplyTransform(*a_instance.object, a_attachment);
-		if (current == target) {
-			a_instance.actorRoot = std::move(actorRoot);
-			return true;
-		}
-
-		const bool attached = current ?
-			OSF::RE::Reparent(a_instance.object.get(), target, a_error) :
-			OSF::RE::AttachChild(target, a_instance.object.get(), a_error);
-		if (!attached || OSF::RE::GetParent(a_instance.object.get()) != target) {
-			return false;
-		}
-		a_instance.actorRoot = std::move(actorRoot);
-		return true;
+		return AttachToResolvedTarget(a_instance, std::move(actorRoot), target, a_attachment, a_error, a_skeleton);
 	}
 
 	bool PropService::Destroy(Instance& a_instance, std::string* a_error)
@@ -249,10 +271,11 @@ namespace OSF::Props
 		if (!a_instance.object) {
 			a_instance.actorRoot.reset();
 			a_instance.sourceForm = 0;
+			a_instance.firstPersonFlags = false;
 			return true;
 		}
 
-		if (auto* parent = OSF::RE::GetParent(a_instance.object.get())) {
+		if (auto* parent = a_instance.object->parent) {
 			if (!OSF::RE::DetachChild(
 					parent, a_instance.object.get(), a_error)) {
 				return false;
@@ -261,6 +284,7 @@ namespace OSF::Props
 		a_instance.object.reset();
 		a_instance.actorRoot.reset();
 		a_instance.sourceForm = 0;
+		a_instance.firstPersonFlags = false;
 		return true;
 	}
 }

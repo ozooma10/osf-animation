@@ -1,80 +1,130 @@
 #include "Maintenance/FrameMaintenance.h"
 
+#include "API/HostRequirements.h"
 #include "Animation/GraphManager.h"
+#include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
-#include "Scene/PlaybackPreviewService.h"
-#include "Studio/StudioPreviewService.h"
+#include "Profiling/Profile.h"
+#include "Profiling/ProfilerHost.h"
+#include "Scene/SceneRuntime.h"
+#include "Serialization/SaveSafety.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
+#include "Util/MonotonicClock.h"
+#include "Util/OptionalRelocation.h"
 #include "Util/NativeMainThreadQueue.h"
+#include "REL/FHookStore.h"
+#include "REL/THook.h"
+#ifdef OSF_ANIMATION_SMOKE
+#include "Testing/AnimationSmoke.h"
+#include "Testing/D3AudioProbe.h"
+#endif
+
+#include <array>
+#include <optional>
 
 namespace OSF::Maintenance
 {
 	namespace
 	{
-		class FrameMaintenanceTask final : public SFSE::ITaskDelegate
+		// Verified Main::Update (99488) -> Main::UpdateSub (99406) call sites on 1.16.244:
+		// +0x2D6 on Steam, +0x213 on PC Game Pass (no Steamworks prologue block).
+		constexpr std::array<std::ptrdiff_t, 2> kMainUpdateCallOffsets{ 0x2D6, 0x213 };
+		using FrameHook = REL::THook<void()>;
+		std::optional<FrameHook>& FrameHookSlot()
 		{
-		public:
-			void Run() override
-			{
-				// SFSE supplies this signal from rotating render workers and may outpace the game
-				// thread. Keep at most one maintenance pass queued or running.
-				if (_pending.exchange(true, std::memory_order_acq_rel)) {
-					return;
-				}
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<FrameHook> hook;
+			return hook;
+		}
 
-				const auto result = Util::NativeMainThreadQueue::Post(
-					[this]() { RunOnMainThread(); },
-					"[Anim] frame maintenance",
-					[this]() { _pending.store(false, std::memory_order_release); });
-				if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable) {
-					_pending.store(false, std::memory_order_release);
+		std::optional<std::ptrdiff_t> ResolveMainUpdateCallOffset(const REL::ID a_mainLoop, const REL::ID a_target)
+		{
+			const auto base = Util::CodeAddress(a_mainLoop, std::ranges::max(kMainUpdateCallOffsets) + 5);
+			const auto expectedTarget = Util::CodeAddress(a_target);
+			if (!base || !expectedTarget) return std::nullopt;
+			for (const auto offset : kMainUpdateCallOffsets) {
+				const auto site = base + offset;
+				if (*reinterpret_cast<const std::uint8_t*>(site) == 0xE8 &&
+					REL::ASM::CALL5::TARGET(site) == expectedTarget) {
+					return offset;
 				}
 			}
+			return std::nullopt;
+		}
 
-			void Destroy() override {}
-
-		private:
-			void RunOnMainThread() noexcept
+		void FrameThunk() noexcept
+		{
+			(*FrameHookSlot())();
+			// The profiler's frame boundary: OSF time between consecutive marks is one frame's cost.
+			OSF_PROFILE_FRAME();
 			{
-				try {
-					// Keep graph sampling in AnimationManager::Update: its subdivided dt reports are
-					// a separate clock contract.
+				OSF_PROFILE_SCOPE("Frame.Maintenance");
+#ifdef OSF_ANIMATION_SMOKE
+				Testing::D3AudioProbe::FrameDrain();
+#endif
+				{
+					OSF_PROFILE_SCOPE("Frame.Drain");
+					// One frame-time step per frame; every deadline below reads the same value.
+					Util::FrameTime::Get().Advance();
+					Serialization::SaveSafety::Tick();
+					// Pending scene preparation and smooth speed ramps advance once per frame, after
+					// the queued commands and still on the drain provider callbacks require.
+					Util::NativeMainThreadQueue::Drain([] {
+						auto& rt = Scene::SceneRuntime::GetSingleton();
+						rt.TickPreparation();
+						rt.TickSpeedRamps();
+					});
+					API::HostRequirements::Tick();
+					Audio::SoundService::GetSingleton().TickRoleEmitters();
+				}
+				// Playback time and pose stamping live in the AnimationManager/BGSModelNode::Update hooks.
+				{
+					OSF_PROFILE_SCOPE("Frame.Camera.Tick");
 					Camera::CameraService::GetSingleton().Tick();
-					UI::FadeService::GetSingleton().Tick();
-					UI::Subtitle::Tick();
-					Animation::GraphManager::GetSingleton().MaintenanceTick();
-					Scene::PlaybackPreviewService::GetSingleton().Tick();
-					Studio::MaintenanceTick();
-				} catch (const std::exception& e) {
-					REX::ERROR("[Anim] frame maintenance threw '{}'; pass stopped", e.what());
-				} catch (...) {
-					REX::ERROR("[Anim] frame maintenance threw an unknown exception; pass stopped");
 				}
-				_pending.store(false, std::memory_order_release);
+				{
+					OSF_PROFILE_SCOPE("Frame.Fade.Tick");
+					UI::FadeService::GetSingleton().Tick();
+				}
+				{
+					OSF_PROFILE_SCOPE("Frame.Subtitle.Tick");
+					UI::Subtitle::Tick();
+				}
+				{
+					OSF_PROFILE_SCOPE("Frame.GraphManager.MaintenanceTick");
+					Animation::GraphManager::GetSingleton().MaintenanceTick();
+				}
+#ifdef OSF_ANIMATION_SMOKE
+				Testing::AnimationSmoke::Tick();
+#endif
 			}
-
-			std::atomic_bool _pending{ false };
-		};
+			OSF_PROFILE_HOST_POLL();
+		}
 	}
 
 	bool InstallFrameMaintenance()
 	{
-		static bool installed = false;
-		if (installed) {
-			return true;
-		}
-
-		auto* tasks = SFSE::GetTaskInterface();
-		if (!tasks) {
-			REX::ERROR("[Boot] SFSE task interface unavailable — frame maintenance not installed");
+		Util::NativeMainThreadQueue::SetFailureHandler([](const char* a_what) noexcept {
+			try {
+				REX::ERROR("[Anim] frame task failed and was skipped: {}", a_what ? a_what : "unknown exception");
+			} catch (...) {}
+		});
+		const REL::ID mainLoop{ 99488 };
+		const REL::ID mainUpdateTarget{ 99406 };
+		const auto callOffset = ResolveMainUpdateCallOffset(mainLoop, mainUpdateTarget);
+		if (!callOffset) {
+			REX::ERROR("[Boot] Main-loop frame hook call site could not be verified inside 99488 (expected target 99406)");
 			return false;
 		}
-
-		static FrameMaintenanceTask task;
-		tasks->AddPermanentTask(&task);
-		installed = true;
-		REX::TRACE("[Boot] installed coalesced main-thread maintenance producer");
+		auto& hook = FrameHookSlot();
+		hook.emplace("[Anim] Frame::MainUpdate", mainLoop, *callOffset, &FrameThunk);
+		if (!hook->Init() || !hook->Enable()) {
+			hook.reset();
+			REX::ERROR("[Boot] Main-loop frame hook could not be installed at 99488+0x{:X}", *callOffset);
+			return false;
+		}
+		REX::TRACE("[Boot] installed frame maintenance after Main update at 99488+0x{:X} (native target 99406)", *callOffset);
 		return true;
 	}
 }

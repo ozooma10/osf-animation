@@ -1,0 +1,277 @@
+{
+  "schema": 1,
+  "comment": "Registry of everything that consumes OSF Animation, plus the offline/live checks the consumer regression harness runs against each. Paths are relative to the workspace root (the repo's parent) unless absolute. See tools/consumers/README.md.",
+  "nexus": {
+    "gameId": 4187,
+    "modId": 17457,
+    "requiredByUrl": "https://www.nexusmods.com/api/games/4187/mods/17457/required-by?show_adult_content=1",
+    "comment": "The required-by endpoint only lists mods whose authors declared the dependency, and adult-flagged dependents only appear for a signed-in session with adult content enabled. Refresh the list in a signed-in browser and reconcile it with 'consumers' below."
+  },
+  "consumers": [
+    {
+      "id": "aiss",
+      "name": "AISS - AI Settled Systems",
+      "origin": "third-party",
+      "nexusId": 17392,
+      "binds": ["papyrus"],
+      "payload": "MO2/mods/AISS - AI Settled Systems",
+      "notes": "Papyrus helper x2357aissactions drives scenes; SceneCamera DLL ships with 5.0. Ships duplicate gesture IDs (known, author-documented). External AI backend stays off in tests."
+    },
+    {
+      "id": "autonomous",
+      "name": "OSF Autonomous NPC Interactions",
+      "origin": "third-party",
+      "nexusId": 18069,
+      "binds": ["papyrus"],
+      "payload": "MO2/mods/OSF Autonomous NPC Interactions",
+      "originalArchiveGlob": "MO2/downloads/OSFAutonomous*.zip",
+      "notes": "Live checks stage the original Nexus archive, not the local working copy."
+    },
+    {
+      "id": "siku",
+      "name": "SIKU - Sentient Intelligence K9 Unit Dog Companion",
+      "origin": "third-party",
+      "nexusId": 19017,
+      "binds": ["unknown"],
+      "payload": null,
+      "notes": "Declared Nexus dependent (required-by, Mandatory), by X2357 (the AISS author), v1.1 2026-12-05. Dog companion whose hand-animated tricks/dances play through OSF (19 breeds; 'dances along when AISS plays a dance'). Not installed locally yet; download it and record payload + checks before the next release."
+    },
+    {
+      "id": "saf-companion-dance",
+      "name": "Saf Companion - Dance Mod",
+      "origin": "third-party",
+      "nexusId": 18499,
+      "binds": ["unknown"],
+      "payload": null,
+      "notes": "Declares OSF UI as a requirement; a dance mod, so very likely drives OSF Animation scenes too. Verify and record payload + checks."
+    },
+    {
+      "id": "high-heels",
+      "name": "High Heels Framework",
+      "origin": "third-party",
+      "nexusId": 18781,
+      "binds": ["unknown"],
+      "payload": null,
+      "notes": "Advertises OSF scene support. Payload never available locally; untested."
+    },
+    {
+      "id": "chs-translation",
+      "name": "CHS translation",
+      "origin": "third-party",
+      "nexusId": 18707,
+      "binds": [],
+      "payload": null,
+      "notes": "Translation of the OSF Animation page; nothing executable to test."
+    },
+    {
+      "id": "ge-pack",
+      "name": "Gergel Ebanex OSF pack",
+      "origin": "third-party",
+      "binds": ["content"],
+      "payload": "OSF Compatibility Packs/gergel-ebanex",
+      "archive": "OSF Compatibility Packs/out/Gergel Ebanex OSF v1.4.zip",
+      "notes": "Adult content pack (wrapper around GE animations). Furniture form refs need the live game to resolve."
+    },
+    {
+      "id": "snu-pack",
+      "name": "Snu Snu OSF pack",
+      "origin": "third-party",
+      "binds": ["content"],
+      "payload": "OSF Compatibility Packs/snusnufield",
+      "archive": "OSF Compatibility Packs/out/Snu Snu OSF v1.3.zip"
+    },
+    {
+      "id": "andromas-pack",
+      "name": "Moods of Andromas OSF pack",
+      "origin": "third-party",
+      "binds": ["content"],
+      "payload": "OSF Compatibility Packs/moods-of-andromas",
+      "notes": "Clip assets are a separate download and absent locally; registration-only coverage."
+    },
+    {
+      "id": "attachments",
+      "name": "OSF Attachments (Robert S Body Replacer gear)",
+      "origin": "third-party",
+      "binds": ["content", "gear"],
+      "payload": "OSF Compatibility Packs/attachments",
+      "notes": "Ships only .osfgear.json (gear registration, not scenes), so the offline registry audit skips it; the Wide live scenario stages it and auto-equip behavior is the regression surface (see Dec 2026 audit failures)."
+    },
+    {
+      "id": "browser",
+      "name": "OSF Animation Browser",
+      "origin": "workspace",
+      "binds": ["native-dll"],
+      "payload": "MO2/mods/OSF Animation Browser",
+      "notes": "This repo's own optional addon; consumes scene ABI + engine services ABI like a third party."
+    },
+    {
+      "id": "intimacy",
+      "name": "OSF Intimacy",
+      "origin": "workspace",
+      "binds": ["native-dll", "papyrus"],
+      "payload": "MO2/mods/OSF Intimacy"
+    },
+    {
+      "id": "seduce",
+      "name": "OSF Seduce",
+      "origin": "workspace",
+      "binds": ["papyrus", "content"],
+      "payload": "MO2/mods/OSF Seduce"
+    },
+    {
+      "id": "defeat",
+      "name": "OSF Defeat",
+      "origin": "workspace",
+      "binds": ["native-dll", "content"],
+      "payload": "MO2/mods/OSF Defeat"
+    },
+    {
+      "id": "suit-protocol",
+      "name": "Suit Protocol",
+      "origin": "workspace",
+      "binds": ["native-dll", "content"],
+      "payload": "MO2/mods/Suit Protocol"
+    },
+    {
+      "id": "companions",
+      "name": "OSF Companions prototype",
+      "origin": "workspace",
+      "binds": ["papyrus", "content"],
+      "payload": "OSF Companions/dist"
+    },
+    {
+      "id": "outpost-siege",
+      "name": "OSF Outpost Siege",
+      "origin": "workspace",
+      "binds": ["native-dll"],
+      "payload": "OSF Outpost Seige/dist",
+      "dll": "OSF Outpost Seige/build/windows/x64/releasedbg/OSFOutpostSiege.dll"
+    },
+    {
+      "id": "body-physics",
+      "name": "OSF Body Physics",
+      "origin": "workspace",
+      "binds": ["native-dll"],
+      "payload": "OSF Body Physics/dist",
+      "dll": "OSF Body Physics/build/windows/x64/release/OSF Body Physics.dll"
+    },
+    {
+      "id": "locomotion",
+      "name": "OSF Locomotion",
+      "origin": "workspace",
+      "binds": ["native-dll"],
+      "payload": "MO2/mods/OSF Locomotion",
+      "notes": "Binds the engine API (confirmed in its DLL); add a live probe when its integration surface settles."
+    }
+  ],
+  "offlineGroups": {
+    "comment": "Each group is one standalone registry inspection (osf-scene-registry-test --inspect) over the union of its sources. Source kinds: modDir (Data-layout folder containing OSF/), dir (folder containing OSF/), zip (archive; entries under */OSF/).",
+    "AISS": [{ "kind": "modDir", "path": "MO2/mods/AISS - AI Settled Systems" }],
+    "Autonomous": [{ "kind": "modDir", "path": "MO2/mods/OSF Autonomous NPC Interactions" }],
+    "Seduce": [{ "kind": "modDir", "path": "MO2/mods/OSF Seduce" }],
+    "Defeat": [{ "kind": "modDir", "path": "MO2/mods/OSF Defeat" }],
+    "Suit": [{ "kind": "modDir", "path": "MO2/mods/Suit Protocol" }],
+    "Companions": [{ "kind": "modDir", "path": "OSF Companions/dist" }],
+    "GE": [{ "kind": "zip", "path": "OSF Compatibility Packs/out/Gergel Ebanex OSF v1.4.zip", "floorOnly": true }],
+    "Snu": [{ "kind": "zip", "path": "OSF Compatibility Packs/out/Snu Snu OSF v1.3.zip" }],
+    "Andromas": [{ "kind": "modDir", "path": "OSF Compatibility Packs/moods-of-andromas" }],
+    "Combined": {
+      "allowDuplicateIds": "AISS bundles the floor/Snu Snu wrappers, so combining it with the standalone packs re-registers the same legacy node ids; the Dec 2026 audit confirmed published 1.4.0 logs the same duplicates.",
+      "sources": [
+        { "kind": "modDir", "path": "MO2/mods/AISS - AI Settled Systems" },
+        { "kind": "modDir", "path": "MO2/mods/OSF Autonomous NPC Interactions" },
+        { "kind": "zip", "path": "OSF Compatibility Packs/out/Gergel Ebanex OSF v1.4.zip", "floorOnly": true },
+        { "kind": "zip", "path": "OSF Compatibility Packs/out/Snu Snu OSF v1.3.zip" },
+        { "kind": "modDir", "path": "OSF Compatibility Packs/moods-of-andromas" }
+      ]
+    }
+  },
+  "pexConsumers": {
+    "comment": "Bytecode contract check: every OSF/OSFAdvanced call and OSFTypes struct member in these payloads is validated against the current dist/Scripts contract.",
+    "AISS": "MO2/mods/AISS - AI Settled Systems",
+    "Autonomous": "MO2/mods/OSF Autonomous NPC Interactions",
+    "Intimacy": "MO2/mods/OSF Intimacy",
+    "Seduce": "MO2/mods/OSF Seduce",
+    "Defeat": "MO2/mods/OSF Defeat",
+    "Suit": "MO2/mods/Suit Protocol",
+    "Companions": "OSF Companions/dist"
+  },
+  "liveScenarios": {
+    "comment": "Each scenario stages one private MO2 profile and runs one compiled probe to completion. Step kinds: copyTree {from,to}, copyFile {from,to}, expandCopy {archive|archiveGlob,inner,to}, writeNeutralScene, enginePacks {names}. 'to' is relative to the staged test mod; omitted = mod root. The runner always stages the engine payload, OSF Settings, OSF UI, Auto Load, the harness DLL, and the scenario's probe pex first.",
+    "Consumers": {
+      "probe": "NexusAnimationCheck",
+      "plugins": ["OSFAutonomous.esm"],
+      "compileStubs": ["Scripts/User/x2357aissactions.pex"],
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/Scripts", "to": "Scripts" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/meshes", "to": "meshes" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" }
+      ]
+    },
+    "Packs": {
+      "probe": "PackAnimationCheck",
+      "plugins": ["OSFAutonomous.esm"],
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/Scripts", "to": "Scripts" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/gergel-ebanex/OSF", "to": "OSF/Gergel" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/snusnufield/OSF", "to": "OSF/Snu" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/moods-of-andromas/OSF", "to": "OSF/Andromas" },
+        { "kind": "enginePacks", "names": ["immersion", "vanilla"] }
+      ]
+    },
+    "Wide": {
+      "probe": "WideAnimationCheck",
+      "plugins": ["OSFAutonomous.esm", "OSFSeduce.esm", "OSFCompanions.esm", "OSFOutpostSiege.esm"],
+      "knownFailures": {
+        "seduce_playing": "OSF Intimacy/OSF Seduce skew, not the engine: Intimacy retired playerCutEntry (04e909d) and PROGRESSION_MANUAL (ae37e8e) that the installed Seduce still uses, so it rejects 8/12 Seduce nodes (REFUSED_NO_CONTENT). Found 2026-12-09.",
+        "seduce_owner": "Follows from seduce_playing: no encounter is created."
+      },
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/Scripts", "to": "Scripts" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/meshes", "to": "meshes" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Animation Browser" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Intimacy" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Defeat" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Seduce" },
+        { "kind": "copyTree", "from": "MO2/mods/Suit Protocol" },
+        { "kind": "copyTree", "from": "OSF Companions/dist" },
+        { "kind": "copyTree", "from": "OSF Outpost Seige/dist" },
+        { "kind": "copyFile", "from": "OSF Outpost Seige/build/windows/x64/releasedbg/OSFOutpostSiege.dll", "to": "SFSE/Plugins" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/attachments/OSF", "to": "OSF" }
+      ]
+    },
+    "Hosts": {
+      "probe": "HostCompareCheck",
+      "plugins": ["Haters Body.esm", "OSFAutonomous.esm", "OSFSeduce.esm", "OSFCompanions.esm", "OSFOutpostSiege.esm"],
+      "knownFailures": {
+        "seduce_playing": "OSF Intimacy/OSF Seduce skew, not the engine: Intimacy retired playerCutEntry (04e909d) and PROGRESSION_MANUAL (ae37e8e) that the installed Seduce still uses, so it rejects 8/12 Seduce nodes (REFUSED_NO_CONTENT). Found 2026-12-09.",
+        "seduce_owner": "Follows from seduce_playing: no encounter is created."
+      },
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/Scripts", "to": "Scripts" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/meshes", "to": "meshes" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Animation Browser" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Intimacy" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Defeat" },
+        { "kind": "copyTree", "from": "MO2/mods/OSF Seduce" },
+        { "kind": "copyTree", "from": "MO2/mods/Suit Protocol" },
+        { "kind": "copyTree", "from": "OSF Companions/dist" },
+        { "kind": "copyTree", "from": "OSF Outpost Seige/dist" },
+        { "kind": "copyFile", "from": "OSF Outpost Seige/build/windows/x64/releasedbg/OSFOutpostSiege.dll", "to": "SFSE/Plugins" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/attachments/OSF", "to": "OSF" },
+        { "kind": "copyTree", "from": "OSF Body Physics/dist" },
+        { "kind": "copyFile", "from": "OSF Body Physics/build/windows/x64/release/OSF Body Physics.dll", "to": "SFSE/Plugins" }
+      ]
+    }
+  }
+}

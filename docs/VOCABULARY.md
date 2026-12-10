@@ -1,80 +1,58 @@
-# OSF domain vocabulary
+# OSF Animation glossary
 
-Use these terms in new code, documentation, tests, diagnostics, and UI copy. Existing JSON keys,
-Papyrus functions, and native ABI fields remain valid compatibility spellings; this vocabulary does
-not change their behavior.
+## Scenes and playback
 
-The canonical JSON keys named below are accepted by schema version 1 alongside their legacy aliases.
-Author only one spelling from each canonical/legacy pair in a given object; using both is a load
-error. Other canonical concept names are **not automatically schema or API names**: for example,
-track positions still serialize as `at`/`atFrame`, not `trackPosition`.
+| Term | Meaning |
+|---|---|
+| **Node** | An authored playback definition with a global ID, roles, a timeline, and optional tracks and edges. Pass its ID to `StartScene`. |
+| **Scene** | One running or reserved interaction. Its handle identifies it from the start request through cleanup. The same scene can visit several nodes. |
+| **Stage** | One playback segment within a node. Stage indices start at zero. Each stage supplies a clip per role and can have its own timing. |
+| **Clip** | An animation played by one actor. A clip spec identifies the file and can select a named animation within a GLB. |
+| **Edge** | A route from the current node to another global node ID, or to `$end` to finish the scene. |
+| **Role** | A named or inferred part for one actor. Role filters specify which actors can fill it. |
+| **Cast and roster** | The cast is the set of actors supplied for a scene. Role binding assigns each actor a part. `GetSceneParticipants` returns the bound actors (the roster) in role order. |
 
-## Runtime and topology
+For example, two actors can play a paired greeting. Its node might have an approach stage and a
+handshake stage. An edge can then take the same cast to a conversation node while the scene handle
+stays the same.
 
-| Canonical term | Meaning | Terms to qualify or avoid |
-|---|---|---|
-| **scene** | An authored scene definition or its live domain runtime: roles, flow, policy, tracks, participants, and undo ledger. | Do not use for every low-level animation playback object. |
-| **playback session** | The Layer-A synchronized animation playback used by a scene, route transition, station, or preview. | `Animation::Scene`, `ScenePlan`, and `PlaySceneStaged` remain compatibility aliases/wrappers for `PlaybackSession`, `PlaybackPlan`, and `PlaySynchronized`. |
-| **flow node** | A node in a scene's authored control-flow graph (`nodes[]`). | Use bare *node* only when the flow context is unambiguous. An actor attachment node or engine render node is a different concept. |
-| **attachment node** | A named actor skeleton/render-tree target for a prop attachment. | Preferred prop field `attachmentNode`; legacy alias `node`. Neither identifies a flow node. |
-| **actor playback graph** | The per-actor animation sampler/stamper used by the playback layer. | Current C++ type `Animation::Graph`; do not shorten this to *scene graph*. |
-| **render node / render tree** | An engine `NiNode`/`BGSModelNode` and its hierarchy. | Current utility name `SceneGraph` refers to this engine render tree, not scene flow. |
-| **linear stage** | One author-facing entry in a linear scene's `stages[]`, or one entry exposed by `linearStages`. | A linear-stage index is not a playback-segment index. |
-| **playback segment** | One low-level unit of clips, timing, placement, and blend inside a playback session. | Preferred C++ names are `PlaybackPlan::Segment`/`SegmentData`; `Stage`/`StageData` remain compatibility aliases. |
-| **scene edge** | A directed connection between scene flow nodes (`edges[]`). | Do not call a route transition an edge. |
-| **route transition** | A directed connection between route stations (`transitions[]`). | Algorithmic prose should say *transition count*, not *edge count*. |
+## Placement, controls, and tracks
 
-## Policy and authoring
+| Term | Meaning |
+|---|---|
+| **World anchor** | The point and heading used to place the actors. A node's `anchor` declares which furniture it accepts. A caller can supply the actual reference in `SceneOptions.Anchor`. |
+| **Placement** | `"anchorAndPin"` keeps actors at their offsets from the world anchor. `"followActor"` plays the animation where each actor stands. Schema 2 uses `placement`. The schema-1 adapter translates `inPlace: true` to `"followActor"`. |
+| **Attachment node** | A named point on an actor's skeleton or render tree where a prop attaches. Use `attachmentNode` in the prop definition. |
+| **Player input lock** | `playerInputLock` controls the player's normal movement and combat input during a scene. |
+| **Scene controls** | `sceneControls` governs the player's OSF commands, including advance, speed, alignment, free camera, and end. |
+| **Track position** | The point where a cue, action, sound, or camera change fires. Use `at` for a clip fraction or a named position such as `"enter"`, and `atFrame` for a frame number. The event field `anchor` carries a named track position. |
 
-| Canonical term | Meaning | Compatibility spelling |
-|---|---|---|
-| **player input lock** | Suppression of the player's normal movement/combat input while participating. | Preferred JSON `playerInputLock`; legacy `lockPlayer`; Papyrus `LockPlayerMode`; action `osf.control.lock`. |
-| **scene controls** | OSF's advance, navigate, speed, freecam, and end commands. | Preferred JSON `sceneControls`; legacy `playerControl`; Papyrus `PlayerControlMode`. This is distinct from the player input lock. |
-| **hide apparel** | Temporarily hide or unequip worn apparel while retaining the actor's base body and restoring recorded items later. | Preferred JSON `hideApparel`; legacy `stripActors`; Papyrus `StripMode`; `HideEquipment`. |
-| **world anchor** | A spatial reference and transform used to place a scene and its participants. | JSON `anchor`; Papyrus `SceneOptions.Anchor`; solo `SetAnchor`. |
-| **world placement** | The policy for placing participants relative to their live world transforms. | Preferred JSON `placement` with `"anchorAndPin"` or `"followActor"`; legacy `inPlace` with `false` or `true`; Papyrus `InPlaceMode`. |
-| **track position** | A temporal mark such as `enter`, `exit`, `end`, a clip fraction, or a frame. | JSON `at`/`atFrame`; event ABI field `anchor` is a legacy name for a named track position, not a world anchor. |
-| **animation clip spec** | An unresolved author-facing animation reference, including its resource path and optional GLB animation id. | JSON commonly serializes it through `clip`, a `clips[]` entry, or an object with `file` and `anim`. |
+Schema-2 scenes leave apparel alone unless the author or caller requests an equipment change.
+Use `osf.equipment.hide` in a scene or `OSFAdvanced.HideEquipment` in Papyrus. See
+[the scene schema](SCENE_SCHEMA.md) and [equipment ownership](ACTOR_STATE.md).
 
-Prefer `placement: "followActor"` for a scene whose playback follows each actor's live world transform
-and `placement: "anchorAndPin"` for the default pinned behavior. The legacy mappings are
-`inPlace: true` and `inPlace: false`, respectively. In prose, say **follow-actor placement** versus
-**anchor-and-pin placement**; avoid treating *in place* and *anchored* as simple opposites without
-describing the behavior.
+## Packs and the catalog
 
-## Content and tools
+- **Content file** — One `*.osf.json` document. Its defaults and role or prop templates apply within that file.
+- **Pack** — A group of content files distributed together. The `pack` label groups entries in the Browser. Files that share a label still have their own defaults.
+- **Registry and catalog** — The registry holds loaded node definitions. The catalog exposes their IDs, roles, stages, and other metadata to consumers such as the Browser.
+- **Library and matchmaking** — File-level `"section": "library"` puts authored nodes in the reference library. Set `"unlisted": true` to exclude a node from ordinary tag matchmaking. You can still request it by ID.
+- **Curated animation** — An individual clip the author registers in `clipLibrary`. The Browser can also generate inspection entries from clips used in scenes.
+- **Emote** — The Browser recognizes the tag `player.emote.<name>`. For the default wheel, use a listed, single-role node outside the reference library, with available clips and no furniture requirement. Author the gesture to end on its own.
 
-| Canonical term | Meaning | Compatibility spelling |
-|---|---|---|
-| **content registry** | The loaded snapshot of scenes, routes, curated animation entries, and per-file import results. | Preferred internal aliases `ContentRegistry`/`ContentRegistrySnapshot`; `SceneRegistry`/`SceneRegistrySnapshot`, `SceneFileStats`, and `GetSceneLoadErrors` remain compatibility names. |
-| **content file** | One discovered `*.osf.json` document and the defaults or reusable definitions scoped to that file. | Do not call a file-level default *pack-wide*. |
-| **content pack** | An author/product grouping that may span multiple content files; `pack` is its presentation label. | It is not a parser or inheritance boundary. `ReloadPacks` is a legacy binding name for reloading all content. |
-| **playable catalog** | The umbrella collection of browsable scenes, emotes, and animations that can be launched. | Avoid using *library* for every catalog partition. |
-| **catalog source kind** | The origin taxonomy carried by browser catalog records: `authoredScene`, `curatedAnimation`, `derivedDebugAnimation`, or `referenceAnimation`. | Prefer `sourceKind` over inferring origin from an id prefix, the catalog/library channel, or the legacy `curated` boolean. |
-| **curated animation** | An explicitly registered, individually browsable animation clip. | Established JSON key `clipLibrary`; it is distinct from an automatically derived inspection entry. |
-| **reference catalog** | Non-matchmaking reference content selected by file-level `section: "library"`. | `library` is the established schema value, not the umbrella term for all playable content. |
-| **emote** | A playable solo gesture/category, such as content tagged `player.emote.*`. | Reserve *action* for entries on the authored `action` track; older UI copy may label emotes `Action`. |
-| **preview session** | Temporary playback created for author inspection. | Preferred runtime type `PlaybackPreviewService`; `SceneInspectionService` remains a compatibility include/type alias. |
-| **active launch** | A UI projection with a handle that may represent either a live scene or a preview session. | Preferred browser type/function `ActiveLaunch`/`activeLaunches`; native event `activeScenes` remains a compatibility wire name. Do not infer that every entry is a Layer-A playback session. |
-| **inspection mode** | The side-effect-suppressed policy applied to a preview session. | It suppresses callbacks, audio, external mutations, and other history-dependent effects as documented by each tool. |
-| **debugger** | The UI tool that controls and visualizes preview sessions. | Do not use *debugger* as the runtime object's type. |
+For native catalog readers, `sourceKind` can be `authoredScene`, `curatedAnimation`,
+`providedScene`, or `referenceAnimation`. The Browser labels its own generated inspection entries
+`derivedDebugAnimation`.
 
-## Casting and lifecycle
+## Scene events
 
-| Canonical term | Meaning | Terms to avoid or qualify |
-|---|---|---|
-| **role** | An authored requirement and position in a scene definition. | Avoid bare *slot* for a role; slot may also mean a handle-table slot. |
-| **cast** | Actors supplied or selected before role binding. | Retire *crew* for this concept. |
-| **role binding** | The mapping from cast actors to authored roles. | — |
-| **participant** | A role-bound actor in a live scene. | Do not use for an actor that has not entered the scene. |
-| **roster** | The ordered collection of a scene's participants. | — |
-| **complete** | Reach the authored natural end. | Use instead of an unqualified *finish*. |
-| **cancel** | End because a caller or user requested a stop. | Public `Stop*` API names remain valid. |
-| **interrupt** | End because external runtime state prevented continuation, such as world replacement or playback failure. | Route `interrupt: "finish"` is different: that legacy value means complete the current route transition before honoring the new request. |
-| **terminate** | Umbrella term for complete, cancel, or interrupt. | Use only when the cause is intentionally unspecified. |
-| **teardown** | Release runtime resources and reverse ledgered mechanisms after termination. | Teardown is cleanup, not a termination cause. |
+`SCENE_BEGIN` confirms that playback started. A start can reserve a handle and then fail during
+preparation, so a caller can receive `SCENE_END` without a begin event.
 
-When current scene-end event ABIs emit an event, they report termination but do not carry a
-complete/cancel/interrupt cause. Some interruptions, notably world replacement, intentionally emit no
-callback into the discarded world. Consumers that require proof of natural completion must continue
-to use an authored completion cue.
+On `SCENE_END`, read `cause` to distinguish **completed** (the scene reached its end),
+**cancelled** (a stop was requested), and **interrupted** (for example, playback failed).
+Use a cue if you need to know that a particular authored moment was reached. Loading another world
+clears old scenes without sending their end events.
+
+Schema-2 events identify nodes by global ID. Papyrus callbacks for published schema-1 scenes keep
+their local node names. See [the API guide](API.md) and [1.4 compatibility](V2_MIGRATION.md#published-14-compatibility).

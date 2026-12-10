@@ -1,7 +1,6 @@
 #pragma once
 
-// Graph storage plus the per-frame hooks.
-// The main hook surface is a vtable patch on AnimationManager::Update (vfunc 4)
+// Graph storage plus the per-frame hooks (vtable patch on AnimationManager::Update, vfunc 4).
 // This graph/manager structure is adapted, in reduced form, from NativeAnimationFrameworkSF (GPL-3.0, Copyright (C) Deweh).
 
 #include "Animation/Graph.h"
@@ -9,12 +8,13 @@
 #include "Animation/StallWatchdogSchedule.h"
 
 #include <functional>
+#include <type_traits>
 
 namespace OSF::Animation
 {
-	// True when a_relPath (Data-relative) opens through BSResource — loose file OR archive-resident,
-	// with the engine's loose-over-BA2 precedence. Cheap open/close probe, no read. Used by the
-	// registry's clip-availability sweep; only meaningful once archives are mounted (kPostDataLoad+).
+	class PreparedPlayback;
+	// Data-relative path opens via BSResource (loose or BA2, engine precedence); no read.
+	// Only meaningful once archives are mounted (kPostDataLoad+).
 	bool ResourceExists(std::string_view a_relPath);
 
 	class GraphManager
@@ -25,63 +25,67 @@ namespace OSF::Animation
 		using PlaybackAutoEndHandler = std::function<bool(PlaybackId, const std::vector<RE::Actor*>&, PlaybackEndReason)>;
 		using PlaybackClearHandler = std::function<void()>;
 		using PlaybackTimedMarkHandler = std::function<void(PlaybackId, const std::vector<RE::Actor*>&, const std::vector<FiredMark>&)>;
-		using SceneAutoEndHandler = PlaybackAutoEndHandler;      // compatibility spelling
-		using SceneClearHandler = PlaybackClearHandler;          // compatibility spelling
-		using SceneTimedMarkHandler = PlaybackTimedMarkHandler;  // compatibility spelling
 		struct PlaybackSink
 		{
 			PlaybackAutoEndHandler autoEnd;
 			PlaybackTimedMarkHandler timedMarks;
 			PlaybackClearHandler clear;
+			std::function<bool(PlaybackId, float)> setSpeed;
+            std::function<bool(PlaybackId, int32_t, bool)> prepareStage; // true = automatic completion
 		};
 
-		// Register a callback owner once, then stamp its id onto each staged playback. Dispatch is
-		// direct to that owner; registration order and PlaybackId guessing are not part of routing.
 		PlaybackSinkId RegisterPlaybackSink(PlaybackSink a_sink);
-		bool UnregisterPlaybackSink(PlaybackSinkId a_id);
 
-		// Installs the AnimationManager::Update vtable hook.
 		void InstallHooks();
 
-		// Registers a MenuOpenCloseEvent sink that freezes playback while the console is open.
-		// console pauses the world but does NOT set Main::isGameMenuPaused, Call once after the UI singleton exists (kPostPostDataLoad).
+		// Freezes playback while the console is open (it pauses the world without setting isGameMenuPaused).
+		// Call once after the UI singleton exists (kPostPostDataLoad).
 		void RegisterConsolePauseSink();
 
-		// True when both vtable hooks verified and patched (the core playback path is live).
-		bool HooksInstalled() const { return _origAnimGraphUpdate && _origModelNodeUpdate; }
+		bool HooksInstalled() const;
 
-		// Synchronously loads a_file (relative to the game's Data folder, or absolute) and starts playing it on a_actor.
+#ifdef OSF_ANIMATION_SMOKE
+		struct SmokePose
+		{
+			std::size_t boundBones{};
+			bool stamped{};
+			bool finite{};
+			PoseMode mode{};
+			float poseWeight{};
+			std::string maskId;
+			// Values copied from the actual live stamp binding, not reconstructed from the mask.
+			std::vector<std::pair<std::string, float>> boneWeights;
+		};
+		std::optional<SmokePose> ObservePoseForSmoke(RE::Actor* a_actor);
+#endif
+
+		// Synchronous load; a_file is Data-relative or absolute.
 		bool PlayAnimation(RE::Actor* a_actor, std::string_view a_file, std::string_view a_animId);
 
-		// Decodes an engine-native human `.af` directly from caller-owned bytes and starts it as a
-		// normal looping solo graph. Used by the transient Studio link; never enters the pack registry.
-		bool PlayAnimationBytes(RE::Actor* a_actor, const std::vector<std::uint8_t>& a_bytes,
-			std::string_view a_clipKey, std::string* a_error = nullptr);
-
-		// Starts a fade-out (the graph keeps sampling while its stamp weight ramps to 0, landing on the engine's live pose, then removes itself).
-		// Refuses for scene participants, use StopScene in that case.
+		// Fades to the live pose, then removes the graph. Refuses scene participants (use StopScene).
 		bool StopAnimation(RE::Actor* a_actor);
 
-		// Erases an actor's graph if its fade-out has fully elapsed (no-op if replayed meanwhile). Called by main-thread deferred follow-ups and the maintenance watchdog sweep.
+		// No-op if replayed meanwhile. Called by deferred follow-ups and the watchdog sweep.
 		void RemoveFadedGraph(RE::TESObjectREFR* a_refr);
 
-		// Starts synchronized Layer-A playback from a PlaybackPlan. Every segment's clips are loaded up
-		// front; segment switches are pointer swaps rather than file IO. Refuses partial playback.
+		// Preloads every segment's clips so segment switches are pointer swaps. Refuses partial playback.
 		bool PlaySynchronized(const std::vector<RE::Actor*>& a_actors, const PlaybackPlan& a_plan, int32_t a_startSegment,
 			PlaybackId* a_outPlaybackId = nullptr, PlaybackId a_expectedPlayback = 0,
-			PlaybackSinkId a_sinkId = 0, bool a_strictTimedMarks = false);
+			PlaybackSinkId a_sinkId = 0);
 
-		bool PlaySceneStaged(const std::vector<RE::Actor*>& a_actors, const ScenePlan& a_plan, int32_t a_startStage,
-			PlaybackId* a_outPlaybackId = nullptr, PlaybackId a_expectedPlayback = 0,
-			PlaybackSinkId a_sinkId = 0, bool a_strictTimedMarks = false)
-		{
-			return PlaySynchronized(a_actors, a_plan, a_startStage, a_outPlaybackId,
-				a_expectedPlayback, a_sinkId, a_strictTimedMarks);
-		}
+		// Same resource/engine context as PlaySynchronized. Preparation retains decoded clips
+		// and exact actor identities without publishing; publication rechecks world/ownership.
+		std::shared_ptr<PreparedPlayback> PrepareSynchronized(const std::vector<RE::Actor*>& a_actors,
+			const PlaybackPlan& a_plan, int32_t a_startSegment, PlaybackSinkId a_sinkId);
+		bool PlayPrepared(const std::shared_ptr<PreparedPlayback>& a_prepared, float a_speed,
+			PlaybackId* a_outPlaybackId, PlaybackId a_expectedPlayback);
 
-		// Jumps the scene containing a_actor to the given stage (0-based);
-		// false if the actor is not in a scene or the stage is out of range.
 		bool SetSceneStage(RE::Actor* a_actor, int32_t a_stage, PlaybackId a_expectedPlayback = 0);
+        // SceneRuntime preparation commit only. No public SDK surface bypasses the gate.
+        bool CommitSceneStage(const std::vector<RE::Actor*>&, int32_t, PlaybackId);
+        bool HoldForPreparation(RE::Actor*, PlaybackId, bool);
+
+		bool SetSceneAutoAdvance(RE::Actor* a_actor, bool a_enabled, PlaybackId a_expectedPlayback);
 
 		struct SynchronizedPlaybackState
 		{
@@ -90,121 +94,140 @@ namespace OSF::Animation
 			float speed = 0.0f;
 			int32_t stage = -1;
 			PlaybackId playbackId = 0;
+			RE::NiPoint3 anchorPos{};
+			float anchorHeading = 0.0f;
+			int32_t      stageCount = 0;
+			int32_t      loopIndex = 0;
 		};
-		using ScenePlayback = SynchronizedPlaybackState;  // compatibility spelling
+
+		std::optional<SynchronizedPlaybackState> GetScenePlayback(RE::Actor* a_actor, PlaybackId a_expectedPlayback = 0);
+		bool SceneBlendComplete(const std::vector<RE::Actor*>& actors, PlaybackId playback);
+#ifdef OSF_ANIMATION_SMOKE
 		struct AnimationPlayback
 		{
 			float time = 0.0f;
 			float duration = 0.0f;
 			float speed = 0.0f;
 		};
-
-		// Browser/director inspection of the current scene clock. Seek never fires timed marks.
-		bool SetSceneTime(RE::Actor* a_actor, float a_time, PlaybackId a_expectedPlayback = 0);
-		std::optional<SynchronizedPlaybackState> GetScenePlayback(RE::Actor* a_actor, PlaybackId a_expectedPlayback = 0);
-		// Solo-clip transport used by the transient Studio preview. Scene actors are rejected.
-		bool SetAnimationTime(RE::Actor* a_actor, float a_time);
+		// Observe solo playback for the smoke suite; scene actors are excluded.
 		std::optional<AnimationPlayback> GetAnimationPlayback(RE::Actor* a_actor);
-		bool SetAnimationHoldAtEnd(RE::Actor* a_actor, bool a_hold);
+#endif
 
-		// Stops the scene that a_actor participates in (all its participants).
 		bool StopScene(RE::Actor* a_actor, PlaybackId a_expectedPlayback = 0);
-		// Immediate no-fade removal for owner handoff (overlay suspension / zero-animation station).
-		// The expected playback is mandatory so another owner can never be erased accidentally.
-		bool StopSceneImmediate(RE::Actor* a_actor, PlaybackId a_expectedPlayback);
 
-		// Current scene stage for a_actor, or -1 if not in a scene.
+		// -1 if not in a scene.
 		int32_t GetSceneStage(RE::Actor* a_actor);
 
-		// True while a_actor has a live graph (scene or solo, including fades).
 		bool IsPlaying(RE::Actor* a_actor);
 
-		// Current source file path playing on a_actor (as the caller gave it), or "" if the actor has no live graph.
+		// Bitmask of OSF::API::ActorPlaybackFlags describing live playback on a_actor (excluding input-lock bit).
+		std::uint32_t GetActorPlaybackFlags(RE::Actor* a_actor);
+
+		// Source path as the caller gave it; "" if no live graph.
 		std::string GetCurrentAnimation(RE::Actor* a_actor);
 
-		// Per-graph playback speed (1.0 = authored, 0 = freeze; clamped 0..100).
-		// For a scene participant this sets/reads the shared scene clock speed.
+		// 1.0 = authored, 0 = freeze; clamped 0..100. Scene participants share the scene clock speed.
 		bool SetSpeed(RE::Actor* a_actor, float a_speed);
+		// Playback owner only; bypasses routing back to the sink and verifies session identity.
+		bool SetPlaybackSpeed(RE::Actor* a_actor, PlaybackId a_playbackId, float a_speed);
+		bool SetAlignmentDelta(RE::Actor* a_actor, const ParticipantPlacement& a_delta, PlaybackId a_expectedPlayback);
 		float GetSpeed(RE::Actor* a_actor);
 
-		// Pin a SOLO graph to a world point + heading (degrees), with rootMode 0=pin / 1=follow.
-		// Legacy value 2 remains a deprecated follow alias for 1.x callers.
-		// Also moves the capsule there. Refused for scene participants. ClearAnchor releases it.
+		// SOLO graphs only; heading in degrees, rootMode 0=pin / 1=follow (2 = deprecated follow alias).
+		// Also moves the capsule.
 		bool SetAnchor(RE::Actor* a_actor, float a_x, float a_y, float a_z, float a_headingDeg, int32_t a_rootMode);
 		bool ClearAnchor(RE::Actor* a_actor);
 
-		// Bring N playing solo graphs together. basically promotes them into a single clock-shared scene at actor[0]'s transform.
-		// assumes the clips baked root offsets arange actors arouns same origin point. (if anchoring)
+		// Promotes playing solo graphs into one clock-shared scene at actor[0]'s transform; anchoring
+		// assumes the clips' baked root offsets share an origin.
 		bool Sync(const std::vector<RE::Actor*>& a_actors, bool a_anchor = true);
 
-		// Solo multi-stage sequence (no anchor)
 		bool PlaySequence(RE::Actor* a_actor, const std::vector<std::string>& a_files, const std::vector<std::string>& a_animIds, const std::vector<int32_t>& a_loops, const std::vector<float>& a_blends, bool a_loopWhole);
 
-		// Stops a scene by pointer if it is still live (no-op otherwise). Used by game-thread end completion;
-		// the caller keeps the Scene alive via shared_ptr so the pointer can never be stale.
+		// No-op if no longer live; the caller keeps the session alive via shared_ptr.
 		void StopPlaybackByPtr(PlaybackSession* a_session);
-		void StopSceneByPtr(Scene* a_scene) { StopPlaybackByPtr(a_scene); }  // compatibility spelling
 
-		// drops all inmemory scene + graph state immediately. (no fade or actor mutation)
-		// call when game loads save to nuke our state and reset from the world which is authority.
-		// World teardown intentionally dispatches no scene callbacks into the discarded VM/world.
-		// Does not restore equipment/movement; the loaded world is authoritative.
+		// Invalidates pre-load tasks and clears any open save window before Layer-C services tear down.
+		void BeginWorldReset();
+
+		// Drops all in-memory scene/graph state with no fade, actor mutation, or callbacks (save load: the
+		// loaded world is authoritative). Layer-C services are torn down by SaveSafety::OnWorldReset.
 		void StopAll(const char* a_reason);
 
-		// We want to to a scrub of transient bits we set on actors that might persist in save.
-		// Right now largely remove ai-driven flags on anchored NPCs (kAnimationDriven) and the player (kPlayerAnimationDriven) so they dont get stuck in a save mid-scene.
+		// Strip kAnimationDriven (NPCs) / kPlayerAnimationDriven so a mid-scene save doesn't persist them.
 		void OnSaveBegin();
 		void OnSaveEnd();
 
-		// Main-thread maintenance pass. FrameMaintenance coalesces worker notifications onto the BSService drain; AnimationManager::Update owns subdivided graph sampling.
+		// Main thread, after the frame command batch.
 		void MaintenanceTick();
 
 	private:
+		template <typename Fn>
+		decltype(auto) WithGraphLocked(RE::TESObjectREFR* a_refr, Fn&& a_fn)
+		{
+			using Ret = std::invoke_result_t<Fn, Graph&>;
+			if (a_refr) {
+				std::shared_lock l{ stateLock };
+				if (const auto iter = graphs.find(a_refr); iter != graphs.end()) {
+					std::scoped_lock gl{ iter->second->stateLock };
+					return a_fn(*iter->second);
+				}
+			}
+			if constexpr (!std::is_void_v<Ret>) {
+				return Ret{};
+			}
+		}
+
+		template <typename DefaultT, typename Fn>
+		auto WithGraphLockedOr(RE::TESObjectREFR* a_refr, DefaultT&& a_default, Fn&& a_fn)
+		{
+			if (a_refr) {
+				std::shared_lock l{ stateLock };
+				if (const auto iter = graphs.find(a_refr); iter != graphs.end()) {
+					std::scoped_lock gl{ iter->second->stateLock };
+					return a_fn(*iter->second);
+				}
+			}
+			return static_cast<std::invoke_result_t<Fn, Graph&>>(std::forward<DefaultT>(a_default));
+		}
+
 		bool PlayDecodedAnimation(RE::Actor* a_actor,
 			std::shared_ptr<const OzzSkeleton> a_skeleton,
 			std::shared_ptr<const OzzAnimation> a_anim,
 			std::string a_source);
 
-		// Detaches all participants of a_scene (revert movement mode, drop graphs) and removes it from `scenes`. Caller holds stateLock unique.
-		// Game-thread follow-ups are appended to a_deferred; the caller MUST hand them to SFSE
-		// (FlushDeferredTasks) after releasing stateLock — AddTask under stateLock inverts lock
-		// order against SFSE's task drain.
-		void StopPlaybackLocked(PlaybackSession* a_session, std::vector<std::function<void()>>& a_deferred);
+		// Caller holds stateLock unique. Game-thread follow-ups go to a_deferred; flush after unlocking.
+		// Non-null a_incomingCast skips redundant teardown tasks for actors immediately claimed by a replacement.
+		void StopPlaybackLocked(PlaybackSession* a_session, std::vector<std::function<void()>>& a_deferred,
+			const std::vector<RE::Actor*>* a_incomingCast = nullptr);
 
-		// Every live anchored NPC participant (player excluded), NiPointer-pinned. Takes stateLock shared.
-		// The save-window strip/re-assert pair (OnSaveBegin/OnSaveEnd) acts on this set.
-		std::vector<RE::NiPointer<RE::Actor>> CollectAnchoredNpcParticipants();
+		// Game thread; returns the number of anchored NPCs updated.
+		std::size_t SetAnchoredNpcAnimationDriven(bool a_enabled);
 
-		// Per-graph upkeep run from Hook_AnimGraphUpdate right after sampling, while the caller holds stateLock (shared) and the graph's own lock.
-		// Each appends its game-thread-only follow-up to a_deferred; the hook flushes the batch to
-		// the SFSE task queue AFTER releasing both locks (AddTask under stateLock inverts lock order
-		// against SFSE's drain).
-		void QueueAutoEndIfFinished(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);                   // last stage ran out -> StopScene
-		void QueueTimedMarksIfFired(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);                   // stage fired timed marks -> mark handler
-		void QueueFadeRemovalIfDone(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);                  // fade-out elapsed -> RemoveFadedGraph
-		void HoldAnchoredParticipant(Graph& a_graph, RE::TESObjectREFR* a_refr, std::vector<std::function<void()>>& a_deferred);  // keep an anchored scene NPC animation-driven (no AI walk-back)
+		// Called from Hook_AnimGraphUpdate under shared stateLock + the graph lock; follow-ups go to
+		// a_deferred and are flushed after both locks are released.
+		void QueueFadeRemovalIfDone(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);
+		// Publishes to the frame queue under the session clock lock; callbacks run after the drain takes the batch.
+		void QueuePlaybackEvents(PlaybackSession& a_session);
 
-		// Complete an already-claimed end on the game thread: the runtime auto-end handler takes over (advance/end + ledger replay), else we stop it ourselves. No manager lock may be held.
+		// Game thread, no manager lock held: the runtime auto-end handler takes over, else we stop it.
 		void HandlePlaybackEndOnGameThread(std::shared_ptr<PlaybackSession> a_session);
 
-		// Defer a scene's end to the game thread: the runtime auto-end handler takes over (advance/end + ledger replay), else we stop it ourselves. 
-		void QueuePlaybackEndDeferred(std::shared_ptr<PlaybackSession> a_session, std::vector<std::function<void()>>* a_deferred = nullptr);
-
-		// AnimationManager::Update (vfunc 4). Runs per graph ~7x per render frame on job threads with subdivided dt (timeDelta @ +0x60). 
-		// Used for clock advance + pose sampling ONLY - rig writes here dont work, the engine's snapshot applier (vfunc 7) rewrites rig locals right after every update.
+		// AnimationManager::Update (vfunc 4): ~7x/frame per graph on job threads, subdivided dt (timeDelta @ +0x60).
+		// Clock + sampling only: the snapshot applier (vfunc 7) overwrites rig locals after every update.
 		static void Hook_AnimGraphUpdate(void* a_this, RE::BSAnimationUpdateData* a_updateData);
 
-		// BGSModelNode::Update (vfunc 2), called once per skeleton per frame from BSFadeNode::Update on scene-update threads. 
-		// Stamping rig locals before the original runs is the right write point: that same call composes and commits them deterministically 
-		// (and it keeps running for AI-frozen actors, whose AnimationManager updates stop).
+		// BGSModelNode::Update (vfunc 2), once per skeleton per frame from BSFadeNode::Update. Stamping before
+		// the original lands in the same compose, and it keeps running for AI-frozen actors.
 		static uint64_t Hook_ModelNodeUpdate(
 			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform);
 
-		using AnimUpdateFn = void(void*, RE::BSAnimationUpdateData*);
-		static inline AnimUpdateFn* _origAnimGraphUpdate = nullptr;
+		// BSFadeNode::Update / UpdateSelected (vfuncs 73 / 74): stamps 1P NiNode skeletons (which lack a
+		// BGSModelNode) right before NiNode::Update composes world transforms.
+		static void* Hook_FadeNodeUpdate(RE::BSFadeNode* a_this, RE::NiUpdateData* a_updateData, bool a_selected);
 
-		using ModelNodeUpdateFn = uint64_t(RE::BGSModelNode*, void*, void*, void*);
-		static inline ModelNodeUpdateFn* _origModelNodeUpdate = nullptr;
+		// Caller holds stateLock unique.
+		void RefreshGraphCountsLocked();
 
 		std::shared_mutex stateLock;
 		std::unordered_map<RE::TESObjectREFR*, std::shared_ptr<Graph>> graphs;
@@ -215,19 +238,21 @@ namespace OSF::Animation
 		std::unordered_map<PlaybackSinkId, PlaybackSink> _playbackSinks;
 		std::atomic<PlaybackSinkId> _nextPlaybackSinkId{ 1 };
 
-		// Mirror of graphs.size(), refreshed after every mutation under unique stateLock.
-		// Both hooks run for EVERY skeleton/manager in the game, game-wide, forever - this lets the idle case (no OSF playback) early out without touching stateLock at all.
+		// Mirrors of graphs.size() and active 1P graph count (updated under unique stateLock) so hooks
+		// early-out when idle without touching stateLock.
 		std::atomic<size_t> graphCount{ 0 };
+		std::atomic<size_t> firstPersonGraphCount{ 0 };
+		// Cached player 1P BSFadeNode* so Hook_FadeNodeUpdate rejects foreign world nodes with one pointer compare.
+		std::atomic<const RE::BSFadeNode*> activeFirstPersonFadeNode{ nullptr };
 
-		// Concrete playback identity and world generation. Deferred tasks carry both: playbackId
-		// prevents actor-reuse ABA bugs, while worldEpoch invalidates every pre-load task at once.
+		// playbackId prevents actor-reuse ABA; worldEpoch invalidates every pre-load task at once.
 		std::atomic<PlaybackId> _nextPlaybackId{ 1 };
 		std::atomic<std::uint64_t> _worldEpoch{ 1 };
 
-		// Main-thread-only pause/resume grace + scan throttle (see MaintenanceTick).
+		// Main thread only.
 		StallWatchdogSchedule _stallWatchdog;
 
-		// True between OnSaveBegin and OnSaveEnd: engine bout to serialize, so every kAnimationDriven set-point (initial placement + the per-frame re-assert) stand down.
+		// Between OnSaveBegin/OnSaveEnd: all kAnimationDriven set-points stand down.
 		std::atomic<bool> _saveWindow{ false };
 	};
 }

@@ -1,4 +1,5 @@
 #include "Registry/RequirementRegistry.h"
+#include "Profiling/Profile.h"
 
 #include "API/MinimumVersion.h"
 #include "Util/RegistryFiles.h"
@@ -114,11 +115,12 @@ namespace OSF::Registry::RequirementRegistry
 
 	void LoadAll()
 	{
+		OSF_PROFILE_SCOPE("Registry.Requirement.LoadAll");
 		std::map<std::string, Requirement> requirements;
 		std::size_t problems = 0;
 
 		const auto visit = Util::ForEachRegistryJson(".requirements.json",
-			[](std::ifstream& a_input) {
+			[](std::string_view a_input) {
 				return nlohmann::json::parse(a_input, nullptr, true, true);
 			},
 			[&](const Util::RegistryJsonSource& a_source, const nlohmann::json& a_json) {

@@ -1,0 +1,182 @@
+{
+  "schema": 2,
+  "name": "OSF profiling workloads",
+  "placement": "anchorAndPin",
+  "playerInputLock": false,
+  "camera": "none",
+  "fade": false,
+  "sceneControls": false,
+  "nodes": [
+    {
+      "id": "profile.face_refusal",
+      "unlisted": true,
+      "roles": [{"name":"role0"}],
+      "stages": [{"loops":0,"clips":["meshes/actors/human/animations/common/cower_idle.af"]}],
+      "cue": [{"at":"enter","role":"role0","id":"osf.face.AnimFaceArchetypeEyesClosed","delivery":"native"}]
+    },
+    {
+      "id": "profile.cold",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "offset": {"x": -0.65, "y": 0.0}}, {"name": "role1", "offset": {"x": 0.0, "y": 0.0}}],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": ["meshes/actors/human/animations/common/cower_idle.af", "OSF/ProfileSession/head.glb"]
+        }
+      ]
+    },
+    {
+      "id": "profile.paired",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "offset": {"x": -0.65, "y": 0.0}}, {"name": "role1", "offset": {"x": 0.0, "y": 0.0}}],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "profile.eight",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [
+        {"name": "role0", "offset": {"x": -0.65, "y": 0.0}},
+        {"name": "role1", "offset": {"x": 0.0, "y": 0.0}},
+        {"name": "role2", "offset": {"x": 0.65, "y": 0.0}},
+        {"name": "role3", "offset": {"x": 1.3, "y": 0.0}},
+        {"name": "role4", "offset": {"x": -0.65, "y": 0.8}},
+        {"name": "role5", "offset": {"x": 0.0, "y": 0.8}},
+        {"name": "role6", "offset": {"x": 0.65, "y": 0.8}},
+        {"name": "role7", "offset": {"x": 1.3, "y": 0.8}}
+      ],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "profile.first",
+      "placement": "followActor",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "skeleton": "firstPerson", "mask": "arms"}],
+      "stages": [{"loops": 0, "clips": ["meshes/actors/human/_1stperson/animations/common/equip_dataslate.af"]}]
+    },
+    {
+      "id": "profile.contact",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "offset": {"x": -0.65, "y": 0.0}}, {"name": "role1", "offset": {"x": 0.0, "y": 0.0}}],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ],
+          "handContact": {
+            "handRole": 0,
+            "surfaceRole": 1,
+            "chain": ["R_Biceps", "R_Forearm", "R_Wrist"],
+            "surfaceBone": "L_Biceps",
+            "palm": [0.06, 0, -0.0225],
+            "palmNormal": [0, 0, -1],
+            "center": [0.095, 0, 0],
+            "normal": [0, 0.458, 0.889],
+            "patchRadius": 0.03,
+            "fallbackDepth": 0.074,
+            "clearance": 0.003,
+            "maxDistance": 0.16,
+            "handProbes": [[0.06, 0, -0.0225], [0.11, 0.015, -0.02], [0.11, -0.015, -0.02]]
+          },
+          "timer": 7
+        },
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ],
+          "handContact": {
+            "handRole": 0,
+            "surfaceRole": 1,
+            "chain": ["R_Biceps", "R_Forearm", "R_Wrist"],
+            "surfaceBone": "L_Biceps",
+            "palm": [0.06, 0, -0.0225],
+            "palmNormal": [0, 0, -1],
+            "center": [0.095, 0, 0],
+            "normal": [0, 0.458, 0.889],
+            "patchRadius": 0.03,
+            "fallbackDepth": 0.074,
+            "clearance": 0.003,
+            "maxDistance": 0.16,
+            "handProbes": [[0.06, 0, -0.0225], [0.11, 0.015, -0.02], [0.11, -0.015, -0.02]]
+          }
+        }
+      ]
+    },
+    {
+      "id": "profile.camera",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "offset": {"x": -0.65, "y": 0.0}}, {"name": "role1", "offset": {"x": 0.0, "y": 0.0}}],
+      "stages": [
+        {
+          "loops": 0,
+          "clips": [
+            "meshes/actors/human/animations/common/cower_idle.af",
+            "meshes/actors/human/animations/common/cower_idle.af"
+          ]
+        }
+      ],
+      "camera": "scene_orbit",
+      "playerInputLock": true
+    },
+    {
+      "id": "profile.scene",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "offset": {"x": -0.65, "y": 0.0}}],
+      "stages": [{"loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"]}],
+      "edges": [{"id": "next", "label": "Next", "when": "advance", "to": "profile.scene.next"}],
+      "action": [
+        {"at": "enter", "type": "osf.equipment.hide", "role": "role0"},
+        {
+          "at": 0.2,
+          "type": "osf.prop.attach",
+          "role": "role0",
+          "prop": "probe",
+          "source": {"form": "Starfield.esm|0x3E8F"},
+          "attachmentNode": "C_Head",
+          "scale": 0.1
+        }
+      ],
+      "cue": [{"at": 0.1, "id": "profile.cue"}],
+      "sound": [{"at": 0.1, "spec": "OSF/ProfileSession/tone.wav", "role": "role0"}]
+    },
+    {
+      "id": "profile.scene.next",
+      "tags": ["osf-profile"],
+      "unlisted": false,
+      "roles": [{"name": "role0", "offset": {"x": -0.65, "y": 0.0}}],
+      "stages": [{"loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"]}]
+    }
+  ]
+}

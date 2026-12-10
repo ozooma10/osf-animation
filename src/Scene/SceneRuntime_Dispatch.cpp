@@ -3,9 +3,10 @@
 
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
-#include "Equipment/EquipmentService.h"
 #include "Matchmaking/Matchmaker.h"
-#include "Registry/SceneRegistry.h"
+#include "Profiling/Profile.h"
+#include "Profiling/ProfilerHost.h"
+#include "Registry/ContentRegistry.h"
 #include "Registry/SoundRegistry.h"
 #include "Scene/SceneEventRelay.h"
 #include "UI/FadeService.h"
@@ -14,68 +15,150 @@
 #include "Util/StringUtil.h"
 #include "Weapon/WeaponService.h"
 
-#include <algorithm>
-
-// SceneRuntime: event / service dispatch slice
-// Fires lifecycle events through the relay and executes a node's track entries: actions (built-in osf.* mechanisms + custom EVENT_ACTION), sounds, and camera holds. 
-// The undo recording these engage lives in the ledger slice; the slot table lives in the core.
+#include <spdlog/spdlog.h>
 
 namespace OSF::Scene
 {
-	void SceneRuntime::Fire(std::int32_t a_handle, std::int32_t a_event, std::string_view a_node, std::string_view a_trackPosition)
+	bool SceneRuntime::LifecycleValidLocked(const Slot* a_slot, std::string_view a_node, bool a_enter)
 	{
-		// Undo-ledger replay before SCENE_END: reverse every reversible mechanism this scene
-		// engaged (reverse order, once, idempotently) so a listener reacting to scene-end already
-		// sees the actors/screen restored. Runs on every runtime termination path (they all
-		// Fire SCENE_END), so cleanup never depends on an authored release action. World-load
-		// teardown clears the runtime and its services directly without dispatching events.
+		return a_slot && a_slot->node == a_node &&
+			!(a_slot->preparation && (a_slot->preparation->cancelled || a_slot->preparation->reset)) &&
+			(!a_enter || !a_slot->transitioning || (a_slot->cover && a_slot->cover->committed && !a_slot->cover->cancelled));
+	}
+
+	bool SceneRuntime::LifecycleValid(std::int32_t a_handle, std::string_view a_node, bool a_enter)
+	{
+		std::lock_guard l{ _lock };
+		return LifecycleValidLocked(Resolve(a_handle), a_node, a_enter);
+	}
+
+	void SceneRuntime::DispatchLifecycleTracks(std::int32_t a_handle, std::string_view a_node, bool a_enter)
+	{
+		SlotView view;
+		bool     preparedExit = false;
+		{
+			std::lock_guard l{ _lock };
+			const auto*     s = Resolve(a_handle);
+			if (!LifecycleValidLocked(s, a_node, a_enter)) {
+				return;
+			}
+			view = s->MakeView();
+			preparedExit = static_cast<bool>(s->preparation);
+		}
+		const auto* node = view.definition.get();
+		if (!node) {
+			return;
+		}
+
+		const auto wantPos = a_enter ? Registry::TrackPos::kEnter : Registry::TrackPos::kExit;
+		const char* const posName = a_enter ? "enter" : "exit";
+		const bool hasPlayer = HasPlayer(view.participants);
+		bool dispatchedAny = false;
+		const auto stillValid = [&]() {
+			return !dispatchedAny || LifecycleValid(a_handle, a_node, a_enter);
+		};
+
+		// Lane order: action -> camera -> sound -> cue.
+		for (const auto& act : node->actions) {
+			if (act.pos != wantPos || ((a_enter || preparedExit) && PreparedEquipmentAction(act.kind))) {
+				continue;
+			}
+			if (!stillValid()) return;
+			RunAction(a_handle, a_node, act, posName, hasPlayer);
+			dispatchedAny = true;
+		}
+
+		if (view.cameraOverridden) {
+			if (!node->cameras.empty()) {
+				REX::DEBUG("[Scene] scene {:#010x} node '{}' authored cameras suppressed — per-start camera override active", a_handle, a_node);
+			}
+		} else {
+			for (const auto& cam : node->cameras) {
+				if (cam.pos != wantPos) {
+					continue;
+				}
+				if (!stillValid()) return;
+				RunCamera(a_handle, cam.state, hasPlayer, a_enter ? cam.distance : -1.0f);
+				dispatchedAny = true;
+			}
+		}
+
+		for (const auto& snd : node->sounds) {
+			if (snd.pos != wantPos) {
+				continue;
+			}
+			if (!stillValid()) return;
+			PlaySound(a_handle, snd.spec, snd.role, snd.emitter);
+			dispatchedAny = true;
+		}
+
+		for (const auto& cue : node->cues) {
+			if (cue.pos != wantPos) {
+				continue;
+			}
+			if (!stillValid()) return;
+			DispatchCue(a_handle, a_node, cue.id, cue.role, posName, -1.0f, 0, cue.nativeOnly);
+			dispatchedAny = true;
+		}
+	}
+
+	void SceneRuntime::Fire(std::int32_t a_handle, std::int32_t a_event, std::string_view a_node, std::string_view a_trackPosition,
+		std::string_view a_edge)
+	{
+		OSF_PROFILE_SCOPE("Scene.Fire");
+		// Replay before dispatch so SCENE_END listeners see restored actors. Load teardown bypasses this.
 		if (a_event == Event::kSceneEnd) {
-			GetSingleton().ReplayLedger(a_handle);
+			ReplayLedger(a_handle);
 		}
 
-		// "exit" track entries run before the structural NODE_EXIT; within the tick they run in
-		// the fixed cross-lane order action -> (camera) -> sound -> cue.
+		// Exit entries run before NODE_EXIT, enter entries after NODE_ENTER; lane order action -> camera -> sound -> cue.
 		if (a_event == Event::kNodeExit) {
-			DispatchLifecycleActions(a_handle, a_node, false);
-			DispatchLifecycleCamera(a_handle, a_node, false);
-			DispatchLifecycleSounds(a_handle, a_node, false);
-			DispatchLifecycleCues(a_handle, a_node, false);
+			DispatchLifecycleTracks(a_handle, a_node, false);
+			if (!LifecycleValid(a_handle, a_node, false)) {
+				return;
+			}
 		}
 
-		// Logged so the lifecycle is visible even with no registered receiver; the relay
-		// delivers the OSFTypes:SceneEvent struct to any that are registered.
-		REX::DEBUG("[Scene] scene {:#010x} event {:#x} node='{}' trackPosition='{}'", a_handle, a_event, a_node, a_trackPosition);
+		if (spdlog::should_log(spdlog::level::debug)) {
+			REX::DEBUG("[Scene] scene {:#010x} event {:#x} node='{}' trackPosition='{}'", a_handle, a_event, a_node, a_trackPosition);
+		}
 		SceneEvent e;
 		e.scene = a_handle;
 		e.event = a_event;
+		if (a_event == Event::kSceneEnd) {
+			{
+				std::lock_guard l{ _lock };
+				if (const auto* s = Resolve(a_handle)) {
+					e.cause = static_cast<std::int32_t>(s->terminationCause);
+				}
+			}
+			REX::INFO("[Scene] end id='{}' handle={:#010x} cause={}", a_node, a_handle, TerminationCauseName(static_cast<TerminationCause>(e.cause)));
+			OSF_PROFILE_HOST_SCENE_END(a_node);
+		}
 		e.node = std::string(a_node);
+		e.edge = std::string(a_edge);
 		e.trackPosition = std::string(a_trackPosition);
-		// actor/role left default.
+		e.nativeOnly = (a_event == Event::kCoverBlack);
 		SceneEventRelay::GetSingleton().Dispatch(e);
 
-		// "enter" track entries run after the structural NODE_ENTER, in the same cross-lane
-		// order action -> (camera) -> sound -> cue.
 		if (a_event == Event::kNodeEnter) {
-			DispatchLifecycleActions(a_handle, a_node, true);
-			DispatchLifecycleCamera(a_handle, a_node, true);
-			DispatchLifecycleSounds(a_handle, a_node, true);
-			DispatchLifecycleCues(a_handle, a_node, true);
+			DispatchLifecycleTracks(a_handle, a_node, true);
 		}
 
-		// Native scene observer (the UI bridge's ACTIVE-list push): a node enter covers scene
-		// start + stage advance, a scene end covers every termination path. The end path's
-		// ReleaseSlot runs right after this Fire and the observer defers to the task queue, so
-		// its ListScenes read sees the slot already retired.
+		// The observer defers to the task queue, so it sees the slot ReleaseSlot retires next.
 		if (a_event == Event::kNodeEnter || a_event == Event::kSceneEnd) {
-			GetSingleton().NotifySceneObserver();
+			NotifySceneObserver();
 		}
 	}
 
 	void SceneRuntime::DispatchCue(std::int32_t a_handle, std::string_view a_node, std::string_view a_cue,
-		std::string_view a_trackPosition, float a_time)
+		std::string_view a_role, std::string_view a_trackPosition, float a_time, std::uint64_t a_detectedNs, bool a_nativeOnly)
 	{
-		REX::DEBUG("[Scene] scene {:#010x} CUE '{}' node='{}' trackPosition='{}' time={:.3f}",
-			a_handle, a_cue, a_node, a_trackPosition, a_time);
+		OSF_PROFILE_SCOPE("Scene.DispatchCue");
+		if (spdlog::should_log(spdlog::level::debug)) {
+			REX::DEBUG("[Scene] scene {:#010x} CUE '{}' node='{}' role='{}' trackPosition='{}' time={:.3f}",
+				a_handle, a_cue, a_node, a_role, a_trackPosition, a_time);
+		}
 		SceneEvent e;
 		e.scene = a_handle;
 		e.event = Event::kCue;
@@ -83,129 +166,64 @@ namespace OSF::Scene
 		e.cue = std::string(a_cue);
 		e.trackPosition = std::string(a_trackPosition);
 		e.time = a_time;
+		e.detectedNs = a_detectedNs;
+		e.nativeOnly = a_nativeOnly;
+		if (!a_role.empty()) {
+			e.role = std::string(a_role);
+			e.actor = ResolveRoleActor(a_handle, a_role);
+		}
 		SceneEventRelay::GetSingleton().Dispatch(e);
-	}
-
-	void SceneRuntime::DispatchLifecycleCues(std::int32_t a_handle, std::string_view a_node, bool a_enter)
-	{
-		SlotView view;
-		if (!GetSingleton().SnapshotSlot(a_handle, view)) {
-			return;
-		}
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		const auto* node = def ? def->FindNode(a_node) : nullptr;
-		if (!node) {
-			return;
-		}
-		const auto wantPos = a_enter ? Registry::CuePos::kEnter : Registry::CuePos::kExit;
-		for (const auto& cue : node->cues) {
-			if (cue.pos == wantPos) {
-				DispatchCue(a_handle, a_node, cue.id, a_enter ? "enter" : "exit", -1.0f);
-			}
-		}
 	}
 
 	void SceneRuntime::PlaySound(std::int32_t a_handle, std::string_view a_spec, std::string_view a_role,
 		Registry::SoundEmitter a_emitter)
 	{
-		// Resolve the role actor up front: it supplies the voice channel, subtitle speaker,
-		// {gender} substitution, and the optional world emitter.
-		RE::Actor* actor = GetSingleton().ResolveRoleActor(a_handle, a_role);
+		OSF_PROFILE_SCOPE("Scene.PlaySound");
+		RE::Actor* actor = ResolveRoleActor(a_handle, a_role);
 
 		Audio::SoundPlayback::Play(actor, static_cast<std::uint32_t>(a_handle), a_spec, a_emitter,
 			std::format("scene {:#010x}", a_handle));
 	}
 
-	void SceneRuntime::DispatchLifecycleSounds(std::int32_t a_handle, std::string_view a_node, bool a_enter)
-	{
-		SlotView view;
-		if (!GetSingleton().SnapshotSlot(a_handle, view)) {
-			return;
-		}
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		const auto* node = def ? def->FindNode(a_node) : nullptr;
-		if (!node) {
-			return;
-		}
-		const auto wantPos = a_enter ? Registry::SoundPos::kEnter : Registry::SoundPos::kExit;
-		for (const auto& snd : node->sounds) {
-			if (snd.pos == wantPos) {
-				PlaySound(a_handle, snd.spec, snd.role, snd.emitter);
-			}
-		}
-	}
-
 	void SceneRuntime::RunCamera(std::int32_t a_handle, Registry::CameraState a_state, bool a_hasPlayer, float a_distance)
 	{
+		OSF_PROFILE_SCOPE("Scene.RunCamera");
 		const auto stateName = Registry::CameraStateName(a_state);
-		// Camera affects the player's view, so an NPC-only scene must not seize it.
+		// NPC-only scenes must not seize the player's camera.
 		if (!a_hasPlayer) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — no player participant, no-op", a_handle, stateName);
 			return;
 		}
-		// thirdperson_hold engages the ref-counted standalone lock (kCamera); freefly / vanity_orbit engage a PlayerCamera state override (kCameraState) that suppresses the hold's bounce while held.
 		if (a_state == Registry::CameraState::kThirdPersonHold) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — third-person hold engaged", a_handle, stateName);
-			GetSingleton().RecordMechanism(a_handle, Mechanism::kCamera);
-			// Seed the opening zoom AFTER the lock: SetStandaloneLock posts its ForceThirdPerson task first,
-			// so it lands first and the seed writes into the now-live third-person state. a_distance 0 (the
-			// default) opens as far OUT as possible; a positive value overrides; negative = don't seed (exit
-			// pass). Fire-and-forget, not ledger-tracked — scene end's ForceThirdPerson restores the POV.
+			RecordMechanism(a_handle, Mechanism::kCamera);
+			// After the lock, so the seed lands in the live third-person state. 0 = max zoom-out,
+			// < 0 = don't seed. Not ledger-tracked; scene end restores the POV.
 			Camera::CameraService::GetSingleton().SeedThirdPersonZoom(a_distance);
 		} else if (a_state == Registry::CameraState::kFreeFly) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — free-fly engaged (native, ToggleFreeCameraMode)", a_handle, stateName);
-			GetSingleton().RecordCameraState(a_handle, Camera::CameraMode::kFreeFly);
+			RecordCameraState(a_handle, Camera::CameraMode::kFreeFly);
 		} else if (a_state == Registry::CameraState::kSceneOrbit) {
-			if (GetSingleton().RecordCameraState(a_handle, Camera::CameraMode::kSceneOrbit)) {
+			if (RecordCameraState(a_handle, Camera::CameraMode::kSceneOrbit)) {
 				REX::DEBUG("[Scene] scene {:#010x} camera '{}' — scene orbit engaged (mouse-steered)", a_handle, stateName);
 			} else {
 				REX::DEBUG("[Scene] scene {:#010x} camera '{}' — scene orbit skipped aboard a ship in space", a_handle, stateName);
 			}
 		} else if (a_state == Registry::CameraState::kVanityOrbit) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — vanity orbit engaged", a_handle, stateName);
-			GetSingleton().RecordCameraState(a_handle, Camera::CameraMode::kVanityOrbit);
+			RecordCameraState(a_handle, Camera::CameraMode::kVanityOrbit);
 		} else {
-			// Explicit hands-off (per-start override or authored): the vanilla camera is left alone.
 			REX::DEBUG("[Scene] scene {:#010x} camera 'none' — vanilla camera untouched", a_handle);
-		}
-	}
-
-	void SceneRuntime::DispatchLifecycleCamera(std::int32_t a_handle, std::string_view a_node, bool a_enter)
-	{
-		SlotView view;
-		if (!GetSingleton().SnapshotSlot(a_handle, view)) {
-			return;
-		}
-		// A per-start camera override (SceneOptions.Camera) owns the scene's camera: authored node
-		// cameras stand down for the scene's lifetime, or they would stomp the override on NODE_ENTER
-		// (with "none" that means the vanilla camera stays untouched throughout).
-		if (view.cameraOverridden) {
-			REX::DEBUG("[Scene] scene {:#010x} node '{}' authored cameras suppressed — per-start camera override active", a_handle, a_node);
-			return;
-		}
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		const auto* node = def ? def->FindNode(a_node) : nullptr;
-		if (!node) {
-			return;  // ad-hoc files scene or unknown node — no camera entries
-		}
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(view.participants.begin(), view.participants.end(), static_cast<RE::Actor*>(player)) != view.participants.end();
-
-		const auto wantPos = a_enter ? Registry::CameraPos::kEnter : Registry::CameraPos::kExit;
-		for (const auto& cam : node->cameras) {
-			if (cam.pos == wantPos) {
-				// Seed the zoom only when ENTERING the hold (-1 = don't seed) — never during a node-exit pass.
-				RunCamera(a_handle, cam.state, hasPlayer, a_enter ? cam.distance : -1.0f);
-			}
 		}
 	}
 
 	void SceneRuntime::DispatchAction(std::int32_t a_handle, std::string_view a_node, std::string_view a_type,
 		std::string_view a_role, std::string_view a_trackPosition)
 	{
-		REX::DEBUG("[Scene] scene {:#010x} ACTION '{}' node='{}' role='{}' trackPosition='{}'",
-			a_handle, a_type, a_node, a_role, a_trackPosition);
+		if (spdlog::should_log(spdlog::level::debug)) {
+			REX::DEBUG("[Scene] scene {:#010x} ACTION '{}' node='{}' role='{}' trackPosition='{}'",
+				a_handle, a_type, a_node, a_role, a_trackPosition);
+		}
 		SceneEvent e;
 		e.scene = a_handle;
 		e.event = Event::kAction;
@@ -213,81 +231,45 @@ namespace OSF::Scene
 		e.actionType = std::string(a_type);
 		e.role = std::string(a_role);
 		e.trackPosition = std::string(a_trackPosition);
-		// Carry the bound actor when the action names a role, so the receiver gets it directly
-		// (akEvent.actorRef) without a GetSceneForActor round-trip. Empty role -> None.
 		if (!a_role.empty()) {
-			e.actor = GetSingleton().ResolveRoleActor(a_handle, a_role);
+			e.actor = ResolveRoleActor(a_handle, a_role);
 		}
 		SceneEventRelay::GetSingleton().Dispatch(e);
 	}
 
 	RE::Actor* SceneRuntime::ResolveRoleActor(std::int32_t a_handle, std::string_view a_role)
 	{
-		SlotView view;
-		if (!SnapshotSlot(a_handle, view)) {
+		std::lock_guard l{ _lock };
+		const Slot*     s = Resolve(a_handle);
+		if (!s || s->participants.empty()) {
 			return nullptr;
 		}
-		const auto& participants = view.participants;
-		if (participants.empty()) {
+		const auto roleIndex = FindRoleIndex(s->definition.get(), a_role);
+		if (!roleIndex || *roleIndex >= s->participants.size()) {
 			return nullptr;
 		}
-		if (a_role.empty()) {
-			return participants.front();  // default target = the first participant
-		}
-		// The binding is role-declaration order: roles[i] <-> participants[i].
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		if (!def) {
-			return nullptr;
-		}
-		const auto want = Util::ToLower(std::string(a_role));
-		for (std::size_t i = 0; i < def->roles.size(); i++) {
-			if (Util::ToLower(def->roles[i].name) == want) {
-				return i < participants.size() ? participants[i] : nullptr;
-			}
-		}
-		return nullptr;  // unknown role
-	}
-
-	void SceneRuntime::DispatchLifecycleActions(std::int32_t a_handle, std::string_view a_node, bool a_enter)
-	{
-		SlotView view;
-		if (!GetSingleton().SnapshotSlot(a_handle, view)) {
-			return;
-		}
-		const auto def = view.definition;  // pinned at Start for every id-bearing scene (plan scenes have no def)
-		const auto* node = def ? def->FindNode(a_node) : nullptr;
-		if (!node) {
-			return;  // ad-hoc files scene or unknown node — no actions
-		}
-
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		const bool hasPlayer = player &&
-			std::find(view.participants.begin(), view.participants.end(), static_cast<RE::Actor*>(player)) != view.participants.end();
-
-		const auto wantPos = a_enter ? Registry::ActionPos::kEnter : Registry::ActionPos::kExit;
-		for (const auto& act : node->actions) {
-			if (act.pos == wantPos) {
-				RunAction(a_handle, a_node, act, a_enter ? "enter" : "exit", hasPlayer);
-			}
-		}
+		return s->participants[*roleIndex];
 	}
 
 	void SceneRuntime::RunAction(std::int32_t a_handle, std::string_view a_node, const Registry::ActionEntry& a_action,
 		std::string_view a_trackPosition, bool a_hasPlayer)
 	{
-		if (a_action.kind == Registry::ActionKind::kControlLock) {
+		OSF_PROFILE_SCOPE("Scene.RunAction");
+		using K = Registry::ActionKind;
+		switch (a_action.kind) {
+		case K::kControlLock:
 			if (a_hasPlayer) {
 				REX::DEBUG("[Scene] scene {:#010x} action osf.control.lock engaged player input lock (role '{}')", a_handle, a_action.role);
-				GetSingleton().RecordMechanism(a_handle, Mechanism::kPlayerInputLock);
+				RecordMechanism(a_handle, Mechanism::kPlayerInputLock);
 			} else {
 				REX::DEBUG("[Scene] scene {:#010x} osf.control.lock — no player participant, no-op", a_handle);
 			}
-		} else if (a_action.kind == Registry::ActionKind::kControlRelease) {
+			break;
+		case K::kControlRelease:
 			REX::DEBUG("[Scene] scene {:#010x} action osf.control.release", a_handle);
-			GetSingleton().UndoMechanism(a_handle, Mechanism::kPlayerInputLock);
-		} else if (a_action.kind == Registry::ActionKind::kFadeOut) {
-			// Screen fade only matters when the player is watching (NPC-only scenes must not
-			// black out the player's screen).
+			UndoMechanism(a_handle, Mechanism::kPlayerInputLock);
+			break;
+		case K::kFadeOut:
 			if (!a_hasPlayer) {
 				REX::DEBUG("[Scene] scene {:#010x} osf.fade.out — no player participant, no-op", a_handle);
 			} else {
@@ -295,51 +277,38 @@ namespace OSF::Scene
 				const bool posted = UI::FadeService::GetSingleton().FadeToBlack(dur, /*holdMaxSecs*/ 10.0f);
 				REX::DEBUG("[Scene] scene {:#010x} osf.fade.out ({:.2f}s ramp, hold={}) — {}",
 					a_handle, dur, a_action.hold, posted ? "posted" : "unavailable");
-				// Reversible by default: record the fade so cleanup fades back in. hold:true opts
-				// out (scene intends to end faded; the bounded Tick cap still un-fades for safety).
+				// hold:true opts out of the cleanup fade-in; the bounded Tick cap still un-fades.
 				if (posted && !a_action.hold) {
-					GetSingleton().RecordMechanism(a_handle, Mechanism::kFade);
+					RecordMechanism(a_handle, Mechanism::kFade);
 				}
 			}
-		} else if (a_action.kind == Registry::ActionKind::kFadeIn) {
-			// Fade back in + drop the fade debt so the cleanup ledger won't redo it. (Uses the
-			// mechanism's default ramp; the authored `duration` is honoured on fade.out only.)
+			break;
+		case K::kFadeIn:
+			// Default ramp; `duration` is honoured on fade.out only.
 			REX::DEBUG("[Scene] scene {:#010x} osf.fade.in", a_handle);
-			GetSingleton().UndoMechanism(a_handle, Mechanism::kFade);
-		} else if (a_action.kind == Registry::ActionKind::kEquipmentHide) {
-			// Strip the role's actor's worn apparel; record the snapshot in the ledger so cleanup
-			// (or osf.equipment.restore) re-equips it.
-			if (RE::Actor* actor = GetSingleton().ResolveRoleActor(a_handle, a_action.role)) {
-				auto snap = Equipment::EquipmentService::GetSingleton().Hide(actor);
-				REX::DEBUG("[Scene] scene {:#010x} osf.equipment.hide (role '{}') — hid {} item(s)",
-					a_handle, a_action.role, snap.hiddenItems.size());
-				if (!snap.Empty()) {
-					GetSingleton().RecordHiddenEquip(a_handle, actor, std::move(snap));
-				}
+			UndoMechanism(a_handle, Mechanism::kFade);
+			break;
+		case K::kEquipmentHide:
+			if (RE::Actor* actor = ResolveRoleActor(a_handle, a_action.role)) {
+				ApplyHiddenEquipment(a_handle, actor, 0xFFFFFFFFu);
 			} else {
 				REX::DEBUG("[Scene] scene {:#010x} osf.equipment.hide — role '{}' resolved no actor, skipped",
 					a_handle, a_action.role);
 			}
-		} else if (a_action.kind == Registry::ActionKind::kEquipmentRestore) {
-			// Re-equip everything this scene hid + drop the equipment debt so cleanup won't redo
-			// it. (Restores the whole scene's hidden apparel; per-role restore isn't done yet.)
+			break;
+		case K::kEquipmentRestore:
+			// TODO: per-role restore; this restores the whole scene's hidden apparel.
 			REX::DEBUG("[Scene] scene {:#010x} osf.equipment.restore", a_handle);
-			GetSingleton().UndoMechanism(a_handle, Mechanism::kEquipment);
-		} else if (a_action.kind == Registry::ActionKind::kEquipmentEquip) {
-			// Equip an arbitrary item on the role's actor for the scene; record it so cleanup (or
-			// osf.equipment.unequip) takes it back off + removes any copy we added. The form ref is
-			// "<plugin>|0xLOCAL" (resolved at fire time; the local id's load-order byte is ignored).
+			UndoMechanism(a_handle, Mechanism::kEquipment);
+			break;
+		case K::kEquipmentEquip:
+			// Item ref is "<plugin>|0xLOCAL"; the load-order byte is ignored.
 			REX::DEBUG("[Scene] scene {:#010x} osf.equipment.equip — attempting (role '{}', item '{}')",
 				a_handle, a_action.role, a_action.item);
-			if (RE::Actor* actor = GetSingleton().ResolveRoleActor(a_handle, a_action.role)) {
+			if (RE::Actor* actor = ResolveRoleActor(a_handle, a_action.role)) {
 				if (auto* object = Util::ResolveBoundObject(a_action.item)) {
-					auto record = Equipment::EquipmentService::GetSingleton().EquipItem(actor, object);
-					if (record.object) {
-						REX::DEBUG("[Scene] scene {:#010x} osf.equipment.equip (role '{}', item '{}')",
-							a_handle, a_action.role, a_action.item);
-						GetSingleton().RecordEquippedItem(a_handle, actor, std::move(record));
-					} else {
-						REX::DEBUG("[Scene] scene {:#010x} osf.equipment.equip — unavailable on this build, skipped", a_handle);
+					if (!ApplyEquippedItem(a_handle, actor, object)) {
+						REX::WARN("[Scene] scene {:#010x} authored equip '{}' could not acquire ownership", a_handle, a_action.item);
 					}
 				} else {
 					REX::WARN("[Scene] scene {:#010x} osf.equipment.equip — item '{}' did not resolve to a loaded form, skipped",
@@ -349,22 +318,23 @@ namespace OSF::Scene
 				REX::DEBUG("[Scene] scene {:#010x} osf.equipment.equip — role '{}' resolved no actor, skipped",
 					a_handle, a_action.role);
 			}
-		} else if (a_action.kind == Registry::ActionKind::kEquipmentUnequip) {
-			// Take back off everything this scene equipped + drop the debt so cleanup won't redo it.
+			break;
+		case K::kEquipmentUnequip:
 			REX::DEBUG("[Scene] scene {:#010x} osf.equipment.unequip", a_handle);
-			GetSingleton().UndoMechanism(a_handle, Mechanism::kEquipItem);
-		} else if (a_action.kind == Registry::ActionKind::kPropAttach) {
-			GetSingleton().AttachSceneProp(a_handle, a_action);
-		} else if (a_action.kind == Registry::ActionKind::kPropDestroy) {
-			GetSingleton().DestroySceneProp(a_handle, a_action.prop);
-		} else if (a_action.kind == Registry::ActionKind::kWeaponSheathe) {
-			// Holster the role's actor's weapon; record it so cleanup (or osf.weapon.restore)
-			// re-draws it. Symmetric pair (see WeaponService): re-draw on cleanup is unconditional,
-			// so author this only on a role that's armed.
-			if (RE::Actor* actor = GetSingleton().ResolveRoleActor(a_handle, a_action.role)) {
+			UndoMechanism(a_handle, Mechanism::kEquipItem);
+			break;
+		case K::kPropAttach:
+			AttachSceneProp(a_handle, a_action);
+			break;
+		case K::kPropDestroy:
+			DestroySceneProp(a_handle, a_action.prop);
+			break;
+		case K::kWeaponSheathe:
+			// Re-draw on cleanup is unconditional, so author this only on an armed role.
+			if (RE::Actor* actor = ResolveRoleActor(a_handle, a_action.role)) {
 				if (Weapon::WeaponService::GetSingleton().Sheathe(actor)) {
 					REX::DEBUG("[Scene] scene {:#010x} osf.weapon.sheathe (role '{}')", a_handle, a_action.role);
-					GetSingleton().RecordSheathedWeapon(a_handle, actor);
+					RecordSheathedWeapon(a_handle, actor);
 				} else {
 					REX::DEBUG("[Scene] scene {:#010x} osf.weapon.sheathe — unavailable on this build, skipped", a_handle);
 				}
@@ -372,23 +342,23 @@ namespace OSF::Scene
 				REX::DEBUG("[Scene] scene {:#010x} osf.weapon.sheathe — role '{}' resolved no actor, skipped",
 					a_handle, a_action.role);
 			}
-		} else if (a_action.kind == Registry::ActionKind::kWeaponRestore) {
-			// Re-draw everything this scene sheathed + drop the weapon debt so cleanup won't redo it.
+			break;
+		case K::kWeaponRestore:
 			REX::DEBUG("[Scene] scene {:#010x} osf.weapon.restore", a_handle);
-			GetSingleton().UndoMechanism(a_handle, Mechanism::kWeapon);
-		} else if (a_action.kind == Registry::ActionKind::kVoicePlay) {
-			// Fire-and-forget voice line: play the `set` spec at the role's actor. Not reversible
-			// (a one-shot sound has nothing to undo), so no ledger entry. If the clip carries text in
-			// its sound pool, PlaySound shows it in the subtitle box.
+			UndoMechanism(a_handle, Mechanism::kWeapon);
+			break;
+		case K::kVoicePlay:
 			if (a_action.set.empty()) {
 				REX::WARN("[Scene] scene {:#010x} osf.voice.play — missing 'set' spec, skipped", a_handle);
 			} else {
 				REX::DEBUG("[Scene] scene {:#010x} osf.voice.play (role '{}', set '{}')", a_handle, a_action.role, a_action.set);
 				PlaySound(a_handle, a_action.set, a_action.role, a_action.emitter);
 			}
-		} else {
-			// custom namespaced action -> EVENT_ACTION (best-effort notification).
+			break;
+		case K::kCustom:
+		default:
 			DispatchAction(a_handle, a_node, a_action.type, a_action.role, a_trackPosition);
+			break;
 		}
 	}
 }

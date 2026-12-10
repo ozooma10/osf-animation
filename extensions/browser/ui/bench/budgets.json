@@ -1,0 +1,7 @@
+{
+  "fcpMs": 400,
+  "catalogMs": 150,
+  "broadSearchMs": 100,
+  "openGroupMs": 100,
+  "narrowSearchMs": 100
+}

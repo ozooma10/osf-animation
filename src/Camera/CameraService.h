@@ -1,118 +1,86 @@
 #pragma once
 
+#include "Camera/OrbitCamera.h"
+#include "Camera/StarfieldCameraBridge.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <vector>
 
+namespace RE { class PlayerCamera; }
+
 namespace OSF::Camera
 {
-	// Alternate scene camera postures beyond the default third-person hold.
 	enum class CameraMode : std::uint8_t
 	{
-		kFreeFly,      // engine-native free cam (the `tfc` path): ToggleFreeCameraMode; engine routes WASD/mouse
-		kVanityOrbit,  // automatic slow orbit, needs no input (RE::CameraState::kAutoVanity)
-		kSceneOrbit    // self-driven mouse-steered orbit around the scene center (we write the FreeFly transform)
+		kFreeFly,      // engine-native `tfc`; engine routes WASD/mouse
+		kVanityOrbit,  // RE::CameraState::kAutoVanity
+		kSceneOrbit    // self-driven orbit; we write the FreeFly transform
 	};
 
-	// Standalone player-camera control. Two impositions compose:
-	//   - THIRD-PERSON HOLD (SetStandaloneLock): forces third person and bounces the player back if they zoom into first person. 
-	//   - STATE OVERRIDE (Acquire/SetLive/ReleaseStateOverride): drives the camera into a free-fly / vanity-orbit state and SUPPRESSES the hold's bounce while active.
-	// A single prior-POV baseline is captured by whichever imposition engages first and restored when the last releases
+	// Two impositions compose: the third-person hold (SetStandaloneLock) and the state override
+	// (Acquire/Release), which suppresses the hold's first-person bounce. One prior-POV baseline is
+	// captured by whichever engages first and restored when the last releases.
 	class CameraService
 	{
 	public:
 		static CameraService& GetSingleton();
 
-		// Enables features that write runtime-verified PlayerCamera/FreeFly fields.
-		// Startup sets this once for the exact game build whose layouts were checked.
+		// Gates features that write runtime-verified PlayerCamera/FreeFly fields for this game build.
 		void SetRawLayoutSupport(bool a_enabled);
 		[[nodiscard]] bool RawLayoutSupport() const;
 
-		// THIRD-PERSON HOLD. Ref-counted across owners; engages on the first holder, restores the prior POV on the last. Each true must be matched by one false.
+		// Applies live user camera preferences from OSF Settings (thread-safe; takes effect immediately).
+		void ApplySettings(const OrbitUserSettings& a_settings);
+
+		// Installs verified vfunc hooks on FreeFlyCameraState (Update/GetRotation/GetTranslation)
+		// so kSceneOrbit drives the camera in lockstep with Starfield's camera pass. Idempotent.
+		bool InstallHooks();
+
+		// Ref-counted; each true must be matched by one false.
 		void SetStandaloneLock(bool a_enable);
 
-		// Seeds the third-person camera's TARGET zoom so a thirdperson_hold doesn't open pinned on the player's back.
 		void SeedThirdPersonZoom(float a_distance, bool a_snapCurrent = false);
 
-		// ONE-SHOT: if the live camera is in first person, kick it to third (the scene browser
-		// opened with the player as the default cast — a first-person player can't see themself).
-		// Takes no hold and restores nothing on close; skipped while a state override owns the camera.
+		// One-shot first->third person kick; takes no hold. Skipped while a state override owns the camera.
 		void KickToThirdPerson();
 
-		// STATE OVERRIDE. Acquire on the first holder captures the baseline POV and suppresses the third-person bounce;
-		// Release on the last restores the baseline (or hands the camera back to the hold if one is still held).
-		// SetLiveCameraState retargets the live camera WITHOUT touching the ref-count, so a scene can switch postures per node (e.g. vanity on the intro, free-fly on a later beat).
-		// Each Acquire must be matched by one Release.
+		// Ref-counted; each Acquire must be matched by one Release. SetLiveCameraState retargets without touching the count.
 		void AcquireStateOverride();
 		void SetLiveCameraState(CameraMode a_mode);
 		void ReleaseStateOverride();
 
-		// FRAME SEED for the next scene-orbit enter: the scene cast to frame and center (form IDs;
-		// resolved to live positions on the game thread AT ENTER TIME, after placement has moved the
-		// actors — not when the seed is set). Consumed by that enter. Without a seed (or when nothing
-		// resolves) the orbit falls back to centering on the player.
+		// Consumed by the next scene-orbit enter; form IDs are resolved at enter time, after placement. Empty -> player.
 		void SetOrbitFrameSubjects(std::vector<std::uint32_t> a_actorIds);
 
-		// PLAYER-DRIVEN FREE CAM (MMB / controller R3, routed from InputService::kFreecam). Toggles engine-native
-		// free cam on/off as one paired state override: the first toggle Acquires + enters free-fly, the second
-		// Releases (handing the camera back to any scene posture / third-person hold / baseline). Composes with
-		// scene-driven overrides via the same ref count. Game-thread only (the verb dispatch posts it there).
+		// Player MMB/R3 toggle as one paired state-override hold. Game thread only.
 		void ToggleFreeCam();
 
-		// Force the player-driven free cam OFF if it's currently held (no-op otherwise). The player-toggle hold lives
-		// OUTSIDE the scene's undo ledger, so without this it can outlive the scene that granted it — leaving
-		// the player in free-fly (WASD drives the camera, not the character) after the scene ends. The scene
-		// runtime calls this when the player's input grant is released, so a free cam can't survive its scene.
+		// The player toggle lives outside the scene's undo ledger; called on input-grant release so it can't outlive its scene.
 		void ForcePlayerFreeCamOff();
 
-		// Shared safety predicate for native-assisted scene/browse orbit. Absolute-world camera
-		// transforms are unusable while the player's ship is in space. Game-thread callers only.
+		// Absolute-world camera transforms are unusable while the player's ship is in space. Game thread only.
 		[[nodiscard]] bool SceneOrbitAvailable() const;
 
-		// AUTHORITATIVE view pose while the self-driven scene orbit owns the camera: the world
-		// position and unit forward DriveSceneOrbit last wrote to the FreeFly state (so the same
-		// space the engine renders that state from). Returns false when no orbit is driving, or
-		// when a job-thread drive tick holds the lock (callers skip the check rather than stall).
-		// The scene browser's world picking validates the renderer camera it projects through
-		// against this pose — the orbit is the one camera pose OSF computes itself, so unlike a
-		// camera dug out of renderer storage it can never silently go stale.
+		// Last pose DriveSceneOrbit wrote; false when not driving or the drive lock is busy (callers skip, don't stall).
 		bool SceneOrbitPose(float (&a_pos)[3], float (&a_fwd)[3]);
 
-		// BROWSE ORBIT (the scene browser's drag-to-look). While the browser is open OSF UI freezes all
-		// game input, so with no scene camera live the player has no way to move the camera at all.
-		// Ensure engages a scene-orbit around a_frameSubjects (empty -> the player) the first time the
-		// view forwards a world-area drag (osf.orbit); it takes ONE state-override hold so it composes
-		// with scene cameras via the same ref count — a scene starting mid-browse GLIDES the live orbit
-		// to its framing (see SetLiveCameraState), and a scene RELEASING while the browse hold remains hands the camera back to
-		// an orbit instead of snapping to baseline (see ReleaseStateOverride). Idempotent per browser
-		// session; Release (on browser close) restores like any other override release. Returns
-		// false when the orbit is unavailable (aboard a ship in space — see the body) so the
-		// caller can surface why the drag does nothing; true when engaged / already held.
-		bool EnsureBrowseOrbit(std::vector<std::uint32_t> a_frameSubjects);
-		void ReleaseBrowseOrbit();
-		[[nodiscard]] bool BrowseOrbitHeld() const { return browseOrbitHeld.load(std::memory_order_relaxed); }
+		// External inspection orbit shares camera composition with scene overrides.
+		// Each successful acquisition needs one release; world replacement revokes every hold.
+		bool AcquireInspectionOrbit(std::vector<std::uint32_t> a_frameSubjects);
+		void ReleaseInspectionOrbit();
 
-		// Once-per-frame main-thread maintenance. Drives scene orbit and bounces a locked player
-		// back out of first person after vanilla scroll-zoom. Cheap atomic early-outs while idle.
 		void Tick();
 
-		// Save/load teardown: drops every imposition without forcing a mode (the loaded save is authoritative, matching GraphManager::StopAll).
+		// Drops every imposition without forcing a mode; the loaded save is authoritative.
 		void OnStopAll();
 
-		// Post-load recovery (TESLoadGameEvent backstop, AFTER OnStopAll): a load can complete with the
-		// camera still parked in an alt state imposed before the load — the engine doesn't reset it, and
-		// with the orbit driver stopped kFreeFly sits at a dead transform with no input routed to it
-		// (camera stuck in the ground at the origin). A load never legitimately lands in one of these
-		// states, so finding one here means a leaked imposition: force third person to hand it back.
+		// After OnStopAll: a load can land in a leaked alt camera state with no driver (stuck at the origin); force third person.
 		void OnPostLoad();
 
 	private:
-		// Every asynchronous camera mutation is generation-gated. OnStopAll advances the epoch
-		// before clearing state, making tasks queued for the discarded world harmless.
-		void QueueTask(std::function<void()> a_task);
-
 		enum class PlayerFreeCamReturn : std::uint8_t
 		{
 			kNone,
@@ -120,71 +88,180 @@ namespace OSF::Camera
 			kVanityOrbit
 		};
 
-		// Capture the prior POV once, on the game thread, when the first imposition engages.
-		void CaptureBaseline();
-		// Restore the prior POV on the game thread, only if no imposition remains and the live camera differs from the baseline.
+		enum class DriverMode : std::uint8_t
+		{
+			kNone,
+			kSceneOrbit,
+			kSceneOrbitPaused,
+			kFirstPersonExitGlide
+		};
+
+		struct OrbitPoseSnapshot
+		{
+			bool  valid{ false };
+			void* state{ nullptr };
+			Vec3  pos{};
+			Vec3  fwd{};
+			Quat4 quat{ 1.0f, 0.0f, 0.0f, 0.0f };
+			float yaw{ 0.0f };
+			float pitch{ 0.0f };
+		};
+
+		// Lock-free seqlock mirror of lastOrbitPose for FreeFly getters and SceneOrbitPose.
+		// Atomic scalar fields keep concurrent reads/writes data-race-free under C++20.
+		struct PublishedPoseBuffer
+		{
+			std::atomic<std::uint32_t> seq{ 0 };  // odd = write in progress, even = stable
+			std::atomic<bool>          valid{ false };
+			std::atomic<void*>         state{ nullptr };
+			std::atomic<float>         px{ 0.0f }, py{ 0.0f }, pz{ 0.0f };
+			std::atomic<float>         fx{ 0.0f }, fy{ 0.0f }, fz{ 0.0f };
+			std::atomic<float>         qw{ 1.0f }, qx{ 0.0f }, qy{ 0.0f }, qz{ 0.0f };
+
+			void Store(const OrbitPoseSnapshot& a_snap) noexcept
+			{
+				const std::uint32_t s = seq.load(std::memory_order_relaxed);
+				seq.store(s + 1, std::memory_order_relaxed);
+				// A reader observing any new field must also observe the opening odd
+				// sequence on its final check (paired with the reader's acquire fence).
+				std::atomic_thread_fence(std::memory_order_release);
+				valid.store(a_snap.valid, std::memory_order_relaxed);
+				state.store(a_snap.state, std::memory_order_relaxed);
+				px.store(a_snap.pos.x, std::memory_order_relaxed);
+				py.store(a_snap.pos.y, std::memory_order_relaxed);
+				pz.store(a_snap.pos.z, std::memory_order_relaxed);
+				fx.store(a_snap.fwd.x, std::memory_order_relaxed);
+				fy.store(a_snap.fwd.y, std::memory_order_relaxed);
+				fz.store(a_snap.fwd.z, std::memory_order_relaxed);
+				qw.store(a_snap.quat.w, std::memory_order_relaxed);
+				qx.store(a_snap.quat.x, std::memory_order_relaxed);
+				qy.store(a_snap.quat.y, std::memory_order_relaxed);
+				qz.store(a_snap.quat.z, std::memory_order_relaxed);
+				seq.store(s + 2, std::memory_order_release);
+			}
+
+			bool Load(OrbitPoseSnapshot& a_out) const noexcept
+			{
+				for (int attempt = 0; attempt < 4; ++attempt) {
+					const std::uint32_t s1 = seq.load(std::memory_order_acquire);
+					if ((s1 & 1u) != 0) {
+						continue;
+					}
+					OrbitPoseSnapshot copy{};
+					copy.valid = valid.load(std::memory_order_relaxed);
+					copy.state = state.load(std::memory_order_relaxed);
+					copy.pos = { px.load(std::memory_order_relaxed), py.load(std::memory_order_relaxed), pz.load(std::memory_order_relaxed) };
+					copy.fwd = { fx.load(std::memory_order_relaxed), fy.load(std::memory_order_relaxed), fz.load(std::memory_order_relaxed) };
+					copy.quat = { qw.load(std::memory_order_relaxed), qx.load(std::memory_order_relaxed), qy.load(std::memory_order_relaxed), qz.load(std::memory_order_relaxed) };
+					std::atomic_thread_fence(std::memory_order_acquire);
+					const std::uint32_t s2 = seq.load(std::memory_order_relaxed);
+					if (s1 == s2) {
+						a_out = copy;
+						return true;
+					}
+				}
+				return false;
+			}
+		};
+
+		struct OwnershipState
+		{
+			Bridge::CameraBaseline baseline{};
+			int                    holdCount{ 0 };
+			int                    overrideCount{ 0 };
+			std::uint32_t          inspectionOrbitHolds{ 0 };
+		};
+
+		struct PendingThirdPersonSync
+		{
+			bool          active{ false };
+			float         yaw{ 0.0f };
+			bool          restoreZoom{ false };
+			float         currentZoom{ 0.0f };
+			float         targetZoom{ 0.0f };
+			std::uint64_t armedMs{ 0 };
+		};
+
+		struct ExitGlideState
+		{
+			OrbitExitGlide glide;
+			std::uint64_t  lastNs{ 0 };
+			bool           finishing{ false };
+
+			void Reset() noexcept
+			{
+				glide.Cancel();
+				lastNs = 0;
+				finishing = false;
+			}
+		};
+
+		// Generation-gated; OnStopAll advances the epoch so tasks queued for the discarded world are no-ops.
+		void QueueTask(std::function<void()> a_task);
+
+		// Game thread, lock held.
+		void CaptureBaselineLocked(RE::PlayerCamera& a_camera);
 		void RestoreBaseline();
 
-		// Engine-native freecam (`tfc`). ToggleFreeCameraMode enters kFreeWalk and establishes the
-		// renderer/input flags. Pure freefly leaves the native driver in charge; scene-orbit keeps
-		// those flags but switches to OSF's driven kFreeFly transform with gamepad passthrough off.
+		// Hardware & driver teardown helpers.
+		void ExitNativeFreeCamHardware();
+		void StopOrbitDriver(bool a_captureExitHandback);
+		void ReconcilePlayerFreeCamOnSceneRetarget();
+		void ArmPendingThirdPersonSync(float a_yaw, bool a_restoreZoom, float a_curZoom, float a_tgtZoom);
+
+		// driveLock held.
+		void PublishFreeFlyPoseLocked(
+			void*        a_state,
+			const Vec3&  a_pos,
+			const Vec3&  a_fwd,
+			const Quat4& a_quat,
+			float        a_yaw,
+			float        a_pitch);
+		void PublishFreeFlyPoseLocked(void* a_state, const OrbitPose& a_pose);
+		void ClearLastOrbitPoseLocked() noexcept;
+		void SeedFreeFlyFrame0Locked(RE::PlayerCamera& a_camera);
+		static OrbitPoseSnapshot CaptureLivePoseSnapshot(const RE::PlayerCamera& a_camera);
+
+		// ToggleFreeCameraMode enters kFreeWalk and sets renderer/input flags; scene-orbit then switches to driven kFreeFly.
 		void NativeFreeCamEnter(bool a_gamepadPassthrough);
 		void NativeFreeCamExit();
 		void RestoreAfterPlayerFreeCam(PlayerFreeCamReturn a_mode);
+		void CancelExitHandback();
+		void FinishFirstPersonExitGlide();
 
-		// SCENE ORBIT (native-assisted, self-driven): native TFC first establishes its close-actor renderer
-		// policy, then per-frame Tick places the camera on a ring around the scene center and aims it inward,
-		// writing the FreeFly state's transform. Mouse/right stick steer
-		// azimuth/elevation (while the browser cursor is up, mouse deltas require LMB drag); wheel/LB-RB zoom,
-		// WASD/left stick pan horizontally, and LT/RT translate vertically; holds still with no input.
-		void DriveSceneOrbit();
+		void DriveSceneOrbit(void* a_state = nullptr);
+		void DriveExitGlide(void* a_state);
+		bool ReadActivePoseRotation(void* a_state, Quat4& a_outQuat);
+		bool ReadActivePoseTranslation(void* a_state, Vec3& a_outPos);
 
-		std::mutex lock;
-		std::atomic<std::uint64_t> taskEpoch{ 1 };
-		std::atomic<bool> holdArmed{ false };       // gates Tick: a third-person hold is active
-		std::atomic<bool> suppressBounce{ false };  // a state override owns the camera — don't bounce
-		bool baselineCaptured = false;
-		bool baselineWasFirstPerson = false;
-		std::uint32_t baselineStateIndex = 0xFFFFFFFFu;  // RE::CameraState index live at capture; >= kTotal = unknown
-		int  holdCount = 0;      // third-person-hold holders (player input lock + thirdperson_hold tracks)
-		int  overrideCount = 0;  // state-override holders (free-fly / vanity-orbit scenes)
+		static void OnFreeFlyUpdate(void* a_state);
+		static bool OnFreeFlyGetRotation(void* a_state, Quat4& a_outQuat);
+		static bool OnFreeFlyGetTranslation(void* a_state, Vec3& a_outPos);
 
-		std::atomic<bool> nativeFreeCamActive{ false };  // engine-native free cam is toggled on
-		std::atomic<bool> playerFreeCamHeld{ false };    // the MMB player toggle owns one state-override hold
-		std::atomic<PlayerFreeCamReturn> playerFreeCamReturn{ PlayerFreeCamReturn::kNone };  // posture under the player TFC toggle
-		std::atomic<bool> browseOrbitHeld{ false };      // the scene browser's drag-to-look owns one state-override hold
+		std::mutex                  lock;
+		OwnershipState              ownership;                       // guarded by lock
+		PendingThirdPersonSync      pendingThirdPersonSync;          // guarded by lock
+		std::atomic<std::uint64_t>  taskEpoch{ 1 };
+		std::atomic<std::uint64_t>  modeEpoch{ 0 };
+		std::atomic<bool>           holdArmed{ false };              // mirror of ownership.holdCount > 0 (once armed)
+		std::atomic<bool>           suppressBounce{ false };         // mirror of ownership.overrideCount > 0
+		std::atomic<bool>           nativeFreeCamActive{ false };
+		std::atomic<bool>           playerFreeCamHeld{ false };
+		std::atomic<PlayerFreeCamReturn> playerFreeCamReturn{ PlayerFreeCamReturn::kNone };
+		std::atomic<DriverMode>     driverMode{ DriverMode::kNone };
+		std::atomic<bool>           seamlessExitEnabled{ true };
+		std::atomic<bool>           pendingSyncArmed{ false };
 
-		std::atomic<bool> orbitDriving{ false };  // gates Tick's scene-orbit self-drive
-		std::mutex        driveLock;              // serializes DriveSceneOrbit across job threads
-		std::int64_t      lastDriveMs = 0;        // wall-clock anchor for frame-rate-independent dt
-		// Smoothed (rendered) orbit params + their input-driven targets. Input nudges the targets; each
-		// frame the current values low-pass toward them, so look/zoom glide instead of stepping per tick.
-		float             orbitAzimuth = 0.0f;    // radians about world Z (camera position around center)
-		float             orbitElevation = 0.0f;  // radians, + = camera above the center looking down
-		float             orbitRadius = 0.0f;     // meters from the scene center
-		float             orbitTargetAzimuth = 0.0f;
-		float             orbitTargetElevation = 0.0f;
-		float             orbitTargetRadius = 0.0f;
-		// Orbit center: framing seeded on enter (a pinned actor's live position wobbles per frame → jitter,
-		// so we don't re-read it), then flown through the scene by WASD in DriveSceneOrbit. Target/current
-		// split like the ring params so a scene-orbit re-enter GLIDES to the new framing instead of cutting.
-		float             orbitCenterX = 0.0f;
-		float             orbitCenterY = 0.0f;
-		float             orbitCenterZ = 0.0f;    // torso height; floor ≈ this minus the torso offset
-		float             orbitCenterTargetX = 0.0f;
-		float             orbitCenterTargetY = 0.0f;
-		float             orbitCenterTargetZ = 0.0f;
-		float             orbitFloorZ = 0.0f;  // fixed floor estimate; vertical input must not drag it down
-		// A reframe glide is in flight (scene launch / per-node retarget): DriveSceneOrbit smooths at the
-		// slower kOrbitReframeTime until the pose settles; any manual input cancels it. Guarded by driveLock.
-		bool              orbitReframeGlide = false;
-		// Pose DriveSceneOrbit last wrote (position + unit forward), served by SceneOrbitPose.
-		// Guarded by driveLock; the validity flag is reset on each orbit enter so a new session
-		// can't briefly serve the previous session's pose before its first drive tick.
-		bool              lastOrbitPoseValid = false;
-		float             lastOrbitPos[3] = {};
-		float             lastOrbitFwd[3] = {};
-		// Cast to frame on the next orbit enter (SetOrbitFrameSubjects). Guarded by driveLock.
-		std::vector<std::uint32_t> frameSubjects;
+		std::mutex                  driveLock;                       // serializes DriveSceneOrbit / DriveExitGlide
+		PublishedPoseBuffer         publishedPose;                   // lock-free mirror of lastOrbitPose
+		std::uint64_t               lastDriveNs{ 0 };                // guarded by driveLock
+		OrbitUserSettings           userSettings;                    // guarded by driveLock
+		OrbitCamera                 orbitCamera;                     // guarded by driveLock
+		OrbitPoseSnapshot           lastOrbitPose;                   // guarded by driveLock
+		OrbitPoseSnapshot           exitHandback;                    // guarded by driveLock
+		std::vector<std::uint32_t>  frameSubjects;                   // guarded by driveLock
+		std::vector<std::uint32_t>  trackedSubjects;                 // guarded by driveLock
+		Bridge::CastBoneCache       castBoneCache;                   // guarded by driveLock
+		ExitGlideState              exitGlide;                       // guarded by driveLock
 	};
 }

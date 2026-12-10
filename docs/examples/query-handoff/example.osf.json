@@ -1,0 +1,28 @@
+{
+  "schema": 2,
+  "name": "Query and handoff example",
+  "placement": "anchorAndPin",
+  "playerInputLock": false,
+  "fade": false,
+  "camera": "none",
+  "sceneControls": false,
+  "roles": [{ "name": "lead" }, { "name": "partner", "offset": { "x": 0.75 } }],
+  "nodes": [
+    {
+      "id": "osf.example.handoff.start",
+      "tags": ["osf-example-handoff-start"],
+      "stages": [{ "loops": 0, "clips": [
+        "meshes/actors/human/animations/common/cower_idle.af",
+        "meshes/actors/human/animations/common/cower_idle.af"
+      ] }]
+    },
+    {
+      "id": "osf.example.handoff.target",
+      "tags": ["osf-example-handoff-target"],
+      "stages": [{ "loops": 0, "clips": [
+        "meshes/actors/human/animations/common/cower_idle.af",
+        "meshes/actors/human/animations/common/cower_idle.af"
+      ] }]
+    }
+  ]
+}

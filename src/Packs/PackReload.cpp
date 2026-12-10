@@ -1,31 +1,32 @@
+#include "Equipment/GearRegistry.h"
 #include "Packs/PackReload.h"
+#include "Profiling/Profile.h"
 
 #include "API/Health.h"
-#include "API/UIBridge.h"
-#include "Equipment/GearRegistry.h"
+#include "API/EngineServices.h"
+#include "Scene/AlignmentStore.h"
 #include "Registry/ContentRegistry.h"
 #include "Registry/SoundRegistry.h"
 #include "Serialization/AFImport.h"
-#include "Serialization/ClipDurations.h"
 #include "Serialization/GLTFImport.h"
 
 namespace OSF::Content
 {
 	std::int32_t ReloadAll()
 	{
+		OSF_PROFILE_SCOPE("Registry.ReloadAll");
 		Serialization::GLTFImport::ClearCache();
 		Serialization::AFImport::ClearCache();
 		REX::DEBUG("[Registry] content reload: clip caches cleared");
 
 		auto& registry = Registry::ContentRegistry::GetSingleton();
 		registry.LoadAll();
-		Registry::SoundRegistry::GetSingleton().LoadAll();
 		Equipment::Gear::LoadAll();
+		Registry::SoundRegistry::GetSingleton().LoadAll();
+		Scene::Alignment::Load();
 		API::Health::ReportRegistryLoad();
 
-		// Edited files fail the size/mtime duration-cache check. The async completion pushes the
-		// refreshed catalog once timing probes finish; the immediate import reply remains responsive.
-		Serialization::ClipDurations::ScanSceneClipsAsync(&API::PushCatalogUpdate);
+		API::EngineServices::ContentReloaded();
 		return static_cast<std::int32_t>(registry.Size());
 	}
 }

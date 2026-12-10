@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "name": "OSF Animation start-policy acceptance fixtures",
+  "unlisted": true,
+  "camera": "none",
+  "placement": "followActor",
+  "fade": false,
+  "sceneControls": false,
+  "roles": [{ "name": "player" }],
+  "nodes": [
+    {
+      "id": "osf.smoke.defaults",
+      "stages": [{ "loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"] }]
+    },
+    {
+      "id": "osf.smoke.optout",
+      "playerInputLock": false,
+      "stages": [{ "loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"] }]
+    }
+  ]
+}

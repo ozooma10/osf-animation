@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Animation/PoseMath.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -7,37 +10,33 @@
 
 namespace OSF::Animation::BlendSource
 {
-	// One-shot handoff for the pose displayed by a graph that is about to be torn down.
-	// Replacement playback reuses the Graph, but teardown invalidates its rig binding before
-	// SetAnimation can identify which joints were actually visible. Capture both pieces together.
+	// Pose handoff from a graph being torn down: teardown invalidates the rig binding, so capture
+	// the pose, its driven joints, and optional per-joint velocities for dead-blending together.
 	template <class Pose>
 	class Prepared
 	{
 	public:
-		template <class Binding>
-		bool Capture(const std::vector<Pose>& a_pose, const std::vector<Binding>& a_binding)
+		bool Capture(const std::vector<Pose>& a_pose, const std::vector<std::uint8_t>& a_driven,
+			const std::vector<PoseMath::PoseVelocity>* a_velocities = nullptr)
 		{
 			Clear();
-			if (a_pose.empty() || a_binding.empty()) {
+			if (a_pose.empty() || a_pose.size() != a_driven.size() ||
+				std::none_of(a_driven.begin(), a_driven.end(), [](auto driven) { return driven != 0; })) {
 				return false;
 			}
 
 			_pose = a_pose;
-			_driven.assign(a_pose.size(), 0);
-			for (const auto& bound : a_binding) {
-				if (bound.jointIndex < _driven.size()) {
-					_driven[bound.jointIndex] = 1;
-					_prepared = true;
-				}
+			_driven = a_driven;
+			if (a_velocities && a_velocities->size() == a_pose.size()) {
+				_velocities = *a_velocities;
 			}
-			if (!_prepared) {
-				Clear();
-			}
-			return _prepared;
+			_prepared = true;
+			return true;
 		}
 
 		bool Consume(std::size_t a_expectedJointCount, std::vector<Pose>& a_pose,
-			std::vector<std::uint8_t>& a_driven)
+			std::vector<std::uint8_t>& a_driven,
+			std::vector<PoseMath::PoseVelocity>* a_velocities = nullptr)
 		{
 			if (!_prepared) {
 				return false;
@@ -49,6 +48,14 @@ namespace OSF::Animation::BlendSource
 
 			a_pose = std::move(_pose);
 			a_driven = std::move(_driven);
+			if (a_velocities) {
+				if (_velocities.size() == a_expectedJointCount) {
+					*a_velocities = std::move(_velocities);
+				} else {
+					a_velocities->clear();
+				}
+			}
+			_velocities.clear();
 			_prepared = false;
 			return true;
 		}
@@ -57,12 +64,14 @@ namespace OSF::Animation::BlendSource
 		{
 			_pose.clear();
 			_driven.clear();
+			_velocities.clear();
 			_prepared = false;
 		}
 
 	private:
 		std::vector<Pose> _pose;
 		std::vector<std::uint8_t> _driven;
+		std::vector<PoseMath::PoseVelocity> _velocities;
 		bool _prepared = false;
 	};
 }

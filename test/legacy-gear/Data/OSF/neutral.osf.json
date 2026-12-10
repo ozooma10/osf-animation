@@ -1,0 +1,8 @@
+{
+  "schema": 2,
+  "nodes": [{
+    "id": "legacygear.neutral",
+    "roles": [{ "name": "actor" }],
+    "stages": [{ "loops": 0, "clips": ["meshes/actors/human/animations/common/cower_idle.af"] }]
+  }]
+}

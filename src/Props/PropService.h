@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Animation/Scene.h"
 #include "Props/PropTypes.h"
 
 #include "RE/N/NiSmartPointer.h"
@@ -15,14 +16,13 @@ namespace RE
 
 namespace OSF::Props
 {
-	// One render-only scene prop owned by a live OSF scene. The exact cloned
-	// object and actor root stay strongly referenced until Destroy; normal
-	// scene-end cleanup detaches only that owned pointer.
+	// Render-only scene prop. The clone and actor root stay strongly referenced until Destroy.
 	struct Instance
 	{
 		::RE::NiPointer<::RE::NiAVObject> object;
 		::RE::NiPointer<::RE::NiAVObject> actorRoot;
 		std::uint32_t                     sourceForm = 0;
+		bool                              firstPersonFlags = false;
 
 		[[nodiscard]] bool Empty() const noexcept { return !object; }
 	};
@@ -32,23 +32,20 @@ namespace OSF::Props
 	public:
 		static PropService& GetSingleton();
 
-		[[nodiscard]] bool Available();
-
-		// GAME THREAD. Resolve and clone a visual, then attach it to the named
-		// node on a_actor. On success the returned instance owns the prop.
+		// Game thread. On success the returned instance owns the prop.
 		[[nodiscard]] Instance CreateAttached(
 			::RE::Actor* a_actor, const Source& a_source,
-			const Attachment& a_attachment, std::string* a_error = nullptr);
+			const Attachment& a_attachment, std::string* a_error = nullptr,
+			Animation::SkeletonTarget a_skeleton = Animation::SkeletonTarget::kThirdPerson);
 
-		// GAME THREAD. Move an existing scene prop to another actor-relative
-		// attachment. Reattaching may hand the same visual to a different role.
+		// Game thread. May hand the same visual to a different role.
 		[[nodiscard]] bool Attach(
 			Instance& a_instance, ::RE::Actor* a_actor,
 			const Attachment& a_attachment,
-			std::string* a_error = nullptr);
+			std::string* a_error = nullptr,
+			Animation::SkeletonTarget a_skeleton = Animation::SkeletonTarget::kThirdPerson);
 
-		// GAME THREAD. Detach and release exactly this scene-owned visual.
-		// Idempotent for an empty instance.
+		// Game thread. Idempotent for an empty instance.
 		[[nodiscard]] bool Destroy(
 			Instance& a_instance, std::string* a_error = nullptr);
 	};

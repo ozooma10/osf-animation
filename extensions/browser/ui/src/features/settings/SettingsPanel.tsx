@@ -1,0 +1,89 @@
+import type { BrowserCommands } from "../../app/commands";
+import type { BrowserPreferences, BrowserState } from "../../app/state";
+
+interface Choice<T extends string> {
+  value: T;
+  label: string;
+  title?: string;
+}
+
+function ChoiceRow<T extends string>({ label, hint, value, choices, onChange }: {
+  label: string;
+  hint: string;
+  value: T;
+  choices: readonly Choice<T>[];
+  onChange(value: T): void;
+}) {
+  return <div class="setting-row">
+    <div class="setting-copy"><strong>{label}</strong><span>{hint}</span></div>
+    <div class="setting-choices">
+      {choices.map((choice) => <button key={choice.value} class={value === choice.value ? "on" : ""}
+        type="button" title={choice.title} aria-pressed={value === choice.value}
+        onClick={() => onChange(choice.value)}>{choice.label}</button>)}
+    </div>
+  </div>;
+}
+
+function ToggleRow({ label, hint, enabled, onChange }: {
+  label: string;
+  hint: string;
+  enabled: boolean;
+  onChange(enabled: boolean): void;
+}) {
+  return <div class="setting-row">
+    <div class="setting-copy"><strong>{label}</strong><span>{hint}</span></div>
+    <button class={`settings-switch ${enabled ? "on" : ""}`} type="button" role="switch"
+      aria-checked={enabled} onClick={() => onChange(!enabled)}>
+      <i/><span>{enabled ? "ON" : "OFF"}</span>
+    </button>
+  </div>;
+}
+
+export function SettingsPanel({ state, commands }: { state: BrowserState; commands: BrowserCommands }) {
+  const set = <K extends keyof BrowserPreferences>(key: K, value: BrowserPreferences[K]) => commands.setPreference(key, value);
+  const preferences = state.preferences;
+  return <section class="settings-panel" aria-label="Animation Browser settings">
+    <div class="settings-head">
+      <div><p class="eb">Browser configuration</p><h2>Settings</h2></div>
+      <button class="iconbtn" type="button" title="Close settings" aria-label="Close settings" onClick={() => commands.toggleSettings(false)}>×</button>
+    </div>
+    <div class="settings-scroll">
+      <section class="settings-group">
+        <h3>Browser</h3>
+        <ChoiceRow label="After launching a scene" hint="Choose what happens to this view after a successful launch."
+          value={preferences.afterLaunch} onChange={(value) => set("afterLaunch", value)}
+          choices={[
+            { value: "minimize", label: "Live controls" },
+            { value: "stay", label: "Stay open" },
+            { value: "close", label: "Close" },
+          ]}/>
+        <ToggleRow label="Actor name labels" hint="Tag selected cast members over their heads in the world, and list them in the corner while they are off screen."
+          enabled={preferences.actorLabels} onChange={(value) => set("actorLabels", value)}/>
+      </section>
+
+      <section class="settings-group">
+        <h3>Scene defaults</h3>
+        <p class="settings-group-note">These initialize Start Overrides. “Scene” respects the scene/content-file policy.</p>
+        <ChoiceRow label="Lock player input" hint="Default input lock when the player participates."
+          value={preferences.playerInputLock} onChange={(value) => set("playerInputLock", value)}
+          choices={[{ value: "-1", label: "Scene" }, { value: "1", label: "Always" }, { value: "0", label: "Never" }]}/>
+        <ChoiceRow label="Camera" hint="Default camera policy; individual launches can still override it."
+          value={preferences.camera} onChange={(value) => set("camera", value)}
+          choices={[
+            { value: "", label: "Scene" },
+            { value: "thirdperson_hold", label: "3rd person" },
+            { value: "scene_orbit", label: "Orbit" },
+            { value: "freefly", label: "Free fly" },
+            { value: "vanity_orbit", label: "Vanity" },
+          ]}/>
+      </section>
+
+      <section class="settings-group">
+        <h3>Advanced</h3>
+        <ToggleRow label="Show author details" hint="Reveal scene IDs, source files, and diagnostics."
+          enabled={preferences.authorDetails} onChange={(value) => set("authorDetails", value)}/>
+        <p class="settings-footnote">Open Keybindings in OSF Settings to change playback and alignment controls. Log verbosity is on the OSF Animation page. Animation detail and content source are beside the Browse filters.</p>
+      </section>
+    </div>
+  </section>;
+}

@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "regressionPercent": 30,
+  "regressionFloorMs": 0.05,
+  "scenarios": {
+    "idle": {
+      "workload": "Hold an idle unpaused view with no OSF graphs.",
+      "minFrames": 300, "p95Ms": 0.05, "p99Ms": 0.15, "activeActors": 0, "maxGaps": 0,
+      "scopes": { "Frame.Maintenance": {}, "Frame.Drain": {} },
+      "absentScopes": ["Anim.GraphUpdate.Sample", "Anim.Compose.StampPose", "Anim.Compose1P"]
+    },
+    "paired": {
+      "workload": "Warm a two-actor third-person AF scene on the human rig with procedural twist, then capture steady playback.",
+      "minFrames": 300, "p95Ms": 0.5, "p99Ms": 1, "activeActors": 2, "maxGaps": 0,
+      "scopes": {
+        "Anim.GraphUpdate.Sample": {}, "Anim.Stamp.OzzSample": {}, "Anim.Stamp.Twist": {},
+        "Anim.Compose.StampPose": { "minCallsPerFrame": 1.5, "maxAllocsPerCall": 0.05 },
+        "Lock.GM.state.shared": { "maxMeanMs": 0.02 }, "Lock.Graph.state": { "maxMeanMs": 0.02 }
+      }
+    },
+    "eight-actors": {
+      "workload": "Warm synchronized third-person AF playback on eight visible actors in the same cell; keep all eight visible throughout.",
+      "minFrames": 300, "p95Ms": 1, "p99Ms": 2, "activeActors": 8, "maxGaps": 0,
+      "scopes": { "Anim.Compose.StampPose": { "minCallsPerFrame": 7, "maxAllocsPerCall": 0.05 }, "Anim.Stamp.Write": {} }
+    },
+    "first-person": {
+      "workload": "Hold a player first-person hands/weapon animation using the first-person skeleton.",
+      "minFrames": 300, "p95Ms": 0.5, "p99Ms": 1, "activeActors": 1, "maxGaps": 0,
+      "scopes": { "Anim.Stamp.FirstPerson": { "minCallsPerFrame": 0.75 }, "Anim.Sample.Advance": {} },
+      "requiredCounters": ["Anim.FirstPersonPoseApplied"]
+    },
+    "contact": {
+      "workload": "Run a contact-enabled two-actor scene with worn geometry on the contact target and an active hand solve.",
+      "minFrames": 300, "p95Ms": 1, "p99Ms": 2, "maxGaps": 0,
+      "scopes": { "Contact.PublishSurface": {}, "Contact.SolveHand": { "minCallsPerFrame": 0.5 }, "Contact.MeasureWorn": {} },
+      "requiredCounters": ["Contact.HandApplied", "Contact.SkinnedVertices"]
+    },
+    "camera": {
+      "workload": "Orbit a running player scene with mouse and keyboard. Shift focus and release back to the default camera.",
+      "minFrames": 300, "p95Ms": 0.5, "p99Ms": 1, "maxGaps": 0,
+      "scopes": { "Camera.Orbit.Step": { "minCallsPerFrame": 0.5 }, "Input.Engaged": {}, "Frame.Camera.Tick": {} }
+    },
+    "scene": {
+      "workload": "Launch a registered scene with an explicit anchor reference, an equipment change and an attached prop. Fire a cue, action and sound, navigate to another node, then end it.",
+      "minFrames": 120, "p95Ms": 1, "p99Ms": 3,
+      "scopes": {
+        "Launch.Def": {}, "Anchor.Resolve": {}, "Prep.BuildPlan": {}, "Prep.Commit": {},
+        "Scene.Start": {}, "Scene.Navigate": {}, "Scene.ApplyTransition": {}, "Scene.RunAction": {}, "Scene.DispatchCue": {},
+        "Scene.Relay.Dispatch": {}, "Audio.Job.Commit": { "maxMs": 3 }, "ActorState.Apply": {}, "Equip.SetWorn": {},
+        "Prop.CreateAttached": { "maxMs": 16 }
+      },
+      "requiredCounters": ["Prop.Attached"]
+    },
+    "cold-import": {
+      "workload": "Start previously uncached GLB and AF clips, including a game resource read, then let them play.",
+      "minFrames": 120, "p95Ms": 1, "p99Ms": 3,
+      "scopes": { "Import.GLTF.Animation": {}, "Import.AF.Build": {}, "Load.ReadResource": {}, "Load.Clip": { "maxMs": 100 } }
+    },
+    "catalog": {
+      "workload": "Reload packs with the Browser provider installed. Open Browser and wait for its catalog read, then run matchmaking.",
+      "minFrames": 120, "p95Ms": 3, "p99Ms": 16,
+      "scopes": { "Registry.ReloadAll": { "maxMs": 250 }, "Registry.PublishProviders": {}, "API.ReadCatalog": { "maxMs": 120 },
+        "Match.Pick": { "maxMs": 8 }, "Frame.Drain": { "maxMs": 16.67 } }
+    },
+    "save-load": {
+      "workload": "Save to a disposable slot, load that save, and return to gameplay in the same capture.",
+      "minFrames": 120, "p95Ms": 1, "p99Ms": 3,
+      "scopes": { "Save.Begin": { "maxMs": 30 }, "Save.End": {}, "Persist.SaveAtomic": {}, "Persist.FinishLoad": { "maxMs": 30 },
+        "Persist.FormDeleted": { "maxAllocsPerCall": 0.05 } }
+    },
+    "startup": {
+      "workload": "On a fresh launch, dump the initial stats window at the main menu before any save load, start, reset or automatic dump.",
+      "minFrames": 120, "mainThreadFrames": true, "p95Ms": 1, "p99Ms": 3,
+      "scopes": { "Boot.PostDataLoad": { "maxMs": 1000 }, "Boot.EngineSettings": {}, "Boot.ContentRegistry": {}, "Boot.SoundRegistry": {}, "Boot.Papyrus": {} }
+    }
+  }
+}

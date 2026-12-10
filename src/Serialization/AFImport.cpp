@@ -1,15 +1,14 @@
-// Starfield `.af` -> ozz-animation import. 
-// Decodes the engine-native clip format and the skeleton.rig it maps onto, into an ozz skeleton + runtime animation usable by the Graph sampler
-//
-// The decode is ported faithfully from CALUMI.Animation (the authoritative reader):
+// Decode ported from CALUMI.Animation:
 //   - rig layout + bind pose:        CALUMI SFBGS_SkeletonRig.cpp / af_decode.py decode_rig
 //   - .af byte layout:               CALUMI SFBGS_Animation.cpp AnimationBlock / af_decode.py decode_af
 //   - quaternion/translation dequant:CALUMI SFBGS_AnimationEntries.cpp GetUniversalRotation/Translation
 //   - rest-relative -> absolute:     OSF RE docs/af_animation_skeleton_spec.md §8 (local = bind ∘ track)
 
 #include "AFImport.h"
+#include "Profiling/Profile.h"
 
-#include "Util/Gzip.h"  // kMaxClipBytes only (this TU stays CLSF-free)
+// This TU stays CLSF-free; Gzip.h is only for kMaxClipBytes.
+#include "Util/Gzip.h"
 
 #include <algorithm>
 #include <array>
@@ -37,9 +36,16 @@ namespace OSF::Serialization
 {
 	namespace
 	{
-		constexpr double kSqrt1_2 = 0.70710678118654752440;  // 1/sqrt(2)
+		constexpr double kSqrt1_2 = 0.70710678118654752440;
 
-		// --- byte cursor (buffer-relative alignment, matching CALUMI AlignBufferAndRead) ----------
+		// Ozz stores runtime translation keys as half floats, including rest-pose keys.
+		bool FitsTranslationKey(float x, float y, float z) noexcept
+		{
+			constexpr float maxHalf = 65504.0f;
+			return std::abs(x) <= maxHalf && std::abs(y) <= maxHalf && std::abs(z) <= maxHalf;
+		}
+
+		// Alignment is buffer-relative, matching CALUMI AlignBufferAndRead.
 		struct Cur
 		{
 			const unsigned char* b = nullptr;
@@ -61,7 +67,7 @@ namespace OSF::Serialization
 				}
 				return true;
 			}
-			// Reads `n` (1 or 2) little-endian bytes into a uint16 after aligning to `a`.
+			// `n` (1 or 2) little-endian bytes.
 			uint16_t readCounter(size_t n, size_t a)
 			{
 				align(a);
@@ -87,7 +93,6 @@ namespace OSF::Serialization
 				i += sizeof(T);
 				return v;
 			}
-			// Returns a pointer to `n` bytes (aligned to `a`) and advances; nullptr on overrun.
 			const unsigned char* readBytes(size_t n, size_t a)
 			{
 				align(a);
@@ -118,7 +123,6 @@ namespace OSF::Serialization
 			return buf;
 		}
 
-		// --- small quaternion/vector math (ozz convention: Quaternion = x,y,z,w; Float3 = x,y,z) ---
 		ozz::math::Quaternion QMul(const ozz::math::Quaternion& a, const ozz::math::Quaternion& b)
 		{
 			return {
@@ -130,7 +134,6 @@ namespace OSF::Serialization
 		}
 		ozz::math::Float3 QRotate(const ozz::math::Quaternion& q, const ozz::math::Float3& v)
 		{
-			// v + 2*cross(q.xyz, cross(q.xyz, v) + q.w*v)
 			const float tx = 2.0f * (q.y * v.z - q.z * v.y);
 			const float ty = 2.0f * (q.z * v.x - q.x * v.z);
 			const float tz = 2.0f * (q.x * v.y - q.y * v.x);
@@ -141,11 +144,13 @@ namespace OSF::Serialization
 			};
 		}
 
-		// --- rig -----------------------------------------------------------------------------------
 		struct RigBone
 		{
-			std::string         name;
-			int32_t             parent = -1;
+			std::string           name;
+			int32_t               parent = -1;
+			uint32_t              boneType = 0xFFFFFFFFu;
+			int32_t               twistDriver = -1;
+			float                 twistWeight = 0.0f;
 			ozz::math::Quaternion bindRot = ozz::math::Quaternion::identity();
 			ozz::math::Float3     bindTrans = ozz::math::Float3(0.f, 0.f, 0.f);
 		};
@@ -158,9 +163,10 @@ namespace OSF::Serialization
 			float                highPrecision = 0.00025f;
 		};
 
-		// Parse skeleton.rig (80-byte header, 96-byte bone stride). See af_decode.py decode_rig.
+		// skeleton.rig: 80-byte header, 96-byte bone stride.
 		bool ParseRig(const std::vector<unsigned char>& a_buf, RigData& a_out, std::string& a_detail)
 		{
+			OSF_PROFILE_SCOPE("Import.AF.ParseRig");
 			Cur c{ a_buf.data(), a_buf.size(), 0, true };
 			c.readPod<int32_t>(1);                       // version
 			c.readPod<uint32_t>(1);                      // fileSize
@@ -175,7 +181,8 @@ namespace OSF::Serialization
 			a_out.boneCountAnimated = c.readPod<uint16_t>(1);  // @58
 			c.readPod<uint32_t>(1);                      // empty03
 			c.i += 16;                                    // end-of-header padding
-			if (!c.ok || c.i != 80 || a_out.boneCount == 0 || a_out.boneCount > 4096) {
+			if (!c.ok || c.i != 80 || a_out.boneCount == 0 || a_out.boneCount > 4096 ||
+				!std::isfinite(a_out.lowPrecision) || !std::isfinite(a_out.highPrecision)) {
 				a_detail = "rig header invalid";
 				return false;
 			}
@@ -183,7 +190,7 @@ namespace OSF::Serialization
 			a_out.bones.resize(a_out.boneCount);
 			std::vector<uint64_t> nameOffsets(a_out.boneCount);
 			for (uint16_t idx = 0; idx < a_out.boneCount; idx++) {
-				const float lrw = c.readPod<float>(1);   // local rotation W
+				const float lrw = c.readPod<float>(1);
 				const float lrx = c.readPod<float>(1);
 				const float lry = c.readPod<float>(1);
 				const float lrz = c.readPod<float>(1);
@@ -191,22 +198,34 @@ namespace OSF::Serialization
 				const float px = c.readPod<float>(1);
 				const float py = c.readPod<float>(1);
 				const float pz = c.readPod<float>(1);
-				c.readPod<uint32_t>(1);                  // boneType
+				const uint32_t boneType = c.readPod<uint32_t>(1);   // boneType (1 = procedural twist bone)
 				nameOffsets[idx] = c.readPod<uint64_t>(1);
 				const int32_t parent = c.readPod<int32_t>(1);
-				c.i += 4 * 7;                            // twistMqn, twistDrv, pad01, mirror, term05, twistW, pad02
-				c.readPod<float>(1);                     // unkScalar
-				c.readPod<int32_t>(1);                   // pad03
+				c.readPod<int32_t>(1);                              // twistMqn
+				const int32_t twistDriver = c.readPod<int32_t>(1);  // twistDrv
+				c.i += 4 * 3;                                       // pad01, mirror, term05
+				const float twistWeight = c.readPod<float>(1);      // twistW
+				c.readPod<int32_t>(1);                              // pad02
+				c.readPod<float>(1);                                // unkScalar
+				c.readPod<int32_t>(1);                              // pad03
+				const float quatLengthSq = lrw * lrw + lrx * lrx + lry * lry + lrz * lrz;
+				if (!std::isfinite(quatLengthSq) || quatLengthSq <= 0.0f || !FitsTranslationKey(px, py, pz)) {
+					a_detail = "rig bone has an invalid rest transform";
+					return false;
+				}
 				auto& bone = a_out.bones[idx];
 				bone.parent = parent;
-				bone.bindRot = { lrx, lry, lrz, lrw };   // rig stores W,X,Y,Z -> ozz x,y,z,w
+				bone.boneType = boneType;
+				bone.twistDriver = twistDriver;
+				bone.twistWeight = twistWeight;
+				bone.bindRot = { lrx, lry, lrz, lrw };              // rig stores W,X,Y,Z -> ozz x,y,z,w
 				bone.bindTrans = ozz::math::Float3(px, py, pz);
 			}
 			if (!c.ok) {
 				a_detail = "rig truncated reading bones";
 				return false;
 			}
-			// Names: NUL-terminated strings at absolute nameOffset.
+			// Names are NUL-terminated at absolute file offsets.
 			for (uint16_t idx = 0; idx < a_out.boneCount; idx++) {
 				const uint64_t off = nameOffsets[idx];
 				if (off >= a_buf.size()) {
@@ -224,6 +243,7 @@ namespace OSF::Serialization
 
 		std::shared_ptr<Animation::OzzSkeleton> BuildSkeleton(const RigData& a_rig)
 		{
+			OSF_PROFILE_SCOPE("Import.AF.Skeleton");
 			using RawSkeleton = ozz::animation::offline::RawSkeleton;
 			RawSkeleton raw;
 
@@ -276,7 +296,7 @@ namespace OSF::Serialization
 				}
 			}
 			if (visitedCount != boneCount) {
-				return nullptr;  // cycle or disconnected parent component
+				return nullptr;  // cycle
 			}
 			if (!raw.Validate()) {
 				return nullptr;
@@ -288,21 +308,52 @@ namespace OSF::Serialization
 			}
 			auto result = std::make_shared<Animation::OzzSkeleton>();
 			result->data = std::move(skeleton);
+
+			constexpr uint32_t kTwistBoneType = 1;
+			std::unordered_map<std::string_view, std::uint16_t> ozzByName;
+			const auto jointNames = result->data->joint_names();
+			ozzByName.reserve(jointNames.size());
+			for (std::size_t i = 0; i < jointNames.size(); ++i) {
+				ozzByName.emplace(jointNames[i], static_cast<std::uint16_t>(i));
+			}
+			for (std::size_t i = 0; i < boneCount; ++i) {
+				const auto& bone = a_rig.bones[i];
+				if (bone.boneType != kTwistBoneType) {
+					continue;
+				}
+				if (bone.twistDriver < 0 || static_cast<std::size_t>(bone.twistDriver) >= boneCount ||
+					static_cast<std::size_t>(bone.twistDriver) == i ||
+					!std::isfinite(bone.twistWeight) || bone.twistWeight == 0.0f) {
+					continue;
+				}
+				const auto& driverBone = a_rig.bones[static_cast<std::size_t>(bone.twistDriver)];
+				const auto twistIt = ozzByName.find(bone.name);
+				const auto driverIt = ozzByName.find(driverBone.name);
+				if (twistIt != ozzByName.end() && driverIt != ozzByName.end() && twistIt->second != driverIt->second) {
+					const auto twistRef = Animation::PoseMath::Normalize(
+						{ bone.bindRot.w, bone.bindRot.x, bone.bindRot.y, bone.bindRot.z });
+					const auto driverRefInv = Animation::PoseMath::InverseUnit(
+						{ driverBone.bindRot.w, driverBone.bindRot.x, driverBone.bindRot.y, driverBone.bindRot.z });
+					result->twistDrivers.push_back({
+						twistIt->second, driverIt->second, bone.twistWeight, twistRef, driverRefInv, true
+					});
+				}
+			}
+			result->BuildCaches();
 			return result;
 		}
 
-		// --- .af block + dequant -------------------------------------------------------------------
 		struct RotPrefix
 		{
 			int8_t  first = 0, second = 0, third = 0;
 			bool    firstFlag = false, secondFlag = false, thirdFlag = false;
-			uint8_t count = 0;    // RLE: prefix repeats (count + 1) times ("programming counter")
-			uint8_t missing = 3;  // which quaternion component was dropped (0=x 1=y 2=z 3=w)
+			uint8_t count = 0;    // RLE: repeats count + 1 times
+			uint8_t missing = 3;  // dropped component: 0=x 1=y 2=z 3=w
 		};
 		struct TransPrefix
 		{
 			int16_t  x = 0, y = 0, z = 0;
-			uint16_t count = 1;   // RLE: prefix repeats `count` times ("classical counter")
+			uint16_t count = 1;   // RLE: repeats count times
 		};
 		struct AfBlock
 		{
@@ -318,7 +369,7 @@ namespace OSF::Serialization
 			return static_cast<int8_t>(v >= 64 ? v - 128 : v);
 		}
 
-		// Smallest-three quaternion reconstruction (CALUMI GetUniversalRotation). Returns ozz x,y,z,w.
+		// Smallest-three quaternion (CALUMI GetUniversalRotation).
 		ozz::math::Quaternion DequantRotation(const RotPrefix& p, const std::array<int8_t, 3>& e)
 		{
 			const double lowP = kSqrt1_2 / 64.0;
@@ -330,13 +381,13 @@ namespace OSF::Serialization
 			const double c2 = lowP * p.second + highP * e[1] * s2;
 			const double c3 = lowP * p.third + highP * e[2] * s3;
 			double rem = 1.0 - c1 * c1 - c2 * c2 - c3 * c3;
-			const double c4 = std::sqrt(rem > 0.0 ? rem : 0.0);  // dropped (largest) component, always +
+			const double c4 = std::sqrt(rem > 0.0 ? rem : 0.0);  // dropped largest component, always positive
 			const float f1 = static_cast<float>(c1), f2 = static_cast<float>(c2), f3 = static_cast<float>(c3), f4 = static_cast<float>(c4);
 			switch (p.missing) {
-			case 0:  return { f4, f1, f2, f3 };  // x missing
-			case 1:  return { f1, f4, f2, f3 };  // y missing
-			case 2:  return { f1, f2, f4, f3 };  // z missing
-			default: return { f1, f2, f3, f4 };  // w missing
+			case 0:  return { f4, f1, f2, f3 };
+			case 1:  return { f1, f4, f2, f3 };
+			case 2:  return { f1, f2, f4, f3 };
+			default: return { f1, f2, f3, f4 };
 			}
 		}
 
@@ -348,7 +399,7 @@ namespace OSF::Serialization
 				p.z * a_lowPrec + e[2] * a_highPrec);
 		}
 
-		// Reads one AnimationBlock (CALUMI SFBGS_Animation.cpp AnimationBlock ctor order).
+		// Field order follows CALUMI's AnimationBlock ctor.
 		bool ReadBlock(Cur& c, size_t a_cSize, size_t a_kSize, AfBlock& a_out)
 		{
 			const uint16_t rotCount = c.readCounter(a_cSize, a_cSize);
@@ -420,15 +471,13 @@ namespace OSF::Serialization
 			return c.ok;
 		}
 
-		// Both unfolds are capped by the consumer's real key count: the RLE counts are raw file
-		// bytes, and without the cap a crafted clip (64Ki prefixes × 64Ki count) amplifies a small
-		// file into a multi-GB allocation. Keys beyond a_maxKeys can never be consumed anyway
-		// (the decode loops run to min(keys, entries, prefixes)).
+		// Capped at the key count: untrusted RLE counts could otherwise amplify a small file into a multi-GB allocation.
 		std::vector<RotPrefix> UnfoldRot(const std::vector<RotPrefix>& a_folded, size_t a_maxKeys)
 		{
 			std::vector<RotPrefix> out;
+			out.reserve(a_maxKeys);  // a_maxKeys is the real key count, already bounded by the file
 			for (const auto& p : a_folded) {
-				for (int i = 0; i <= static_cast<int>(p.count); i++) {  // programming counter: count+1 copies
+				for (int i = 0; i <= static_cast<int>(p.count); i++) {
 					if (out.size() >= a_maxKeys) {
 						return out;
 					}
@@ -440,8 +489,9 @@ namespace OSF::Serialization
 		std::vector<TransPrefix> UnfoldTrans(const std::vector<TransPrefix>& a_folded, size_t a_maxKeys)
 		{
 			std::vector<TransPrefix> out;
+			out.reserve(a_maxKeys);
 			for (const auto& p : a_folded) {
-				for (uint32_t i = 0; i < p.count; i++) {  // classical counter: count copies
+				for (uint32_t i = 0; i < p.count; i++) {
 					if (out.size() >= a_maxKeys) {
 						return out;
 					}
@@ -451,20 +501,20 @@ namespace OSF::Serialization
 			return out;
 		}
 
-		// --- .af parse (header + preamble skip + atlas walk + blocks) ------------------------------
 		struct AfClip
 		{
 			uint16_t boneCount = 0;
 			uint16_t frameCount = 0;
-			// blocks[rigBoneIndex] for animated bones; absent (monostate-ish) for skipped bones.
+			// Keyed by rig bone index; skipped bones are absent.
 			std::unordered_map<uint16_t, AfBlock> blocks;
 		};
 
 		bool ParseAf(const std::vector<unsigned char>& a_buf, AfClip& a_out, std::string& a_detail)
 		{
+			OSF_PROFILE_SCOPE("Import.AF.Parse");
 			Cur c{ a_buf.data(), a_buf.size(), 0, true };
 			c.i += 8;                          // magic
-			c.i += 16;                         // header rotation (W,X,Y,Z) — identity in vanilla
+			c.i += 16;                         // header rotation (W,X,Y,Z), identity in vanilla
 			c.i += 12;                         // header translation
 			const unsigned char* flags = c.readBytes(4, 1);
 			if (!flags) {
@@ -489,8 +539,7 @@ namespace OSF::Serialization
 				return false;
 			}
 
-			// Preamble: u32 count, then per entry { u16 count; f32 preSet[count*2]; f32 mainSet[frameCount];
-			// i16 footer1[count]; i8 footer2[count] }. Parsed only to advance the cursor.
+			// Preamble (skipped): u32 n, then n x { u16 c; f32[c*2]; f32[frameCount]; i16[c]; i8[c] }.
 			if (preambleLen > 0) {
 				const uint32_t pcount = c.readPod<uint32_t>(4);
 				for (uint32_t e = 0; e < pcount && c.ok; e++) {
@@ -509,7 +558,6 @@ namespace OSF::Serialization
 					}
 				}
 			}
-			// Suffix filler floats, then align to 4 before the atlas.
 			for (uint16_t k = 0; k < fillCount; k++) {
 				c.readPod<float>(4);
 			}
@@ -529,7 +577,7 @@ namespace OSF::Serialization
 				return false;
 			}
 
-			// Walk the RLE atlas: even runs = skipped bones (no block), odd runs = real blocks.
+			// RLE atlas: even runs = skipped bones, odd runs = bones with a block.
 			uint16_t j = 0, k = 0;
 			for (uint16_t pos = 0; pos < a_out.boneCount; pos++) {
 				while (j < atlasN && k >= atlas[j]) {
@@ -539,7 +587,7 @@ namespace OSF::Serialization
 				if (j >= atlasN) {
 					break;
 				}
-				if ((j % 2) == 1) {  // odd run -> a real animation block for bone `pos`
+				if ((j % 2) == 1) {
 					AfBlock blk;
 					if (!ReadBlock(c, cSize, kSize, blk)) {
 						a_detail = "af block truncated";
@@ -552,11 +600,11 @@ namespace OSF::Serialization
 			return c.ok;
 		}
 
-		// --- build ozz animation -------------------------------------------------------------------
 		std::shared_ptr<Animation::OzzAnimation> BuildAnimation(const AfClip& a_clip, const RigData& a_rig,
 			const ozz::animation::Skeleton& a_skeleton)
 		{
-			// rig bone name -> ozz joint index (SkeletonBuilder reorders joints).
+			OSF_PROFILE_SCOPE("Import.AF.Build");
+			// SkeletonBuilder reorders joints, so map by name.
 			std::unordered_map<std::string, int> jointByName;
 			auto names = a_skeleton.joint_names();
 			for (int i = 0; i < a_skeleton.num_joints(); i++) {
@@ -579,7 +627,7 @@ namespace OSF::Serialization
 				}
 				auto& track = raw->tracks[it->second];
 
-				// Rotation: dequant rest-relative track, re-base to absolute local (R_abs = R_bind ∘ R_track).
+				// R_abs = R_bind ∘ R_track
 				const auto rotPrefixes = UnfoldRot(blk.rotPrefixesFolded, blk.rotKeys.size());
 				const size_t nRot = std::min({ blk.rotKeys.size(), blk.rotEntries.size(), rotPrefixes.size() });
 				for (size_t i = 0; i < nRot; i++) {
@@ -590,16 +638,20 @@ namespace OSF::Serialization
 					maxTime = std::max(maxTime, t);
 				}
 
-				// Translation: dequant rest-relative track, re-base (T_abs = T_bind + R_bind · T_track).
+				// T_abs = T_bind + R_bind · T_track
 				const auto transPrefixes = UnfoldTrans(blk.transPrefixesFolded, blk.transKeys.size());
 				const size_t nTr = std::min({ blk.transKeys.size(), blk.transEntries.size(), transPrefixes.size() });
 				for (size_t i = 0; i < nTr; i++) {
 					const ozz::math::Float3 trackTr = DequantTranslation(transPrefixes[i], blk.transEntries[i], a_rig.lowPrecision, a_rig.highPrecision);
+					const ozz::math::Float3 rotated = QRotate(bone.bindRot, trackTr);
 					const ozz::math::Float3 absTr = {
-						bone.bindTrans.x + QRotate(bone.bindRot, trackTr).x,
-						bone.bindTrans.y + QRotate(bone.bindRot, trackTr).y,
-						bone.bindTrans.z + QRotate(bone.bindRot, trackTr).z
+						bone.bindTrans.x + rotated.x,
+						bone.bindTrans.y + rotated.y,
+						bone.bindTrans.z + rotated.z
 					};
+					if (!FitsTranslationKey(absTr.x, absTr.y, absTr.z)) {
+						return nullptr;
+					}
 					const float t = blk.transKeys[i] / AFImport::kAfFps;
 					track.translations.push_back({ t, absTr });
 					maxTime = std::max(maxTime, t);
@@ -608,7 +660,6 @@ namespace OSF::Serialization
 
 			raw->duration = std::max(maxTime, 1.0f / AFImport::kAfFps);
 
-			// Any joint without keyframes (skipped/non-animated bones, twist bones) holds its rest pose.
 			for (int i = 0; i < numJoints; i++) {
 				auto& track = raw->tracks[i];
 				const auto rest = ozz::animation::GetJointLocalRestPose(a_skeleton, i);
@@ -636,22 +687,25 @@ namespace OSF::Serialization
 			return result;
 		}
 
-		// --- caches (leaked, like GLTFImport: avoids ozz static-destruction order crash) -----------
-		std::mutex g_cacheLock;
+		std::mutex    g_cacheLock;
+		std::uint64_t g_cacheGeneration{};  // guarded by g_cacheLock; ClearCache advances it
 
 		struct RigEntry
 		{
 			std::shared_ptr<RigData>                       rig;
 			std::shared_ptr<const Animation::OzzSkeleton>  skeleton;
 		};
+		using RigMap = std::unordered_map<std::string, RigEntry>;
+		using ClipMap = std::unordered_map<std::string, AFLoadResult>;
+		// Leaked to avoid an ozz static-destruction-order crash.
 		auto& RigCache()
 		{
-			static auto* cache = new std::unordered_map<std::string, RigEntry>();
+			static auto* cache = new RigMap();
 			return *cache;
 		}
 		auto& ClipCache()
 		{
-			static auto* cache = new std::unordered_map<std::string, AFLoadResult>();
+			static auto* cache = new ClipMap();
 			return *cache;
 		}
 
@@ -684,6 +738,7 @@ namespace OSF::Serialization
 	AFLoadResult AFImport::LoadAnimation(const std::filesystem::path& a_afFile, std::string_view a_rigKey,
 		const RigBytesProvider& a_rigProvider)
 	{
+		const auto generation = CacheGeneration();
 		auto afBytes = ReadFile(a_afFile);
 		if (!afBytes) {
 			AFLoadResult result;
@@ -691,17 +746,19 @@ namespace OSF::Serialization
 			result.detail = ".af missing or unreadable";
 			return result;
 		}
-		return LoadAnimation(NormKey(a_afFile), *afBytes, a_rigKey, a_rigProvider);
+		return LoadAnimation(NormKey(a_afFile), *afBytes, a_rigKey, a_rigProvider, generation);
 	}
 
 	AFLoadResult AFImport::LoadAnimation(std::string_view a_clipKey, const std::vector<std::uint8_t>& a_afBytes,
-		std::string_view a_rigKey, const RigBytesProvider& a_rigProvider)
+		std::string_view a_rigKey, const RigBytesProvider& a_rigProvider, std::optional<std::uint64_t> a_generation)
 	{
 		const std::string rigKey{ a_rigKey };
 		const std::string cacheKey = LowerKey(a_clipKey) + '|' + rigKey;
 
+		std::uint64_t generation;
 		{
 			std::scoped_lock l{ g_cacheLock };
+			generation = a_generation.value_or(g_cacheGeneration);
 			auto& cc = ClipCache();
 			if (auto it = cc.find(cacheKey); it != cc.end()) {
 				return it->second;
@@ -710,7 +767,6 @@ namespace OSF::Serialization
 
 		AFLoadResult result;
 
-		// Rig (cached, shared across clips): parse + ozz skeleton. Fetched via the provider only here.
 		std::shared_ptr<RigData> rig;
 		std::shared_ptr<const Animation::OzzSkeleton> skeleton;
 		{
@@ -744,7 +800,8 @@ namespace OSF::Serialization
 			rig = parsed;
 			skeleton = skel;
 			std::scoped_lock l{ g_cacheLock };
-			RigCache().emplace(rigKey, RigEntry{ rig, skeleton });
+			if (generation == g_cacheGeneration)
+				RigCache().emplace(rigKey, RigEntry{ rig, skeleton });
 		}
 
 		AfClip clip;
@@ -764,21 +821,49 @@ namespace OSF::Serialization
 		result.error = AFError::kSuccess;
 
 		std::scoped_lock l{ g_cacheLock };
-		ClipCache().emplace(cacheKey, result);
+		if (generation == g_cacheGeneration)
+			ClipCache().emplace(cacheKey, result);
 		return result;
 	}
 
-	void AFImport::EvictAnimation(std::string_view a_clipKey, std::string_view a_rigKey)
+	std::optional<AFLoadResult> AFImport::TryCached(std::string_view a_clipKey, std::string_view a_rigKey)
 	{
-		const std::string cacheKey = LowerKey(a_clipKey) + '|' + std::string{ a_rigKey };
+		const std::string cacheKey = LowerKey(a_clipKey) + '|' + std::string(a_rigKey);
 		std::scoped_lock l{ g_cacheLock };
-		ClipCache().erase(cacheKey);
+		auto& cc = ClipCache();
+		if (auto it = cc.find(cacheKey); it != cc.end()) {
+			return it->second;
+		}
+		return std::nullopt;
+	}
+
+	bool AFImport::RigCached(std::string_view a_rigKey)
+	{
+		std::scoped_lock l{ g_cacheLock };
+		return RigCache().contains(std::string(a_rigKey));
+	}
+
+	std::uint64_t AFImport::CacheGeneration()
+	{
+		std::scoped_lock l{ g_cacheLock };
+		return g_cacheGeneration;
 	}
 
 	void AFImport::ClearCache()
 	{
-		std::scoped_lock l{ g_cacheLock };
-		ClipCache().clear();
-		RigCache().clear();
+		PrepareCacheClear()();
+	}
+
+	std::function<void()> AFImport::PrepareCacheClear()
+	{
+		struct Retired { ClipMap clips; RigMap rigs; bool committed = false; };
+		return [retired = std::make_shared<Retired>(), &clips = ClipCache(), &rigs = RigCache()] {
+			std::scoped_lock lock{ g_cacheLock };
+			if (retired->committed) return;
+			clips.swap(retired->clips);
+			rigs.swap(retired->rigs);
+			++g_cacheGeneration;
+			retired->committed = true;
+		};
 	}
 }

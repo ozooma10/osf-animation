@@ -1,8 +1,7 @@
 #pragma once
 
-// Pure local-pose transform helpers shared by the runtime stamper and the engine-free
-// additive-pose tests. Matrix memory follows the existing Graph convention:
-// column-major to the math here, byte-identical to Starfield's row-vector NiMatrix3 rows.
+// Engine-free local-pose helpers (runtime stamper + additive tests). Matrices are column-major here,
+// byte-identical to Starfield's row-vector NiMatrix3 rows.
 
 #include <algorithm>
 #include <cmath>
@@ -28,8 +27,7 @@ namespace OSF::Animation::PoseMath
 		return { a_q.w * inv, a_q.x * inv, a_q.y * inv, a_q.z * inv };
 	}
 
-	// Hamilton product. With the column-matrix interpretation used by Ozz,
-	// Multiply(a, b) produces R(a) * R(b): b acts first, then a.
+	// Hamilton product; Multiply(a, b) = R(a) * R(b) (b first) in Ozz's column convention.
 	inline Quat Multiply(const Quat& a_lhs, const Quat& a_rhs)
 	{
 		return Normalize({
@@ -46,8 +44,7 @@ namespace OSF::Animation::PoseMath
 		return { q.w, -q.x, -q.y, -q.z };
 	}
 
-	// a_m = 16 floats; 3x3 at [0..2]/[4..6]/[8..10], M(r,c) = a_m[c*4 + r].
-	// This is the original override-path conversion and intentionally does not alter the basis.
+	// a_m = 16 floats; M(r,c) = a_m[c*4 + r]. Leaves the basis unnormalized (override path).
 	inline Quat MatrixToQuat(const float* a_m)
 	{
 		const float m00 = a_m[0], m10 = a_m[1], m20 = a_m[2];
@@ -83,8 +80,7 @@ namespace OSF::Animation::PoseMath
 		return q;
 	}
 
-	// Normalize the three basis columns first so authored sample scale cannot leak into
-	// additive rotation. Starfield's separate NiTransform scale remains engine-driven.
+	// Normalizes basis columns so authored scale can't leak into additive rotation.
 	inline Quat MatrixToUnitQuat(const float* a_m)
 	{
 		float unit[12]{
@@ -103,6 +99,75 @@ namespace OSF::Animation::PoseMath
 			}
 		}
 		return Normalize(MatrixToQuat(unit));
+	}
+
+	inline float SmoothStep(float a_t) noexcept
+	{
+		const float u = std::isfinite(a_t) ? std::clamp(a_t, 0.0f, 1.0f) : 0.0f;
+		return u * u * (3.0f - 2.0f * u);
+	}
+
+	// Outgoing joint local velocity captured across the previous composed frame for dead-blending.
+	// Angular velocity (wx, wy, wz) is a parent-space rotation vector (rad/s) left-multiplied onto q.
+	struct PoseVelocity
+	{
+		float vx = 0.0f, vy = 0.0f, vz = 0.0f;
+		float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+
+		[[nodiscard]] bool NonZero() const noexcept
+		{
+			return vx != 0.0f || vy != 0.0f || vz != 0.0f ||
+				wx != 0.0f || wy != 0.0f || wz != 0.0f;
+		}
+	};
+
+	inline PoseVelocity ComputePoseVelocity(const float* a_prev, const float* a_curr, float a_dt) noexcept
+	{
+		constexpr float kMinDt = 0.002f;
+		constexpr float kMaxDt = 0.100f;
+		constexpr float kMaxLinearSpeed = 2.5f;   // m/s
+		constexpr float kMaxAngularSpeed = 10.0f; // rad/s
+		if (!a_prev || !a_curr || !std::isfinite(a_dt) || a_dt < kMinDt || a_dt > kMaxDt) {
+			return {};
+		}
+		PoseVelocity vel{};
+		const float dx = a_curr[12] - a_prev[12];
+		const float dy = a_curr[13] - a_prev[13];
+		const float dz = a_curr[14] - a_prev[14];
+		if (std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz)) {
+			const float invDt = 1.0f / a_dt;
+			vel.vx = dx * invDt;
+			vel.vy = dy * invDt;
+			vel.vz = dz * invDt;
+			const float linSq = vel.vx * vel.vx + vel.vy * vel.vy + vel.vz * vel.vz;
+			if (linSq < 1e-8f || !std::isfinite(linSq)) {
+				vel.vx = vel.vy = vel.vz = 0.0f;
+			} else if (linSq > kMaxLinearSpeed * kMaxLinearSpeed) {
+				const float scale = kMaxLinearSpeed / std::sqrt(linSq);
+				vel.vx *= scale;
+				vel.vy *= scale;
+				vel.vz *= scale;
+			}
+		}
+
+		const Quat qPrev = MatrixToUnitQuat(a_prev);
+		const Quat qCurr = MatrixToUnitQuat(a_curr);
+		Quat dq = Multiply(qCurr, InverseUnit(qPrev));
+		if (dq.w < 0.0f) {
+			dq = { -dq.w, -dq.x, -dq.y, -dq.z };
+		}
+		const float sinHalf = std::sqrt(dq.x * dq.x + dq.y * dq.y + dq.z * dq.z);
+		if (sinHalf > 1e-6f && std::isfinite(sinHalf)) {
+			const float angle = 2.0f * std::atan2(sinHalf, dq.w);
+			const float angSpeed = std::min(angle / a_dt, kMaxAngularSpeed);
+			if (angSpeed > 1e-4f && std::isfinite(angSpeed)) {
+				const float scale = angSpeed / sinHalf;
+				vel.wx = dq.x * scale;
+				vel.wy = dq.y * scale;
+				vel.wz = dq.z * scale;
+			}
+		}
+		return vel;
 	}
 
 	inline float EffectiveWeight(float a_transitionWeight, float a_poseWeight)
@@ -127,6 +192,54 @@ namespace OSF::Animation::PoseMath
 		a_m[8] = 2.0f * (xz + wy);          // m02
 		a_m[9] = 2.0f * (yz - wx);          // m12
 		a_m[10] = 1.0f - 2.0f * (xx + yy);  // m22
+	}
+
+	// Coast an outgoing joint pose forward with exponentially damped inertia (dead-blending).
+	// Matches exact position and velocity at a_elapsed == 0, with bounded overshoot.
+	inline void ExtrapolateDeadBlend(float* a_out, const float* a_pose, const PoseVelocity& a_vel,
+		float a_elapsed, float a_blendDuration) noexcept
+	{
+		if (!a_vel.NonZero() || !std::isfinite(a_elapsed) || a_elapsed <= 0.0f) {
+			std::memcpy(a_out, a_pose, 16 * sizeof(float));
+			return;
+		}
+		constexpr float kMaxCoastMeters = 0.06f;
+		constexpr float kMaxCoastRadians = 0.35f;
+		const float lambda = (std::isfinite(a_blendDuration) && a_blendDuration > 1e-4f)
+			? (4.0f / a_blendDuration)
+			: 16.0f;
+		const float tau = (1.0f - std::exp(-lambda * a_elapsed)) / lambda;
+
+		float dx = a_vel.vx * tau;
+		float dy = a_vel.vy * tau;
+		float dz = a_vel.vz * tau;
+		const float distSq = dx * dx + dy * dy + dz * dz;
+		if (distSq > kMaxCoastMeters * kMaxCoastMeters) {
+			const float scale = kMaxCoastMeters / std::sqrt(distSq);
+			dx *= scale;
+			dy *= scale;
+			dz *= scale;
+		}
+
+		Quat q = MatrixToUnitQuat(a_pose);
+		const float angSpeed = std::sqrt(a_vel.wx * a_vel.wx + a_vel.wy * a_vel.wy + a_vel.wz * a_vel.wz);
+		if (angSpeed > 1e-6f && std::isfinite(angSpeed)) {
+			const float theta = std::min(angSpeed * tau, kMaxCoastRadians);
+			if (theta > 1e-6f) {
+				const float half = 0.5f * theta;
+				const float s = std::sin(half) / angSpeed;
+				const Quat qCoast{ std::cos(half), a_vel.wx * s, a_vel.wy * s, a_vel.wz * s };
+				q = Multiply(qCoast, q);
+			}
+		}
+		QuatToMatrix3x3(q, a_out);
+		a_out[3] = a_pose[3];
+		a_out[7] = a_pose[7];
+		a_out[11] = a_pose[11];
+		a_out[12] = a_pose[12] + dx;
+		a_out[13] = a_pose[13] + dy;
+		a_out[14] = a_pose[14] + dz;
+		a_out[15] = a_pose[15];
 	}
 
 	inline Quat Nlerp(const Quat& a_from, Quat a_to, float a_t)
@@ -181,39 +294,59 @@ namespace OSF::Animation::PoseMath
 		});
 	}
 
-	// Per-bone decision for the override stamp path (StampPose), extracted so the zero-weight
-	// boundary behavior is testable without an engine link.
-	enum class OverrideStampKind : std::uint8_t
+	// Keep continuous quaternion representatives for both endpoints. Re-selecting
+	// the shortest arc on every frame jumps when their separation crosses 180 degrees.
+	// This preserves the selected arc without filtering motion or changing weights.
+	struct RotationBlendState
 	{
-		kSkip,      // leave the engine pose alone
-		kSnapshot,  // stamp the cross-fade-from snapshot verbatim (zero-weight stage handoff)
-		kTarget,    // stamp the sampled pose absolutely (total weight >= 1)
-		kBlend      // cross-fade from -> target at the total weight
+		Quat from, target;
+		bool valid = false;
 	};
 
-	// a_weight = transition blend weight (exactly 0 on the first stamp after a stage/node handoff
-	// resets the blend clock), a_poseWeight = persistent layer strength, a_maskWeight = the bone's
-	// mask weight, a_fromSnapshot = the outgoing stage stamped this joint and its snapshot is valid.
-	// A zero TOTAL weight normally leaves the engine pose in place — EXCEPT at the handoff boundary
-	// with a live snapshot, where skipping would expose the vanilla pose for the compose(s) before
-	// the next animation update advances the clock: clip A -> B must begin at A, not flash through
-	// vanilla. A deliberately zero-strength role or bone (poseWeight/maskWeight zero) still skips.
-	inline OverrideStampKind ClassifyOverrideStamp(float a_weight, float a_poseWeight,
-		float a_maskWeight, bool a_fromSnapshot)
+	struct OverrideBlendState
 	{
-		const float w = a_weight * a_poseWeight * a_maskWeight;
-		if (w <= 0.0f) {
-			return a_fromSnapshot && a_weight <= 0.0f && a_poseWeight > 0.0f && a_maskWeight > 0.0f ?
-			           OverrideStampKind::kSnapshot :
-			           OverrideStampKind::kSkip;
+		RotationBlendState incoming;
+		RotationBlendState transition;
+	};
+
+	inline Quat NlerpContinuous(Quat a_from, Quat a_to, float a_t, RotationBlendState& a_state)
+	{
+		const auto dot = [](const Quat& lhs, const Quat& rhs) {
+			return lhs.w * rhs.w + lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z;
+		};
+		const auto negate = [](const Quat& q) { return Quat{ -q.w, -q.x, -q.y, -q.z }; };
+		if (a_state.valid) {
+			if (dot(a_from, a_state.from) < 0.0f) a_from = negate(a_from);
+			if (dot(a_to, a_state.target) < 0.0f) a_to = negate(a_to);
+		} else if (dot(a_from, a_to) < 0.0f) {
+			a_to = negate(a_to);
 		}
-		return w >= 1.0f ? OverrideStampKind::kTarget : OverrideStampKind::kBlend;
+		const auto interpolate = [&]() {
+			return Quat{
+				a_from.w + (a_to.w - a_from.w) * a_t,
+				a_from.x + (a_to.x - a_from.x) * a_t,
+				a_from.y + (a_to.y - a_from.y) * a_t,
+				a_from.z + (a_to.z - a_from.z) * a_t
+			};
+		};
+		Quat result = interpolate();
+		// A full relative revolution can make the retained arc singular at half weight.
+		// Re-seed that undefined interpolation instead of normalizing a zero quaternion.
+		if (dot(result, result) <= 1e-8f) {
+			if (dot(a_from, a_to) < 0.0f) a_to = negate(a_to);
+			result = interpolate();
+		}
+		a_state.from = a_from;
+		a_state.target = a_to;
+		a_state.valid = true;
+		return Normalize(result);
 	}
 
-	// Existing override cross-fade behavior, extracted unchanged for focused regression tests.
-	inline void WriteOverrideBlended(float* a_slot, const float* a_from, const float* a_target, float a_weight)
+	inline void WriteOverrideBlended(float* a_slot, const float* a_from, const float* a_target, float a_weight,
+		RotationBlendState* a_continuity = nullptr)
 	{
-		const Quat q = Nlerp(MatrixToQuat(a_from), MatrixToQuat(a_target), a_weight);
+		const Quat from = MatrixToQuat(a_from), target = MatrixToQuat(a_target);
+		const Quat q = a_continuity ? NlerpContinuous(from, target, a_weight, *a_continuity) : Nlerp(from, target, a_weight);
 		const float tx = a_from[12] + (a_target[12] - a_from[12]) * a_weight;
 		const float ty = a_from[13] + (a_target[13] - a_from[13]) * a_weight;
 		const float tz = a_from[14] + (a_target[14] - a_from[14]) * a_weight;
@@ -225,11 +358,61 @@ namespace OSF::Animation::PoseMath
 		a_slot[15] = 1.0f;
 	}
 
-	// Compose the sampled local-to-parent delta over an immutable live local-to-parent base:
-	//   delta = inverse(reference) * sampled
-	//   final = live * slerp(identity, delta, weight)
-	// The product order matches Ozz's column-matrix convention. Starfield consumes the same bytes
-	// as row-vector NiMatrix3 rows, where this appears transposed with the equivalent reversed row order.
+	// First compose the incoming layer over the proven engine base, then crossfade from the actual
+	// outgoing display. Applying the mask to the crossfade itself double-weights feathered bones and
+	// never reaches the incoming layer before the snapshot disappears. A zero incoming strength
+	// releases an outgoing bone smoothly; without an outgoing snapshot it remains untouched.
+	// A null live base means the new binding has not been engine-evaluated: hold the snapshot until it is.
+	inline bool WriteOverrideTransition(float* a_slot, const float* a_live, const float* a_sampled,
+		const float* a_displayed, float a_transition, float a_strength, OverrideBlendState* a_continuity = nullptr)
+	{
+		const float transition = std::clamp(a_transition, 0.0f, 1.0f);
+		const float strength = std::clamp(a_strength, 0.0f, 1.0f);
+		if (a_displayed) {
+			if (transition <= 0.0f || (!a_live && strength < 1.0f)) {
+				std::memcpy(a_slot, a_displayed, 16 * sizeof(float));
+				return true;
+			}
+			float incoming[16];
+			if (strength >= 1.0f) {
+				std::memcpy(incoming, a_sampled, sizeof(incoming));
+				incoming[15] = 1.0f;
+			} else if (strength <= 0.0f) {
+				std::memcpy(incoming, a_live, sizeof(incoming));
+			} else {
+				WriteOverrideBlended(incoming, a_live, a_sampled, strength, a_continuity ? &a_continuity->incoming : nullptr);
+			}
+			if (transition >= 1.0f) {
+				std::memcpy(a_slot, incoming, sizeof(incoming));
+			} else {
+				WriteOverrideBlended(a_slot, a_displayed, incoming, transition, a_continuity ? &a_continuity->transition : nullptr);
+			}
+			return true;
+		}
+
+		const float weight = transition * strength;
+		if (weight <= 0.0f) {
+			if (a_continuity) {
+				a_continuity->incoming.valid = false;
+			}
+			return false;
+		}
+		if (weight >= 1.0f) {
+			if (a_continuity) {
+				a_continuity->incoming.valid = false;
+			}
+			std::memcpy(a_slot, a_sampled, 16 * sizeof(float));
+			a_slot[15] = 1.0f;
+			return true;
+		}
+		if (!a_live) {
+			return false;
+		}
+		WriteOverrideBlended(a_slot, a_live, a_sampled, weight, a_continuity ? &a_continuity->incoming : nullptr);
+		return true;
+	}
+
+	// final = live * slerp(identity, inverse(reference) * sampled, weight), in Ozz column order.
 	inline void WriteAdditive(float* a_slot, const float* a_live, const float* a_reference,
 		const float* a_sampled, float a_weight)
 	{
@@ -241,8 +424,7 @@ namespace OSF::Animation::PoseMath
 		const Quat sampled = MatrixToUnitQuat(a_sampled);
 		const Quat delta = Multiply(InverseUnit(reference), sampled);
 
-		// Exact fast paths are also what make weight zero and an exact rest-pose sample byte-for-byte
-		// no-ops on the live engine transform.
+		// Exact fast path: weight 0 or a rest-pose sample is a byte-for-byte no-op.
 		const float deltaVectorSq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
 		if (weight <= 0.0f ||
 			(deltaVectorSq <= 1e-12f && std::abs(delta.w) >= 0.999999f &&
@@ -263,5 +445,51 @@ namespace OSF::Animation::PoseMath
 		a_slot[13] = a_live[13] + dy * weight;
 		a_slot[14] = a_live[14] + dz * weight;
 		a_slot[15] = liveScale;
+	}
+
+	// Derives a procedural twist bone's local rotation from its driver's rest-relative axial twist
+	// around local +X (Starfield's longitudinal bone axis): q_twist = q_ref_twist * rotX(weight * theta).
+	// Preserves the twist slot's existing translation, padding, and scale.
+	inline void ApplyTwistBone(float* a_twistSlot, const Quat& a_twistRef,
+		const Quat& a_driverRefInv, const float* a_driverPose, float a_weight)
+	{
+		if (!std::isfinite(a_weight) || a_weight == 0.0f) {
+			return;
+		}
+		const Quat driverPose = MatrixToUnitQuat(a_driverPose);
+		Quat rel = Multiply(a_driverRefInv, driverPose);
+		// Canonicalize hemisphere so the extracted twist stays in [-pi, +pi] before scaling by weight.
+		if (rel.w < 0.0f) {
+			rel = { -rel.w, -rel.x, -rel.y, -rel.z };
+		}
+		float twistAngle = 0.0f;
+		if (rel.w * rel.w + rel.x * rel.x > 1e-12f) {
+			twistAngle = 2.0f * std::atan2(rel.x, rel.w);
+		}
+		const float half = 0.5f * a_weight * twistAngle;
+		const Quat twistDelta{ std::cos(half), std::sin(half), 0.0f, 0.0f };
+		const Quat finalRot = Multiply(a_twistRef, twistDelta);
+		QuatToMatrix3x3(finalRot, a_twistSlot);
+	}
+
+	inline void ApplyTwistBone(float* a_twistSlot, const float* a_twistReference,
+		const float* a_driverReference, const float* a_driverPose, float a_weight)
+	{
+		if (!std::isfinite(a_weight) || a_weight == 0.0f) {
+			return;
+		}
+		ApplyTwistBone(
+			a_twistSlot,
+			MatrixToUnitQuat(a_twistReference),
+			InverseUnit(MatrixToUnitQuat(a_driverReference)),
+			a_driverPose,
+			a_weight);
+	}
+
+	// Anchored NPC teardowns release C_Head immediately so scene-end facial/equipment rebuilds do
+	// not cache a half-blended head pose; player and followActor scenes keep C_Head bound to fade out.
+	[[nodiscard]] constexpr bool ShouldReleaseHeadOnFadeOut(bool a_anchored, bool a_isPlayer) noexcept
+	{
+		return a_anchored && !a_isPlayer;
 	}
 }
