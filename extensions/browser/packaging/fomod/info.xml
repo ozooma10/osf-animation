@@ -3,7 +3,7 @@
   <Name>OSF Animation Browser</Name>
   <Author>ozooma10</Author>
   <Version MachineVersion="2.0.0">2.0.0</Version>
-  <Description>Optional in-game animation browser and emote wheel. Requires matching OSF Animation 2.0.0, OSF UI 2.1.0+, and OSF Settings 1.2.0+. Includes Starfield's Photo Mode poses, with the full vanilla and creature library and wheel emotes available as options. Install alongside the engine, replace any old Browser installation, and rebind both browser hotkeys after upgrading from the combined settings provider.</Description>
+  <Description>Optional in-game animation browser and emote wheel. Requires matching OSF Animation 2.0.0, OSF UI 2.1.0+, and OSF Settings 1.3.0+. Includes Starfield's Photo Mode poses, with the full vanilla and creature library and wheel emotes available as options. Install alongside the engine, replace any old Browser installation, and rebind both browser hotkeys after upgrading from the combined settings provider.</Description>
   <Groups>
     <element>Animation</element>
   </Groups>

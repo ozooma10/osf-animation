@@ -24,6 +24,8 @@ $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $repo = Split-Path (Split-Path $here -Parent) -Parent
 $base = Split-Path $repo -Parent
+# Common.ps1 assigns $script:ArtifactRoot, which is this same variable; keep the caller's value.
+$requestedArtifactRoot = $ArtifactRoot
 $h = Join-Path $base 'OSF Test Harness'
 . "$h/scripts/Common.ps1"
 . "$h/scripts/Environment.ps1"
@@ -55,7 +57,7 @@ $outcome = 'blocked'
 $message = 'Incomplete'
 try {
     if (@(Get-GameProcess).Count -or @(Get-Process ModOrganizer -ErrorAction SilentlyContinue).Count) { throw 'Desktop game or MO2 already in use' }
-    $script:ArtifactRoot = if ($ArtifactRoot) { $ArtifactRoot } else { Join-Path $here 'runs' }
+    $script:ArtifactRoot = if ($requestedArtifactRoot) { $requestedArtifactRoot } else { Join-Path $repo 'build/consumer-live' }
     $null = Start-RunArtifacts ('Consumer' + $Scenario)
     $script:Config.TestProfile = 'Consumer Regression ' + $script:Run.id
     $script:AutoLoadModName = $script:Config.TestProfile
@@ -72,7 +74,8 @@ try {
     $sourceProfile = Join-Path $script:Config.MO2 'profiles/Default'
     foreach ($f in Get-ChildItem $sourceProfile -File) { Copy-Item -LiteralPath $f.FullName -Destination $script:ProfileRoot }
     # Keep the private profile minimal; consumer helpers load without their external backends.
-    $enabled = @($script:Config.TestProfile, 'Cassiopeia Papyrus Extender', 'All in one - v21 (1.16.242.0) SFSE Address Library', 'Undelayed Launching - Latest Version')
+    $enabled = @($script:Config.TestProfile, 'Cassiopeia Papyrus Extender', 'All in one - v21 (1.16.242.0) SFSE Address Library', 'Undelayed Launching - Latest Version') + @(Get-StepValue $spec 'mo2Mods' | Where-Object { $_ })
+    foreach ($name in @(Get-StepValue $spec 'mo2Mods' | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath (Join-Path $script:ModRoot $name))) { throw "MO2 mod missing: $name" } }
     [IO.File]::WriteAllLines((Join-Path $script:ProfileRoot 'modlist.txt'), [string[]]@($enabled | ForEach-Object { '+' + $_ }))
     $plugins = @($spec.plugins)
     [IO.File]::WriteAllLines((Join-Path $script:ProfileRoot 'plugins.txt'), [string[]]@($plugins | ForEach-Object { '*' + $_ }))
@@ -143,7 +146,8 @@ try {
 
     # Compile the probe against compile-only stubs plus whatever sources were staged.
     $probe = $spec.probe
-    $probeSource = Join-Path $here ('probes/' + $probe + '.psc')
+    $probeFrom = Get-StepValue $spec 'probeFrom'  # workspace-relative, for probes owned by another test folder
+    $probeSource = if ($probeFrom) { Resolve-WorkspacePath $probeFrom } else { Join-Path $here ('probes/' + $probe + '.psc') }
     if (-not (Test-Path -LiteralPath $probeSource)) { throw "Probe source missing: $probeSource" }
     $compiler = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield\Tools\Papyrus Compiler\PapyrusCompiler.exe'
     # Stubs generated from the exact staged .pex come first, so the probe's
@@ -156,7 +160,9 @@ try {
         & $python.Source -I (Join-Path $here 'stubgen.py') $generatedStubs @stubSources *> (Join-Path $script:Run.path 'compile-stubs.log')
         if ($LASTEXITCODE) { throw "Stub generation failed; see compile-stubs.log" }
     }
-    $imports = @($generatedStubs, (Join-Path $here 'probes'), (Join-Path $here 'probes/imports'), (Join-Path $mod 'Scripts/Source'), (Join-Path $repo 'dist/Scripts/Source'), (Join-Path $base 'PapyrusSource')) | Where-Object { Test-Path -LiteralPath $_ }
+    # This repo's API sources precede the staged ones so one probe also compiles for an
+    # older engine; a call that engine lacks returns its empty value and fails its check.
+    $imports = @($generatedStubs, (Join-Path $here 'probes'), (Join-Path $here 'probes/imports'), (Join-Path $repo 'dist/Scripts/Source'), (Join-Path $mod 'Scripts/Source'), (Join-Path $base 'PapyrusSource')) | Where-Object { Test-Path -LiteralPath $_ }
     $probeOut = Join-Path $script:Run.path 'probe'
     [IO.Directory]::CreateDirectory($probeOut) | Out-Null
     $compileLog = Join-Path $script:Run.path 'probe-compile.log'
@@ -175,8 +181,7 @@ try {
     [IO.Directory]::CreateDirectory($settingsValues) | Out-Null
     Write-JsonFile (Join-Path $mod 'SFSE/Plugins/OSFSettingsTestHarness.json') @{ valuesDir = $settingsValues; translationRegistration = $false }
     $script:Run.source = if ($SourceDescription) { $SourceDescription }
-        elseif (Test-Path "$repo/build/engine-receipt.json") { (Read-JsonFile "$repo/build/engine-receipt.json").source.revision }
-        else { 'unrecorded' }
+        else { "unrecorded: $EnginePath" }  # build/engine-receipt.json can describe an older build, so never guess from it
     $engineDll = Join-Path $EnginePath 'SFSE/Plugins/OSF Animation.dll'
     $engineHash = (Get-FileHash -LiteralPath $engineDll).Hash
     $script:Run.engineSha256 = $engineHash

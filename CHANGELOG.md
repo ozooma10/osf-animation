@@ -29,7 +29,7 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
   **OSF Animation Browser 2.0.0** archive for the Browser and emote wheel. The Browser installer
   includes Photo Mode poses with every install and offers the full vanilla/creature library and wheel emotes as options. Replace old payloads rather than
   merging incompatible files; preserve custom content, saves and user data.
-- **OSF Settings 1.2.0+** owns engine settings, hotkeys, launchers and Mod Issues.
+- **OSF Settings 1.3.0+** owns engine settings, hotkeys, launchers and Mod Issues.
   A native HUD warning names missing or outdated hosts once per launch, including when Settings itself is unavailable.
   The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus
   consumers do not require Browser or UI. Rebind the two Browser hotkeys after leaving the combined

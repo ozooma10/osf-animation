@@ -7,6 +7,14 @@
     "requiredByUrl": "https://www.nexusmods.com/api/games/4187/mods/17457/required-by?show_adult_content=1",
     "comment": "The required-by endpoint only lists mods whose authors declared the dependency, and adult-flagged dependents only appear for a signed-in session with adult content enabled. Refresh the list in a signed-in browser and reconcile it with 'consumers' below."
   },
+  "publishedBaseline": {
+    "version": "1.4.0",
+    "archive": "OSF Animation/build/nexus-regression-20261202-070534/published-1.4.0.zip",
+    "inner": "Core",
+    "sha256": "C58A4CD3883090C43FE3ABAE5782D79C438EF8DA8B1EBD3106FBC2896F8E3D27",
+    "url": "https://github.com/ozooma10/OSF-Animation/releases/tag/v1.4.0",
+    "comment": "The archive players have: the GitHub release asset and the Nexus file share this hash. packaging/out/OSF Animation v1.4.0.zip is an earlier build with a different DLL; never compare against it."
+  },
   "consumers": [
     {
       "id": "aiss",
@@ -15,7 +23,7 @@
       "nexusId": 17392,
       "binds": ["papyrus"],
       "payload": "MO2/mods/AISS - AI Settled Systems",
-      "notes": "Papyrus helper x2357aissactions drives scenes; SceneCamera DLL ships with 5.0. Ships duplicate gesture IDs (known, author-documented). External AI backend stays off in tests."
+      "notes": "Papyrus helper x2357aissactions drives scenes. 4.01 is installed (Consumers, Apparel); 5.0 is the December download under build/all-consumers-20261202-090857 (Gear), which no longer has X2357SceneCamera.dll, so its first-person camera is untested. External AI backend stays off in tests."
     },
     {
       "id": "autonomous",
@@ -41,9 +49,9 @@
       "name": "Saf Companion - Dance Mod",
       "origin": "third-party",
       "nexusId": 18499,
-      "binds": ["unknown"],
+      "binds": [],
       "payload": null,
-      "notes": "Declares OSF UI as a requirement; a dance mod, so very likely drives OSF Animation scenes too. Verify and record payload + checks."
+      "notes": "Not a dependent: v2 calls the original SAF's SAFScript and OSF UI, and has no OSF Animation calls (bytecode checked 2026-12-09)."
     },
     {
       "id": "high-heels",
@@ -94,7 +102,7 @@
       "origin": "third-party",
       "binds": ["content", "gear"],
       "payload": "OSF Compatibility Packs/attachments",
-      "notes": "Ships only .osfgear.json (gear registration, not scenes), so the offline registry audit skips it; the Wide live scenario stages it and auto-equip behavior is the regression surface (see Dec 2026 audit failures)."
+      "notes": "Ships only .osfgear.json (gear registration, not scenes), so the offline registry audit skips it; the Gear and GearPolicy scenarios check auto-equip. Wide stages it without the plugin, so its items do not resolve there."
     },
     {
       "id": "browser",
@@ -189,6 +197,8 @@
   "pexConsumers": {
     "comment": "Bytecode contract check: every OSF/OSFAdvanced call and OSFTypes struct member in these payloads is validated against the current dist/Scripts contract.",
     "AISS": "MO2/mods/AISS - AI Settled Systems",
+    "AISS5": "OSF Animation/build/all-consumers-20261202-090857/downloads/AISS5",
+    "Cumstellation": "OSF Animation/build/all-consumers-20261202-090857/downloads/Overlay",
     "Autonomous": "MO2/mods/OSF Autonomous NPC Interactions",
     "Intimacy": "MO2/mods/OSF Intimacy",
     "Seduce": "MO2/mods/OSF Seduce",
@@ -197,7 +207,7 @@
     "Companions": "OSF Companions/dist"
   },
   "liveScenarios": {
-    "comment": "Each scenario stages one private MO2 profile and runs one compiled probe to completion. Step kinds: copyTree {from,to}, copyFile {from,to}, expandCopy {archive|archiveGlob,inner,to}, writeNeutralScene, enginePacks {names}. 'to' is relative to the staged test mod; omitted = mod root. The runner always stages the engine payload, OSF Settings, OSF UI, Auto Load, the harness DLL, and the scenario's probe pex first.",
+    "comment": "Each scenario stages one private MO2 profile and runs one compiled probe to completion. Optional: mo2Mods (installed MO2 mods to enable), probeFrom (probe source outside probes/), baseline false (cannot run on the published release). Step kinds: copyTree {from,to}, copyFile {from,to}, expandCopy {archive|archiveGlob,inner,to}, writeNeutralScene, enginePacks {names}. 'to' is relative to the staged test mod; omitted = mod root. The runner always stages the engine payload, OSF Settings, OSF UI, Auto Load, the harness DLL, and the scenario's probe pex first.",
     "Consumers": {
       "probe": "NexusAnimationCheck",
       "plugins": ["OSFAutonomous.esm"],
@@ -210,7 +220,48 @@
         { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" }
       ]
     },
+    "Gear": {
+      "probe": "ArchiveFinalCheck",
+      "plugins": ["Robert S Body Replacer.esm", "OSFAutonomous.esm", "OSFCompanions.esm", "x2357liquidoverlay.esm"],
+      "mo2Mods": ["Robert S Body Replacer"],
+      "compileStubs": ["Scripts/User/x2357aissactions.pex"],
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "OSF Animation/build/all-consumers-20261202-090857/downloads/AISS5" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" },
+        { "kind": "copyTree", "from": "OSF Animation/build/all-consumers-20261202-090857/downloads/Overlay" },
+        { "kind": "copyTree", "from": "OSF Companions/dist" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/attachments/OSF", "to": "OSF" }
+      ]
+    },
+    "GearPolicy": {
+      "probe": "LegacyGearCheck",
+      "probeFrom": "OSF Animation/test/legacy-gear/LegacyGearCheck.psc",
+      "plugins": ["Robert S Body Replacer.esm", "OSFAutonomous.esm", "OSFCompanions.esm", "x2357liquidoverlay.esm"],
+      "mo2Mods": ["Robert S Body Replacer"],
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "OSF Animation/build/all-consumers-20261202-090857/downloads/AISS5" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" },
+        { "kind": "copyTree", "from": "OSF Animation/build/all-consumers-20261202-090857/downloads/Overlay" },
+        { "kind": "copyTree", "from": "OSF Companions/dist" },
+        { "kind": "copyTree", "from": "OSF Compatibility Packs/attachments/OSF", "to": "OSF" },
+        { "kind": "copyTree", "from": "OSF Animation/test/legacy-gear/Data" }
+      ]
+    },
+    "Apparel": {
+      "probe": "NexusApparelCheck",
+      "plugins": ["OSFAutonomous.esm"],
+      "steps": [
+        { "kind": "writeNeutralScene" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/OSF", "to": "OSF" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/Scripts", "to": "Scripts" },
+        { "kind": "copyTree", "from": "MO2/mods/AISS - AI Settled Systems/meshes", "to": "meshes" },
+        { "kind": "expandCopy", "archiveGlob": "MO2/downloads/OSFAutonomous*.zip", "inner": "Data" }
+      ]
+    },
     "Packs": {
+      "baseline": false,
       "probe": "PackAnimationCheck",
       "plugins": ["OSFAutonomous.esm"],
       "steps": [
@@ -224,6 +275,7 @@
       ]
     },
     "Wide": {
+      "baseline": false,
       "probe": "WideAnimationCheck",
       "plugins": ["OSFAutonomous.esm", "OSFSeduce.esm", "OSFCompanions.esm", "OSFOutpostSiege.esm"],
       "knownFailures": {
@@ -248,6 +300,7 @@
       ]
     },
     "Hosts": {
+      "baseline": false,
       "probe": "HostCompareCheck",
       "plugins": ["Haters Body.esm", "OSFAutonomous.esm", "OSFSeduce.esm", "OSFCompanions.esm", "OSFOutpostSiege.esm"],
       "knownFailures": {

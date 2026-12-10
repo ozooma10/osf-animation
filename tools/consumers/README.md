@@ -26,6 +26,7 @@ requirement.
 .\tools\test-consumers.ps1                  # offline audit only (no game)
 .\tools\test-consumers.ps1 -Live All        # plus every live scenario
 .\tools\test-consumers.ps1 -Live Consumers  # one scenario
+.\tools\test-consumers.ps1 -Live Gear -CompareBaseline  # also on published 1.4.0
 .\tools\test-consumers.ps1 -Plan            # read-only preview
 ```
 
@@ -74,16 +75,27 @@ shell can stage everything and then fail when MO2 starts `sfse_loader.exe`
 from Program Files (access denied in `MO2/logs/mo_interface.log`), which
 leaves MO2 open and blocks the remaining scenarios.
 
-| Scenario  | Covers |
-| --- | --- |
-| Consumers | AISS helper solo/pair/invalid-id, Autonomous authored scene + manager lifecycle |
-| Packs     | GE + Snu + Andromas + vanilla/immersion pack registration and playback |
-| Wide      | Browser, Intimacy, Defeat, Seduce, Suit Protocol, Companions, Outpost Siege, Attachments gear |
-| Hosts     | Wide set plus Body Physics; interface-acquisition comparison across hosts |
+A passing scenario proves its recorded checks, nothing more. Staging a mod is
+not testing it:
+
+| Scenario   | Checks | Staged without a check |
+| --- | --- | --- |
+| Consumers  | AISS 4.01 helper: one solo, one paired scene, invalid-ID refusal. Autonomous 1.2: authored scene, manager start/retain/cleanup | |
+| Gear       | Registered gear auto-equip for the AISS Cumstellation add-on and OSF Attachments; AISS 5.0 dance and paired scene; Companions hug | AISS 5.0's first-person camera DLL is not staged |
+| GearPolicy | `test/legacy-gear` probe: gear equip, restore, handoff, cancel, authored-slot priority, schema-2 neutrality | |
+| Apparel    | Strip policy: schema-1 defaults, forced on/off, schema-2 neutrality, restore after stop and cancel | |
+| Packs      | One vanilla cower and one wave emote | GE, Snu Snu and Andromas definitions register only: their clips are not installed, so none of their scenes play |
+| Wide       | Companions hug, Defeat down/recover, Intimacy `IsReady`, Suit Protocol helmet-hold request, Seduce (known failure) | Browser, Outpost Siege, Attachments |
+| Hosts      | Same checks as Wide | Wide's, plus Body Physics (see Known gaps) |
+
+`-CompareBaseline` first runs each scenario on the published release
+(`manifest.json` `publishedBaseline`, verified by hash) and fails on any check
+that passes there but not on this build. Packs, Wide and Hosts stage mods that
+need the unreleased engine, so they are not compared.
 
 The engine payload defaults to a fresh production staging built into the run
 directory; pass `-EnginePath` to test a published or archived build instead
-(the probe asserts the loaded DLL hash matches the staged payload).
+(the runner asserts the loaded DLL hash matches the staged payload).
 
 Requirements: game + MO2 not running, `OSF Test Harness` built
 (`.\Test-Starfield.ps1 -Action Build`), CK Papyrus compiler installed.
@@ -93,6 +105,15 @@ Requirements: game + MO2 not running, `OSF Test Harness` built
 - Consumers with no local payload are listed in `results.md` as not covered
   (SIKU, High Heels Framework); download and add payload + checks before
   relying on the report.
-- Andromas clip assets are a separate download: registration-only coverage.
+- Third-party downloads the Gear scenarios need (AISS 5.0, Cumstellation) live
+  under the ignored `build/all-consumers-20261202-090857/downloads`. A cleanup
+  already removed AISS 5.0's `X2357SceneCamera.dll`; re-download to cover it.
+- Body Physics disables its jiggle when OSF Animation loads first: it finds
+  `BGSModelNode::Update` already hooked and refuses to patch. Its log reports
+  `jiggle hook UNAVAILABLE`; no check covers it. The published 1.4.0 source
+  installs the same hook at plugin load.
+- "N scene(s) hidden" log counts are not comparable across versions: 1.4.0
+  counts scenes, 2.0 counts every stage node.
+- No scenario saves and reloads during a scene.
 - Visual/appearance behavior (overlay rendering, physics motion, UI pixels)
   stays unverified by probes; see the Dec 2026 results for what that missed.

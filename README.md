@@ -27,7 +27,7 @@ Key Features:
 
 - **SFSE**
 - **Address Library for SFSE Plugins**
-- **OSF Settings 1.2.0+** - owns engine settings, diagnostics, and hotkeys.
+- **OSF Settings 1.3.0+** - owns engine settings, diagnostics, and hotkeys.
 
 ### Optional
 - **OSF UI 2.1.0+ and OSF Animation Browser** - optional, together provide the in-game browser and wheel. Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
