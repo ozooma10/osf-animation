@@ -24,40 +24,62 @@ namespace OSF::Props
 		}
 
 		::RE::TESBoundObject* ResolveEquippedArmor(
-			::RE::Actor* a_actor, const std::vector<std::string>& a_keywords)
+			::RE::Actor* a_actor,
+			const std::vector<std::string>& a_keywords,
+			const std::vector<std::string>& a_excludeKeywords)
 		{
 			if (!a_actor || a_keywords.empty()) {
 				return nullptr;
 			}
 
-			std::vector<::RE::BGSKeyword*> keywords;
-			keywords.reserve(a_keywords.size());
-			for (const auto& editorID : a_keywords) {
-				auto* keyword = ::RE::TESForm::LookupByEditorID<::RE::BGSKeyword>(
-					::RE::BSFixedString(editorID.c_str()));
-				if (keyword) {
-					keywords.push_back(keyword);
-				} else {
-					// Any-of list: a missing alternative is expected; the prop action warns if none resolves.
-					REX::DEBUG("[Scene] equipped-armor prop source alternative keyword '{}' was not found", editorID);
+			const auto lookupKeywords = [](const std::vector<std::string>& a_names, const char* a_role) {
+				std::vector<::RE::BGSKeyword*> resolved;
+				resolved.reserve(a_names.size());
+				for (const auto& editorID : a_names) {
+					auto* keyword = ::RE::TESForm::LookupByEditorID<::RE::BGSKeyword>(
+						::RE::BSFixedString(editorID.c_str()));
+					if (keyword) {
+						resolved.push_back(keyword);
+					} else {
+						// Any-of list: a missing alternative is expected; the prop action warns if none resolves.
+						REX::DEBUG("[Scene] equipped-armor prop source {} keyword '{}' was not found", a_role, editorID);
+					}
 				}
-			}
+				return resolved;
+			};
+
+			const auto keywords = lookupKeywords(a_keywords, "alternative");
 			if (keywords.empty()) {
 				return nullptr;
 			}
+			const auto excludeKeywords = lookupKeywords(a_excludeKeywords, "excluded");
+
+			const auto hasAny = [](const ::RE::TESObjectARMO& a_armor, const std::vector<::RE::BGSKeyword*>& a_list) {
+				for (auto* keyword : a_list) {
+					if (a_armor.HasKeyword(keyword)) {
+						return true;
+					}
+				}
+				return false;
+			};
 
 			::RE::TESBoundObject* result = nullptr;
+			int bestRank = -1;
 			a_actor->ForEachEquippedItem([&](const ::RE::BGSInventoryItem& a_item) {
 				auto* armor = a_item.object ?
 					a_item.object->As<::RE::TESObjectARMO>() : nullptr;
 				if (!armor) {
 					return ::RE::BSContainer::ForEachResult::kContinue;
 				}
-				for (auto* keyword : keywords) {
-					if (armor->HasKeyword(keyword)) {
-						result = armor;
-						return ::RE::BSContainer::ForEachResult::kStop;
-					}
+				const char* worldModel = armor->worldModels[0].model.c_str();
+				const int rank = EquippedArmorCandidateRank({
+					.matchesKeyword = hasAny(*armor, keywords),
+					.matchesExclude = !excludeKeywords.empty() && hasAny(*armor, excludeKeywords),
+					.hasWorldModel = worldModel && *worldModel
+				});
+				if (rank > bestRank) {
+					bestRank = rank;
+					result = armor;
 				}
 				return ::RE::BSContainer::ForEachResult::kContinue;
 			});
@@ -71,7 +93,7 @@ namespace OSF::Props
 			case SourceKind::kForm:
 				return Util::ResolveBoundObject(a_source.form);
 			case SourceKind::kEquippedArmor:
-				return ResolveEquippedArmor(a_actor, a_source.keywords);
+				return ResolveEquippedArmor(a_actor, a_source.keywords, a_source.excludeKeywords);
 			default:
 				return nullptr;
 			}

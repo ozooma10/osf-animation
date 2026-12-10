@@ -203,6 +203,14 @@ namespace OSF::Registry::Detail
 			if (result.keywords.empty()) {
 				throw std::runtime_error(a_subject + " source.equippedArmor.keyword cannot be empty");
 			}
+			if (equipped.contains("excludeKeyword")) {
+				result.excludeKeywords = armor.StringOrList("excludeKeyword",
+					{ .field = "source.equippedArmor.excludeKeyword", .expected = "a string or array" },
+					{ .field = "equippedArmor.excludeKeyword entries" }, /*nonEmptyItems*/ true);
+				if (result.excludeKeywords.empty()) {
+					throw std::runtime_error(a_subject + " source.equippedArmor.excludeKeyword cannot be empty");
+				}
+			}
 			result.kind = Props::SourceKind::kEquippedArmor;
 			return result;
 		}

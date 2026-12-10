@@ -504,6 +504,130 @@ namespace
 		}
 	}
 
+	void CheckEquippedArmorProps()
+	{
+		using namespace OSF::Registry;
+		struct TempDir
+		{
+			std::filesystem::path previous = std::filesystem::current_path();
+			std::filesystem::path root = previous.parent_path().parent_path() / "build" / "equipped-armor-props-fixture";
+			TempDir()
+			{
+				std::error_code ec;
+				std::filesystem::remove_all(root, ec);
+				std::filesystem::create_directories(root / "Data" / "OSF");
+				std::filesystem::current_path(root);
+			}
+			~TempDir()
+			{
+				std::error_code ec;
+				std::filesystem::current_path(previous, ec);
+				std::filesystem::remove_all(root, ec);
+			}
+		} dir;
+
+		{
+			std::ofstream out(dir.root / "Data" / "OSF" / "props_exclude.osf.json", std::ios::binary | std::ios::trunc);
+			out << R"({
+				"schema": 2,
+				"props": {
+					"helmet": {
+						"source": {
+							"equippedArmor": {
+								"keyword": ["ArmorTypeSpacesuitHelmet", "ArmorTypeHelmet"],
+								"excludeKeyword": ["ArmorTypeSpacesuitBody"]
+							}
+						},
+						"attachmentNode": "R_AnimObject1"
+					}
+				},
+				"nodes": [
+					{
+						"id": "prop.exclude.list",
+						"roles": [{ "name": "player" }],
+						"action": [{ "at": 0.1, "type": "osf.prop.attach", "prop": "helmet" }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "prop.exclude.single",
+						"roles": [{ "name": "player" }],
+						"action": [{
+							"at": 0.1,
+							"type": "osf.prop.attach",
+							"prop": "inline",
+							"source": {
+								"equippedArmor": {
+									"keyword": "ArmorTypeSpacesuitHelmet",
+									"excludeKeyword": "ArmorTypeSpacesuitBody"
+								}
+							},
+							"attachmentNode": "R_AnimObject1"
+						}],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "prop.exclude.empty",
+						"roles": [{ "name": "player" }],
+						"action": [{
+							"at": 0.1,
+							"type": "osf.prop.attach",
+							"prop": "bad_empty",
+							"source": {
+								"equippedArmor": {
+									"keyword": "ArmorTypeSpacesuitHelmet",
+									"excludeKeyword": []
+								}
+							},
+							"attachmentNode": "R_AnimObject1"
+						}],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "prop.exclude.bad_type",
+						"roles": [{ "name": "player" }],
+						"action": [{
+							"at": 0.1,
+							"type": "osf.prop.attach",
+							"prop": "bad_type",
+							"source": {
+								"equippedArmor": {
+									"keyword": "ArmorTypeSpacesuitHelmet",
+									"excludeKeyword": 123
+								}
+							},
+							"attachmentNode": "R_AnimObject1"
+						}],
+						"clip": "Fixture/x.glb"
+					}
+				]
+			})";
+		}
+
+		auto& reg = ContentRegistry::GetSingleton();
+		reg.LoadAll();
+		const auto listNode = reg.Find("prop.exclude.list");
+		const auto singleNode = reg.Find("prop.exclude.single");
+		Check(listNode && listNode->actions.size() == 1 &&
+			listNode->actions[0].propSource.excludeKeywords == std::vector<std::string>{ "ArmorTypeSpacesuitBody" },
+			"prop template equippedArmor.excludeKeyword array parses");
+		Check(singleNode && singleNode->actions.size() == 1 &&
+			singleNode->actions[0].propSource.excludeKeywords == std::vector<std::string>{ "ArmorTypeSpacesuitBody" },
+			"inline equippedArmor.excludeKeyword string parses");
+		Check(!reg.Find("prop.exclude.empty") && !reg.Find("prop.exclude.bad_type"),
+			"empty or non-string equippedArmor.excludeKeyword rejects the scene");
+		Check(reg.LoadErrors().size() == 2, "invalid equippedArmor.excludeKeyword entries each emit one diagnostic");
+
+		using OSF::Props::EquippedArmorCandidate;
+		using OSF::Props::EquippedArmorCandidateRank;
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = false, .matchesExclude = false, .hasWorldModel = true }) == -1,
+			"non-matching equipped armor candidate is ineligible");
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = true, .hasWorldModel = true }) == -1,
+			"excluded equipped armor candidate (e.g. dual-keyword shield/integrated suit) is ineligible");
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true }) >
+			EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = false }),
+			"equipped armor candidate with a world model outranks an invisible overlay without one");
+	}
+
 }
 
 int main(int argc, char** argv)
@@ -1631,6 +1755,7 @@ int main(int argc, char** argv)
 	CheckContactAlignmentNodes();
 	CheckCanonicalNodes();
 	CheckRoleSkeletons();
+	CheckEquippedArmorProps();
 	CheckLegacy14();
 	return Finish("Scene registry");
 }
