@@ -64,9 +64,9 @@ namespace OSF::Props
 				return false;
 			};
 
-			const auto hasWorldModel = [](const ::RE::TESObjectARMO& a_armor) {
-				for (const auto& worldModel : a_armor.worldModels) {
-					const char* path = worldModel.model.c_str();
+			const auto hasAnyModel = [](const auto& a_models) {
+				for (const auto& entry : a_models) {
+					const char* path = entry.model.c_str();
 					if (path && *path) {
 						return true;
 					}
@@ -74,39 +74,43 @@ namespace OSF::Props
 				return false;
 			};
 
-			const auto hasWornModel = [](const ::RE::TESObjectARMO& a_armor) {
+			const auto hasWornModel = [&](const ::RE::TESObjectARMO& a_armor) {
 				for (const auto& entry : a_armor.modelArray) {
-					const auto* addon = entry.armorAddon;
-					if (!addon) {
-						continue;
-					}
-					const char* male = addon->bipedModel[0].model.c_str();
-					const char* female = addon->bipedModel[1].model.c_str();
-					if ((male && *male) || (female && *female)) {
+					if (entry.armorAddon && hasAnyModel(entry.armorAddon->bipedModel)) {
 						return true;
 					}
 				}
 				return false;
 			};
 
+			constexpr int kBestRank = EquippedArmorCandidateRank({
+				.matchesKeyword = true,
+				.hasWorldModel = true,
+				.hasWornModel = true
+			});
+
 			::RE::TESBoundObject* result = nullptr;
 			int bestRank = -1;
 			a_actor->ForEachEquippedItem([&](const ::RE::BGSInventoryItem& a_item) {
 				auto* armor = a_item.object ?
 					a_item.object->As<::RE::TESObjectARMO>() : nullptr;
-				if (!armor) {
+				if (!armor || !hasAny(*armor, keywords) ||
+					(!excludeKeywords.empty() && hasAny(*armor, excludeKeywords))) {
 					return ::RE::BSContainer::ForEachResult::kContinue;
 				}
-				const bool hasWorld = hasWorldModel(*armor);
+				const bool hasWorld = hasAnyModel(armor->worldModels);
 				const int rank = EquippedArmorCandidateRank({
-					.matchesKeyword = hasAny(*armor, keywords),
-					.matchesExclude = !excludeKeywords.empty() && hasAny(*armor, excludeKeywords),
+					.matchesKeyword = true,
+					.matchesExclude = false,
 					.hasWorldModel = hasWorld,
 					.hasWornModel = hasWorld && hasWornModel(*armor)
 				});
 				if (rank > bestRank) {
 					bestRank = rank;
 					result = armor;
+					if (bestRank >= kBestRank) {
+						return ::RE::BSContainer::ForEachResult::kStop;
+					}
 				}
 				return ::RE::BSContainer::ForEachResult::kContinue;
 			});
