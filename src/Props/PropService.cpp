@@ -63,6 +63,16 @@ namespace OSF::Props
 				return false;
 			};
 
+			const auto hasWorldModel = [](const ::RE::TESObjectARMO& a_armor) {
+				for (const auto& worldModel : a_armor.worldModels) {
+					const char* path = worldModel.model.c_str();
+					if (path && *path) {
+						return true;
+					}
+				}
+				return false;
+			};
+
 			::RE::TESBoundObject* result = nullptr;
 			int bestRank = -1;
 			a_actor->ForEachEquippedItem([&](const ::RE::BGSInventoryItem& a_item) {
@@ -71,11 +81,10 @@ namespace OSF::Props
 				if (!armor) {
 					return ::RE::BSContainer::ForEachResult::kContinue;
 				}
-				const char* worldModel = armor->worldModels[0].model.c_str();
 				const int rank = EquippedArmorCandidateRank({
 					.matchesKeyword = hasAny(*armor, keywords),
 					.matchesExclude = !excludeKeywords.empty() && hasAny(*armor, excludeKeywords),
-					.hasWorldModel = worldModel && *worldModel
+					.hasWorldModel = hasWorldModel(*armor)
 				});
 				if (rank > bestRank) {
 					bestRank = rank;
