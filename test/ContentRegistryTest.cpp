@@ -1034,12 +1034,25 @@ namespace
 int main(int argc, char** argv)
 {
 	// Inspect copied consumer JSON with the production parser, without loading the game.
-	// ResourceExists remains synthetic: this mode validates definitions, not installed assets.
+	// ResourceExists and anchor form lookup remain synthetic: this mode validates definitions, not installed assets.
 	if (argc == 3 && std::string_view(argv[1]) == "--inspect") {
 		spdlog::set_level(spdlog::level::off);
 		std::filesystem::current_path(argv[2]);
 		auto& registry = OSF::Registry::ContentRegistry::GetSingleton();
-		registry.LoadAll();
+		std::unordered_map<std::string, RE::TESFormID> syntheticForms;
+		RE::TESFormID nextSyntheticId = 1;
+		registry.LoadAll([&](const std::string& ref, bool) -> OSF::Registry::ContentRegistry::AnchorLookupResult {
+			const auto parsed = OSF::Util::ParseFormRef(ref);
+			if (!parsed) {
+				return { OSF::Registry::ContentRegistry::AnchorLookupStatus::kMalformed, 0 };
+			}
+			const std::string key = OSF::Util::ToLower(parsed->plugin) + "|" + std::to_string(parsed->local);
+			auto [it, inserted] = syntheticForms.emplace(key, nextSyntheticId);
+			if (inserted) {
+				++nextSyntheticId;
+			}
+			return { OSF::Registry::ContentRegistry::AnchorLookupStatus::kResolved, it->second };
+		});
 		const auto snapshot = registry.ReadSnapshot();
 		nlohmann::json report = { { "assetAvailabilityVerified", false }, { "nodes", snapshot->nodes.size() },
 			{ "problems", registry.LoadErrors() }, { "files", nlohmann::json::array() },
