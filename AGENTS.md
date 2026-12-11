@@ -224,8 +224,8 @@ file). Two rules keep it cohesive:
   `Debug` in debug builds — so anything below `Info` is invisible to users by default.
   - `ERROR` — an operation the user/author can fix failed (bad setting value, native bind failed,
     scene/pack failed validation, referenced asset missing, hook couldn't install).
-  - `WARN` — degraded but continuing (unsupported game version, a feature self-disabled on prologue
-    mismatch, unknown settings key).
+  - `WARN` — degraded but continuing (unsupported game version, optional feature disabled,
+    unknown settings key).
   - `INFO` — a few lifecycle milestones only: load banner, the `FEATURE:` report, registry load
     summaries, save-load teardown, `Load complete`, and scene **start/end** (id + handle).
   - `DEBUG` — author-debugging detail: scene advance/navigate, action dispatch, matchmaking results,
