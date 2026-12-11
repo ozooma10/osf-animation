@@ -11,7 +11,5 @@ namespace OSF::Papyrus
 
 	bool InstallBindHook();
 	bool BindHookInstalled();
-	void RegisterFunctions(RE::BSScript::IVirtualMachine* a_vm);
-	bool RegisterFunctions();
 	bool RegisterFunctionsIfNeeded();
 }

@@ -7,7 +7,6 @@
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
-#include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/FacePerformance.h"
 #include "Scene/SceneEventRelay.h"
@@ -195,10 +194,6 @@ namespace OSF::Serialization::SaveSafety
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
 				RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 			{
-				if (!Papyrus::BindHookInstalled() && !Papyrus::RegisterFunctions()) {
-					REX::ERROR("[Save] could not re-register OSF natives after load (GameVM unavailable); "
-						"OSF.* stays unbound until the next successful load");
-				}
 				PersistenceHost::OnLoadBackstop();
 				// The save itself may carry the AI-driven flag (free-camera saves), leaving the player stuck.
 				// No full StopAll here: it would discard scenes persistence clients just restored.

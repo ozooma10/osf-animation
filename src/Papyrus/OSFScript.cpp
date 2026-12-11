@@ -914,21 +914,21 @@ namespace OSF::Papyrus
 		}
 		const auto base = Util::CodeAddress(RE::ID::GameVM::Ctor, static_cast<std::size_t>(kBindCallOffset) + 8);
 		if (!base) {
-			REX::WARN("[Papyrus] GameVM::Ctor unavailable; falling back to kPostDataLoad/TESLoadGameEvent binding");
+			REX::WARN("[Papyrus] GameVM::Ctor unavailable; OSF.* natives will not re-bind on GameVM reset");
 			return false;
 		}
 		const auto* site = reinterpret_cast<const std::uint8_t*>(base + kBindCallOffset);
 		if (std::memcmp(site - kBindBefore.size(), kBindBefore.data(), kBindBefore.size()) != 0 ||
 			*site != 0xE8 ||
 			std::memcmp(site + 5, kBindAfter.data(), kBindAfter.size()) != 0) {
-			REX::WARN("[Papyrus] GameVM::Ctor+0x{:X} bind site mismatch; falling back to kPostDataLoad/TESLoadGameEvent binding",
+			REX::WARN("[Papyrus] GameVM::Ctor+0x{:X} bind site mismatch; OSF.* natives will not re-bind on GameVM reset",
 				kBindCallOffset);
 			return false;
 		}
 		hook.emplace("[Papyrus] BindEverythingToScript", RE::ID::GameVM::Ctor, kBindCallOffset, &BindEverythingToScript);
 		if (!hook->Init() || !hook->Enable()) {
 			hook.reset();
-			REX::ERROR("[Papyrus] could not install GameVM bind hook; falling back to kPostDataLoad/TESLoadGameEvent binding");
+			REX::ERROR("[Papyrus] could not install GameVM bind hook; OSF.* natives will not re-bind on GameVM reset");
 			return false;
 		}
 		REX::DEBUG("[Papyrus] installed GameVM::Ctor bind hook");
@@ -941,25 +941,15 @@ namespace OSF::Papyrus
 		return hook && hook->GetEnabled();
 	}
 
-	void RegisterFunctions(RE::BSScript::IVirtualMachine* a_vm)
-	{
-		(void)RegisterFunctionsImpl(a_vm, false);
-	}
-
-	bool RegisterFunctions()
-	{
-		if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
-			return RegisterFunctionsImpl(gameVM->GetVM(), false);
-		}
-		return false;
-	}
-
 	bool RegisterFunctionsIfNeeded()
 	{
 		g_postDataLoad.store(true, std::memory_order_release);
 		if (g_boundFromHook.load(std::memory_order_acquire)) {
 			return true;
 		}
-		return RegisterFunctions();
+		if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
+			return RegisterFunctionsImpl(gameVM->GetVM(), false);
+		}
+		return false;
 	}
 }
