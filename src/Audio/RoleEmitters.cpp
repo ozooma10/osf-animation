@@ -55,21 +55,13 @@ namespace OSF::Audio::Wwise
         }
     }
 
-    void InitializeRoleEmitters(const REL::Version& runtime)
+    void InitializeRoleEmitters()
     {
-        if (runtime != REL::Version{1,16,244,0}) return;
-        constexpr std::array<std::uint8_t, 15> objectBytes{
-            0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0xD9,0x48,0x83,0xF9,0xE0,0x72,0x0B};
-        constexpr std::array<std::uint8_t, 16> positionBytes{
-            0x48,0x89,0x5C,0x24,0x10,0x57,0x48,0x83,0xEC,0x30,0x48,0x8B,0xDA,0x48,0x8B,0xF9};
-        const auto reg = Util::CodeAddress(REL::ID(150401), objectBytes.size());
-        const auto unreg = Util::CodeAddress(REL::ID(150436), objectBytes.size());
-        const auto pos = Util::CodeAddress(REL::ID(150420), positionBytes.size());
-        if (!reg || !unreg || !pos ||
-            std::memcmp(reinterpret_cast<void*>(reg),objectBytes.data(),objectBytes.size()) ||
-            std::memcmp(reinterpret_cast<void*>(unreg),objectBytes.data(),objectBytes.size()) ||
-            std::memcmp(reinterpret_cast<void*>(pos),positionBytes.data(),positionBytes.size())) {
-            REX::WARN("[Audio] role emitter native entry-point verification failed");
+        const auto reg = Util::CodeAddress(REL::ID(150401));
+        const auto unreg = Util::CodeAddress(REL::ID(150436));
+        const auto pos = Util::CodeAddress(REL::ID(150420));
+        if (!reg || !unreg || !pos) {
+            REX::WARN("[Audio] role emitter native entry points unavailable");
             return;
         }
         registerObject = reinterpret_cast<ObjectFn>(reg);

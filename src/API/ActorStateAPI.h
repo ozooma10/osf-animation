@@ -3,7 +3,6 @@
 
 namespace OSF::API::ActorStateAPI
 {
-	void             InitializeVisibility(bool a_verifiedRuntime);
 	ActorStateStatus ReadChanges(std::uint64_t, ActorStateChanges*);
 	ActorStateStatus ReadInventory(RE::Actor*, ActorInventory*);
 	ActorStateStatus ReadEquipment(RE::Actor*, RE::TESBoundObject*, ActorEquipmentState*);

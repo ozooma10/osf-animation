@@ -28,10 +28,6 @@ namespace OSF::Camera
 	public:
 		static CameraService& GetSingleton();
 
-		// Gates features that write runtime-verified PlayerCamera/FreeFly fields for this game build.
-		void SetRawLayoutSupport(bool a_enabled);
-		[[nodiscard]] bool RawLayoutSupport() const;
-
 		// Applies live user camera preferences from OSF Settings (thread-safe; takes effect immediately).
 		void ApplySettings(const OrbitUserSettings& a_settings);
 

@@ -21,8 +21,6 @@ namespace OSF::API::ActorStateAPI
 		constexpr RE::TESFormID kShowHelmetFormID = 0x000BEA53;
 		constexpr RE::TESFormID kShowSuitFormID = 0x00194ABF;
 
-		std::atomic<bool> g_visibilityVerified{ false };
-
 		static_assert(sizeof(RE::ConditionCheckParams) == 0x70);
 		static_assert(offsetof(RE::TESConditionItem, next) == 0x8);
 
@@ -48,11 +46,6 @@ namespace OSF::API::ActorStateAPI
 		}
 	}
 
-	void InitializeVisibility(bool a_verifiedRuntime)
-	{
-		g_visibilityVerified.store(a_verifiedRuntime, std::memory_order_release);
-	}
-
 	ActorStateStatus ReadEquipment(RE::Actor* actor, RE::TESBoundObject* object, ActorEquipmentState* out)
 	{
 		if (!actor || !object || !out || out->size < sizeof(ActorEquipmentState) || !Util::NativeMainThreadQueue::IsDraining()) return ActorStateStatus::Invalid;
@@ -67,8 +60,6 @@ namespace OSF::API::ActorStateAPI
 	{
 		if (!actor || !out || out->size < sizeof(ActorEquipmentVisibility) || !Util::NativeMainThreadQueue::IsDraining())
 			return ActorStateStatus::Invalid;
-		if (!g_visibilityVerified.load(std::memory_order_acquire))
-			return ActorStateStatus::Unavailable;
 		try {
 			std::array<const RE::TESConditionItem*, 4> helmet{};
 			std::array<const RE::TESConditionItem*, 7> suit{};

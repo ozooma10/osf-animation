@@ -14,9 +14,9 @@ namespace RE
 
 namespace OSF::Util
 {
-	// Verifies vtable/AddressLib compatibility for GetAsFadeNode and first-person scene graph helpers.
+	// Resolves vtable/AddressLib bindings for GetAsFadeNode and first-person scene graph helpers.
 	// Call once at SFSE_PLUGIN_LOAD.
-	void InitializeSceneGraphSupport(bool a_verifiedGameVersion);
+	void InitializeSceneGraphSupport();
 	[[nodiscard]] bool FadeNodeCastAvailable() noexcept;
 	[[nodiscard]] bool FirstPersonSceneGraphAvailable() noexcept;
 

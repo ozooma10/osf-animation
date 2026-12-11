@@ -8,7 +8,7 @@ namespace OSF::Scene
 
 	namespace FacePerformance
 	{
-		void Initialize(bool a_verifiedRuntime);
+		void Initialize();
 		void OnEvent(const SceneEvent& a_event);
 		// SaveLoadEvent begin on the main thread, before a load can discard the current actors.
 		void ReleaseBeforeLoad();

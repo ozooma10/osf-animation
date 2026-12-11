@@ -83,16 +83,10 @@ namespace OSF::Serialization::SaveSafety
 
 		bool InstallRequestedSaveHook()
 		{
-			// 1.16.244: 98691+0x5E2 -> 98622. Gate the CALL5 destination before patching.
-			// Canonical evidence: OSF RE engine.save_load, Haters save-timeout run.
-			constexpr REL::ID pump{ 98691 }, save{ 98622 };
+			// 98691+0x5E2 -> 98622 (BGSSaveLoadManager request pump -> save dispatch).
+			constexpr REL::ID pump{ 98691 };
 			constexpr std::ptrdiff_t offset = 0x5E2;
-			const auto base = Util::CodeAddress(pump, offset + 5);
-			const auto expected = Util::CodeAddress(save);
-			const auto site = base + offset;
-			if (!base || !expected || *reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
-				REL::ASM::CALL5::TARGET(site) != expected) {
-				REX::ERROR("[Save] requested-save hook rejected: native dispatch differs from verified 1.16.244");
+			if (!Util::CodeAddress(pump, offset + 5)) {
 				return false;
 			}
 			auto& hook = RequestedSaveHookSlot();

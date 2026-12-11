@@ -6,7 +6,7 @@ namespace OSF::Audio::Wwise
 {
 	// Actor reads/updates run on the verified frame drain; SoundService serializes
 	// these functions with submissions and world teardown. Zero selects listener.
-	void InitializeRoleEmitters(const REL::Version& a_runtime);
+	void InitializeRoleEmitters();
 	std::uint64_t PrepareRoleEmitter(RE::Actor* a_actor);
 	bool RoleEmitterCurrent(std::uint64_t a_gameObject);
 	std::vector<std::uint64_t> TickRoleEmitters();

@@ -56,10 +56,7 @@ namespace OSF::API::Health
 			} else {
 				const char* title = "Animation content could not be loaded";
 				const char* next = "Check OSF Animation.log and repair or reinstall the affected content pack.";
-				if (a_op.code == "boot.untested-game-version") {
-					title = "This Starfield version has not been verified";
-					next = "Check for an OSF Animation update supporting your game version.";
-				} else if (a_op.code == "compat.needs-newer-osf-animation") {
+				if (a_op.code == "compat.needs-newer-osf-animation") {
 					title = "A mod requires a newer OSF Animation";
 					next = "Update OSF Animation to the version required by this mod.";
 				} else if (a_op.code == "boot.host-requirements") {

@@ -47,7 +47,7 @@ namespace OSF::Util
             module.GetBaseAddress(), address, a_lastSlot) ? address : 0;
     }
 
-    void InitializeSceneGraphSupport(bool a_verifiedGameVersion)
+    void InitializeSceneGraphSupport()
     {
         bool fadeCastOk = false;
         if (const auto address = PrimaryVtableAddress(kBSFadeNodeVtbl, kGetAsFadeNodeVFuncSlot)) {
@@ -67,7 +67,7 @@ namespace OSF::Util
 
         bool firstPersonOk = false;
         std::uintptr_t playerPrimaryVtbl = 0;
-        if (a_verifiedGameVersion && fadeCastOk) {
+        if (fadeCastOk) {
             if (const auto addr = PrimaryVtableAddress(kPlayerPrimaryVtbl, kPlayerGet3DVFuncSlot)) {
                 const auto* vtbl = reinterpret_cast<const std::uintptr_t*>(addr);
                 if (vtbl[kPlayerGet3DVFuncSlot] != 0) {
