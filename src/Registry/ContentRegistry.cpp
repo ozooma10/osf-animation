@@ -651,16 +651,51 @@ namespace OSF::Registry
 			validate(a_def.cues, "cue", [](const auto& entry) { return entry.id; });
 		}
 
+		using AnchorLookupStatus = ContentRegistry::AnchorLookupStatus;
+		using AnchorLookupResult = ContentRegistry::AnchorLookupResult;
+		using AnchorFormResolver = ContentRegistry::AnchorFormResolver;
+
+		AnchorLookupResult DefaultResolveAnchorForm(const std::string& a_ref, bool a_keyword)
+		{
+			const auto composed = Util::TryComposeFormID(a_ref);
+			if (composed.status == Util::FormRefStatus::kMalformed) {
+				return { AnchorLookupStatus::kMalformed, 0 };
+			}
+			if (composed.status == Util::FormRefStatus::kPluginNotLoaded) {
+				return { AnchorLookupStatus::kPluginNotLoaded, 0 };
+			}
+			if (a_keyword) {
+				if (auto* kw = RE::TESForm::LookupByID<RE::BGSKeyword>(composed.id)) {
+					return { AnchorLookupStatus::kResolved, kw->GetFormID() };
+				}
+				return { RE::TESForm::LookupByID(composed.id)
+					? AnchorLookupStatus::kWrongType
+					: AnchorLookupStatus::kFormNotFound, 0 };
+			}
+			if (!RE::TESForm::LookupByID(composed.id)) {
+				return { AnchorLookupStatus::kFormNotFound, 0 };
+			}
+			return { AnchorLookupStatus::kResolved, composed.id };
+		}
+
+		bool SamePlacement(const Animation::ParticipantPlacement& a_lhs, const Animation::ParticipantPlacement& a_rhs) noexcept
+		{
+			return a_lhs.x == a_rhs.x && a_lhs.y == a_rhs.y && a_lhs.z == a_rhs.z && a_lhs.heading == a_rhs.heading;
+		}
+
 		struct AnchorReq
 		{
-			std::vector<RE::TESFormID>      keywords;
-			std::vector<RE::TESFormID>      baseForms;
-			Animation::ParticipantPlacement offset{};
-			bool                            given = false;  // key present
+			std::vector<RE::TESFormID>                                         keywords;
+			std::vector<RE::TESFormID>                                         baseForms;
+			Animation::ParticipantPlacement                                    offset{};
+			std::unordered_map<RE::TESFormID, Animation::ParticipantPlacement> baseOffsets;
+			bool                                                               given = false;                // key present
+			bool                                                               allOptionalUnloaded = false;  // every declared selector was optional and unloaded
 		};
 
-		// { keyword?, base?, offset? }; an unresolvable ref rejects the scene.
-		AnchorReq ParseAnchorBlock(const json& a_json, const std::string& a_subject)
+		// { keyword?, base?, offset?, optional? }; malformed refs or missing forms in loaded plugins always reject.
+		// Unloaded plugins are skipped when optional (block-level or per-base entry).
+		AnchorReq ParseAnchorBlock(const json& a_json, const std::string& a_subject, const AnchorFormResolver& a_resolver)
 		{
 			AnchorReq req;
 			const auto it = a_json.find("anchor");
@@ -668,47 +703,154 @@ namespace OSF::Registry
 				return req;
 			}
 			if (!it->is_object()) {
-				throw std::runtime_error(a_subject + ": 'anchor' must be an object { keyword?, base?, offset? }");
+				throw std::runtime_error(a_subject + ": 'anchor' must be an object { keyword?, base?, offset?, optional? }");
 			}
 			const json& anchor = *it;
 			req.given = true;
 
-			const Util::JsonView view{ anchor, a_subject };
-			for (const auto& ref : view.StringOrList("keyword",
-				{ .field = "anchor.keyword" }, { .field = "anchor.keyword entries" })) {
-				auto* kw = Util::ResolveFormRef<RE::BGSKeyword>(ref);
-				if (!kw) {
-					throw std::runtime_error(a_subject + ": anchor.keyword '" + ref +
-						"' is malformed, names an unloaded plugin, or isn't a Keyword (KYWD) (use \"Plugin.esm|0xLocalID\")");
+			bool blockOptional = false;
+			if (const auto optIt = anchor.find("optional"); optIt != anchor.end()) {
+				if (!optIt->is_boolean()) {
+					throw std::runtime_error(a_subject + ": anchor.optional must be a boolean");
 				}
-				req.keywords.push_back(kw->GetFormID());
+				blockOptional = optIt->get<bool>();
 			}
-			for (const auto& ref : view.StringOrList("base",
-				{ .field = "anchor.base" }, { .field = "anchor.base entries" })) {
-				const auto id = Util::ComposeFormID(ref);
-				if (!id) {
-					throw std::runtime_error(a_subject + ": anchor.base '" + ref +
-						"' is malformed or names an unloaded plugin (use \"Plugin.esm|0xLocalID\")");
-				}
-				if (!RE::TESForm::LookupByID(*id)) {
-					throw std::runtime_error(a_subject + ": anchor.base '" + ref + "' did not resolve to a form");
-				}
-				req.baseForms.push_back(*id);
-			}
-			if (req.keywords.empty() && req.baseForms.empty()) {
-				throw std::runtime_error(a_subject + ": 'anchor' needs at least one 'keyword' or 'base' (else nothing can satisfy it)");
-			}
-			if (auto oit = anchor.find("offset"); oit != anchor.end()) {
+			if (const auto oit = anchor.find("offset"); oit != anchor.end()) {
 				if (!oit->is_object()) {
 					throw std::runtime_error(a_subject + ": anchor.offset must be an { x, y, z, heading } object");
 				}
 				req.offset = Detail::ParseOffsetField(*oit);
 			}
+
+			// Validate every selector's JSON shape upfront before resolving form references.
+			const Util::JsonView view{ anchor, a_subject };
+			const auto keywordRefs = view.StringOrList("keyword",
+				{ .field = "anchor.keyword" }, { .field = "anchor.keyword entries" });
+
+			struct ParsedBaseEntry
+			{
+				std::string                                    form;
+				bool                                           optional = false;
+				std::optional<Animation::ParticipantPlacement> offset;
+			};
+			std::vector<ParsedBaseEntry> baseEntries;
+			if (const auto bit = anchor.find("base"); bit != anchor.end()) {
+				const auto parseEntry = [&](const json& a_entry) {
+					if (a_entry.is_string()) {
+						baseEntries.push_back({ a_entry.get<std::string>(), blockOptional, std::nullopt });
+						return;
+					}
+					if (!a_entry.is_object()) {
+						throw std::runtime_error(a_subject + ": anchor.base entries must be strings or { form, offset?, optional? } objects");
+					}
+					for (const auto& [key, value] : a_entry.items()) {
+						if (key != "form" && key != "offset" && key != "optional") {
+							throw std::runtime_error(a_subject + ": anchor.base entry has unknown field '" + key + "'");
+						}
+					}
+					const auto fit = a_entry.find("form");
+					if (fit == a_entry.end() || !fit->is_string() || fit->get_ref<const std::string&>().empty()) {
+						throw std::runtime_error(a_subject + ": anchor.base object entry requires a non-empty string 'form'");
+					}
+					ParsedBaseEntry parsed;
+					parsed.form = fit->get<std::string>();
+					parsed.optional = blockOptional;
+					if (const auto eopt = a_entry.find("optional"); eopt != a_entry.end()) {
+						if (!eopt->is_boolean()) {
+							throw std::runtime_error(a_subject + ": anchor.base entry 'optional' must be a boolean");
+						}
+						parsed.optional = eopt->get<bool>();
+					}
+					if (const auto eoff = a_entry.find("offset"); eoff != a_entry.end()) {
+						if (!eoff->is_object()) {
+							throw std::runtime_error(a_subject + ": anchor.base entry 'offset' must be an { x, y, z, heading } object");
+						}
+						parsed.offset = Detail::ParseOffsetField(*eoff);
+					}
+					baseEntries.push_back(std::move(parsed));
+				};
+				if (bit->is_string() || bit->is_object()) {
+					parseEntry(*bit);
+				} else if (bit->is_array()) {
+					baseEntries.reserve(bit->size());
+					for (const auto& entry : *bit) {
+						parseEntry(entry);
+					}
+				} else {
+					throw std::runtime_error(a_subject + ": anchor.base must be a string, { form, offset?, optional? } object, or array");
+				}
+			}
+
+			const std::size_t declaredSelectors = keywordRefs.size() + baseEntries.size();
+			if (declaredSelectors == 0) {
+				throw std::runtime_error(a_subject + ": 'anchor' needs at least one 'keyword' or 'base' (else nothing can satisfy it)");
+			}
+
+			std::unordered_set<RE::TESFormID> seenKeywords;
+			for (const auto& ref : keywordRefs) {
+				const auto resolved = a_resolver(ref, /*a_keyword=*/true);
+				switch (resolved.status) {
+				case AnchorLookupStatus::kResolved:
+					if (seenKeywords.insert(resolved.id).second) {
+						req.keywords.push_back(resolved.id);
+					}
+					break;
+				case AnchorLookupStatus::kPluginNotLoaded:
+					if (blockOptional) {
+						REX::DEBUG("[Registry] {}: optional anchor.keyword '{}' skipped (plugin not loaded)", a_subject, ref);
+						break;
+					}
+					throw std::runtime_error(a_subject + ": anchor.keyword '" + ref +
+						"' is malformed, names an unloaded plugin, or isn't a Keyword (KYWD) (use \"Plugin.esm|0xLocalID\")");
+				case AnchorLookupStatus::kMalformed:
+				case AnchorLookupStatus::kFormNotFound:
+				case AnchorLookupStatus::kWrongType:
+					throw std::runtime_error(a_subject + ": anchor.keyword '" + ref +
+						"' is malformed, names an unloaded plugin, or isn't a Keyword (KYWD) (use \"Plugin.esm|0xLocalID\")");
+				}
+			}
+
+			std::unordered_map<RE::TESFormID, Animation::ParticipantPlacement> seenBaseOffsets;
+			for (const auto& entry : baseEntries) {
+				const auto resolved = a_resolver(entry.form, /*a_keyword=*/false);
+				switch (resolved.status) {
+				case AnchorLookupStatus::kResolved: {
+					const auto effective = entry.offset.value_or(req.offset);
+					if (const auto [seenIt, inserted] = seenBaseOffsets.emplace(resolved.id, effective); inserted) {
+						req.baseForms.push_back(resolved.id);
+						if (entry.offset) {
+							req.baseOffsets.emplace(resolved.id, *entry.offset);
+						}
+					} else if (!SamePlacement(seenIt->second, effective)) {
+						throw std::runtime_error(a_subject + ": anchor.base '" + entry.form + "' declares conflicting offsets");
+					}
+					break;
+				}
+				case AnchorLookupStatus::kPluginNotLoaded:
+					if (entry.optional) {
+						REX::DEBUG("[Registry] {}: optional anchor.base '{}' skipped (plugin not loaded)", a_subject, entry.form);
+						break;
+					}
+					throw std::runtime_error(a_subject + ": anchor.base '" + entry.form +
+						"' is malformed or names an unloaded plugin (use \"Plugin.esm|0xLocalID\")");
+				case AnchorLookupStatus::kMalformed:
+					throw std::runtime_error(a_subject + ": anchor.base '" + entry.form +
+						"' is malformed or names an unloaded plugin (use \"Plugin.esm|0xLocalID\")");
+				case AnchorLookupStatus::kFormNotFound:
+				case AnchorLookupStatus::kWrongType:
+					throw std::runtime_error(a_subject + ": anchor.base '" + entry.form + "' did not resolve to a form");
+				}
+			}
+
+			if (req.keywords.empty() && req.baseForms.empty()) {
+				req.allOptionalUnloaded = true;
+			}
 			return req;
 		}
 
 		// a_fileRoles: array form of file-level `roles` (inherited); a_roleRegistry: object form (templates).
-		NodeDef ParseNodeDefinition(
+		// Returns nullopt when the node is valid but every declared optional anchor plugin is unloaded.
+		std::optional<NodeDef> ParseNodeDefinition(
 			const json&                   a_json,
 			const ContentFileDefaults&    a_defaults,
 			std::optional<CameraState>    a_cameraDefault,
@@ -717,7 +859,8 @@ namespace OSF::Registry
 			const PropRegistry&           a_propRegistry,
 			std::string_view              a_packClipRoot,
 			const AnchorReq&              a_anchorDefault,
-			const ContactLandmarks&       a_landmarks)
+			const ContactLandmarks&       a_landmarks,
+			const AnchorFormResolver&     a_anchorResolver)
 		{
 			NodeDef def;
 			def.id = a_json.value("id", std::string{});
@@ -771,17 +914,20 @@ namespace OSF::Registry
 			Detail::AssignRoleNames(def, pendingRoles);
 
 			// A scene's `anchor` replaces the file-level default entirely.
+			bool skipOptionalAnchor = false;
 			{
-				AnchorReq anchorReq = ParseAnchorBlock(a_json, "scene '" + def.id + "'");
+				AnchorReq anchorReq = ParseAnchorBlock(a_json, "scene '" + def.id + "'", a_anchorResolver);
 				if (!anchorReq.given && a_anchorDefault.given) {
 					anchorReq = a_anchorDefault;
 				}
-				def.anchorKeywords = anchorReq.keywords;
-				def.anchorBaseForms = anchorReq.baseForms;
+				if (def.worldPlacement == Animation::WorldPlacementMode::kFollowActor && anchorReq.given) {
+					throw std::runtime_error("scene '" + def.id + "': placement 'followActor' cannot be combined with an 'anchor' requirement");
+				}
+				skipOptionalAnchor = anchorReq.allOptionalUnloaded;
+				def.anchorKeywords = std::move(anchorReq.keywords);
+				def.anchorBaseForms = std::move(anchorReq.baseForms);
 				def.anchorOffset = anchorReq.offset;
-			}
-			if (def.worldPlacement == Animation::WorldPlacementMode::kFollowActor && def.RequiresAnchor()) {
-				throw std::runtime_error("scene '" + def.id + "': placement 'followActor' cannot be combined with an 'anchor' requirement");
+				def.anchorBaseOffsets = std::move(anchorReq.baseOffsets);
 			}
 
 			const bool hasStages = a_json.contains("stages");
@@ -824,6 +970,9 @@ namespace OSF::Registry
 			def.species = Util::SpeciesFromAnimPath(def.stages.front().clips.front().file);
 			if (def.species.empty()) {
 				def.species = "human";
+			}
+			if (skipOptionalAnchor) {
+				return std::nullopt;
 			}
 			return def;
 		}
@@ -970,10 +1119,11 @@ namespace OSF::Registry
 		}
 
 		bool ParseOsfFileContents(
-			const json&         a_json,
-			const std::string&  a_fileName,
-			const FileRejector& a_reject,
-			OsfFileContents&    a_out)
+			const json&               a_json,
+			const std::string&        a_fileName,
+			const FileRejector&       a_reject,
+			const AnchorFormResolver& a_anchorResolver,
+			OsfFileContents&          a_out)
 		{
 			if (const auto points = a_json.find("contactLandmarks"); points != a_json.end()) {
 				try {
@@ -1030,7 +1180,7 @@ namespace OSF::Registry
 					return false;
 				}
 				try {
-					a_out.anchor = ParseAnchorBlock(a_json, "'" + a_fileName + "' file-level anchor");
+					a_out.anchor = ParseAnchorBlock(a_json, "'" + a_fileName + "' file-level anchor", a_anchorResolver);
 				} catch (const std::exception& e) {
 					a_reject(e.what());
 					return false;
@@ -1132,16 +1282,27 @@ namespace OSF::Registry
 			const std::filesystem::path&              a_file,
 			std::unordered_map<std::string, NodeDef>& a_out,
 			NodeLoadBudget&                           a_budget,
-			ProblemSink&                              a_problems)
+			ProblemSink&                              a_problems,
+			const AnchorFormResolver&                 a_anchorResolver,
+			std::vector<std::string>*                 a_skippedOptionalIds = nullptr)
 		{
 			const std::string fileName = a_file.filename().string();
 			for (const auto* nodeJson : a_contents.nodeJsons) {
 				const std::string authoredId = nodeJson->is_object() && nodeJson->contains("id") &&
 					(*nodeJson)["id"].is_string() ? (*nodeJson)["id"].get<std::string>() : std::string{};
 				try {
-					auto definition = ParseNodeDefinition(*nodeJson, a_defaults.scene, a_defaults.camera,
+					auto maybeDefinition = ParseNodeDefinition(*nodeJson, a_defaults.scene, a_defaults.camera,
 						a_contents.fileRoles, a_contents.roles, a_contents.props,
-						a_defaults.clipRoot, a_contents.anchor, a_contents.landmarks);
+						a_defaults.clipRoot, a_contents.anchor, a_contents.landmarks, a_anchorResolver);
+					if (!maybeDefinition) {
+						if (a_skippedOptionalIds) {
+							a_skippedOptionalIds->push_back(authoredId);
+						}
+						REX::DEBUG("[Registry] skipping node '{}' from '{}' — optional anchor plugin(s) not loaded",
+							authoredId, fileName);
+						continue;
+					}
+					auto definition = std::move(*maybeDefinition);
 					const std::size_t stageCount = definition.stages.size();
 					std::size_t clipCount = 0;
 					for (const auto& stage : definition.stages) {
@@ -1195,14 +1356,28 @@ namespace OSF::Registry
 			std::unordered_map<std::string, NodeDef>& a_out,
 			std::vector<ClipLibraryRegistration>&     a_clipLibrary,
 			NodeLoadBudget&                           a_budget,
-			ProblemSink&                              a_problems)
+			ProblemSink&                              a_problems,
+			const AnchorFormResolver&                 a_anchorResolver,
+			std::vector<std::string>*                 a_skippedNodeIds = nullptr,
+			std::uint32_t*                            a_skippedDeclaredNodes = nullptr)
 		{
 			const FileRejector reject{ a_file, a_problems };
 			if (a_json.contains("schema") && a_json.at("schema").is_number_integer() && a_json.at("schema") == 1) {
 				try {
 					const auto                               converted = Legacy14::Convert(a_json);
 					std::unordered_map<std::string, NodeDef> nodes;
-					LoadOsfFile(converted.document, a_file, nodes, a_clipLibrary, a_budget, a_problems);
+					std::vector<std::string>                 childSkipped;
+					LoadOsfFile(converted.document, a_file, nodes, a_clipLibrary, a_budget, a_problems,
+						a_anchorResolver, &childSkipped, nullptr);
+					if (a_skippedDeclaredNodes && !childSkipped.empty()) {
+						std::unordered_set<std::string> skippedScenes;
+						for (const auto& skippedId : childSkipped) {
+							if (const auto it = converted.identities.find(ToLower(skippedId)); it != converted.identities.end()) {
+								skippedScenes.insert(ToLower(it->second.scene));
+							}
+						}
+						*a_skippedDeclaredNodes += static_cast<std::uint32_t>(skippedScenes.size());
+					}
 					for (auto& [key, node] : nodes) {
 						if (const auto it = converted.identities.find(key); it != converted.identities.end()) {
 							node.legacyScene = it->second.scene;
@@ -1235,11 +1410,16 @@ namespace OSF::Registry
 			}
 
 			OsfFileContents contents;
-			if (!ParseOsfFileContents(a_json, a_file.filename().string(), reject, contents) ||
+			if (!ParseOsfFileContents(a_json, a_file.filename().string(), reject, a_anchorResolver, contents) ||
 				!AppendClipLibrary(a_json, a_file, defaults, a_budget, a_clipLibrary, reject)) {
 				return;
 			}
-			LoadOsfNodes(contents, defaults, a_file, a_out, a_budget, a_problems);
+			std::vector<std::string> localSkipped;
+			LoadOsfNodes(contents, defaults, a_file, a_out, a_budget, a_problems, a_anchorResolver,
+				a_skippedNodeIds ? a_skippedNodeIds : (a_skippedDeclaredNodes ? &localSkipped : nullptr));
+			if (a_skippedDeclaredNodes) {
+				*a_skippedDeclaredNodes += static_cast<std::uint32_t>(localSkipped.size());
+			}
 		}
 
 		void ResolveLegacyUses(
@@ -1465,9 +1645,10 @@ namespace OSF::Registry
 		return singleton;
 	}
 
-	void ContentRegistry::LoadAll()
+	void ContentRegistry::LoadAll(const AnchorFormResolver& a_anchorResolver)
 	{
 		OSF_PROFILE_SCOPE("Registry.LoadAll");
+		const AnchorFormResolver resolver = a_anchorResolver ? a_anchorResolver : AnchorFormResolver{ DefaultResolveAnchorForm };
 		std::unordered_map<std::string, NodeDef>     loaded;
 		std::vector<std::string>                     errors;
 		std::vector<PendingImportProblem>            pendingProblems;
@@ -1514,7 +1695,11 @@ namespace OSF::Registry
 				if (const auto section = a_json.find("section"); section != a_json.end() && section->is_string()) {
 					stats.library = ToLower(section->get<std::string>()) == "library";
 				}
-				LoadOsfFile(a_json, a_source.file, loaded, clipLibrary, loadBudget, problems);
+				std::uint32_t skippedOptional = 0;
+				LoadOsfFile(a_json, a_source.file, loaded, clipLibrary, loadBudget, problems, resolver, nullptr, &skippedOptional);
+				if (skippedOptional > 0) {
+					stats.declaredNodes = stats.declaredNodes > skippedOptional ? stats.declaredNodes - skippedOptional : 0;
+				}
 				stats.parseMs = std::chrono::duration<float, std::milli>(
 					std::chrono::steady_clock::now() - a_source.begun).count();
 			},

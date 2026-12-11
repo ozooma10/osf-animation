@@ -122,7 +122,7 @@ namespace OSF::Scene
 					if (!p->anchorRef || !p->anchorBase.set || !Matchmaking::AnchorAccepts(*next, p->anchorRef.get()))
 						refuse("missing or incompatible anchor reference");
 					else
-						p->anchor = ComposeSceneAnchor(p->anchorBase, next->anchorOffset);
+						p->anchor = ComposeSceneAnchor(p->anchorBase, next->AnchorOffsetFor(p->anchorRef.get()));
 				} else if (p->anchorBase.set) {
 					p->anchor = p->anchorBase;
 				}

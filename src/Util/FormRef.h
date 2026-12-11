@@ -45,16 +45,29 @@ namespace OSF::Util
 		return ParsedFormRef{ std::move(plugin), local };
 	}
 
-	// "<plugin>|0x<localId>" -> runtime FormID. The local id's load-order bits are ignored, so a
-	// FormID pasted whole from xEdit resolves.
-	inline std::optional<RE::TESFormID> ComposeFormID(const std::string& a_ref)
+	enum class FormRefStatus : std::uint8_t
+	{
+		kResolved,
+		kMalformed,
+		kPluginNotLoaded,
+	};
+
+	struct FormRefResolution
+	{
+		FormRefStatus status = FormRefStatus::kMalformed;
+		RE::TESFormID id = 0;
+	};
+
+	// "<plugin>|0x<localId>" -> runtime FormID with explicit syntax vs unloaded-plugin distinction.
+	// The local id's load-order bits are ignored, so a FormID pasted whole from xEdit resolves.
+	inline FormRefResolution TryComposeFormID(const std::string& a_ref)
 	{
 		const auto parsed = ParseFormRef(a_ref);
-		if (!parsed) return std::nullopt;
+		if (!parsed) return { FormRefStatus::kMalformed, 0 };
 		const auto local = parsed->local;
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		if (!dh) {
-			return std::nullopt;
+			return { FormRefStatus::kPluginNotLoaded, 0 };
 		}
 		const std::string_view want = parsed->plugin;
 		auto nameMatches = [&](RE::TESFile* a_file) {
@@ -63,20 +76,28 @@ namespace OSF::Util
 		const auto& c = dh->compiledFileCollection;
 		for (std::uint32_t i = 0; i < c.files.size(); i++) {
 			if (nameMatches(c.files[i])) {
-				return (i << 24) | (local & 0x00FFFFFFu);
+				return { FormRefStatus::kResolved, (i << 24) | (local & 0x00FFFFFFu) };
 			}
 		}
 		for (std::uint32_t i = 0; i < c.mediumFiles.size(); i++) {
 			if (nameMatches(c.mediumFiles[i])) {
-				return 0xFD000000u | (i << 16) | (local & 0x0000FFFFu);
+				return { FormRefStatus::kResolved, 0xFD000000u | (i << 16) | (local & 0x0000FFFFu) };
 			}
 		}
 		for (std::uint32_t i = 0; i < c.smallFiles.size(); i++) {
 			if (nameMatches(c.smallFiles[i])) {
-				return 0xFE000000u | (i << 12) | (local & 0x00000FFFu);
+				return { FormRefStatus::kResolved, 0xFE000000u | (i << 12) | (local & 0x00000FFFu) };
 			}
 		}
-		return std::nullopt;
+		return { FormRefStatus::kPluginNotLoaded, 0 };
+	}
+
+	// "<plugin>|0x<localId>" -> runtime FormID. The local id's load-order bits are ignored, so a
+	// FormID pasted whole from xEdit resolves.
+	inline std::optional<RE::TESFormID> ComposeFormID(const std::string& a_ref)
+	{
+		const auto resolved = TryComposeFormID(a_ref);
+		return resolved.status == FormRefStatus::kResolved ? std::optional{ resolved.id } : std::nullopt;
 	}
 
 	// T must be a concrete form type: LookupByID<T> tests exact FormType, so an abstract base like

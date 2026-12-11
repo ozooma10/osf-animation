@@ -360,15 +360,32 @@ namespace OSF::Registry
 
 		// Non-empty = anchor-bound: starts only on a ref matching a base form or keyword (any-of).
 		// FormIDs re-resolved at use; a cached TESForm* can dangle (forms are destroyed when unheld).
-		std::vector<RE::TESFormID>      anchorKeywords;   // BGSKeyword ids
-		std::vector<RE::TESFormID>      anchorBaseForms;
-		Animation::ParticipantPlacement anchorOffset{};
+		std::vector<RE::TESFormID>                                         anchorKeywords;   // BGSKeyword ids
+		std::vector<RE::TESFormID>                                         anchorBaseForms;
+		Animation::ParticipantPlacement                                    anchorOffset{};
+		std::unordered_map<RE::TESFormID, Animation::ParticipantPlacement> anchorBaseOffsets;
 
 		bool ShouldStripLegacyApparel(std::int32_t mode) const
 		{
 			return !legacyScene.empty() && (mode == 1 || (mode != 0 && legacyStripActors));
 		}
 		[[nodiscard]] bool RequiresAnchor() const noexcept { return !anchorKeywords.empty() || !anchorBaseForms.empty(); }
+		[[nodiscard]] Animation::ParticipantPlacement AnchorOffsetFor(RE::TESFormID a_baseFormId) const noexcept
+		{
+			if (a_baseFormId != 0) {
+				if (const auto it = anchorBaseOffsets.find(a_baseFormId); it != anchorBaseOffsets.end()) {
+					return it->second;
+				}
+			}
+			return anchorOffset;
+		}
+		[[nodiscard]] Animation::ParticipantPlacement AnchorOffsetFor(RE::TESObjectREFR* a_ref) const noexcept
+		{
+			if (const auto base = a_ref ? a_ref->GetBaseObject() : RE::NiPointer<RE::TESBoundObject>{}) {
+				return AnchorOffsetFor(base->GetFormID());
+			}
+			return anchorOffset;
+		}
 
 	};
 
@@ -476,8 +493,26 @@ namespace OSF::Registry
 		// Pins one publication for multi-part public metadata reads during concurrent reloads.
 		std::shared_ptr<const ContentRegistrySnapshot> ReadSnapshot() const { return snapshot.load(); }
 
+		enum class AnchorLookupStatus : std::uint8_t
+		{
+			kResolved,
+			kMalformed,
+			kPluginNotLoaded,
+			kFormNotFound,
+			kWrongType,
+		};
+
+		struct AnchorLookupResult
+		{
+			AnchorLookupStatus status = AnchorLookupStatus::kMalformed;
+			RE::TESFormID      id = 0;
+		};
+
+		using AnchorFormResolver = std::function<AnchorLookupResult(const std::string& a_ref, bool a_keyword)>;
+
 		// Bad scenes are skipped, logged, and recorded for LoadErrors(). Also runs on OSF.ReloadPacks().
-		void LoadAll();
+		// Empty resolver uses TESDataHandler + TESForm::LookupByID.
+		void LoadAll(const AnchorFormResolver& a_anchorResolver = {});
 		using ClipProvider = std::function<std::vector<API::ClipScene>(const ContentRegistrySnapshot&)>;
 		// Providers run synchronously under the publication lock; they must not reenter the registry.
 		bool RegisterClipProvider(std::string a_owner, ClipProvider a_provider);
