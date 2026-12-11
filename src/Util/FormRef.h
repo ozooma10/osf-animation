@@ -50,6 +50,7 @@ namespace OSF::Util
 		kResolved,
 		kMalformed,
 		kPluginNotLoaded,
+		kNotFound,
 	};
 
 	struct FormRefResolution

@@ -794,8 +794,8 @@ namespace
 	void CheckAnchorVariantsAndOptionalPlugins()
 	{
 		using namespace OSF::Registry;
-		using Status = ContentRegistry::AnchorLookupStatus;
-		using Result = ContentRegistry::AnchorLookupResult;
+		using Status = OSF::Util::FormRefStatus;
+		using Result = OSF::Util::FormRefResolution;
 
 		bool loadOptionalCreation = false;
 		const auto resolver = [&](const std::string& ref, bool isKeyword) -> Result {
@@ -806,12 +806,12 @@ namespace
 			const auto plugin = OSF::Util::ToLower(parsed->plugin);
 			if (plugin == "starfield.esm") {
 				if (parsed->local == 0xDEADu) {
-					return { Status::kFormNotFound, 0 };
+					return { Status::kNotFound, 0 };
 				}
 				if (isKeyword) {
 					return parsed->local == 0x0EF961u
 						? Result{ Status::kResolved, 0x000EF961u }
-						: Result{ Status::kWrongType, 0 };
+						: Result{ Status::kNotFound, 0 };
 				}
 				return { Status::kResolved, parsed->local & 0x00FFFFFFu };
 			}
@@ -819,9 +819,14 @@ namespace
 				if (!loadOptionalCreation) {
 					return { Status::kPluginNotLoaded, 0 };
 				}
+				if (isKeyword) {
+					return parsed->local == 0xAu
+						? Result{ Status::kResolved, 0xFE01900Au }
+						: Result{ Status::kNotFound, 0 };
+				}
 				return parsed->local == 0x5u
 					? Result{ Status::kResolved, 0xFE019005u }
-					: Result{ Status::kFormNotFound, 0 };
+					: Result{ Status::kNotFound, 0 };
 			}
 			if (plugin == "sfbgs050.esm") {
 				if (!loadOptionalCreation) {
@@ -869,8 +874,8 @@ namespace
 				"schema": 2,
 				"anchor": {
 					"optional": true,
-					"base": ["SFBGS019.esm|0x000005"],
-					"offset": { "y": 2.6 }
+					"keyword": "SFBGS019.esm|0x00000A",
+					"base": { "form": "SFBGS019.esm|0x000005", "offset": { "y": 2.6 } }
 				},
 				"nodes": [
 					{ "id": "anchor.deimog.s2", "clip": "Fixture/x.glb" }
@@ -891,6 +896,27 @@ namespace
 						"stages": [
 							{ "clips": ["Fixture/x.glb"] },
 							{ "clips": ["Fixture/x.glb"] }
+						]
+					}
+				]
+			})";
+
+			std::ofstream(temp.root / "Data" / "OSF" / "partial_s1.osf.json") << R"({
+				"schema": 1,
+				"scenes": [
+					{
+						"id": "anchor.partial.s1",
+						"nodes": [
+							{
+								"id": "main",
+								"stages": [{ "clips": ["Fixture/x.glb"] }],
+								"edges": [{ "when": "advance", "id": "to.opt", "label": "Next", "to": "opt" }]
+							},
+							{
+								"id": "opt",
+								"anchor": { "optional": true, "base": "SFBGS019.esm|0x000005" },
+								"stages": [{ "clips": ["Fixture/x.glb"] }]
+							}
 						]
 					}
 				]
@@ -932,6 +958,11 @@ namespace
 					{
 						"id": "anchor.err.unknown_key",
 						"anchor": { "base": [{ "form": "Starfield.esm|0x174A8F", "offsets": {} }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.anchor_unknown_key",
+						"anchor": { "bases": ["Starfield.esm|0x174A8F"] },
 						"clip": "Fixture/x.glb"
 					},
 					{
@@ -990,22 +1021,50 @@ namespace
 		Check(!reg.Find("anchor.deimog.s2") && !reg.Find("anchor.deimog.s1"),
 			"all-optional unloaded anchor scenes are omitted cleanly in both schema 2 and schema 1");
 
-		for (const auto& stats : reg.FileStats()) {
-			if (stats.file == "deimog_s2.osf.json" || stats.file == "deimog_s1.osf.json") {
-				Check(stats.errors == 0 && stats.rejectedNodes == 0 && !stats.Rejected() && stats.nodes == 0,
-					"unloaded optional anchor file '" + stats.file + "' has zero errors and zero rejected nodes");
+		const auto files = reg.FileStats();
+		const auto findStats = [&](std::string_view a_name) -> const ContentFileStats* {
+			for (const auto& stats : files) {
+				if (stats.file == a_name) return &stats;
 			}
-			if (stats.file == "bunkbed.osf.json") {
-				Check(stats.errors == 0 && stats.rejectedNodes == 0 && stats.nodes == 2,
-					"mixed optional anchor file reports zero errors");
-			}
+			return nullptr;
+		};
+		for (const auto* name : { "deimog_s2.osf.json", "deimog_s1.osf.json" }) {
+			const auto* stats = findStats(name);
+			Check(stats && stats->errors == 0 && stats->rejectedNodes == 0 && !stats->Rejected() && stats->nodes == 0,
+				std::string("unloaded optional anchor file '") + name + "' has zero errors and zero rejected nodes");
+		}
+		if (const auto* bunk = findStats("bunkbed.osf.json")) {
+			Check(bunk->errors == 0 && bunk->rejectedNodes == 0 && bunk->nodes == 2,
+				"mixed optional anchor file reports zero errors");
+		} else {
+			Check(false, "bunkbed.osf.json present in FileStats");
+		}
+		if (const auto* partialS1 = findStats("partial_s1.osf.json")) {
+			Check(partialS1->declaredNodes == 1 && partialS1->nodes == 0 && partialS1->rejectedNodes == 1 && partialS1->errors == 1,
+				"partially skipped schema-1 graph scene keeps declaredNodes intact when a sibling node fails");
+		} else {
+			Check(false, "partial_s1.osf.json present in FileStats");
+		}
+		if (const auto* errs = findStats("errors.osf.json")) {
+			Check(errs->errors == 9 && errs->rejectedNodes == 9 && errs->nodes == 0,
+				"every invalid anchor scene rejects with an error rather than being silently omitted");
+		} else {
+			Check(false, "errors.osf.json present in FileStats");
 		}
 
-		Check(!reg.Find("anchor.err.malformed_opt") && !reg.Find("anchor.err.missing_in_loaded_opt") &&
-			!reg.Find("anchor.err.required_unloaded") && !reg.Find("anchor.err.entry_opt_false") &&
-			!reg.Find("anchor.err.conflict_offset") && !reg.Find("anchor.err.unknown_key") &&
-			!reg.Find("anchor.err.empty_opt") && !reg.Find("anchor.err.follow_actor_opt"),
-			"malformed refs, missing forms in loaded plugins, non-optional unloaded plugins, conflicting offsets, unknown keys, empty anchors, and followActor conflicts still reject");
+		const auto loadErrors = reg.LoadErrors();
+		const auto hasError = [&](std::string_view a_needle) {
+			for (const auto& err : loadErrors) {
+				if (err.find(a_needle) != std::string::npos) return true;
+			}
+			return false;
+		};
+		Check(hasError("scene 'anchor.err.malformed_opt': anchor.base 'NotAFormRef' is malformed") &&
+			hasError("scene 'anchor.err.missing_in_loaded_opt': anchor.base 'Starfield.esm|0xDEAD' did not resolve to a form") &&
+			hasError("scene 'anchor.err.required_unloaded': anchor.base 'SFBGS019.esm|0x000005' names an unloaded plugin") &&
+			hasError("scene 'anchor.err.anchor_unknown_key': anchor has unknown field 'bases'") &&
+			hasError("scene 'anchor.err.follow_actor_opt': placement 'followActor' cannot be combined with an 'anchor' requirement"),
+			"anchor rejections report accurate status-specific diagnostics including followActor and unknown anchor fields");
 
 		// Pass 2: optional Creation plugins ARE loaded.
 		loadOptionalCreation = true;
@@ -1014,9 +1073,10 @@ namespace
 			Check(s->anchorBaseForms.size() == 7, "optional base activates once its plugin is loaded");
 		}
 		if (const auto s2 = reg.Find("anchor.deimog.s2")) {
-			Check(s2->RequiresAnchor() && s2->anchorBaseForms.size() == 1 &&
-				s2->anchorBaseForms[0] == 0xFE019005u && approx(s2->AnchorOffsetFor(0xFE019005u).y, 2.6f),
-				"schema-2 optional anchor scene loads when its plugin is installed");
+			Check(s2->RequiresAnchor() && s2->anchorKeywords.size() == 1 && s2->anchorKeywords[0] == 0xFE01900Au &&
+				s2->anchorBaseForms.size() == 1 && s2->anchorBaseForms[0] == 0xFE019005u &&
+				approx(s2->AnchorOffsetFor(0xFE019005u).y, 2.6f),
+				"schema-2 optional anchor scene with optional keyword and single-object base loads when its plugin is installed");
 		} else {
 			Check(false, "anchor.deimog.s2 loads when SFBGS019.esm is present");
 		}
@@ -1027,6 +1087,8 @@ namespace
 		} else {
 			Check(false, "anchor.deimog.s1 loads when SFBGS019.esm is present");
 		}
+		Check(static_cast<bool>(reg.Find("anchor.partial.s1")),
+			"partially optional schema-1 graph scene loads cleanly once its optional plugin is installed");
 	}
 
 }
@@ -1041,17 +1103,17 @@ int main(int argc, char** argv)
 		auto& registry = OSF::Registry::ContentRegistry::GetSingleton();
 		std::unordered_map<std::string, RE::TESFormID> syntheticForms;
 		RE::TESFormID nextSyntheticId = 1;
-		registry.LoadAll([&](const std::string& ref, bool) -> OSF::Registry::ContentRegistry::AnchorLookupResult {
+		registry.LoadAll([&](const std::string& ref, bool) -> OSF::Util::FormRefResolution {
 			const auto parsed = OSF::Util::ParseFormRef(ref);
 			if (!parsed) {
-				return { OSF::Registry::ContentRegistry::AnchorLookupStatus::kMalformed, 0 };
+				return { OSF::Util::FormRefStatus::kMalformed, 0 };
 			}
 			const std::string key = OSF::Util::ToLower(parsed->plugin) + "|" + std::to_string(parsed->local);
 			auto [it, inserted] = syntheticForms.emplace(key, nextSyntheticId);
 			if (inserted) {
 				++nextSyntheticId;
 			}
-			return { OSF::Registry::ContentRegistry::AnchorLookupStatus::kResolved, it->second };
+			return { OSF::Util::FormRefStatus::kResolved, it->second };
 		});
 		const auto snapshot = registry.ReadSnapshot();
 		nlohmann::json report = { { "assetAvailabilityVerified", false }, { "nodes", snapshot->nodes.size() },

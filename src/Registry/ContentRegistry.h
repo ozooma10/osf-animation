@@ -6,6 +6,7 @@
 #include "Input/InputTypes.h"
 #include "Props/PropTypes.h"
 #include "API/OSFClipScene.h"
+#include "Util/FormRef.h"
 
 #include <algorithm>
 #include <atomic>
@@ -360,10 +361,10 @@ namespace OSF::Registry
 
 		// Non-empty = anchor-bound: starts only on a ref matching a base form or keyword (any-of).
 		// FormIDs re-resolved at use; a cached TESForm* can dangle (forms are destroyed when unheld).
-		std::vector<RE::TESFormID>                                         anchorKeywords;   // BGSKeyword ids
-		std::vector<RE::TESFormID>                                         anchorBaseForms;
-		Animation::ParticipantPlacement                                    anchorOffset{};
-		std::unordered_map<RE::TESFormID, Animation::ParticipantPlacement> anchorBaseOffsets;
+		std::vector<RE::TESFormID>                                             anchorKeywords;   // BGSKeyword ids
+		std::vector<RE::TESFormID>                                             anchorBaseForms;
+		Animation::ParticipantPlacement                                        anchorOffset{};
+		std::vector<std::pair<RE::TESFormID, Animation::ParticipantPlacement>> anchorBaseOffsets;
 
 		bool ShouldStripLegacyApparel(std::int32_t mode) const
 		{
@@ -373,8 +374,10 @@ namespace OSF::Registry
 		[[nodiscard]] Animation::ParticipantPlacement AnchorOffsetFor(RE::TESFormID a_baseFormId) const noexcept
 		{
 			if (a_baseFormId != 0) {
-				if (const auto it = anchorBaseOffsets.find(a_baseFormId); it != anchorBaseOffsets.end()) {
-					return it->second;
+				for (const auto& [formId, offset] : anchorBaseOffsets) {
+					if (formId == a_baseFormId) {
+						return offset;
+					}
 				}
 			}
 			return anchorOffset;
@@ -493,22 +496,7 @@ namespace OSF::Registry
 		// Pins one publication for multi-part public metadata reads during concurrent reloads.
 		std::shared_ptr<const ContentRegistrySnapshot> ReadSnapshot() const { return snapshot.load(); }
 
-		enum class AnchorLookupStatus : std::uint8_t
-		{
-			kResolved,
-			kMalformed,
-			kPluginNotLoaded,
-			kFormNotFound,
-			kWrongType,
-		};
-
-		struct AnchorLookupResult
-		{
-			AnchorLookupStatus status = AnchorLookupStatus::kMalformed;
-			RE::TESFormID      id = 0;
-		};
-
-		using AnchorFormResolver = std::function<AnchorLookupResult(const std::string& a_ref, bool a_keyword)>;
+		using AnchorFormResolver = std::function<Util::FormRefResolution(const std::string& a_ref, bool a_keyword)>;
 
 		// Bad scenes are skipped, logged, and recorded for LoadErrors(). Also runs on OSF.ReloadPacks().
 		// Empty resolver uses TESDataHandler + TESForm::LookupByID.

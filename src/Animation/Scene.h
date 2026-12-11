@@ -56,6 +56,7 @@ namespace OSF::Animation
 	{
 		float x = 0.0f, y = 0.0f, z = 0.0f;
 		float heading = 0.0f;  // radians, relative to anchor heading
+		bool operator==(const ParticipantPlacement&) const noexcept = default;
 	};
 	inline ParticipantPlacement AddPlacement(const ParticipantPlacement& a, const ParticipantPlacement& b)
 	{
