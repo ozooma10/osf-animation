@@ -4,7 +4,7 @@ SFSE plugin - the **engine** of **OSF**, a scene framework for Starfield (NAFSF 
 **content-neutral**: it provides policy *mechanisms* (control/camera lock, fade, equipment-strip,
 voice/sound, camera hold).
 
-The current release is **2.0.0**: motion schema 2 global nodes, scene ABI 2.0,
+The current release is **2.1.0**: motion schema 2 global nodes, scene ABI 2.0,
 services ABI 1.0, catalog schema 1 and compact provider input 1. The unpublished 1.5 baseline
 was superseded. Published 1.4 content and clients have a bounded boundary adapter; see
 `docs/V2_MIGRATION.md#published-14-compatibility` (asynchronous admission remains, live compatibility is unqualified). Use `docs/V2_MIGRATION.md` and `docs/internal/RELEASE_2.0.0_ACCEPTANCE.md` for the
@@ -179,8 +179,8 @@ Each entry: **system** (`path`) — role.
   OSF UI consumer. Native shown/hidden callbacks own browser lifetime; copied commands and
   pointer input drain on the frame queue with a generation check. Hide/world replacement
   invalidate pending work. `UIBridge` owns game behavior; document initialization replays data.
-  Engine-only installs have no UI requirement. Startup checks the OSF Settings release (1.3.0+)
-  and, when Browser is loaded, OSF UI 2.1.0+ with API 2.0. Affected hosts share one native
+  Engine-only installs have no UI requirement. Startup checks the OSF Settings release (1.3.1+)
+  and, when Browser is loaded, OSF UI 2.1.1+ with API 2.0. Affected hosts share one native
   gameplay HUD warning and are reported to Mod Issues when available.
 - **Derived clip library** (`extensions/browser/src/API/BrowserClipLibrary.*`) — Browser chooses
   inspection entries, stable IDs, emote exclusions and launch defaults. Core retains authored

@@ -2,6 +2,24 @@
 
 All notable changes to OSF Animation are documented here.
 
+## [2.1.0] - 2026-12-11
+
+### Requirements
+- Requires **OSF Settings 1.3.1+**.
+- The optional **OSF Animation Browser** component requires **OSF UI 2.1.1+** and matching **OSF Animation 2.1.0**.
+
+### Added
+- **Unified FOMOD release archive:** `OSF Animation Browser` (with Photo Mode poses plus optional vanilla/creature library and wheel emotes) is now packaged inside the single `OSF Animation` FOMOD installer instead of a separate archive. Remove any previous standalone Browser mod when upgrading.
+- **Scene schema additions (motion schema 2, backward-compatible):**
+  - `props.<id>.source.equippedArmor.excludeKeyword` (string or array) to exclude dual-keyword overlay items when resolving equipped armor props, plus preference for items with third-person worn models and world models.
+  - `roles[].equip` candidate lists (ordered fallback forms) and optional role `equip` entries, with improved diagnostics for unresolved required role equips.
+  - Per-clip `preserveBones` overrides (avoiding redundant mask rebuilds across stage switches when unchanged).
+
+### Fixed
+- **New Universe (Unity) and New Game world resets:** Handle `GameResetEvent` to tear down live world state, scenes, and persistence caches before world reset; re-register `OSF.*` Papyrus natives on every `GameVM` reconstruction (`BindEverythingToScript`); update CommonLibSF for packed `TESFormRefCount` deltas so retired-world forms release cleanly.
+- **SFSE plugin compatibility:** Removed hardcoded game-version pins, role-emitter prologue checks, and the requested-save `CALL5` target gate so hooks chain cleanly alongside other SFSE plugins.
+- Simplified fade-removal queueing in `Hook_AnimGraphUpdate` and switched condition evaluation to CommonLibSF's `ConditionCheckParams` / `TESConditionItem::next`.
+
 ## [2.0.0] - 2026-12-07
 
 This release includes the work previously planned as 1.5.0, which was superseded before

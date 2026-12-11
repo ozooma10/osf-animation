@@ -27,14 +27,14 @@ Key Features:
 
 - **SFSE**
 - **Address Library for SFSE Plugins**
-- **OSF Settings 1.3.0+** - owns engine settings, diagnostics, and hotkeys.
+- **OSF Settings 1.3.1+** - owns engine settings, diagnostics, and hotkeys.
 
 ### Optional
-- **OSF UI 2.1.0+** - required only if you select the optional **OSF Animation Browser** component during installation (provides the in-game browser and emote wheel). Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
+- **OSF UI 2.1.1+** - required only if you select the optional **OSF Animation Browser** component during installation (provides the in-game browser and emote wheel). Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
 
-## Installing or upgrading to 2.0.0
+## Installing or upgrading to 2.1.0
 
-Install **OSF Animation v2.0.0.zip** with MO2 or Vortex. The FOMOD installer always installs the core engine and lets you choose between **Engine + Animation Browser** (requires OSF UI 2.1.0+, includes Starfield's Photo Mode poses, with the full vanilla/creature library and wheel emotes as optional Step 2 content) or **Engine Only** (no OSF UI required).
+Install **OSF Animation v2.1.0.zip** with MO2 or Vortex. The FOMOD installer always installs the core engine and lets you choose between **Engine + Animation Browser** (requires OSF UI 2.1.1+, includes Starfield's Photo Mode poses, with the full vanilla/creature library and wheel emotes as optional Step 2 content) or **Engine Only** (no OSF UI required).
 If you previously installed a separate `OSF Animation Browser` mod, remove it when upgrading to the unified archive.
 
 To check playback with just the engine and its requirements, load a save and choose **OSF Settings → OSF Animation → Playback → Test Animation**. Return to gameplay to see your character cower for five seconds and receive a pass or fail notification. You can also run `cgf "OSF.Health"` from the console.

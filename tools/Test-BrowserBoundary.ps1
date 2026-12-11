@@ -46,10 +46,11 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
     }
     $coreSchema = Get-Content (Join-Path $repo 'dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json') -Raw | ConvertFrom-Json
     $browserSchema = Get-Content (Join-Path $repo 'extensions/browser/dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json') -Raw | ConvertFrom-Json
-    if ($coreSchema.dependencies.osfsettings -ne '1.3.0' -or $coreSchema.dependencies.PSObject.Properties['osfui'] -or
-        $browserSchema.dependencies.osfui -ne '2.1.0' -or $browserSchema.dependencies.osfsettings -ne $coreSchema.dependencies.osfsettings -or
-        $coreSchema.expectedSettingsVersion -ne '1.3.0' -or $browserSchema.expectedSettingsVersion -ne '1.3.0') {
-        throw 'Both components require Settings 1.3.0, also through expectedSettingsVersion for Settings 1.1 and older. Only Browser requires UI 2.1.0.'
+    if ($coreSchema.dependencies.osfsettings -ne '1.3.1' -or $coreSchema.dependencies.PSObject.Properties['osfui'] -or
+        $browserSchema.dependencies.osfui -ne '2.1.1' -or $browserSchema.dependencies.osfsettings -ne $coreSchema.dependencies.osfsettings -or
+        $browserSchema.dependencies.'osf.animation.engine' -ne $coreSchema.version -or $browserSchema.version -ne $coreSchema.version -or
+        $coreSchema.expectedSettingsVersion -ne '1.3.1' -or $browserSchema.expectedSettingsVersion -ne '1.3.1') {
+        throw 'Both components require Settings 1.3.1, also through expectedSettingsVersion for Settings 1.1 and older. Only Browser requires UI 2.1.1 and matching engine version.'
     }
     $coreKeys = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { if ($control.type -ne 'action') { $control.key } } })
     $browserKeys = @(foreach ($group in $browserSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })

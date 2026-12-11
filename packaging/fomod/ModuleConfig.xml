@@ -11,7 +11,7 @@
         <group name="Animation Browser" type="SelectExactlyOne">
           <plugins order="Explicit">
             <plugin name="Install OSF Animation Browser">
-              <description>Adds the in-game animation browser, emote wheel, and Starfield's Photo Mode poses. Requires OSF UI 2.1.0 or newer.</description>
+              <description>Adds the in-game animation browser, emote wheel, and Starfield's Photo Mode poses. Requires OSF UI 2.1.1 or newer.</description>
               <files><folder source="Browser" destination="" priority="1"/></files>
               <conditionFlags><flag name="InstallBrowser">On</flag></conditionFlags>
               <typeDescriptor><type name="Recommended"/></typeDescriptor>

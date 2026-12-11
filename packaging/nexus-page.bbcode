@@ -25,6 +25,14 @@ The engine supplies playback and scene execution. The installer lets you optiona
 [*]A [b]Papyrus API[/b] ([font=Courier New]OSF.*[/font]) for quest mods to drive scenes[/*]
 [/list]
 
+[center][size=4][b][color=#f08a24]NEW IN 2.1.0[/color][/b][/size][/center]
+[list]
+[*][b]Unified FOMOD installer.[/b] OSF Animation Browser, Photo Mode poses, and the optional vanilla/creature library and emote wheel packs now ship in one installer alongside the engine (skip the Browser for an engine-only install with no OSF UI requirement). Remove any previous separate Browser mod when upgrading.[/*]
+[*][b]New Universe (Unity) and New Game safety.[/b] Cleanly tears down live scenes and world state on [font=Courier New]GameResetEvent[/font], re-binds Papyrus natives on every [font=Courier New]GameVM[/font] rebuild, and fixes packed form refcount teardown.[/*]
+[*][b]Authoring additions.[/b] Added [font=Courier New]excludeKeyword[/font] and worn/world-model ranking for equipped-armor props, role [font=Courier New]equip[/font] candidate lists and optional equips, and per-clip [font=Courier New]preserveBones[/font].[/*]
+[*][b]Better SFSE plugin compatibility.[/b] Removed hardcoded game-version checks, prologue checks, and call-target gates so hooks chain cleanly alongside other SFSE plugins.[/*]
+[/list]
+
 [center][size=4][b][color=#f08a24]NEW IN 2.0.0[/color][/b][/size][/center]
 [list]
 [*][b]Overhauled scene orbit camera.[/b] Smooth lockstep orbit with wall/ceiling collision, Hold-RMB screen-space framing, bone-locked focus shifting (mouse/keyboard and gamepad D-pad), seamless MMB / R3 free-fly handoff and exit glides, smooth third-person and first-person exit handback, and camera options in OSF Settings (orbit sensitivity, smoothing presets, default distance, wall collision, seamless exit, and vertical look inversion).[/*]
@@ -32,7 +40,7 @@ The engine supplies playback and scene execution. The installer lets you optiona
 [*][b]Scene handoff and query matchmaking.[/b] Replace a scene for the same cast while keeping its handle, speed, anchor and restoration ownership, including role swaps. Native and Papyrus consumers can match tags with per-actor role constraints.[/*]
 [*][b]Configurable repetition and progression.[/b] Scene loop counts can read a game global with an authored fallback. Native consumers can hold eligible nodes past their timer/loop budget while animation and cues continue.[/*]
 [*][b]Save and camera recovery.[/b] Temporary scene equipment/input state is kept out of saves. Camera handback, loaded orbit recovery and background input handling have been corrected.[/*]
-[*][b]Modular engine and optional Browser installer.[/b] OSF Animation Browser now runs as its own isolated DLL against the public ABI, selectable right inside the OSF Animation 2.0.0 FOMOD alongside the optional vanilla library and emote wheel packs — or skip it for an engine-only install with no OSF UI requirement. Settings, hotkeys, the launcher, and Mod Issues now live in OSF Settings.[/*]
+[*][b]Modular engine and optional Browser installer.[/b] OSF Animation Browser runs as its own isolated DLL against the public ABI, selectable right inside the OSF Animation FOMOD alongside the optional vanilla library and emote wheel packs — or skip it for an engine-only install with no OSF UI requirement. Settings, hotkeys, the launcher, and Mod Issues now live in OSF Settings.[/*]
 [*][b]Partial-body animation masks.[/b] Scene roles can drive the upper body, arms, hands, or lower body while Starfield keeps locomotion running on the rest of the actor, with feathered seams and additive-mode support.[/*]
 [*][b]Scene-scoped render props.[/b] Authors can clone an equipped item or fixed form, attach it to an actor node, move it between roles or nodes, and destroy it at an authored handoff. OSF cleans up anything left when the scene ends or a save loads.[/*]
 [*][b]Held stages, frame-positioned tracks, and reusable prop definitions.[/b] Freeze a stage on a chosen pose, place cues/actions/sounds/camera changes by clip frame, and define shared props once per file.[/*]
@@ -46,10 +54,10 @@ The engine supplies playback and scene execution. The installer lets you optiona
 [/list]
 
 [center][img]https://staticdelivery.nexusmods.com/mods/4187/images/17457/17457-1782620464-2115394493.png[/img][/center]
-[b]Engine requirements:[/b] SFSE matching your Starfield version, [url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE[/url], and OSF Settings 1.3.0 or newer.
-[b]Optional Browser requirement:[/b] [url=https://www.nexusmods.com/starfield/mods/17711]OSF UI 2.1.0 or newer[/url] (needed only if you select the Animation Browser component in the installer). OSF UI renders the browser/wheel; OSF Settings owns engine preferences, hotkeys, the launcher, and Mod Issues. Configure Browser preferences inside the Browser.
+[b]Engine requirements:[/b] SFSE matching your Starfield version, [url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE[/url], and OSF Settings 1.3.1 or newer.
+[b]Optional Browser requirement:[/b] [url=https://www.nexusmods.com/starfield/mods/17711]OSF UI 2.1.1 or newer[/url] (needed only if you select the Animation Browser component in the installer). OSF UI renders the browser/wheel; OSF Settings owns engine preferences, hotkeys, the launcher, and Mod Issues. Configure Browser preferences inside the Browser.
 
-Install [b]OSF Animation v2.0.0.zip[/b] with MO2 or Vortex and choose whether to include the Animation Browser and optional library/emote content in the FOMOD installer. Then in-game:
+Install [b]OSF Animation v2.1.0.zip[/b] with MO2 or Vortex and choose whether to include the Animation Browser and optional library/emote content in the FOMOD installer. Then in-game:
 [list]
 [*]Open [b]OSF Animation Browser[/b] from the OSF Settings Launcher tab, pick something, and hit LAUNCH.[/*]
 [*]Bind the browser and wheel keys under [b]OSF Animation Browser[/b]. Both start unbound. Aim at an NPC before opening the wheel to emote them instead of yourself.[/*]

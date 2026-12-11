@@ -7,8 +7,8 @@
 
 namespace OSF::API::HostRequirements
 {
-	inline constexpr REL::Version kSettingsMinimum{ 1, 3, 0 };
-	inline constexpr REL::Version kUIMinimum{ 2, 1, 0 };
+	inline constexpr REL::Version kSettingsMinimum{ 1, 3, 1 };
+	inline constexpr REL::Version kUIMinimum{ 2, 1, 1 };
 
 	struct Host
 	{

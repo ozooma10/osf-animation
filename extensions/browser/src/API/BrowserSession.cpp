@@ -79,7 +79,7 @@ namespace OSF::API::BrowserSession
 			return false;
 		}
 		if (!g_views.Init()) {
-			Fail("Installed OSF UI does not provide API 2.0. Install a compatible OSF UI 2.1.0 or newer and restart Starfield.");
+			Fail("Installed OSF UI does not provide API 2.0. Install a compatible OSF UI 2.1.1 or newer and restart Starfield.");
 			return false;
 		}
 		if (!std::filesystem::is_regular_file(folder / "index.html", ec) || ec ||

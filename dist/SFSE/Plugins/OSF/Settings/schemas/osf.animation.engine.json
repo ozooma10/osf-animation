@@ -3,11 +3,11 @@
   "schemaVersion": 1,
   "title": "OSF Animation",
   "description": "Animation playback, scene runtime, and diagnostics. Playback keys are active only while a running scene grants that control.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "nexusModId": 17457,
-  "expectedSettingsVersion": "1.3.0",
+  "expectedSettingsVersion": "1.3.1",
   "dependencies": {
-    "osfsettings": "1.3.0"
+    "osfsettings": "1.3.1"
   },
   "hotkeys": {
     "advance": { "label": "Advance", "context": "Scene playback", "key": "keys.advance" },
