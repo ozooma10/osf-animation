@@ -21,6 +21,8 @@
 #include "RE/E/Events.h"
 #include "RE/IDs.h"
 #include "RE/IDs_VTABLE.h"
+#include "RE/N/NiSmartPointer.h"
+#include "RE/T/TESFormRefCount.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -406,6 +408,120 @@ int main()
 		g_saveLoadSource.Notify(exitDone);
 		Check(g_stopAllCalls == 1 && g_saveEnds == 0,
 			"exit save completion reverts world state directly without resuming mid-scene save state");
+	}
+
+	// 6. TESFormRefCount packed 21-bit refcount arithmetic must match Starfield 1.16.244
+	//    DecRefCount (ID 38742) and DecExternalRefCount (ID 38743), so repeated NiPointer
+	//    lifetimes never underflow the upper counters and prevent PlayerCharacter teardown at Unity.
+	{
+		struct FakeForm
+		{
+			alignas(RE::TESFormRefCount) std::byte storage[sizeof(RE::TESFormRefCount)]{};
+			bool destroyed{};
+
+			RE::TESFormRefCount& Counter() noexcept
+			{
+				return *reinterpret_cast<RE::TESFormRefCount*>(storage);
+			}
+			const RE::TESFormRefCount& Counter() const noexcept
+			{
+				return *reinterpret_cast<const RE::TESFormRefCount*>(storage);
+			}
+
+			std::uint64_t IncRefCount() const { return Counter().IncRefCount(); }
+			std::uint64_t IncExternalRefCount() const { return Counter().IncExternalRefCount(); }
+			std::uint64_t QRefCount() const { return Counter().QRefCount(); }
+			std::uint64_t QExternalRefCount() const { return Counter().QExternalRefCount(); }
+			std::uint64_t QTotalRefCount() const { return Counter().QTotalRefCount(); }
+
+			// Mirrors Starfield 1.16.244 TESForm::DecRefCount (0x140384600, ID 38742).
+			std::uint64_t DecRefCount()
+			{
+				REX::TAtomicRef rc{ Counter().refCount };
+				const auto afterStrong = rc.fetch_add(0xFFFFFFFFFFFFFFFFull) - 1ull;
+				if ((afterStrong & 0x1FFFFFull) == 0) {
+					rc.fetch_or(1ull << 42);
+				}
+				constexpr std::uint64_t kSubExtAndTotal = 0xFFFFF7FFFFE00000ull;
+				const auto after = rc.fetch_add(kSubExtAndTotal) + kSubExtAndTotal;
+				if (after == (1ull << 42)) {
+					destroyed = true;
+				}
+				return after;
+			}
+
+			// Mirrors Starfield 1.16.244 TESForm::DecExternalRefCount (0x1403846F0, ID 38743).
+			std::uint64_t DecExternalRefCount()
+			{
+				REX::TAtomicRef rc{ Counter().refCount };
+				rc.fetch_add(0xFFFFFFFFFFE00000ull);
+				constexpr std::uint64_t kSubTotal = 0xFFFFF80000000000ull;
+				const auto after = rc.fetch_add(kSubTotal) + kSubTotal;
+				if (after == (1ull << 42)) {
+					destroyed = true;
+				}
+				return after;
+			}
+		};
+
+		Check(RE::ID::TESForm::DecRefCount.id() == 38742, "TESForm::DecRefCount ID matches 1.16.244 (38742)");
+		Check(RE::ID::TESForm::DecExternalRefCount.id() == 38743, "TESForm::DecExternalRefCount ID matches 1.16.244 (38743)");
+
+		FakeForm player{};
+		player.Counter().refCount = 0;
+		player.IncRefCount();  // Engine singleton ref (CreatePlayer: +0x80000200001).
+		Check(player.Counter().refCount == 0x0000080000200001ull,
+			"IncRefCount increments strong, external, and total 21-bit counters");
+
+		for (int i = 0; i < 100; ++i) {
+			RE::NiPointer<FakeForm> a{ &player };
+			RE::NiPointer<FakeForm> b = a;
+			b.reset(&player);
+			a = std::move(b);
+			a.reset();
+		}
+		Check(!player.destroyed && player.Counter().refCount == 0x0000080000200001ull &&
+			  player.QRefCount() == 1 && player.QExternalRefCount() == 1 && player.QTotalRefCount() == 1,
+			"100 NiPointer lifetimes preserve exact packed TESFormRefCount without upper-counter underflow");
+
+		// External refcount pair also balances cleanly.
+		player.IncExternalRefCount();
+		Check(player.QRefCount() == 1 && player.QExternalRefCount() == 2 && player.QTotalRefCount() == 2,
+			"IncExternalRefCount increments external and total counters only");
+		player.DecExternalRefCount();
+		Check(!player.destroyed && player.Counter().refCount == 0x0000080000200001ull,
+			"DecExternalRefCount balances IncExternalRefCount");
+
+		// Final singleton DecRefCount (CreatePlayer at Unity) destroys the old form cleanly.
+		player.DecRefCount();
+		Check(player.destroyed && player.Counter().refCount == (1ull << 42),
+			"final engine DecRefCount destroys old PlayerCharacter cleanly once all plugin NiPointers release");
+
+		// NiPointer::reset attaches the new target before detaching the previous one.
+		struct OwnedNode
+		{
+			int        refs{ 0 };
+			OwnedNode* child{ nullptr };
+			bool       childAlive{ true };
+			void IncRefCount() { ++refs; }
+			void DecRefCount()
+			{
+				if (--refs == 0 && child) {
+					if (child->refs == 0) {
+						childAlive = false;
+					}
+				}
+			}
+		};
+		OwnedNode child{};
+		OwnedNode parent{};
+		parent.child = &child;
+		RE::NiPointer<OwnedNode> ptr{ &parent };
+		ptr.reset(&child);
+		Check(parent.childAlive && child.refs == 1 && parent.refs == 0,
+			"NiPointer::reset attaches replacement before detaching previous object");
+		ptr.reset();
+		Check(child.refs == 0, "NiPointer::reset releases replacement cleanly");
 	}
 
 	return Finish("WorldReset");
