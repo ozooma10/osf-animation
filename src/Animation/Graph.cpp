@@ -9,6 +9,7 @@
 
 #include "ozz/base/span.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -193,9 +194,8 @@ namespace OSF::Animation
 		const auto& slot = a_stage.participants[idx];
 		const bool  hadLivePlacement = participant.hasLiveScenePlacement;
 		const auto  prevPlacement = EffectiveScenePlacement();
-		static const std::vector<std::string> kNoPreservedBones;
 		SetPosePolicy(a_stage.poseModes[idx], a_stage.poseWeights[idx], a_roleName);
-		SetPreserveBones(idx < a_stage.preserveBones.size() ? a_stage.preserveBones[idx] : kNoPreservedBones);
+		SetPreserveBones(a_stage.preserveBones[idx]);
 		SetBoneMask(a_stage.masks[idx]);
 		SetAnimation(slot.skeleton, slot.anim, slot.file);
 		layer.blendDuration = a_stage.blendIn;
@@ -248,14 +248,30 @@ namespace OSF::Animation
 
 	void Graph::SetPreserveBones(const std::vector<std::string>& a_bones)
 	{
-		layer.preserveBones.clear();
-		layer.preserveBones.reserve(a_bones.size());
-		for (const auto& bone : a_bones) {
-			if (!bone.empty()) {
-				layer.preserveBones.emplace(ToLower(bone));
+		if (a_bones.empty()) {
+			if (layer.preserveBones.empty()) {
+				return;
 			}
+			layer.preserveBones.clear();
+			InvalidateBinding();
+			return;
 		}
 
+		std::vector<std::string> next;
+		next.reserve(a_bones.size());
+		for (const auto& bone : a_bones) {
+			if (!bone.empty()) {
+				next.push_back(ToLower(bone));
+			}
+		}
+		std::ranges::sort(next);
+		const auto [first, last] = std::ranges::unique(next);
+		next.erase(first, last);
+		if (next == layer.preserveBones) {
+			return;
+		}
+
+		layer.preserveBones = std::move(next);
 		// The binding is the write policy; rebuild even if the rig is unchanged.
 		InvalidateBinding();
 	}
@@ -342,7 +358,7 @@ namespace OSF::Animation
 			if (name && name[0] != '\0') {
 				auto& lowerName = rig.lowerNameScratch;
 				ToLower(name, lowerName);
-				if (layer.preserveBones.contains(lowerName)) {
+				if (std::ranges::binary_search(layer.preserveBones, lowerName)) {
 					skippedPreserved++;
 				} else if (layer.skeleton->IsNonBodyRigNode(lowerName)) {
 					skippedNonBody++;
@@ -506,7 +522,7 @@ namespace OSF::Animation
 			if (iter != jointMap.end() && entry.rigIndex < rig.cachedRigBoneCount) {
 				rig.rigIndexByJoint[iter->second] = entry.rigIndex;
 			}
-			if (layer.preserveBones.contains(lowerName)) {
+			if (std::ranges::binary_search(layer.preserveBones, lowerName)) {
 				skippedPreserved++;
 				continue;
 			}
@@ -600,7 +616,10 @@ namespace OSF::Animation
 		// fade lets scene-end facial/equipment rebuilds cache a half-OSF head pose (stuck on NPCs).
 		// Player and followActor scenes keep C_Head bound so it blends smoothly back to live look-at.
 		if (PoseMath::ShouldReleaseHeadOnFadeOut(anchored, isPlayer)) {
-			layer.preserveBones.emplace("c_head");
+			const auto it = std::ranges::lower_bound(layer.preserveBones, std::string_view{ "c_head" });
+			if (it == layer.preserveBones.end() || *it != "c_head") {
+				layer.preserveBones.emplace(it, "c_head");
+			}
 		}
 
 		BeginFadeOut();
