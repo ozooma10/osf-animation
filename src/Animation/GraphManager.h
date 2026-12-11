@@ -204,9 +204,10 @@ namespace OSF::Animation
 		// Game thread; returns the number of anchored NPCs updated.
 		std::size_t SetAnchoredNpcAnimationDriven(bool a_enabled);
 
-		// Called from Hook_AnimGraphUpdate under shared stateLock + the graph lock; follow-ups go to
-		// a_deferred and are flushed after both locks are released.
-		void QueueFadeRemovalIfDone(Graph& a_graph, std::vector<std::function<void()>>& a_deferred);
+		// Called from Hook_AnimGraphUpdate under shared stateLock + the graph lock; posts directly
+		// to the leaf frame queue (same lock order as QueuePlaybackEvents) so StopAll() + DiscardWorldTasks()
+		// cannot race a late keepAlive.
+		void QueueFadeRemovalIfDone(Graph& a_graph);
 		// Publishes to the frame queue under the session clock lock; callbacks run after the drain takes the batch.
 		void QueuePlaybackEvents(PlaybackSession& a_session);
 

@@ -1445,9 +1445,9 @@ namespace OSF::Animation
 		});
 	}
 
-	void GraphManager::QueueFadeRemovalIfDone(Graph& a_graph, std::vector<std::function<void()>>& a_deferred)
+	void GraphManager::QueueFadeRemovalIfDone(Graph& a_graph)
 	{
-		// Game thread (the hook holds stateLock shared); RemoveFadedGraph re-checks in case of a replay.
+		// Hook holds shared stateLock + graph stateLock; RemoveFadedGraph re-checks in case of a replay.
 		if (a_graph.participant.playbackSession || !a_graph.IsFadedOut() || a_graph.layer.removalQueued) {
 			return;
 		}
@@ -1455,7 +1455,7 @@ namespace OSF::Animation
 		REX::DEBUG("[Anim] fade-removal QUEUED for actor {:X}", a_graph.target ? a_graph.target->formID : 0);
 		RE::NiPointer<RE::TESObjectREFR> keepAlive{ a_graph.target };
 		const auto                       worldEpoch = _worldEpoch.load(std::memory_order_acquire);
-		a_deferred.emplace_back([keepAlive, worldEpoch]() {
+		Util::NativeMainThreadQueue::Post([keepAlive, worldEpoch]() {
 			auto& gm = GetSingleton();
 			if (gm._worldEpoch.load(std::memory_order_acquire) != worldEpoch) {
 				return;
@@ -1496,50 +1496,38 @@ namespace OSF::Animation
 		OSF_PROFILE_COUNTER("Anim.GraphUpdate.Hit", 1);
 		// Shared stateLock pins the map entry; bind by reference to skip a refcount RMW on this hot path.
 		auto& g = iter->second;
-		const auto updateEpoch = gm._worldEpoch.load(std::memory_order_acquire);
 
-		std::vector<std::function<void()>> deferred;
-		{
-			OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
-			if (refr == static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton())) {
-				const auto targetSkeleton = g->rig.targetSkeleton.load(std::memory_order_relaxed);
-				const auto expectedRoot = Util::ResolveActor3D(refr, targetSkeleton);
-				const auto* updateRoot = static_cast<const RE::NiAVObject*>(animMgr->rootNode);
-				if (targetSkeleton == SkeletonTarget::kFirstPerson) {
-					if (!expectedRoot || updateRoot != expectedRoot.get()) {
-						OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.MissingViewmodel", !expectedRoot);
-						OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.MissingManagerRoot", !updateRoot);
-						OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.BodyManager",
-							updateRoot && updateRoot == Util::ResolveActor3D(refr, SkeletonTarget::kThirdPerson).get());
-						return;
-					}
-				} else if (expectedRoot && updateRoot && updateRoot != expectedRoot.get()) {
+		OSF_PROFILE_LOCK(std::unique_lock, gl, "Lock.Graph.state", g->stateLock);
+		if (refr == static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton())) {
+			const auto targetSkeleton = g->rig.targetSkeleton.load(std::memory_order_relaxed);
+			const auto expectedRoot = Util::ResolveActor3D(refr, targetSkeleton);
+			const auto* updateRoot = static_cast<const RE::NiAVObject*>(animMgr->rootNode);
+			if (targetSkeleton == SkeletonTarget::kFirstPerson) {
+				if (!expectedRoot || updateRoot != expectedRoot.get()) {
+					OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.MissingViewmodel", !expectedRoot);
+					OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.MissingManagerRoot", !updateRoot);
+					OSF_PROFILE_COUNTER("Anim.FirstPersonUpdate.BodyManager",
+						updateRoot && updateRoot == Util::ResolveActor3D(refr, SkeletonTarget::kThirdPerson).get());
 					return;
 				}
+			} else if (expectedRoot && updateRoot && updateRoot != expectedRoot.get()) {
+				return;
 			}
-			{
-				OSF_PROFILE_SCOPE("Anim.GraphUpdate.Sample");
-				g->Sample(Hooks::PlaybackDelta(*a_updateData), a_this);
-				if (g->IsFirstPerson()) {
-					gm.activeFirstPersonFadeNode.store(g->FadeStampTarget(), std::memory_order_relaxed);
-				}
+		}
+		{
+			OSF_PROFILE_SCOPE("Anim.GraphUpdate.Sample");
+			g->Sample(Hooks::PlaybackDelta(*a_updateData), a_this);
+			if (g->IsFirstPerson()) {
+				gm.activeFirstPersonFadeNode.store(g->FadeStampTarget(), std::memory_order_relaxed);
 			}
+		}
 
-			// Publish earned marks and their scene boundary in clock order across participant jobs.
-			{
-				OSF_PROFILE_SCOPE("Anim.GraphUpdate.Queue");
-				if (auto* session = g->participant.playbackSession) gm.QueuePlaybackEvents(*session);
-				gm.QueueFadeRemovalIfDone(*g, deferred);
-			}
+		// Publish earned marks and their scene boundary in clock order across participant jobs.
+		{
+			OSF_PROFILE_SCOPE("Anim.GraphUpdate.Queue");
+			if (auto* session = g->participant.playbackSession) gm.QueuePlaybackEvents(*session);
+			gm.QueueFadeRemovalIfDone(*g);
 		}
-		// Flush under shared stateLock (same leaf lock order as QueuePlaybackEvents) when epoch is
-		// still current, so StopAll()'s unique stateLock + DiscardWorldTasks() cannot race a late keepAlive.
-		if (!deferred.empty() && gm._worldEpoch.load(std::memory_order_acquire) == updateEpoch) {
-			OSF_PROFILE_SCOPE("Anim.GraphUpdate.Flush");
-			FlushDeferredTasks(deferred);
-		}
-		// Release any unflushed keepAlive NiPointers while shared stateLock still pins g->target.
-		deferred.clear();
 	}
 
 	uint64_t GraphManager::Hook_ModelNodeUpdate(
