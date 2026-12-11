@@ -619,12 +619,15 @@ namespace
 
 		using OSF::Props::EquippedArmorCandidate;
 		using OSF::Props::EquippedArmorCandidateRank;
-		Check(EquippedArmorCandidateRank({ .matchesKeyword = false, .matchesExclude = false, .hasWorldModel = true }) == -1,
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = false, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = true }) == -1,
 			"non-matching equipped armor candidate is ineligible");
-		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = true, .hasWorldModel = true }) == -1,
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = true, .hasWorldModel = true, .hasWornModel = true }) == -1,
 			"excluded equipped armor candidate (e.g. dual-keyword shield/integrated suit) is ineligible");
-		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true }) >
-			EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = false }),
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = true }) >
+			EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = false }),
+			"equipped armor with a third-person worn model outranks a first-person-only visor/overlay carrying a world model");
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = false }) >
+			EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = false, .hasWornModel = false }),
 			"equipped armor candidate with a world model outranks an invisible overlay without one");
 	}
 

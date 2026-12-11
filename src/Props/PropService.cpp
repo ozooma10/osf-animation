@@ -5,6 +5,7 @@
 #include "Util/FormRef.h"
 #include "Util/SceneGraph.h"
 
+#include "RE/T/TESObjectARMA.h"
 #include "RE/T/TESObjectARMO.h"
 
 #include <cmath>
@@ -73,6 +74,21 @@ namespace OSF::Props
 				return false;
 			};
 
+			const auto hasWornModel = [](const ::RE::TESObjectARMO& a_armor) {
+				for (const auto& entry : a_armor.modelArray) {
+					const auto* addon = entry.armorAddon;
+					if (!addon) {
+						continue;
+					}
+					const char* male = addon->bipedModel[0].model.c_str();
+					const char* female = addon->bipedModel[1].model.c_str();
+					if ((male && *male) || (female && *female)) {
+						return true;
+					}
+				}
+				return false;
+			};
+
 			::RE::TESBoundObject* result = nullptr;
 			int bestRank = -1;
 			a_actor->ForEachEquippedItem([&](const ::RE::BGSInventoryItem& a_item) {
@@ -81,10 +97,12 @@ namespace OSF::Props
 				if (!armor) {
 					return ::RE::BSContainer::ForEachResult::kContinue;
 				}
+				const bool hasWorld = hasWorldModel(*armor);
 				const int rank = EquippedArmorCandidateRank({
 					.matchesKeyword = hasAny(*armor, keywords),
 					.matchesExclude = !excludeKeywords.empty() && hasAny(*armor, excludeKeywords),
-					.hasWorldModel = hasWorldModel(*armor)
+					.hasWorldModel = hasWorld,
+					.hasWornModel = hasWorld && hasWornModel(*armor)
 				});
 				if (rank > bestRank) {
 					bestRank = rank;
