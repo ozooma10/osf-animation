@@ -68,17 +68,27 @@ function Test-ReleasePapyrus([string]$Repository) {
 }
 
 function Write-ReleaseArchive([string]$Stage, [string]$Archive, $BuildReceipt, [string]$ResultPath, [string]$Repository) {
+    $receipts = @($BuildReceipt | Where-Object { $null -ne $_ })
+    if (-not $receipts.Count) { throw 'Release archive requires at least one build receipt.' }
+    if (@($receipts | ForEach-Object { $_.kind } | Sort-Object -Unique).Count -ne $receipts.Count) {
+        throw 'Duplicate build receipt kinds.'
+    }
+    if (@($receipts | ForEach-Object { $_.source.sha256 } | Sort-Object -Unique).Count -ne 1) {
+        throw 'Build receipts do not share the same source fingerprint.'
+    }
     $files = @(Get-ReleaseFileHashes $Stage)
     foreach ($file in $files) {
         if (Test-ReleaseForbiddenEntry $file.path) { throw "Forbidden release entry: $($file.path)" }
     }
-    foreach ($file in $BuildReceipt.files) {
-        $relative = if ($BuildReceipt.kind -eq 'engine') { "Core/SFSE/Plugins/$($file.path)" }
-            elseif ($file.path -ceq 'windows/x64/releasedbg/OSF Animation Browser.dll') { 'Browser/SFSE/Plugins/OSF Animation Browser.dll' }
-            else { 'Browser/' + $file.path.Substring('osfui-animation-browser/'.Length) }
-        if ($BuildReceipt.kind -eq 'engine' -and $file.path -eq 'OSF Animation.pdb' -and -not (Test-Path (Join-Path $Stage $relative))) { continue }
-        $staged = @($files | Where-Object path -CEQ $relative)
-        if ($staged.Count -ne 1 -or $staged[0].sha256 -cne $file.sha256) { throw "Staged build artifact mismatch: $relative" }
+    foreach ($receipt in $receipts) {
+        foreach ($file in $receipt.files) {
+            $relative = if ($receipt.kind -eq 'engine') { "Core/SFSE/Plugins/$($file.path)" }
+                elseif ($file.path -ceq 'windows/x64/releasedbg/OSF Animation Browser.dll') { 'Browser/SFSE/Plugins/OSF Animation Browser.dll' }
+                else { 'Browser/' + $file.path.Substring('osfui-animation-browser/'.Length) }
+            if ($receipt.kind -eq 'engine' -and $file.path -eq 'OSF Animation.pdb' -and -not (Test-Path (Join-Path $Stage $relative))) { continue }
+            $staged = @($files | Where-Object path -CEQ $relative)
+            if ($staged.Count -ne 1 -or $staged[0].sha256 -cne $file.sha256) { throw "Staged build artifact mismatch: $relative" }
+        }
     }
     $partial = $Archive + '.partial'
     if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
@@ -92,11 +102,18 @@ function Write-ReleaseArchive([string]$Stage, [string]$Archive, $BuildReceipt, [
         }
     } finally { $zip.Dispose() }
     Test-ReleaseZipPayload $partial $files
-    $current = Test-ReleaseBuildReceipt $Repository $BuildReceipt.kind
-    if ($current.source.sha256 -cne $BuildReceipt.source.sha256) { throw 'Source changed during packaging.' }
+    foreach ($receipt in $receipts) {
+        $current = Test-ReleaseBuildReceipt $Repository $receipt.kind
+        if ($current.source.sha256 -cne $receipt.source.sha256) { throw 'Source changed during packaging.' }
+    }
     Move-Item -LiteralPath $partial -Destination $Archive -Force
     $hash = (Get-FileHash -LiteralPath $Archive).Hash
-    $manifest = @{ schemaVersion=1; archive=[IO.Path]::GetFullPath($Archive); sha256=$hash; build=$BuildReceipt; files=$files }
+    $buildField = if ($receipts.Count -eq 1) { $receipts[0] } else {
+        $byKind = [ordered]@{}
+        foreach ($receipt in $receipts) { $byKind[$receipt.kind] = $receipt }
+        $byKind
+    }
+    $manifest = @{ schemaVersion=1; archive=[IO.Path]::GetFullPath($Archive); sha256=$hash; build=$buildField; files=$files }
     $manifestPath = $Archive + '.manifest.json'
     $manifest | ConvertTo-Json -Depth 25 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
     "$hash  $([IO.Path]::GetFileName($Archive))" | Set-Content -LiteralPath ($Archive + '.sha256') -Encoding utf8NoBOM

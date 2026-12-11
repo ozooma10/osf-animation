@@ -154,7 +154,7 @@ try {
     Add-Content -LiteralPath $casePath -Value ' '
     Reject { Test-SmokeRuntimeReceipt $receipt @('live') 'SOURCE' 'DLL' $start $finish } 'Changed evidence passed.'
 
-    # Two archives isn't enough: each distinct product must exist.
+    # Single unified archive must carry isolated Core, Browser, and content payloads.
     function New-TestArchive([string]$Path, [string[]]$Names) {
         $archive = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
         try {
@@ -164,26 +164,38 @@ try {
             }
         } finally { $archive.Dispose() }
     }
-    $engineEntries = @('Core/SFSE/Plugins/OSF Animation.dll','Core/Scripts/OSF.pex','Core/Scripts/OSFTypes.pex',
-        'Core/Scripts/OSFAdvanced.pex','Core/OSF/internal.osf.json','Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json','fomod/ModuleConfig.xml')
-    $browserEntries = @('Browser/SFSE/Plugins/OSF Animation Browser.dll','Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
+    $releaseEntries = @('Core/SFSE/Plugins/OSF Animation.dll','Core/Scripts/OSF.pex','Core/Scripts/OSFTypes.pex',
+        'Core/Scripts/OSFAdvanced.pex','Core/OSF/internal.osf.json','Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json',
+        'Browser/SFSE/Plugins/OSF Animation Browser.dll','Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
         'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/manifest.json','Browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json',
         'Browser/OSF/vanilla/vanilla-photomode.osf.json','Immersion/OSF/immersion/emotes.osf.json','fomod/ModuleConfig.xml')
     $archiveHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('fixture')))
     $validArchives = Join-Path $scratch 'valid-archives'
     [IO.Directory]::CreateDirectory($validArchives) | Out-Null
-    New-TestArchive (Join-Path $validArchives 'OSF Animation v1.zip') $engineEntries
-    New-TestArchive (Join-Path $validArchives 'OSF Animation Browser v1.zip') $browserEntries
-    Test-SmokeArchives $validArchives $archiveHash
+    New-TestArchive (Join-Path $validArchives 'OSF Animation v1.zip') $releaseEntries
+    Test-SmokeArchives $validArchives $archiveHash $archiveHash
     $checks++
-    foreach ($product in @('OSF Animation','OSF Animation Browser')) {
-        $duplicates = Join-Path $scratch ('duplicate-' + $product)
-        [IO.Directory]::CreateDirectory($duplicates) | Out-Null
-        foreach ($version in @(1,2)) {
-            Copy-Item -LiteralPath (Join-Path $validArchives "$product v1.zip") -Destination (Join-Path $duplicates "$product v$version.zip")
-        }
-        Reject { Test-SmokeArchives $duplicates $archiveHash } "Two $product archives passed."
-    }
+    Reject { Test-SmokeArchives $validArchives 'WRONG' $archiveHash } 'Wrong engine DLL hash passed.'
+    Reject { Test-SmokeArchives $validArchives $archiveHash 'WRONG' } 'Wrong browser DLL hash passed.'
+    $duplicates = Join-Path $scratch 'duplicate-release'
+    [IO.Directory]::CreateDirectory($duplicates) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $validArchives 'OSF Animation v1.zip') -Destination (Join-Path $duplicates 'OSF Animation v1.zip')
+    Copy-Item -LiteralPath (Join-Path $validArchives 'OSF Animation v1.zip') -Destination (Join-Path $duplicates 'OSF Animation v2.zip')
+    Reject { Test-SmokeArchives $duplicates $archiveHash $archiveHash } 'Two release archives passed.'
+    $strayBrowser = Join-Path $scratch 'stray-browser'
+    [IO.Directory]::CreateDirectory($strayBrowser) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $validArchives 'OSF Animation v1.zip') -Destination (Join-Path $strayBrowser 'OSF Animation v1.zip')
+    Copy-Item -LiteralPath (Join-Path $validArchives 'OSF Animation v1.zip') -Destination (Join-Path $strayBrowser 'OSF Animation Browser v1.zip')
+    Reject { Test-SmokeArchives $strayBrowser $archiveHash $archiveHash } 'Stray second archive passed.'
+    $coreLeak = Join-Path $scratch 'core-leak'
+    [IO.Directory]::CreateDirectory($coreLeak) | Out-Null
+    New-TestArchive (Join-Path $coreLeak 'OSF Animation v1.zip') ($releaseEntries + @('Core/SFSE/Plugins/OSF Animation Browser.dll'))
+    Reject { Test-SmokeArchives $coreLeak $archiveHash $archiveHash } 'Browser DLL leaked into Core passed.'
+    $browserLeak = Join-Path $scratch 'browser-leak'
+    [IO.Directory]::CreateDirectory($browserLeak) | Out-Null
+    New-TestArchive (Join-Path $browserLeak 'OSF Animation v1.zip') ($releaseEntries + @('Browser/Scripts/OSF.pex'))
+    Reject { Test-SmokeArchives $browserLeak $archiveHash $archiveHash } 'Papyrus leaked into Browser passed.'
+
     $installArchives = Join-Path $scratch 'install-archives'
     [IO.Directory]::CreateDirectory($installArchives) | Out-Null
     function New-InstallArchive([string]$Path, $Entries) {
@@ -193,39 +205,48 @@ try {
             try { $writer.Write($Entries[$key]) } finally { $writer.Dispose() }
         } } finally { $zip.Dispose() }
     }
-    $engineInstall = Join-Path $installArchives 'OSF Animation v1.zip'
-    $browserInstall = Join-Path $installArchives 'OSF Animation Browser v1.zip'
-    $enginePayload = @{'Core/SFSE/Plugins/engine.dll'='engine';'fomod/ModuleConfig.xml'='<config><requiredInstallFiles><folder source="Core" destination=""/></requiredInstallFiles></config>'}
-    $browserPayload = @{'Browser/SFSE/Plugins/browser.dll'='browser';'Library/OSF/vanilla/library.json'='library';'Immersion/OSF/immersion/emotes.json'='emotes';
-        'fomod/ModuleConfig.xml'='<config><requiredInstallFiles><folder source="Browser" destination=""/></requiredInstallFiles><installSteps><installStep><optionalFileGroups><group type="SelectExactlyOne"><plugins><plugin><files><folder source="Library" destination=""/></files></plugin><plugin/></plugins></group><group type="SelectExactlyOne"><plugins><plugin><files><folder source="Immersion" destination=""/></files></plugin><plugin/></plugins></group></optionalFileGroups></installStep></installSteps></config>'}
-    New-InstallArchive $engineInstall $enginePayload
-    New-InstallArchive $browserInstall $browserPayload
+    $releaseInstall = Join-Path $installArchives 'OSF Animation v1.zip'
+    $validConfig = '<config><requiredInstallFiles><folder source="Core" destination=""/></requiredInstallFiles><installSteps><installStep name="Components"><optionalFileGroups><group type="SelectExactlyOne"><plugins><plugin><files><folder source="Browser" destination=""/></files><conditionFlags><flag name="InstallBrowser">On</flag></conditionFlags></plugin><plugin><conditionFlags><flag name="InstallBrowser">Off</flag></conditionFlags></plugin></plugins></group></optionalFileGroups></installStep><installStep name="Browser Content"><visible><flagDependency flag="InstallBrowser" value="On"/></visible><optionalFileGroups><group type="SelectExactlyOne"><plugins><plugin><files><folder source="Library" destination=""/></files></plugin><plugin/></plugins></group><group type="SelectExactlyOne"><plugins><plugin><files><folder source="Immersion" destination=""/></files></plugin><plugin/></plugins></group></optionalFileGroups></installStep></installSteps></config>'
+    $releasePayload = @{
+        'Core/SFSE/Plugins/engine.dll'='engine'
+        'Browser/SFSE/Plugins/browser.dll'='browser'
+        'Library/OSF/vanilla/library.json'='library'
+        'Immersion/OSF/immersion/emotes.json'='emotes'
+        'fomod/ModuleConfig.xml'=$validConfig
+    }
+    New-InstallArchive $releaseInstall $releasePayload
     $installRoot = Join-Path $scratch 'install-test'
     $installed = @(Test-SmokeInstall $installArchives $installRoot)
-    Check ($installed.Count -eq 5 -and $installed[0].payloadFiles -eq 1 -and $installed[4].payloadFiles -eq 4) 'Installer choices did not produce the correct layouts.'
+    Check ($installed.Count -eq 5 -and $installed[0].payloadFiles -eq 1 -and $installed[1].payloadFiles -eq 2 -and $installed[4].payloadFiles -eq 4) 'Installer choices did not produce the correct layouts.'
+    Check (-not (Test-Path (Join-Path $installRoot 'engine-only/SFSE/Plugins/browser.dll'))) 'Engine-only install included browser.'
     Check (-not (Test-Path (Join-Path $installRoot 'browser-minimal/OSF/vanilla/library.json'))) 'Skipped library was installed.'
     Reject { Test-SmokeInstall $installArchives $installRoot } 'Existing install evidence was overwritten.'
-    Remove-Item -LiteralPath $browserInstall
-    $validConfig = $browserPayload['fomod/ModuleConfig.xml']
-    $browserPayload['fomod/ModuleConfig.xml']='<config><requiredInstallFiles><folder source="Browser" destination=""/><folder source="Library" destination=""/><folder source="Immersion" destination=""/></requiredInstallFiles></config>'
-    New-InstallArchive $browserInstall $browserPayload
-    Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'required-library') } 'Required content was incorrectly treated as skippable.'
-    Remove-Item -LiteralPath $browserInstall
-    $browserPayload['fomod/ModuleConfig.xml']=$validConfig
-    $browserPayload['Browser/SFSE/Plugins/engine.dll']='clobber engine'
-    New-InstallArchive $browserInstall $browserPayload
-    Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'collision-install') } 'Cross-product file collision passed.'
-    Remove-Item -LiteralPath $browserInstall
-    $browserPayload.Remove('Browser/SFSE/Plugins/engine.dll')
-    New-InstallArchive $browserInstall $browserPayload
-    Remove-Item -LiteralPath $engineInstall
-    $enginePayload['Core/../escape.txt']='bad'
-    New-InstallArchive $engineInstall $enginePayload
+    Remove-Item -LiteralPath $releaseInstall
+    $releasePayload['fomod/ModuleConfig.xml']='<config><requiredInstallFiles><folder source="Core" destination=""/><folder source="Browser" destination=""/><folder source="Library" destination=""/><folder source="Immersion" destination=""/></requiredInstallFiles></config>'
+    New-InstallArchive $releaseInstall $releasePayload
+    Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'required-browser') } 'Required browser/content was incorrectly treated as skippable.'
+    Remove-Item -LiteralPath $releaseInstall
+    $releasePayload['fomod/ModuleConfig.xml'] = $validConfig.Replace('<visible><flagDependency flag="InstallBrowser" value="On"/></visible>','')
+    New-InstallArchive $releaseInstall $releasePayload
+    Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'ungated-content') } 'Ungated Browser Content step passed.'
+    Remove-Item -LiteralPath $releaseInstall
+    $releasePayload['fomod/ModuleConfig.xml'] = $validConfig.Replace('<flagDependency flag="InstallBrowser" value="On"/>','<flagDependency flag="OtherFlag" value="On"/>')
+    New-InstallArchive $releaseInstall $releasePayload
+    Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'mismatched-flag') } 'Mismatched Browser visibility flag passed.'
+    Remove-Item -LiteralPath $releaseInstall
+    $releasePayload['fomod/ModuleConfig.xml']=$validConfig
+    $releasePayload['Browser/SFSE/Plugins/engine.dll']='clobber engine'
+    New-InstallArchive $releaseInstall $releasePayload
+    Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'collision-install') } 'Cross-component file collision passed.'
+    Remove-Item -LiteralPath $releaseInstall
+    $releasePayload.Remove('Browser/SFSE/Plugins/engine.dll')
+    $releasePayload['Core/../escape.txt']='bad'
+    New-InstallArchive $releaseInstall $releasePayload
     Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'unsafe-install') } 'Archive traversal passed install validation.'
-    Remove-Item -LiteralPath $engineInstall
-    $enginePayload.Remove('Core/../escape.txt')
-    $enginePayload['Core/OSF/clip-durations.json']='bad'
-    New-InstallArchive $engineInstall $enginePayload
+    Remove-Item -LiteralPath $releaseInstall
+    $releasePayload.Remove('Core/../escape.txt')
+    $releasePayload['Core/OSF/clip-durations.json']='bad'
+    New-InstallArchive $releaseInstall $releasePayload
     Reject { Test-SmokeInstall $installArchives (Join-Path $scratch 'clobber-install') } 'Packaged player state passed install validation.'
 
     # Fingerprints must include actual dirty/untracked contents, not just HEAD.

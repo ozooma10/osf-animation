@@ -318,45 +318,71 @@ function Test-SmokeCoverage($Coverage, [string[]]$NativeTargets, [string[]]$Runt
     }
 }
 
-function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash) {
+function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash, [string]$ExpectedBrowserDllHash = '') {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archives = @(Get-ChildItem -LiteralPath $Directory -Filter '*.zip' -File)
-    if ($archives.Count -ne 2 -or
-        @($archives | Where-Object Name -cmatch '^OSF Animation v.+\.zip$').Count -ne 1 -or
-        @($archives | Where-Object Name -cmatch '^OSF Animation Browser v.+\.zip$').Count -ne 1) {
-        throw '[failed] Expected exactly one fresh engine archive and one fresh browser archive.'
+    if ($archives.Count -ne 1 -or
+        @($archives | Where-Object Name -cmatch '^OSF Animation v.+\.zip$').Count -ne 1) {
+        throw '[failed] Expected exactly one fresh OSF Animation release archive.'
     }
-    foreach ($file in $archives) {
-        $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
-        try {
-            $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
-            if (@($names | Where-Object { $_ -like '*/schemas/osf.animation.json' -or $_ -like '*/schemas/osf.animation.align.json' }).Count) {
-                throw '[failed] Obsolete settings schema leaked into archive.'
-            }
-            if (@($names | Where-Object { Test-ReleaseForbiddenEntry $_ }).Count) {
-                throw "[failed] Development or player-state payload leaked into $($file.Name)."
-            }
-            $engine = $file.Name -notlike 'OSF Animation Browser*'
-            $required = if ($engine) { @('Core/SFSE/Plugins/OSF Animation.dll','Core/Scripts/OSF.pex',
-                'Core/Scripts/OSFTypes.pex','Core/Scripts/OSFAdvanced.pex','Core/OSF/internal.osf.json',
-                'Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json','fomod/ModuleConfig.xml') }
-                else { @('Browser/SFSE/Plugins/OSF Animation Browser.dll','Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
-                    'Browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json',
-                    'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/manifest.json',
-                    'Browser/OSF/vanilla/vanilla-photomode.osf.json','Immersion/OSF/immersion/emotes.osf.json','fomod/ModuleConfig.xml') }
-            foreach ($name in $required) { if ($name -cnotin $names) { throw "[failed] Archive is missing $name." } }
-            if ($engine) {
-                if (@($names | Where-Object { $_ -like '*UI/views/*' -or $_ -like '*OSF Animation Browser.dll' -or $_ -like '*/schemas/osf.animation.browser.json' }).Count) { throw '[failed] Browser leaked into engine archive.' }
-                $entry = @($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'Core/SFSE/Plugins/OSF Animation.dll' })[0]
-                $stream = $entry.Open()
-                try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
-                finally { $stream.Dispose() }
-                if ($hash -cne $ExpectedDllHash) { throw '[failed] Engine archive contains a different DLL from the production build.' }
-            } elseif (@($names | Where-Object { ($_ -like '*.dll' -and $_ -cne 'Browser/SFSE/Plugins/OSF Animation Browser.dll') -or $_ -like '*.pex' }).Count) {
-                throw '[failed] Engine or foreign native payload leaked into browser addon.'
-            }
-        } finally { $zip.Dispose() }
-    }
+    $file = $archives[0]
+    $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+    try {
+        $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
+        if (@($names | Where-Object { $_ -like '*/schemas/osf.animation.json' -or $_ -like '*/schemas/osf.animation.align.json' }).Count) {
+            throw '[failed] Obsolete settings schema leaked into archive.'
+        }
+        if (@($names | Where-Object { Test-ReleaseForbiddenEntry $_ }).Count) {
+            throw "[failed] Development or player-state payload leaked into $($file.Name)."
+        }
+        $required = @(
+            'Core/SFSE/Plugins/OSF Animation.dll',
+            'Core/Scripts/OSF.pex', 'Core/Scripts/OSFTypes.pex', 'Core/Scripts/OSFAdvanced.pex',
+            'Core/OSF/internal.osf.json',
+            'Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json',
+            'Browser/SFSE/Plugins/OSF Animation Browser.dll',
+            'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
+            'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/manifest.json',
+            'Browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json',
+            'Browser/OSF/vanilla/vanilla-photomode.osf.json',
+            'Immersion/OSF/immersion/emotes.osf.json',
+            'fomod/ModuleConfig.xml'
+        )
+        foreach ($name in $required) { if ($name -cnotin $names) { throw "[failed] Archive is missing $name." } }
+        if (@($names | Where-Object {
+            $_.StartsWith('Core/', [StringComparison]::Ordinal) -and (
+                $_ -like '*UI/views/*' -or $_ -like '*OSF Animation Browser.dll' -or $_ -like '*/schemas/osf.animation.browser.json' -or
+                ($_ -like '*.dll' -and $_ -cne 'Core/SFSE/Plugins/OSF Animation.dll')
+            )
+        }).Count) {
+            throw '[failed] Browser or foreign payload leaked into Core FOMOD folder.'
+        }
+        if (@($names | Where-Object {
+            $_.StartsWith('Browser/', [StringComparison]::Ordinal) -and (
+                ($_ -like '*.dll' -and $_ -cne 'Browser/SFSE/Plugins/OSF Animation Browser.dll') -or $_ -like '*.pex'
+            )
+        }).Count) {
+            throw '[failed] Engine or foreign native payload leaked into Browser FOMOD folder.'
+        }
+        if (@($names | Where-Object {
+            ($_.StartsWith('Library/', [StringComparison]::Ordinal) -or $_.StartsWith('Immersion/', [StringComparison]::Ordinal)) -and
+            ($_ -like '*.dll' -or $_ -like '*.pex')
+        }).Count) {
+            throw '[failed] Native or Papyrus payload leaked into content FOMOD folder.'
+        }
+        $entry = @($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'Core/SFSE/Plugins/OSF Animation.dll' })[0]
+        $stream = $entry.Open()
+        try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+        finally { $stream.Dispose() }
+        if ($hash -cne $ExpectedDllHash) { throw '[failed] Archive contains a different engine DLL from the production build.' }
+        if ($ExpectedBrowserDllHash) {
+            $browserEntry = @($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'Browser/SFSE/Plugins/OSF Animation Browser.dll' })[0]
+            $browserStream = $browserEntry.Open()
+            try { $browserHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($browserStream)) }
+            finally { $browserStream.Dispose() }
+            if ($browserHash -cne $ExpectedBrowserDllHash) { throw '[failed] Archive contains a different browser DLL from the production build.' }
+        }
+    } finally { $zip.Dispose() }
 }
 
 # Exercise the installer folder choices and repeated payload overlays in a fresh
@@ -364,13 +390,14 @@ function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash) {
 function Test-SmokeInstall([string]$ArchiveDirectory, [string]$Destination) {
     if (Test-Path -LiteralPath $Destination) { throw '[blocked] Install test requires a fresh destination.' }
     $archives = @(Get-ChildItem -LiteralPath $ArchiveDirectory -Filter '*.zip' -File)
-    $engine = @($archives | Where-Object Name -cmatch '^OSF Animation v.+\.zip$')
-    $browser = @($archives | Where-Object Name -cmatch '^OSF Animation Browser v.+\.zip$')
-    if ($engine.Count -ne 1 -or $browser.Count -ne 1) { throw '[failed] Install test needs both product archives.' }
+    $release = @($archives | Where-Object Name -cmatch '^OSF Animation v.+\.zip$')
+    if ($archives.Count -ne 1 -or $release.Count -ne 1) { throw '[failed] Install test needs exactly one OSF Animation release archive.' }
     $variants = @(
-        @{name='engine-only';roots=@()}, @{name='browser-minimal';roots=@('Browser')},
-        @{name='browser-library';roots=@('Browser','Library')}, @{name='browser-emotes';roots=@('Browser','Immersion')},
-        @{name='browser-all';roots=@('Browser','Library','Immersion')})
+        @{name='engine-only';roots=@('Core')},
+        @{name='browser-minimal';roots=@('Core','Browser')},
+        @{name='browser-library';roots=@('Core','Browser','Library')},
+        @{name='browser-emotes';roots=@('Core','Browser','Immersion')},
+        @{name='browser-all';roots=@('Core','Browser','Library','Immersion')})
     foreach ($variant in $variants) {
         $root = [IO.Path]::GetFullPath((Join-Path $Destination $variant.name))
         $prefix = $root.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
@@ -384,59 +411,92 @@ function Test-SmokeInstall([string]$ArchiveDirectory, [string]$Destination) {
         $expected = @{}
         foreach ($pass in 1..2) {
             $written = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            foreach ($product in @(@{file=$engine[0];roots=@('Core')},@{file=$browser[0];roots=$variant.roots})) {
-                if (-not $product.roots.Count) { continue }
-                $zip = [IO.Compression.ZipFile]::OpenRead($product.file.FullName)
-                try {
-                    $configEntry = $zip.GetEntry('fomod/ModuleConfig.xml')
-                    if (-not $configEntry) { throw '[failed] Missing FOMOD installer.' }
-                    $reader = [IO.StreamReader]::new($configEntry.Open())
-                    try { [xml]$config = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                    if ($config.SelectNodes('//file').Count) { throw '[failed] Installer file rules changed; update the install matrix.' }
-                    $required = @($config.SelectNodes('/config/requiredInstallFiles/folder') | ForEach-Object { $_.source })
-                    $requiredRoot = if ($product.roots -contains 'Core') { 'Core' } else { 'Browser' }
-                    if ($required.Count -ne 1 -or $required[0] -cne $requiredRoot) { throw '[failed] Installer required folders changed.' }
-                    $groups = @($config.SelectNodes('/config/installSteps/installStep/optionalFileGroups/group'))
-                    $optionalRoots = @(foreach ($group in $groups) {
-                        if ($group.type -cne 'SelectExactlyOne') { throw '[failed] Installer selection policy changed.' }
-                        $choices = @($group.SelectNodes('plugins/plugin'))
-                        $withFiles = @($choices | Where-Object { $_.SelectNodes('files/folder').Count -eq 1 })
-                        $withoutFiles = @($choices | Where-Object { $_.SelectNodes('files/*').Count -eq 0 })
-                        if ($choices.Count -ne 2 -or $withFiles.Count -ne 1 -or $withoutFiles.Count -ne 1) { throw '[failed] Installer requires one include and one skip choice per content group.' }
-                        $withFiles[0].SelectSingleNode('files/folder').source
-                    })
-                    if (($requiredRoot -eq 'Core' -and $groups.Count) -or ($requiredRoot -eq 'Browser' -and
-                        ($groups.Count -ne 2 -or @(Compare-Object @('Library','Immersion') $optionalRoots -CaseSensitive).Count))) {
-                        throw '[failed] Installer optional content choices changed.'
+            $zip = [IO.Compression.ZipFile]::OpenRead($release[0].FullName)
+            try {
+                $configEntry = $zip.GetEntry('fomod/ModuleConfig.xml')
+                if (-not $configEntry) { throw '[failed] Missing FOMOD installer.' }
+                $reader = [IO.StreamReader]::new($configEntry.Open())
+                try { [xml]$config = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($config.SelectNodes('//file').Count) { throw '[failed] Installer file rules changed; update the install matrix.' }
+                $required = @($config.SelectNodes('/config/requiredInstallFiles/folder') | ForEach-Object { $_.source })
+                if ($required.Count -ne 1 -or $required[0] -cne 'Core') { throw '[failed] Installer required folders changed.' }
+                $steps = @($config.SelectNodes('/config/installSteps/installStep'))
+                if ($steps.Count -ne 2) { throw '[failed] Installer step structure changed; update the install matrix.' }
+
+                # Step 1: Browser component choice (SelectExactlyOne: Browser vs Engine Only).
+                if ($steps[0].SelectNodes('visible').Count) { throw '[failed] Components install step must always be visible.' }
+                $step1Groups = @($steps[0].SelectNodes('optionalFileGroups/group'))
+                if ($step1Groups.Count -ne 1 -or $step1Groups[0].type -cne 'SelectExactlyOne') {
+                    throw '[failed] Installer Browser selection policy changed.'
+                }
+                $step1Choices = @($step1Groups[0].SelectNodes('plugins/plugin'))
+                $browserChoice = @($step1Choices | Where-Object { $_.SelectNodes('files/folder').Count -eq 1 })
+                $skipBrowserChoice = @($step1Choices | Where-Object { $_.SelectNodes('files/*').Count -eq 0 })
+                if ($step1Choices.Count -ne 2 -or $browserChoice.Count -ne 1 -or $skipBrowserChoice.Count -ne 1 -or
+                    $browserChoice[0].SelectSingleNode('files/folder').source -cne 'Browser') {
+                    throw '[failed] Installer requires one Browser choice and one Engine-Only choice.'
+                }
+                $browserFlags = @($browserChoice[0].SelectNodes('conditionFlags/flag'))
+                if ($browserFlags.Count -ne 1 -or [string]::IsNullOrWhiteSpace($browserFlags[0].name) -or
+                    [string]::IsNullOrWhiteSpace($browserFlags[0].InnerText)) {
+                    throw '[failed] Browser choice must set a condition flag for Browser Content.'
+                }
+                $browserFlagName = $browserFlags[0].name
+                $browserFlagValue = $browserFlags[0].InnerText
+                $skipMatchingFlags = @($skipBrowserChoice[0].SelectNodes('conditionFlags/flag') |
+                    Where-Object { $_.name -ceq $browserFlagName -and $_.InnerText -ceq $browserFlagValue })
+                if ($skipMatchingFlags.Count) {
+                    throw '[failed] Engine-Only choice must not enable Browser Content.'
+                }
+
+                # Step 2: Browser Content, gated on the Step 1 Browser condition flag.
+                $visibleChildren = @($steps[1].SelectNodes('visible/*'))
+                if ($visibleChildren.Count -ne 1 -or $visibleChildren[0].LocalName -cne 'flagDependency' -or
+                    $visibleChildren[0].flag -cne $browserFlagName -or $visibleChildren[0].value -cne $browserFlagValue) {
+                    throw '[failed] Browser Content step must be visible only when Browser is selected.'
+                }
+                $step2Groups = @($steps[1].SelectNodes('optionalFileGroups/group'))
+                $optionalRoots = @(foreach ($group in $step2Groups) {
+                    if ($group.type -cne 'SelectExactlyOne') { throw '[failed] Installer selection policy changed.' }
+                    $choices = @($group.SelectNodes('plugins/plugin'))
+                    $withFiles = @($choices | Where-Object { $_.SelectNodes('files/folder').Count -eq 1 })
+                    $withoutFiles = @($choices | Where-Object { $_.SelectNodes('files/*').Count -eq 0 })
+                    if ($choices.Count -ne 2 -or $withFiles.Count -ne 1 -or $withoutFiles.Count -ne 1) {
+                        throw '[failed] Installer requires one include and one skip choice per content group.'
                     }
-                    $sources = @($config.SelectNodes('//folder') | ForEach-Object {
-                        if ($_.destination) { throw '[failed] Installer destination changed; update the install tests.' }
-                        $_.source
-                    })
-                    $allowed = @(if ($product.roots -contains 'Core') { 'Core' } else { 'Browser'; 'Library'; 'Immersion' })
-                    if ($sources.Count -ne $allowed.Count -or @(Compare-Object $sources $allowed -CaseSensitive).Count) {
-                        throw '[failed] Installer choices changed; update the install matrix.'
+                    $withFiles[0].SelectSingleNode('files/folder').source
+                })
+                if ($step2Groups.Count -ne 2 -or @(Compare-Object @('Library','Immersion') $optionalRoots -CaseSensitive).Count) {
+                    throw '[failed] Installer optional content choices changed.'
+                }
+
+                $sources = @($config.SelectNodes('//folder') | ForEach-Object {
+                    if ($_.destination) { throw '[failed] Installer destination changed; update the install tests.' }
+                    $_.source
+                })
+                $allowed = @('Core', 'Browser', 'Library', 'Immersion')
+                if ($sources.Count -ne $allowed.Count -or @(Compare-Object $sources $allowed -CaseSensitive).Count) {
+                    throw '[failed] Installer choices changed; update the install matrix.'
+                }
+                foreach ($folder in $variant.roots) {
+                    $entries = @($zip.Entries | Where-Object { $_.FullName.StartsWith($folder + '/', [StringComparison]::Ordinal) -and $_.Name })
+                    if (-not $entries.Count) { throw "[failed] Empty installer folder: $folder" }
+                    foreach ($entry in $entries) {
+                        $relative = $entry.FullName.Substring($folder.Length + 1)
+                        if ([IO.Path]::IsPathRooted($relative) -or $relative -match '(^|[/\\])\.\.([/\\]|$)|:') { throw '[failed] Unsafe archive path.' }
+                        $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
+                        if (-not $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw '[failed] Archive path escapes install sandbox.' }
+                        if (-not $written.Add($path)) { throw '[failed] Installer payloads collide at a destination path.' }
+                        if ($relative -in $sentinels) { throw '[failed] Archive overwrites player/other-mod data.' }
+                        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+                        $inputStream = $entry.Open(); $outputStream = [IO.File]::Create($path)
+                        try { $inputStream.CopyTo($outputStream) } finally { $inputStream.Dispose(); $outputStream.Dispose() }
+                        $inputStream = $entry.Open()
+                        try { $expected[$relative]=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream)) }
+                        finally { $inputStream.Dispose() }
                     }
-                    foreach ($folder in $product.roots) {
-                        $entries = @($zip.Entries | Where-Object { $_.FullName.StartsWith($folder + '/', [StringComparison]::Ordinal) -and $_.Name })
-                        if (-not $entries.Count) { throw "[failed] Empty installer folder: $folder" }
-                        foreach ($entry in $entries) {
-                            $relative = $entry.FullName.Substring($folder.Length + 1)
-                            if ([IO.Path]::IsPathRooted($relative) -or $relative -match '(^|[/\\])\.\.([/\\]|$)|:') { throw '[failed] Unsafe archive path.' }
-                            $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
-                            if (-not $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw '[failed] Archive path escapes install sandbox.' }
-                            if (-not $written.Add($path)) { throw '[failed] Installer payloads collide at a destination path.' }
-                            if ($relative -in $sentinels) { throw '[failed] Archive overwrites player/other-mod data.' }
-                            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
-                            $inputStream = $entry.Open(); $outputStream = [IO.File]::Create($path)
-                            try { $inputStream.CopyTo($outputStream) } finally { $inputStream.Dispose(); $outputStream.Dispose() }
-                            $inputStream = $entry.Open()
-                            try { $expected[$relative]=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream)) }
-                            finally { $inputStream.Dispose() }
-                        }
-                    }
-                } finally { $zip.Dispose() }
-            }
+                }
+            } finally { $zip.Dispose() }
             foreach ($relative in $expected.Keys) {
                 if ((Get-FileHash -LiteralPath (Join-Path $root $relative)).Hash -cne $expected[$relative]) { throw '[failed] Installed payload hash mismatch.' }
             }

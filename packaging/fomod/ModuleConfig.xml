@@ -5,4 +5,58 @@
   <requiredInstallFiles>
     <folder source="Core" destination="" priority="0"/>
   </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Components">
+      <optionalFileGroups order="Explicit">
+        <group name="Animation Browser" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Install OSF Animation Browser">
+              <description>Adds the in-game animation browser, emote wheel, and Starfield's Photo Mode poses. Requires OSF UI 2.1.0 or newer.</description>
+              <files><folder source="Browser" destination="" priority="1"/></files>
+              <conditionFlags><flag name="InstallBrowser">On</flag></conditionFlags>
+              <typeDescriptor><type name="Recommended"/></typeDescriptor>
+            </plugin>
+            <plugin name="Engine Only (Skip Browser)">
+              <description>Installs only the OSF Animation engine and Papyrus/native APIs. Does not require OSF UI.</description>
+              <conditionFlags><flag name="InstallBrowser">Off</flag></conditionFlags>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Browser Content">
+      <visible>
+        <flagDependency flag="InstallBrowser" value="On"/>
+      </visible>
+      <optionalFileGroups order="Explicit">
+        <group name="Animation Library" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Install Vanilla + Creature Animation Library">
+              <description>Adds the full human and creature animation library alongside the included Photo Mode poses.</description>
+              <files><folder source="Library" destination="" priority="2"/></files>
+              <typeDescriptor><type name="Recommended"/></typeDescriptor>
+            </plugin>
+            <plugin name="Photo Mode Only">
+              <description>Keep the Photo Mode poses included with the browser. You can install other animation packs separately.</description>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Immersion Actions" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Install Emote Wheel Content">
+              <description>Adds the included player emotes to the wheel.</description>
+              <files><folder source="Immersion" destination="" priority="2"/></files>
+              <typeDescriptor><type name="Recommended"/></typeDescriptor>
+            </plugin>
+            <plugin name="Skip">
+              <description>Install the wheel without the included player emotes.</description>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
 </config>

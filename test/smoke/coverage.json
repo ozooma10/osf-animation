@@ -244,6 +244,6 @@
     "feature": "Production deployment and release payloads",
     "native": [],
     "runtime": [],
-    "gap": "Both archives and five installer choices are exercised with repeated overlays and retained-file/hash checks. Actual mod-manager install, upgrade and process restart remain separate."
+    "gap": "The unified release archive and five installer choices are exercised with repeated overlays and retained-file/hash checks. Actual mod-manager install, upgrade and process restart remain separate."
   }
 ]

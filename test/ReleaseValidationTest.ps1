@@ -105,6 +105,26 @@ try {
     [IO.File]::AppendAllText("$browserPlugins/OSF Animation Browser.dll", ' changed')
     Reject { Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch } 'Staged build artifact mismatch'
 
+    # Unified archive binds both engine and browser receipts together.
+    Copy-Item $browserDll $browserPlugins -Force
+    $combinedStage = Join-Path $scratch 'combined-stage'
+    Copy-Item "$stage/Core" "$combinedStage/Core" -Recurse
+    Copy-Item "$browserStage/Browser" "$combinedStage/Browser" -Recurse
+    $combinedArchive = Join-Path $scratch 'combined.zip'
+    Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $browserReceipt) '' $scratch
+    Test-ReleaseArchive ($combinedArchive + '.manifest.json'); $checks++
+    $combinedManifest = Get-Content ($combinedArchive + '.manifest.json') -Raw | ConvertFrom-Json
+    Check ($combinedManifest.build.engine.kind -ceq 'engine' -and $combinedManifest.build.browser.kind -ceq 'browser') 'Combined manifest did not record both build receipts.'
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $receipt) '' $scratch } 'Duplicate build receipt kinds'
+    $staleBrowser = $browserReceipt | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    $staleBrowser.source.sha256 = 'DIFFERENT'
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $staleBrowser) '' $scratch } 'same source fingerprint'
+    [IO.File]::AppendAllText("$combinedStage/Browser/SFSE/Plugins/OSF Animation Browser.dll", ' changed')
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $browserReceipt) '' $scratch } 'Staged build artifact mismatch'
+    Copy-Item $browserDll "$combinedStage/Browser/SFSE/Plugins" -Force
+    [IO.File]::AppendAllText("$combinedStage/Core/SFSE/Plugins/OSF Animation.dll", ' changed')
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $browserReceipt) '' $scratch } 'Staged build artifact mismatch'
+
     Copy-Item "$repository/tools/verify-papyrus.py" "$scratch/tools"
     Copy-Item "$repository/src/Papyrus/OSFScript.cpp" "$scratch/src/Papyrus"
     foreach ($name in @('OSF','OSFTypes','OSFAdvanced')) {

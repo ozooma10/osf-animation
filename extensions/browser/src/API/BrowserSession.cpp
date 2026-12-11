@@ -84,7 +84,7 @@ namespace OSF::API::BrowserSession
 		}
 		if (!std::filesystem::is_regular_file(folder / "index.html", ec) || ec ||
 			!g_views.RegisterView(kViewId)) {
-			Fail("Animation Browser assets are missing or invalid. Reinstall the matching OSF Animation Browser archive and restart Starfield.");
+			Fail("Animation Browser assets are missing or invalid. Reinstall OSF Animation with the Animation Browser option and restart Starfield.");
 			return false;
 		}
 		if (!g_views.RegisterViewLifecycle(kViewId, OnLifecycle, nullptr)) {

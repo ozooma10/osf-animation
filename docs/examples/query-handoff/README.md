@@ -37,4 +37,4 @@ it keeps animation running rather than pausing its clock. See [API.md](../../API
 The release fixture stage compiles this exact script. The registry suite parses
 this exact JSON; the live suite validates its imported scene identities alongside
 the separate private interaction fixtures. The example is not installed by the
-engine or Browser archives.
+release archive.

@@ -25,10 +25,10 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
 
 ### Upgrade requirements and breaking changes
 
-- Install **OSF Animation 2.0.0** for the engine and, optionally, the separate
-  **OSF Animation Browser 2.0.0** archive for the Browser and emote wheel. The Browser installer
-  includes Photo Mode poses with every install and offers the full vanilla/creature library and wheel emotes as options. Replace old payloads rather than
-  merging incompatible files; preserve custom content, saves and user data.
+- Install **OSF Animation 2.0.0** via its FOMOD installer: the core engine is always installed, and
+  the separate-DLL **OSF Animation Browser** component (with Photo Mode poses plus optional vanilla/creature
+  library and wheel emotes) is an optional install step in the same archive. Replace old payloads (and remove
+  any previous standalone Browser mod) rather than merging incompatible files; preserve custom content, saves and user data.
 - **OSF Settings 1.3.0+** owns engine settings, hotkeys, launchers and Mod Issues.
   A native HUD warning names missing or outdated hosts once per launch, including when Settings itself is unavailable.
   The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus
