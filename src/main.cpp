@@ -33,6 +33,7 @@ namespace
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
 	// Persistence gateways/branches use 101 bytes; main-loop, requested-save, and GameVM bind call hooks add up to 42.
 	constexpr std::size_t kTrampolineBytes = 192;
+	bool g_verifiedGameVersion{ false };
 
 	void MessageCallback(SFSE::MessagingInterface::Message* a_msg)
 	{
@@ -76,7 +77,7 @@ namespace
 				OSF_PROFILE_SCOPE("Boot.EngineSettings");
 				OSF::API::InstallEngineSettings();
 			}
-			OSF::Serialization::SaveSafety::RegisterLoadEventSinks();
+			OSF::Serialization::SaveSafety::RegisterLoadEventSinks(g_verifiedGameVersion);
 
 			REX::INFO("[Feature] Main Animation Playback Hooks {}", OSF::Animation::GraphManager::GetSingleton().HooksInstalled() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Main-Loop Frame Hook INSTALLED");
@@ -119,6 +120,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 
 	const auto runtime = a_sfse->RuntimeVersion();
 	const bool verifiedGameVersion = runtime == kVerifiedGameVersion;
+	g_verifiedGameVersion = verifiedGameVersion;
 	OSF::Scene::FacePerformance::Initialize(verifiedGameVersion);
 	OSF::API::ActorStateAPI::InitializeVisibility(verifiedGameVersion);
 	OSF::Audio::Wwise::InitializeRoleEmitters(runtime);

@@ -586,6 +586,23 @@ namespace OSF::Scene
 	void SceneRuntime::FinishPreparation(const std::shared_ptr<PreparedTransition>& p, Outcome outcome, bool applied)
 	{
 		OSF_PROFILE_SCOPE("Prep.Finish");
+		// Drop actor/ref NiPointers once the transition detaches from its slot so a pending _covers
+		// entry cannot pin old-world actors across a reset before the next TickPreparation().
+		struct ReleaseDetachedRefs
+		{
+			const std::shared_ptr<PreparedTransition>& p;
+			std::vector<std::shared_ptr<PreparedTransition>>& covers;
+			~ReleaseDetachedRefs()
+			{
+				if (!p) return;
+				p->anchorRef.reset();
+				p->playback.reset();
+				if (p->coverReleased || !p->covered || p->reset) {
+					p->pins.clear();
+					std::erase(covers, p);
+				}
+			}
+		} releaseDetached{ p, _covers };
 		_preparations.erase(p->context.attempt);
 		if (p->reset || outcome == Outcome::WorldReset) {
 			if (p->covered) ReleaseCover(p);

@@ -1539,7 +1539,8 @@ namespace OSF::Animation
 			OSF_PROFILE_SCOPE("Anim.GraphUpdate.Flush");
 			FlushDeferredTasks(deferred);
 		}
-		l.unlock();
+		// Release any unflushed keepAlive NiPointers while shared stateLock still pins g->target.
+		deferred.clear();
 	}
 
 	uint64_t GraphManager::Hook_ModelNodeUpdate(

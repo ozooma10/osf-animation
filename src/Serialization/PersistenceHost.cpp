@@ -277,6 +277,13 @@ namespace OSF::Serialization::PersistenceHost
 			{
 				OSF_PROFILE_SCOPE("Persist.RevertWorldReset");
 				std::lock_guard lifecycleLock(_lifecycleMutex);
+				// After dispatch only FinishLoad/Backstop may close the load window; a mid-load
+				// GameResetEvent must not wipe _loadInProgress/_remapped/_deleted or double-revert.
+				if (_loadDispatched) {
+					REX::DEBUG("[Save] ignoring world reset ({}) while a keyed load is dispatched",
+						reason ? reason : "unknown");
+					return;
+				}
 				ResetLoadStateLocked(false);
 				REX::DEBUG("[Save] persistence revert for world reset ({})", reason ? reason : "unknown");
 				if (_initialized.load(std::memory_order_acquire)) {
@@ -547,6 +554,13 @@ namespace OSF::Serialization::PersistenceHost
 	void AbortLoad() { Host::GetSingleton().AbortLoad(); }
 	void OnLoadBackstop() { Host::GetSingleton().Backstop(); }
 	void RevertForWorldReset(const char* reason) { Host::GetSingleton().RevertForWorldReset(reason); }
+
+	namespace detail
+	{
+		void MarkLoadDispatched() { Host::GetSingleton().MarkLoadDispatched(); }
+		void FinishLoad(std::string_view saveName, bool succeeded) { Host::GetSingleton().FinishLoad(saveName, succeeded); }
+		bool ResolveFormID(std::uint32_t oldID, std::uint32_t& resolved) { return Host::GetSingleton().ResolveFormID(oldID, resolved); }
+	}
 
 	const OSFPersistenceAPI* RequestAPI(std::uint32_t requestedVersion)
 	{

@@ -7,6 +7,7 @@
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
+#include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/FacePerformance.h"
 #include "Scene/SceneEventRelay.h"
@@ -25,6 +26,7 @@
 #include "RE/T/TESFormRefCount.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -76,12 +78,31 @@ namespace
 	FakeDeleteSource    g_deleteSource;
 
 	RE::BSTEventSource<GameResetEvent>* g_gameResetReturnPtr = &g_gameResetSource;
-	std::uintptr_t                      g_expectedGameResetVtbl = 0;
-	std::uintptr_t                      g_bogusVtblStorage[2]{};
+	int                                 g_gameResetGetterCalls = 0;
+	const std::uintptr_t                kBogusVtblStorage[2]{ 1, 2 };
+
+	// Sorted by ID for REL::IDDB::m_v0 lookup via Util::CodeAddress / Util::MappedAddress.
+	// GameResetEvent's raw IDs intentionally live ONLY here (not in IDDB::offset) so any
+	// regression back to aborting REL::ID::address() fails this test immediately.
+	std::array<REL::IDDB::MAPPING, 3> g_optionalMappings{ {
+		{ 99638, 0 },
+		{ RE::VTABLE::BSTGlobalEvent__EventSource_GameResetEvent_[0].id(), 0 },
+		{ 939772, 0 },
+	} };
+
+	std::uint64_t OffsetOf(const void* a_ptr)
+	{
+		return reinterpret_cast<std::uintptr_t>(a_ptr) - REX::FModule::GetExecutingModule().GetBaseAddress();
+	}
+
+	std::uint64_t OffsetOfAddr(std::uintptr_t a_addr)
+	{
+		return a_addr ? a_addr - REX::FModule::GetExecutingModule().GetBaseAddress() : 0;
+	}
 
 	struct SinkEntry
 	{
-		void*                       source{};
+		void*                         source{};
 		RE::BSTEventDetail::SinkBase* sink{};
 	};
 	std::vector<SinkEntry> g_registeredSinks;
@@ -115,7 +136,11 @@ namespace
 			g_registeredSinks, [a_source](const SinkEntry& e) { return e.source == a_source; }));
 	}
 
-	RE::BSTEventSource<GameResetEvent>* GetFakeGameResetSource() { return g_gameResetReturnPtr; }
+	RE::BSTEventSource<GameResetEvent>* GetFakeGameResetSource()
+	{
+		++g_gameResetGetterCalls;
+		return g_gameResetReturnPtr;
+	}
 	RE::BSTEventSource<RE::SaveLoadEvent>* GetFakeSaveLoadSource() { return &g_saveLoadSource; }
 	RE::BSTEventSource<RE::TESLoadGameEvent>* GetFakeLoadGameSource() { return &g_loadGameSource; }
 	RE::BSTEventSource<RE::TESFormIDRemapEvent>* GetFakeRemapSource() { return &g_remapSource; }
@@ -127,6 +152,8 @@ namespace
 	int                      g_stopAllCalls = 0;
 	int                      g_saveBegins = 0;
 	int                      g_saveEnds = 0;
+	bool                     g_bindHookInstalled = true;
+	int                      g_papyrusRegisterCalls = 0;
 
 	void ResetTrace()
 	{
@@ -136,12 +163,16 @@ namespace
 		g_stopAllCalls = 0;
 		g_saveBegins = 0;
 		g_saveEnds = 0;
+		g_papyrusRegisterCalls = 0;
 	}
 }
 
 namespace REL
 {
-	IDDB::IDDB() = default;
+	IDDB::IDDB()
+	{
+		m_v0 = g_optionalMappings;
+	}
 
 	std::uint64_t IDDB::offset(std::uint64_t a_id) const
 	{
@@ -158,16 +189,20 @@ namespace REL
 			address = reinterpret_cast<std::uintptr_t>(&GetFakeRemapSource);
 		} else if (a_id == RE::ID::TESFormDeleteEvent::GetEventSource.id()) {
 			address = reinterpret_cast<std::uintptr_t>(&GetFakeDeleteSource);
-		} else if (a_id == 99638) {
-			address = reinterpret_cast<std::uintptr_t>(&GetFakeGameResetSource);
-		} else if (a_id == 939772) {
-			address = reinterpret_cast<std::uintptr_t>(&g_gameResetSource);
-		} else if (a_id == RE::VTABLE::BSTGlobalEvent__EventSource_GameResetEvent_[0].id()) {
-			address = g_expectedGameResetVtbl;
 		} else {
 			throw std::runtime_error("Unexpected REL::ID in WorldResetTest: " + std::to_string(a_id));
 		}
 		return address - REX::FModule::GetExecutingModule().GetBaseAddress();
+	}
+}
+
+namespace OSF::Papyrus
+{
+	bool BindHookInstalled() { return g_bindHookInstalled; }
+	bool RegisterFunctions()
+	{
+		++g_papyrusRegisterCalls;
+		return true;
 	}
 }
 
@@ -290,21 +325,39 @@ int main()
 	std::uintptr_t realVtbl = 0;
 	std::memcpy(&realVtbl, &g_gameResetSource, sizeof(realVtbl));
 
-	// 1. Fail-closed verification: mismatched vtable or mismatched static source address must refuse registration.
-	g_expectedGameResetVtbl = reinterpret_cast<std::uintptr_t>(g_bogusVtblStorage);
+	// 1. Fail-closed verification: unverified game version, missing AddressLib IDs,
+	//    mismatched vtable, and mismatched static source address must all refuse registration
+	//    without calling aborting REL::ID::address() or invoking an unverified getter.
+	g_optionalMappings[0].offset = OffsetOf(reinterpret_cast<const void*>(&GetFakeGameResetSource));
+	g_optionalMappings[1].offset = OffsetOfAddr(realVtbl);
+	g_optionalMappings[2].offset = OffsetOf(&g_gameResetSource);
 	g_gameResetReturnPtr = &g_gameResetSource;
-	SaveSafety::RegisterLoadEventSinks();
-	Check(CountSinks(&g_gameResetSource) == 0, "GameResetEvent rejects mismatched vtable");
 
-	g_expectedGameResetVtbl = realVtbl;
+	g_gameResetGetterCalls = 0;
+	SaveSafety::RegisterLoadEventSinks(/*a_verifiedGameVersion*/ false);
+	Check(g_gameResetGetterCalls == 0 && CountSinks(&g_gameResetSource) == 0,
+		"GameResetEvent skips getter and refuses registration on unverified game version");
+
+	g_optionalMappings[0].offset = 0;
+	SaveSafety::RegisterLoadEventSinks(/*a_verifiedGameVersion*/ true);
+	Check(g_gameResetGetterCalls == 0 && CountSinks(&g_gameResetSource) == 0,
+		"GameResetEvent fails closed without calling getter when AddressLib getter ID is absent");
+
+	g_optionalMappings[0].offset = OffsetOf(reinterpret_cast<const void*>(&GetFakeGameResetSource));
+	g_optionalMappings[1].offset = OffsetOf(kBogusVtblStorage);
+	SaveSafety::RegisterLoadEventSinks(/*a_verifiedGameVersion*/ true);
+	Check(g_gameResetGetterCalls == 1 && CountSinks(&g_gameResetSource) == 0,
+		"GameResetEvent rejects mismatched vtable in .rdata");
+
+	g_optionalMappings[1].offset = OffsetOfAddr(realVtbl);
 	g_gameResetReturnPtr = &g_wrongAddrGameResetSource;
-	SaveSafety::RegisterLoadEventSinks();
+	SaveSafety::RegisterLoadEventSinks(/*a_verifiedGameVersion*/ true);
 	Check(CountSinks(&g_gameResetSource) == 0 && CountSinks(&g_wrongAddrGameResetSource) == 0,
 		"GameResetEvent rejects mismatched static source address");
 
 	// 2. Valid source binding registers GameResetSink cleanly.
 	g_gameResetReturnPtr = &g_gameResetSource;
-	SaveSafety::RegisterLoadEventSinks();
+	SaveSafety::RegisterLoadEventSinks(/*a_verifiedGameVersion*/ true);
 	Check(CountSinks(&g_gameResetSource) == 1, "GameResetEvent registers sink on verified source");
 
 	// 3. GameResetEvent synchronously tears down world state (before PersistenceHost::Initialize):
@@ -363,7 +416,7 @@ int main()
 	}
 
 	// 4. After PersistenceHost::Initialize() (even with hooks unavailable offline -> _ready == false),
-	//    OSFA is registered in PersistenceBroker; GameResetEvent clears any latched load window and reverts.
+	//    OSFA is registered in PersistenceBroker; GameResetEvent clears an undispatched load window and reverts.
 	{
 		(void)PersistenceHost::Initialize();
 		ResetTrace();
@@ -378,7 +431,7 @@ int main()
 		g_saveLoadSource.Notify(loadBegin);
 		Check(g_stopAllCalls == 1, "duplicate BeginLoad while load window is open does not double-revert");
 
-		// GameResetEvent must clear the latched load window and revert immediately.
+		// GameResetEvent must clear an undispatched latched load window and revert immediately.
 		g_gameResetSource.Notify(GameResetEvent{ .fullReset = true });
 		Check(g_stopAllCalls == 2, "GameResetEvent reverts via PersistenceHost even when _ready is false");
 		Check(g_relayClears == 3, "GameResetEvent clears SceneEventRelay (2 from load begins + 1 from reset)");
@@ -393,7 +446,44 @@ int main()
 		g_saveLoadSource.Notify(loadFailed);
 	}
 
-	// 5. Exit save completion (quit to main menu / desktop) goes through RevertForWorldReset cleanly.
+	// 5. Mid-load GameResetEvent after MarkLoadDispatched must NOT close the load window,
+	//    wipe accumulated FormID remaps, or trigger a redundant RevertAll.
+	{
+		ResetTrace();
+		RE::SaveLoadEvent loadBegin{};
+		loadBegin.opType = RE::SaveLoadEvent::OpType::kQuickload;
+		loadBegin.status = RE::SaveLoadEvent::Status::kBegin;
+		g_saveLoadSource.Notify(loadBegin);
+		PersistenceHost::detail::MarkLoadDispatched();
+		Check(g_stopAllCalls == 1, "dispatched keyed load reverts once on BeginLoad");
+
+		RE::TESFormIDRemapEvent preResetRemap{};
+		preResetRemap.oldFormID = 0x0010;
+		preResetRemap.newFormID = 0x0020;
+		g_remapSource.Notify(preResetRemap);
+
+		g_gameResetSource.Notify(GameResetEvent{ .fullReset = false });
+		Check(g_stopAllCalls == 1, "mid-load GameResetEvent does not double-revert while keyed load is dispatched");
+
+		RE::TESFormIDRemapEvent postResetRemap{};
+		postResetRemap.oldFormID = 0x0030;
+		postResetRemap.newFormID = 0x0040;
+		g_remapSource.Notify(postResetRemap);
+
+		std::uint32_t resolved1 = 0;
+		std::uint32_t resolved2 = 0;
+		Check(PersistenceHost::detail::ResolveFormID(0x0010, resolved1) && resolved1 == 0x0020 &&
+			  PersistenceHost::detail::ResolveFormID(0x0030, resolved2) && resolved2 == 0x0040,
+			"mid-load GameResetEvent preserves load window and both pre- and post-reset FormID remaps");
+
+		PersistenceHost::detail::FinishLoad("", true);
+		Check(g_stopAllCalls == 1, "FinishLoad does not re-revert when dispatched load window remained open");
+
+		g_gameResetSource.Notify(GameResetEvent{ .fullReset = true });
+		Check(g_stopAllCalls == 2, "GameResetEvent reverts normally again once FinishLoad closes the dispatched load");
+	}
+
+	// 6. Exit save completion (quit to main menu / desktop) goes through RevertForWorldReset cleanly.
 	{
 		ResetTrace();
 		RE::SaveLoadEvent exitBegin{};
@@ -410,7 +500,19 @@ int main()
 			"exit save completion reverts world state directly without resuming mid-scene save state");
 	}
 
-	// 6. TESFormRefCount packed 21-bit refcount arithmetic must match Starfield 1.16.244
+	// 7. TESLoadGameEvent Papyrus binding fallback runs only when the GameVM bind hook is not installed.
+	{
+		ResetTrace();
+		g_bindHookInstalled = true;
+		g_loadGameSource.Notify(RE::TESLoadGameEvent{});
+		Check(g_papyrusRegisterCalls == 0, "TESLoadGameEvent skips Papyrus fallback when GameVM bind hook is installed");
+
+		g_bindHookInstalled = false;
+		g_loadGameSource.Notify(RE::TESLoadGameEvent{});
+		Check(g_papyrusRegisterCalls == 1, "TESLoadGameEvent falls back to Papyrus::RegisterFunctions when bind hook is unavailable");
+	}
+
+	// 8. TESFormRefCount packed 21-bit refcount arithmetic must match Starfield 1.16.244
 	//    DecRefCount (ID 38742) and DecExternalRefCount (ID 38743), so repeated NiPointer
 	//    lifetimes never underflow the upper counters and prevent PlayerCharacter teardown at Unity.
 	{

@@ -11,5 +11,6 @@ namespace OSF::Papyrus
 
 	bool InstallBindHook();
 	bool BindHookInstalled();
+	bool RegisterFunctions();
 	bool RegisterFunctionsIfNeeded();
 }
