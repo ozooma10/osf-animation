@@ -16,7 +16,7 @@ Keep player and mod-author guides in `docs/`. Engine design notes and release wo
 
 - **Native (C++/DLL):** build both DLLs + deploy with `xmake` (mode `releasedbg` — `xmake f -m releasedbg`,
   then `xmake`). This is the only thing an agent compiles.
-- **Tests:** `xmake test` builds and runs the sixteen engine-free C++ suites (profiler core, shared preparation/rollback, actor-state ownership/reconciliation, persistence broker,
+- **Tests:** `xmake test` builds and runs the eighteen engine-free C++ suites (profiler core, shared preparation/rollback, actor-state ownership/reconciliation, persistence broker, hook teardown, world reset,
   native scene-event callbacks, browser/engine API boundary, generated GLTF/GLB/gzip import fixtures,
   synthetic AF/rig/BA2 fixtures, playback session transitions/marks, frame clock/clip specs, clip-duration cache, additive pose math, orbit camera/input routing, shared scene launcher, sound registry, scene registry — the registry pair run from
   `test/fixtures`; the scene registry suite also exercises the production catalog builder). Run it after
@@ -103,10 +103,9 @@ Each entry: **system** (`path`) — role.
   Engaged **by default at scene start when the player is a participant** (the runtime calls
   `EngageDefaultPlayerInputLock`; a scene opts out with `playerInputLock:false`), and also by the explicit
   `osf.control.lock` action. Ref-counted per scene, ledger-tracked so it auto-releases on any end.
-- **Papyrus** (`src/Papyrus/OSFScript.*`) — natives bound via GameVM at kPostDataLoad, re-bound every
-  load (VM is rebuilt).
+- **Papyrus** (`src/Papyrus/OSFScript.*`) — natives bound via the `GameVM::Ctor` `BindEverythingToScript` hook on every VM rebuild (initial bind deferred to `kPostDataLoad` if `OSFTypes` isn't readable yet).
 - **Save-safety** (`src/Serialization/SaveSafety.*`) — `GraphManager::StopAll` drops ALL scene/graph
-  state on a world-replacing load (SaveLoadEvent begin sink + TESLoadGameEvent backstop + manual).
+  state on a world-replacing load or reset (`SaveLoadEvent` begin/exit-save sink + `GameResetEvent` pre-teardown sink + `TESLoadGameEvent` backstop).
 - **Shared persistence** (`src/API/OSFPersistenceAPI.h`, `src/Serialization/Persistence{Broker,Host}.*`) —
   public C ABI for per-plugin record streams in one atomic `.osf` sidecar (`OSFP` container); deterministic/bounded broker, load remap/delete forwarding, save/load/delete hooks, and internal `OSFA` client. See `docs/PERSISTENCE_API.md`.
 - **Startup** (`src/main.cpp`) — logs game-version vs RE build, loads packs+scenes+sound pools, inits
@@ -225,8 +224,8 @@ file). Two rules keep it cohesive:
   `Debug` in debug builds — so anything below `Info` is invisible to users by default.
   - `ERROR` — an operation the user/author can fix failed (bad setting value, native bind failed,
     scene/pack failed validation, referenced asset missing, hook couldn't install).
-  - `WARN` — degraded but continuing (unsupported game version, a feature self-disabled on prologue
-    mismatch, unknown settings key).
+  - `WARN` — degraded but continuing (unsupported game version, optional feature disabled,
+    unknown settings key).
   - `INFO` — a few lifecycle milestones only: load banner, the `FEATURE:` report, registry load
     summaries, save-load teardown, `Load complete`, and scene **start/end** (id + handle).
   - `DEBUG` — author-debugging detail: scene advance/navigate, action dispatch, matchmaking results,

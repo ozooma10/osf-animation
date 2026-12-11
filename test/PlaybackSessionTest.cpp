@@ -430,6 +430,21 @@ int main()
 		stages = PreparePlaybackStages(plan, 2, loader);
 		Check(stages && !(*stages)[0].contactAlignment, "follow-actor placement leaves live actors in control of their positions");
 	});
+	Run("prepared playback inherits plan preserveBones and honors per-stage overrides", [] {
+		PlaybackPlan plan;
+		plan.preserveBones = { { "L_Nipple" }, { "C_GenitalsRoot", "L_Nipple" } };
+		plan.stages.resize(3);
+		for (auto& stage : plan.stages) stage.files = { "a.glb", "b.glb" };
+		plan.stages[1].preserveBones = { { "L_Nipple" }, { "L_Nipple" } };
+		plan.stages[2].preserveBones = { {}, {} };
+		const auto clip = DecodedClip(1);
+		const auto stages = PreparePlaybackStages(plan, 2, [&](const AnimationClipSpec&) { return std::optional{ clip }; });
+		Check(stages && stages->size() == 3 &&
+			(*stages)[0].preserveBones == plan.preserveBones &&
+			(*stages)[1].preserveBones[1] == std::vector<std::string>{ "L_Nipple" } &&
+			(*stages)[2].preserveBones[0].empty() && (*stages)[2].preserveBones[1].empty(),
+			"stages inherit plan preserveBones when unset and replace them (including clearing) when overridden");
+	});
 	Run("paired clip points use source parents, motion and authored clockwise placement", [] {
 		using namespace ozz::math;
 		std::array local{

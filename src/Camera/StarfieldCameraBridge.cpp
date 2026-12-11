@@ -22,7 +22,6 @@ namespace OSF::Camera::Bridge
 {
 	namespace
 	{
-		std::atomic<bool> g_rawCameraLayoutsAvailable{ false };
 		std::atomic<bool> g_freeFlyHooksInstalled{ false };
 
 		// PlayerCamera free-cam flags: +0x2dd = authoritative active gate, +0x2e5 = entered.
@@ -329,16 +328,6 @@ namespace OSF::Camera::Bridge
 		}
 	}
 
-	void SetRawLayoutSupport(bool a_enabled)
-	{
-		g_rawCameraLayoutsAvailable.store(a_enabled, std::memory_order_release);
-	}
-
-	bool RawLayoutSupport()
-	{
-		return g_rawCameraLayoutsAvailable.load(std::memory_order_acquire);
-	}
-
 	bool FreeFlyHooksInstalled()
 	{
 		return g_freeFlyHooksInstalled.load(std::memory_order_acquire);
@@ -347,16 +336,13 @@ namespace OSF::Camera::Bridge
 	void* VerifiedFreeFlyState(const RE::PlayerCamera& a_camera)
 	{
 		void* state = a_camera.cameraStates[RE::CameraState::kFreeFly];
-		return RawLayoutSupport() && VptrMatches<RE::VTABLE::FreeFlyCameraState[0].id()>(state) ? state : nullptr;
+		return VptrMatches<RE::VTABLE::FreeFlyCameraState[0].id()>(state) ? state : nullptr;
 	}
 
 	bool InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks)
 	{
 		if (g_freeFlyHooksInstalled.load(std::memory_order_acquire)) {
 			return true;
-		}
-		if (!RawLayoutSupport()) {
-			return false;
 		}
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		void* state = camera ? camera->cameraStates[RE::CameraState::kFreeFly] : nullptr;
@@ -465,9 +451,6 @@ namespace OSF::Camera::Bridge
 
 	void SetNativeFreeCam(bool a_on)
 	{
-		if (!g_rawCameraLayoutsAvailable.load(std::memory_order_acquire)) {
-			return;
-		}
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!camera) {
 			return;
@@ -495,7 +478,7 @@ namespace OSF::Camera::Bridge
 
 	void WriteFreeFlyPose(void* a_state, const Vec3& a_pos, const Quat4& a_quat)
 	{
-		if (!RawLayoutSupport() || !a_state ||
+		if (!a_state ||
 			!std::isfinite(a_pos.x) || !std::isfinite(a_pos.y) || !std::isfinite(a_pos.z) ||
 			!std::isfinite(a_quat.w) || !std::isfinite(a_quat.x) || !std::isfinite(a_quat.y) || !std::isfinite(a_quat.z)) {
 			return;
@@ -535,7 +518,7 @@ namespace OSF::Camera::Bridge
 
 	bool WriteFreeWalkPose(void* a_state, const Vec3& a_pos, float a_orbitYaw, float a_orbitPitch)
 	{
-		if (!RawLayoutSupport() || !VptrMatches<RE::VTABLE::FreeWalkCameraState[0].id()>(a_state) ||
+		if (!VptrMatches<RE::VTABLE::FreeWalkCameraState[0].id()>(a_state) ||
 			!std::isfinite(a_pos.x) || !std::isfinite(a_pos.y) || !std::isfinite(a_pos.z) ||
 			!std::isfinite(a_orbitYaw) || !std::isfinite(a_orbitPitch)) {
 			return false;
@@ -598,9 +581,6 @@ namespace OSF::Camera::Bridge
 		float&            a_outTgtZoom,
 		bool&             a_outHasZoom)
 	{
-		if (!RawLayoutSupport()) {
-			return false;
-		}
 		void* tpRaw = a_camera.cameraStates[RE::CameraState::kThirdPerson];
 		if (!VptrMatches<RE::VTABLE::ThirdPersonState[0].id()>(tpRaw)) {
 			return false;
@@ -626,9 +606,6 @@ namespace OSF::Camera::Bridge
 		float             a_curZoom,
 		float             a_tgtZoom)
 	{
-		if (!RawLayoutSupport()) {
-			return false;
-		}
 		void* tpRaw = a_camera.cameraStates[RE::CameraState::kThirdPerson];
 		if (!VptrMatches<RE::VTABLE::ThirdPersonState[0].id()>(tpRaw)) {
 			return false;
@@ -651,9 +628,6 @@ namespace OSF::Camera::Bridge
 		float             a_tgtZoom,
 		float&            a_outSfYaw)
 	{
-		if (!RawLayoutSupport()) {
-			return false;
-		}
 		void* freeFly = a_camera.cameraStates[RE::CameraState::kFreeFly];
 		void* thirdPerson = a_camera.cameraStates[RE::CameraState::kThirdPerson];
 		void* transition = a_camera.cameraStates[RE::CameraState::kPCTransition];

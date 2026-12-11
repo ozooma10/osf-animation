@@ -181,6 +181,7 @@ namespace OSF::Animation
 			std::vector<std::string> animIds;              // optional, parallel to files; "" = first/default animation
 			std::vector<ParticipantPlacement> placements;  // empty = all zero
 			std::vector<std::string> masks;
+			std::vector<std::vector<std::string>> preserveBones;  // optional stage override; empty = plan policy
 			std::vector<PoseMode> poseModes;               // optional stage override; empty = plan policy
 			std::vector<float> poseWeights;                // optional stage override; empty = plan policy
 			float timer = 0.0f;                            // seconds; <= 0 = no auto-advance
@@ -249,6 +250,7 @@ namespace OSF::Animation
 			return a_target == SkeletonTarget::kThirdPerson || a_target == SkeletonTarget::kFirstPerson;
 		}) && std::ranges::all_of(a_plan.stages, [a_actorCount](const PlaybackPlan::Segment& a_stage) {
 			return (a_stage.masks.empty() || a_stage.masks.size() == a_actorCount) &&
+				(a_stage.preserveBones.empty() || a_stage.preserveBones.size() == a_actorCount) &&
 				(a_stage.poseModes.empty() || a_stage.poseModes.size() == a_actorCount) &&
 				(a_stage.poseWeights.empty() || a_stage.poseWeights.size() == a_actorCount) &&
 				std::ranges::all_of(a_stage.poseModes, [](PoseMode a_mode) {
@@ -283,6 +285,7 @@ class PlaybackSession : public std::enable_shared_from_this<PlaybackSession>
 			std::vector<ParticipantSlot> participants;
 			std::vector<ParticipantPlacement> placements;
 			std::vector<std::string> masks;
+			std::vector<std::vector<std::string>> preserveBones;
 			std::vector<PoseMode> poseModes;
 			std::vector<float> poseWeights;
 			float blendIn = 0.4f;

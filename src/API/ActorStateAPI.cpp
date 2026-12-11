@@ -9,7 +9,6 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
-#include <utility>
 
 namespace OSF::API::ActorStateAPI
 {
@@ -21,22 +20,8 @@ namespace OSF::API::ActorStateAPI
 		constexpr RE::TESFormID kShowHelmetFormID = 0x000BEA53;
 		constexpr RE::TESFormID kShowSuitFormID = 0x00194ABF;
 
-		std::atomic<bool> g_visibilityVerified{ false };
-
-		// 1.16.244 evaluator follows item+8 (RVA E467CF) and copies context through +0x68 (RVA E478E1);
-		// the bundled CommonLib declares `next` at +0 and a 0x68-byte ConditionCheckParams.
-		struct ConditionContext116244
-		{
-			RE::ConditionCheckParams params{};
-			std::uint64_t            tail{};
-		};
-		static_assert(sizeof(RE::ConditionCheckParams) == 0x68 && sizeof(ConditionContext116244) == 0x70);
-
-		const RE::TESConditionItem* NextConditionItem(const RE::TESConditionItem* a_item) noexcept
-		{
-			return *reinterpret_cast<const RE::TESConditionItem* const*>(
-				reinterpret_cast<const std::byte*>(a_item) + 8);
-		}
+		static_assert(sizeof(RE::ConditionCheckParams) == 0x70);
+		static_assert(offsetof(RE::TESConditionItem, next) == 0x8);
 
 		// Forms can be recreated across loads; resolve per call and verify exact vanilla item count.
 		template <std::size_t N>
@@ -47,22 +32,17 @@ namespace OSF::API::ActorStateAPI
 			for (auto& slot : a_out) {
 				if (!item) return false;
 				slot = item;
-				item = NextConditionItem(item);
+				item = item->next;
 			}
 			return !item;
 		}
 
 		bool ConditionHolds(const RE::TESConditionItem* a_item, RE::Actor* a_actor)
 		{
-			ConditionContext116244 ctx;
-			ctx.params.actionRef.reset(a_actor);
-			return a_item->IsTrue(ctx.params);
+			RE::ConditionCheckParams params{};
+			params.actionRef.reset(a_actor);
+			return a_item->IsTrue(params);
 		}
-	}
-
-	void InitializeVisibility(bool a_verifiedRuntime)
-	{
-		g_visibilityVerified.store(a_verifiedRuntime, std::memory_order_release);
 	}
 
 	ActorStateStatus ReadEquipment(RE::Actor* actor, RE::TESBoundObject* object, ActorEquipmentState* out)
@@ -79,8 +59,6 @@ namespace OSF::API::ActorStateAPI
 	{
 		if (!actor || !out || out->size < sizeof(ActorEquipmentVisibility) || !Util::NativeMainThreadQueue::IsDraining())
 			return ActorStateStatus::Invalid;
-		if (!g_visibilityVerified.load(std::memory_order_acquire))
-			return ActorStateStatus::Unavailable;
 		try {
 			std::array<const RE::TESConditionItem*, 4> helmet{};
 			std::array<const RE::TESConditionItem*, 7> suit{};

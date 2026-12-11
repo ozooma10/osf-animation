@@ -259,7 +259,7 @@ namespace OSF::API
 		bool (*SetSceneFollowUp)(std::int32_t handle, const char* nodeId, const char* const* roles,
 			std::uint32_t roleCount, const OSFTransitionOptions* options);
 		// Verified frame. Evaluates vanilla spacesuit/helmet drawn visibility conditions (distinct from worn state).
-		// Output is written only on Ok; returns Unavailable on unsupported game versions or reshaped condition forms.
+		// Output is written only on Ok; returns Unavailable if the vanilla condition forms are missing or reshaped.
 		ActorStateStatus (*ReadActorEquipmentVisibility)(RE::Actor* actor, ActorEquipmentVisibility* out);
 	};
 

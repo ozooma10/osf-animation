@@ -371,6 +371,13 @@ namespace OSF::Scene
 			std::vector<ActorState::Store::Change>                         changes;
 			std::map<Preparation::Token, Preparation::EquipmentPlan> equipment;
 			std::vector<Preparation::Token> providers;
+
+			void ClearRefs()
+			{
+				pins.clear();
+				anchorRef.reset();
+				playback.reset();
+			}
 		};
 		bool                                                              QueuePreparation(const std::shared_ptr<PreparedTransition>&);
 		// True while the transition still waits (save window, cover closing, clips warming).

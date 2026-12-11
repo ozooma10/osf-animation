@@ -198,6 +198,16 @@ namespace OSF::Serialization::PersistenceHost
 				return true;
 			}
 
+			void ResetLoadStateLocked(bool a_inProgress)
+			{
+				_loadInProgress.store(a_inProgress, std::memory_order_release);
+				_loadDispatched = false;
+				_completedAwaitingBackstop = false;
+				std::lock_guard remapLock(_remapMutex);
+				_remapped.clear();
+				_deleted.clear();
+			}
+
 			void BeginLoad(const char* reason)
 			{
 				OSF_PROFILE_SCOPE("Persist.BeginLoad");
@@ -205,14 +215,7 @@ namespace OSF::Serialization::PersistenceHost
 				if (_loadInProgress.load(std::memory_order_acquire)) {
 					return;
 				}
-				_loadInProgress.store(true, std::memory_order_release);
-				_loadDispatched = false;
-				_completedAwaitingBackstop = false;
-				{
-					std::lock_guard remapLock(_remapMutex);
-					_remapped.clear();
-					_deleted.clear();
-				}
+				ResetLoadStateLocked(true);
 				REX::DEBUG("[Save] persistence revert before load ({})", reason ? reason : "unknown");
 				_broker.RevertAll();
 			}
@@ -231,10 +234,7 @@ namespace OSF::Serialization::PersistenceHost
 					return;
 				}
 				REX::DEBUG("[Save] load refused before dispatch — closing the revert window");
-				_loadInProgress.store(false, std::memory_order_release);
-				std::lock_guard remapLock(_remapMutex);
-				_remapped.clear();
-				_deleted.clear();
+				ResetLoadStateLocked(false);
 			}
 
 			void FinishLoad(std::string_view saveName, bool succeeded)
@@ -254,30 +254,43 @@ namespace OSF::Serialization::PersistenceHost
 					!succeeded ? "game load failed; skipped" : (found ? "parsed" : "not found (clean load)"),
 					stats.blocksSeen, stats.clientsLoaded, stats.unknownClients, stats.corruptBlocks, stats.callbackFailures);
 				std::lock_guard lifecycleLock(_lifecycleMutex);
-				_loadInProgress.store(false, std::memory_order_release);
-				_loadDispatched = false;
+				ResetLoadStateLocked(false);
 				_completedAwaitingBackstop = succeeded;
-				std::lock_guard remapLock(_remapMutex);
-				_remapped.clear();
-				_deleted.clear();
 			}
 
 			void Backstop()
 			{
-				{
-					std::lock_guard lifecycleLock(_lifecycleMutex);
-					if (_completedAwaitingBackstop) {
-						_completedAwaitingBackstop = false;
-						return;
-					}
-				}
-				BeginLoad("TESLoadGameEvent backstop (unkeyed load/new game)");
 				std::lock_guard lifecycleLock(_lifecycleMutex);
-				_loadInProgress.store(false, std::memory_order_release);
-				_loadDispatched = false;
-				std::lock_guard remapLock(_remapMutex);
-				_remapped.clear();
-				_deleted.clear();
+				if (_completedAwaitingBackstop) {
+					_completedAwaitingBackstop = false;
+					return;
+				}
+				const bool needsRevert = !_loadInProgress.load(std::memory_order_acquire);
+				ResetLoadStateLocked(false);
+				if (needsRevert) {
+					REX::DEBUG("[Save] persistence revert before load (TESLoadGameEvent backstop)");
+					_broker.RevertAll();
+				}
+			}
+
+			void RevertForWorldReset(const char* reason)
+			{
+				OSF_PROFILE_SCOPE("Persist.RevertWorldReset");
+				std::lock_guard lifecycleLock(_lifecycleMutex);
+				// After dispatch only FinishLoad/Backstop may close the load window; a mid-load
+				// GameResetEvent must not wipe _loadInProgress/_remapped/_deleted or double-revert.
+				if (_loadDispatched) {
+					REX::DEBUG("[Save] ignoring world reset ({}) while a keyed load is dispatched",
+						reason ? reason : "unknown");
+					return;
+				}
+				ResetLoadStateLocked(false);
+				REX::DEBUG("[Save] persistence revert for world reset ({})", reason ? reason : "unknown");
+				if (_initialized.load(std::memory_order_acquire)) {
+					_broker.RevertAll();
+				} else {
+					SaveSafety::OnWorldReset(reason);
+				}
 			}
 
 			void OnRemap(std::uint32_t oldID, std::uint32_t newID)
@@ -540,6 +553,14 @@ namespace OSF::Serialization::PersistenceHost
 	void BeginLoad(const char* reason) { Host::GetSingleton().BeginLoad(reason); }
 	void AbortLoad() { Host::GetSingleton().AbortLoad(); }
 	void OnLoadBackstop() { Host::GetSingleton().Backstop(); }
+	void RevertForWorldReset(const char* reason) { Host::GetSingleton().RevertForWorldReset(reason); }
+
+	namespace detail
+	{
+		void MarkLoadDispatched() { Host::GetSingleton().MarkLoadDispatched(); }
+		void FinishLoad(std::string_view saveName, bool succeeded) { Host::GetSingleton().FinishLoad(saveName, succeeded); }
+		bool ResolveFormID(std::uint32_t oldID, std::uint32_t& resolved) { return Host::GetSingleton().ResolveFormID(oldID, resolved); }
+	}
 
 	const OSFPersistenceAPI* RequestAPI(std::uint32_t requestedVersion)
 	{

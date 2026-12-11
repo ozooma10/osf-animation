@@ -20,9 +20,13 @@
 #include "RE/B/BSScriptUtil.h"
 #include "RE/S/Struct.h"
 #include "RE/S/StructTypeInfo.h"
+#include "REL/FHookStore.h"
+#include "REL/THook.h"
 
 #include <algorithm>
+#include <atomic>
 #include <format>
+#include <optional>
 
 namespace OSF::Papyrus
 {
@@ -778,92 +782,154 @@ namespace OSF::Papyrus
 		}
 	}
 
-	void RegisterFunctions(RE::BSScript::IVirtualMachine* a_vm)
+	namespace
 	{
-		// Preload OSFTypes so its structs exist before struct-typed natives bind and before the relay's CreateStruct.
+		// GameVM::Ctor (116472)+0x802 calls BindEverythingToScript (117899).
+		constexpr std::ptrdiff_t kBindCallOffset = 0x802;
+
+		using BindHook = REL::THook<void(OSFVM**)>;
+		std::optional<BindHook>& BindHookSlot()
 		{
-			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typesType;
-			if (!a_vm->GetScriptObjectType(RE::BSFixedString(TYPES_SCRIPT_NAME.data()), typesType) || !typesType) {
-				REX::ERROR("[Papyrus] could not preload '{}' type info — struct-typed natives "
-						  "(StartScene/StartSceneByTags/StartSceneByTagsQuery) may fail to register and "
-						  "scene-event callbacks may receive no payload", TYPES_SCRIPT_NAME);
-			}
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<BindHook> hook;
+			return hook;
 		}
 
-		// a_taskletCallable=false on every engine-mutating native so the VM runs it on the game thread
-		// (equipment/weapon/fade/HUD services are game-thread only). Pure readers stay tasklet-callable.
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetNode", &GetNode, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByTags", &StartSceneByTags, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StartScene", &StartScene, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByTagsQuery", &StartSceneByTagsQuery, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneAtAnchor", &StartSceneAtAnchor, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneRoles", &StartSceneRoles, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceScene", &ReplaceScene, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneRoles", &ReplaceSceneRoles, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneByTagsQuery", &ReplaceSceneByTagsQuery, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneByQuery", &ReplaceSceneByQuery, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "FindSceneByQuery", &FindSceneByQuery, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByQuery", &StartSceneByQuery, false, false);
+		std::atomic<bool> g_postDataLoad{ false };
+		std::atomic<bool> g_boundFromHook{ false };
 
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneFiles", &StartSceneFiles, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneFilesPlaced", &StartSceneFilesPlaced, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneRolesEx", &StartSceneRolesEx, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneStages", &StartSceneStages, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneStagesPlaced", &StartSceneStagesPlaced, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "PlaySequence", &PlaySequence, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "HideEquipment", &HideEquipment, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "RestoreEquipment", &RestoreEquipment, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StopAllForActors", &StopAllForActors, false, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "GetSceneLoadErrors", &GetSceneLoadErrors, true, false);
-		a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "GetMissingClipRefs", &GetMissingClipRefs, true, false);
+		bool RegisterFunctionsImpl(OSFVM* a_vm, bool a_deferOnMissingTypes)
+		{
+			if (!a_vm) {
+				return false;
+			}
+			// Preload OSFTypes so its structs exist before struct-typed natives bind and before the relay's CreateStruct.
+			{
+				RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typesType;
+				if (!a_vm->GetScriptObjectType(RE::BSFixedString(TYPES_SCRIPT_NAME.data()), typesType) || !typesType) {
+					if (a_deferOnMissingTypes) {
+						REX::DEBUG("[Papyrus] '{}' not yet readable during GameVM::Ctor; deferring initial bind to kPostDataLoad",
+							TYPES_SCRIPT_NAME);
+						return false;
+					}
+					REX::ERROR("[Papyrus] could not preload '{}' type info — struct-typed natives "
+							  "(StartScene/StartSceneByTags/StartSceneByTagsQuery) may fail to register and "
+							  "scene-event callbacks may receive no payload", TYPES_SCRIPT_NAME);
+				}
+			}
 
-		a_vm->BindNativeMethod(SCRIPT_NAME, "RegisterSceneCallback", &RegisterSceneCallback, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "RegisterSceneCallbackStatic", &RegisterSceneCallbackStatic, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "UnregisterSceneCallback", &UnregisterSceneCallback, true, false);
+			// a_taskletCallable=false on every engine-mutating native so the VM runs it on the game thread
+			// (equipment/weapon/fade/HUD services are game-thread only). Pure readers stay tasklet-callable.
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetNode", &GetNode, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByTags", &StartSceneByTags, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StartScene", &StartScene, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByTagsQuery", &StartSceneByTagsQuery, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneAtAnchor", &StartSceneAtAnchor, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneRoles", &StartSceneRoles, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceScene", &ReplaceScene, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneRoles", &ReplaceSceneRoles, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneByTagsQuery", &ReplaceSceneByTagsQuery, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ReplaceSceneByQuery", &ReplaceSceneByQuery, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "FindSceneByQuery", &FindSceneByQuery, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StartSceneByQuery", &StartSceneByQuery, false, false);
 
-		a_vm->BindNativeMethod(SCRIPT_NAME, "AdvanceScene", &AdvanceScene, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "NavigateScene", &NavigateScene, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneEdgeCount", &GetSceneEdgeCount, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneEdgeId", &GetSceneEdgeId, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneEdgeLabel", &GetSceneEdgeLabel, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneParticipants", &GetSceneParticipants, true, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneFiles", &StartSceneFiles, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneFilesPlaced", &StartSceneFilesPlaced, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneRolesEx", &StartSceneRolesEx, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneStages", &StartSceneStages, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StartSceneStagesPlaced", &StartSceneStagesPlaced, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "PlaySequence", &PlaySequence, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "HideEquipment", &HideEquipment, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "RestoreEquipment", &RestoreEquipment, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "StopAllForActors", &StopAllForActors, false, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "GetSceneLoadErrors", &GetSceneLoadErrors, true, false);
+			a_vm->BindNativeMethod(ADVANCED_SCRIPT_NAME, "GetMissingClipRefs", &GetMissingClipRefs, true, false);
 
-		a_vm->BindNativeMethod(SCRIPT_NAME, "IsPlaying", &IsPlaying, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "Play", &Play, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "Stop", &Stop, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "Sync", &Sync, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "RegisterSceneCallback", &RegisterSceneCallback, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "RegisterSceneCallbackStatic", &RegisterSceneCallbackStatic, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "UnregisterSceneCallback", &UnregisterSceneCallback, true, false);
 
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSpeed", &SetSpeed, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSpeed", &GetSpeed, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneSpeed", &SetSceneSpeed, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneSpeed", &GetSceneSpeed, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneAlignment", &SetSceneAlignment, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneAlignment", &GetSceneAlignment, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SaveSceneAlignment", &SaveSceneAlignment, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ResetSceneAlignment", &ResetSceneAlignment, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SetAnchor", &SetAnchor, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ClearAnchor", &ClearAnchor, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetCurrentAnimation", &GetCurrentAnimation, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneStage", &SetSceneStage, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneStage", &GetSceneStage, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneStageForActor", &SetSceneStageForActor, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneStageForActor", &GetSceneStageForActor, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StopScene", &StopScene, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "StopSceneForActor", &StopSceneForActor, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ReloadPacks", &ReloadPacks, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "AdvanceScene", &AdvanceScene, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "NavigateScene", &NavigateScene, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneEdgeCount", &GetSceneEdgeCount, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneEdgeId", &GetSceneEdgeId, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneEdgeLabel", &GetSceneEdgeLabel, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneParticipants", &GetSceneParticipants, true, false);
 
-		a_vm->BindNativeMethod(SCRIPT_NAME, "IsReady", &IsReady, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "OpenBrowser", &OpenBrowser, false, false);
-		a_vm->BindNativeMethod(SCRIPT_NAME, "ReportMinimumVersion", &ReportMinimumVersion, true, false);
-		REX::INFO("[Papyrus] registered natives on script '{}'", SCRIPT_NAME);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "IsPlaying", &IsPlaying, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "Play", &Play, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "Stop", &Stop, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "Sync", &Sync, false, false);
+
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SetSpeed", &SetSpeed, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSpeed", &GetSpeed, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneSpeed", &SetSceneSpeed, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneSpeed", &GetSceneSpeed, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneAlignment", &SetSceneAlignment, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneAlignment", &GetSceneAlignment, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SaveSceneAlignment", &SaveSceneAlignment, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ResetSceneAlignment", &ResetSceneAlignment, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SetAnchor", &SetAnchor, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ClearAnchor", &ClearAnchor, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetCurrentAnimation", &GetCurrentAnimation, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneStage", &SetSceneStage, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneStage", &GetSceneStage, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "SetSceneStageForActor", &SetSceneStageForActor, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetSceneStageForActor", &GetSceneStageForActor, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StopScene", &StopScene, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StopSceneForActor", &StopSceneForActor, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ReloadPacks", &ReloadPacks, false, false);
+
+			a_vm->BindNativeMethod(SCRIPT_NAME, "IsReady", &IsReady, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "OpenBrowser", &OpenBrowser, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "ReportMinimumVersion", &ReportMinimumVersion, true, false);
+			REX::INFO("[Papyrus] registered natives on script '{}'", SCRIPT_NAME);
+			return true;
+		}
+
+		void BindEverythingToScript(OSFVM** a_vm)
+		{
+			(*BindHookSlot())(a_vm);
+			if (a_vm && *a_vm) {
+				const bool defer = !g_postDataLoad.load(std::memory_order_acquire);
+				if (RegisterFunctionsImpl(*a_vm, defer)) {
+					g_boundFromHook.store(true, std::memory_order_release);
+				}
+			}
+		}
 	}
 
-	bool RegisterFunctions()
+	bool InstallBindHook()
 	{
-		if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
-			RegisterFunctions(gameVM->GetVM());
+		auto& hook = BindHookSlot();
+		if (hook) {
+			return hook->GetEnabled();
+		}
+		hook.emplace("[Papyrus] BindEverythingToScript", RE::ID::GameVM::Ctor, kBindCallOffset, &BindEverythingToScript);
+		if (!hook->Init() || !hook->Enable()) {
+			hook.reset();
+			REX::ERROR("[Papyrus] could not install GameVM bind hook; OSF.* natives will not re-bind on GameVM reset");
+			return false;
+		}
+		REX::DEBUG("[Papyrus] installed GameVM::Ctor bind hook");
+		return true;
+	}
+
+	bool BindHookInstalled()
+	{
+		const auto& hook = BindHookSlot();
+		return hook && hook->GetEnabled();
+	}
+
+	bool RegisterFunctionsIfNeeded()
+	{
+		g_postDataLoad.store(true, std::memory_order_release);
+		if (g_boundFromHook.load(std::memory_order_acquire)) {
 			return true;
+		}
+		if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
+			return RegisterFunctionsImpl(gameVM->GetVM(), false);
 		}
 		return false;
 	}

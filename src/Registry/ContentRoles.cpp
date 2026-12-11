@@ -39,6 +39,25 @@ namespace OSF::Registry::Detail
 		}
 	}
 
+	std::vector<std::string> ParsePreserveBones(const json& a_value, const std::string& a_subject)
+	{
+		if (!a_value.is_array()) {
+			throw std::runtime_error(a_subject + ": 'preserveBones' must be an array of strings");
+		}
+		std::vector<std::string> out;
+		std::unordered_set<std::string> seen;
+		for (const auto& entry : a_value) {
+			if (!entry.is_string() || entry.get_ref<const std::string&>().empty()) {
+				throw std::runtime_error(a_subject + ": 'preserveBones' entries must be non-empty strings");
+			}
+			auto bone = entry.get<std::string>();
+			if (seen.emplace(ToLower(bone)).second) {
+				out.push_back(std::move(bone));
+			}
+		}
+		return out;
+	}
+
 	SceneRole ParseRole(const json& a_role, const std::string& a_sceneId)
 	{
 		SceneRole r;
@@ -140,21 +159,7 @@ namespace OSF::Registry::Detail
 			}
 		}
 		if (auto bit = a_role.find("preserveBones"); bit != a_role.end()) {
-			if (!bit->is_array()) {
-				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-					"': 'preserveBones' must be an array of strings");
-			}
-			std::unordered_set<std::string> seen;
-			for (const auto& entry : *bit) {
-				if (!entry.is_string() || entry.get_ref<const std::string&>().empty()) {
-					throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-						"': 'preserveBones' entries must be non-empty strings");
-				}
-				auto bone = entry.get<std::string>();
-				if (seen.emplace(ToLower(bone)).second) {
-					r.preserveBones.push_back(std::move(bone));
-				}
-			}
+			r.preserveBones = ParsePreserveBones(*bit, "scene '" + a_sceneId + "': role '" + r.name + "'");
 		}
 		if (auto oit = a_role.find("offset"); oit != a_role.end()) {
 			if (!oit->is_object()) {
@@ -165,24 +170,63 @@ namespace OSF::Registry::Detail
 		}
 		// Soft: a malformed ref is dropped with a warning, never rejecting the scene.
 		if (auto qit = a_role.find("equip"); qit != a_role.end()) {
-			auto checkRef = [&](const std::string& a_ref, const char* a_key) -> std::string {
-				if (!a_ref.empty() && a_ref.find('|') == std::string::npos) {
-					REX::WARN("[Registry] scene '{}': role '{}': equip.{} '{}' is not a "
-						"\"Plugin.esm|0xLocalID\" form ref — equip dropped (scene still loads)",
-						a_sceneId, r.name, a_key, a_ref);
-					return std::string{};
+			auto parseEquipRefs = [&](const json& a_value, const char* a_key) -> std::vector<std::string> {
+				std::vector<std::string> out;
+				std::unordered_set<std::string> seen;
+				auto pushRef = [&](const std::string& a_ref) {
+					if (a_ref.empty()) {
+						return;
+					}
+					if (a_ref.find('|') == std::string::npos) {
+						REX::WARN("[Registry] scene '{}': role '{}': equip.{} '{}' is not a "
+							"\"Plugin.esm|0xLocalID\" form ref — equip dropped (scene still loads)",
+							a_sceneId, r.name, a_key, a_ref);
+						return;
+					}
+					if (seen.emplace(ToLower(a_ref)).second) {
+						out.push_back(a_ref);
+					}
+				};
+				if (a_value.is_string()) {
+					pushRef(a_value.get_ref<const std::string&>());
+				} else if (a_value.is_array()) {
+					for (const auto& entry : a_value) {
+						if (!entry.is_string() || entry.get_ref<const std::string&>().empty()) {
+							throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
+								"': equip." + a_key + " array entries must be non-empty form-ref strings");
+						}
+						pushRef(entry.get_ref<const std::string&>());
+					}
+				} else {
+					throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
+						"': equip." + a_key + " must be a form-ref string or an array of form-ref strings");
 				}
-				return a_ref;
+				return out;
 			};
-			if (qit->is_string()) {
-				r.equip.any = checkRef(qit->get_ref<const std::string&>(), "any");
+			if (qit->is_string() || qit->is_array()) {
+				r.equip.any = parseEquipRefs(*qit, "any");
 			} else if (qit->is_object()) {
-				r.equip.male = checkRef(qit->value("male", std::string{}), "male");
-				r.equip.female = checkRef(qit->value("female", std::string{}), "female");
-				r.equip.any = checkRef(qit->value("any", std::string{}), "any");
+				for (const auto& [key, val] : qit->items()) {
+					if (key == "male") {
+						r.equip.male = parseEquipRefs(val, "male");
+					} else if (key == "female") {
+						r.equip.female = parseEquipRefs(val, "female");
+					} else if (key == "any") {
+						r.equip.any = parseEquipRefs(val, "any");
+					} else if (key == "optional") {
+						if (!val.is_boolean()) {
+							throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
+								"': equip.optional must be a boolean");
+						}
+						r.equip.optional = val.get<bool>();
+					} else {
+						throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
+							"': unknown equip key '" + key + "' (expected male, female, any, or optional)");
+					}
+				}
 			} else {
 				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-					"': 'equip' must be a form-ref string or an object { male?, female?, any? }");
+					"': 'equip' must be a form-ref string, an array of form-ref strings, or an object { male?, female?, any?, optional? }");
 			}
 		}
 		return r;

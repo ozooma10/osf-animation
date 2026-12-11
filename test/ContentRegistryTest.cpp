@@ -42,6 +42,28 @@ namespace OSF::Animation
 
 namespace
 {
+	struct TempDir
+	{
+		std::filesystem::path previous = std::filesystem::current_path();
+		std::filesystem::path root;
+
+		explicit TempDir(std::string_view a_name) :
+			root(previous.parent_path().parent_path() / "build" / a_name)
+		{
+			std::error_code ec;
+			std::filesystem::remove_all(root, ec);
+			std::filesystem::create_directories(root / "Data" / "OSF");
+			std::filesystem::current_path(root);
+		}
+
+		~TempDir()
+		{
+			std::error_code ec;
+			std::filesystem::current_path(previous, ec);
+			std::filesystem::remove_all(root, ec);
+		}
+	};
+
 	void CheckClipAvailability()
 	{
 		using namespace OSF::Registry;
@@ -404,24 +426,7 @@ namespace
 	{
 		using namespace OSF::Registry;
 		using OSF::Animation::SkeletonTarget;
-		struct TempDir
-		{
-			std::filesystem::path previous = std::filesystem::current_path();
-			std::filesystem::path root = previous.parent_path().parent_path() / "build" / "role-skeleton-fixture";
-			TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::remove_all(root, ec);
-				std::filesystem::create_directories(root / "Data" / "OSF");
-				std::filesystem::current_path(root);
-			}
-			~TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::current_path(previous, ec);
-				std::filesystem::remove_all(root, ec);
-			}
-		} dir;
+		TempDir dir("role-skeleton-fixture");
 
 		{
 			std::ofstream out(dir.root / "Data" / "OSF" / "skeletons.osf.json", std::ios::binary | std::ios::trunc);
@@ -502,6 +507,286 @@ namespace
 				plan->skeletonTargets[0] == SkeletonTarget::kThirdPerson,
 				"BuildNodePlan emits thirdPerson skeletonTargets by default");
 		}
+	}
+
+	void CheckEquippedArmorProps()
+	{
+		using namespace OSF::Registry;
+		TempDir dir("equipped-armor-props-fixture");
+
+		{
+			std::ofstream out(dir.root / "Data" / "OSF" / "props_exclude.osf.json", std::ios::binary | std::ios::trunc);
+			out << R"({
+				"schema": 2,
+				"props": {
+					"helmet": {
+						"source": {
+							"equippedArmor": {
+								"keyword": ["ArmorTypeSpacesuitHelmet", "ArmorTypeHelmet"],
+								"excludeKeyword": ["ArmorTypeSpacesuitBody"]
+							}
+						},
+						"attachmentNode": "R_AnimObject1"
+					}
+				},
+				"nodes": [
+					{
+						"id": "prop.exclude.list",
+						"roles": [{ "name": "player" }],
+						"action": [{ "at": 0.1, "type": "osf.prop.attach", "prop": "helmet" }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "prop.exclude.single",
+						"roles": [{ "name": "player" }],
+						"action": [{
+							"at": 0.1,
+							"type": "osf.prop.attach",
+							"prop": "inline",
+							"source": {
+								"equippedArmor": {
+									"keyword": "ArmorTypeSpacesuitHelmet",
+									"excludeKeyword": "ArmorTypeSpacesuitBody"
+								}
+							},
+							"attachmentNode": "R_AnimObject1"
+						}],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "prop.exclude.empty",
+						"roles": [{ "name": "player" }],
+						"action": [{
+							"at": 0.1,
+							"type": "osf.prop.attach",
+							"prop": "bad_empty",
+							"source": {
+								"equippedArmor": {
+									"keyword": "ArmorTypeSpacesuitHelmet",
+									"excludeKeyword": []
+								}
+							},
+							"attachmentNode": "R_AnimObject1"
+						}],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "prop.exclude.bad_type",
+						"roles": [{ "name": "player" }],
+						"action": [{
+							"at": 0.1,
+							"type": "osf.prop.attach",
+							"prop": "bad_type",
+							"source": {
+								"equippedArmor": {
+									"keyword": "ArmorTypeSpacesuitHelmet",
+									"excludeKeyword": 123
+								}
+							},
+							"attachmentNode": "R_AnimObject1"
+						}],
+						"clip": "Fixture/x.glb"
+					}
+				]
+			})";
+		}
+
+		auto& reg = ContentRegistry::GetSingleton();
+		reg.LoadAll();
+		const auto listNode = reg.Find("prop.exclude.list");
+		const auto singleNode = reg.Find("prop.exclude.single");
+		Check(listNode && listNode->actions.size() == 1 &&
+			listNode->actions[0].propSource.excludeKeywords == std::vector<std::string>{ "ArmorTypeSpacesuitBody" },
+			"prop template equippedArmor.excludeKeyword array parses");
+		Check(singleNode && singleNode->actions.size() == 1 &&
+			singleNode->actions[0].propSource.excludeKeywords == std::vector<std::string>{ "ArmorTypeSpacesuitBody" },
+			"inline equippedArmor.excludeKeyword string parses");
+		Check(!reg.Find("prop.exclude.empty") && !reg.Find("prop.exclude.bad_type"),
+			"empty or non-string equippedArmor.excludeKeyword rejects the scene");
+		Check(reg.LoadErrors().size() == 2, "invalid equippedArmor.excludeKeyword entries each emit one diagnostic");
+
+		using OSF::Props::EquippedArmorCandidate;
+		using OSF::Props::EquippedArmorCandidateRank;
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = false, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = true }) == -1,
+			"non-matching equipped armor candidate is ineligible");
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = true, .hasWorldModel = true, .hasWornModel = true }) == -1,
+			"excluded equipped armor candidate (e.g. dual-keyword shield/integrated suit) is ineligible");
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = true }) >
+			EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = false }),
+			"equipped armor with a third-person worn model outranks a first-person-only visor/overlay carrying a world model");
+		Check(EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = true, .hasWornModel = false }) >
+			EquippedArmorCandidateRank({ .matchesKeyword = true, .matchesExclude = false, .hasWorldModel = false, .hasWornModel = false }),
+			"equipped armor candidate with a world model outranks an invisible overlay without one");
+	}
+
+	void CheckEquipFallbacksAndClipPreserveBones()
+	{
+		using namespace OSF::Registry;
+		using RefList = std::vector<std::string>;
+
+		TempDir dir("equip-preserve-fixture");
+
+		{
+			std::ofstream out(dir.root / "Data" / "OSF" / "equip_preserve.osf.json", std::ios::binary | std::ios::trunc);
+			out << R"({
+				"schema": 2,
+				"roles": {
+					"m": {
+						"equip": {
+							"male": ["Haters Body.esm|0x804", "Robert S Body Replacer.esm|0x804", "haters body.esm|0x804", "GergelEbanex.esm|0x823"],
+							"female": "Dick.esm|0x81D",
+							"optional": true
+						},
+						"preserveBones": ["L_Nipple", "R_Nipple"]
+					},
+					"x": {
+						"equip": {
+							"male": ["Haters Body.esm|0x804", "GergelEbanex.esm|0x823"],
+							"optional": true
+						},
+						"preserveBones": ["C_GenitalsRoot", "L_Nipple"]
+					}
+				},
+				"nodes": [
+					{
+						"id": "equip.fallback.candidates",
+						"roles": ["m", "x"],
+						"stages": [
+							{ "clips": ["Fixture/a.glb", "Fixture/b.glb"] },
+							{
+								"clips": [
+									"Fixture/a2.glb",
+									{ "file": "Fixture/b2.glb", "preserveBones": ["L_Nipple", "l_nipple"] }
+								]
+							},
+							{
+								"clips": [
+									"Fixture/a3.glb",
+									{ "file": "Fixture/b3.glb", "preserveBones": [] }
+								]
+							}
+						]
+					},
+					{
+						"id": "equip.bare.array",
+						"roles": [{ "name": "solo", "equip": ["First.esm|0x1", "BadNoPipe", "Second.esm|0x2"] }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "equip.template.merge",
+						"roles": [{ "id": "m", "equip": { "female": ["Alt.esm|0x10", "Alt2.esm|0x20"] } }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "equip.template.clear",
+						"roles": [{ "id": "m", "equip": null }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "equip.err.bad_optional",
+						"roles": [{ "name": "a", "equip": { "male": "Haters Body.esm|0x804", "optional": "yes" } }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "equip.err.unknown_key",
+						"roles": [{ "name": "a", "equip": { "male": "Haters Body.esm|0x804", "extra": true } }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "equip.err.empty_entry",
+						"roles": [{ "name": "a", "equip": ["Haters Body.esm|0x804", ""] }],
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "preserve.err.clip_type",
+						"roles": [{ "name": "a" }],
+						"stages": [[{ "file": "Fixture/x.glb", "preserveBones": "C_GenitalsRoot" }]]
+					},
+					{
+						"id": "preserve.err.clip_empty",
+						"roles": [{ "name": "a" }],
+						"stages": [[{ "file": "Fixture/x.glb", "preserveBones": [""] }]]
+					}
+				]
+			})";
+		}
+
+		auto& reg = ContentRegistry::GetSingleton();
+		reg.LoadAll();
+
+		if (const auto s = reg.Find("equip.fallback.candidates")) {
+			const RefList expectedMale{ "Haters Body.esm|0x804", "Robert S Body Replacer.esm|0x804", "GergelEbanex.esm|0x823" };
+			Check(s->roles.size() == 2 && s->roles[0].equip.male == expectedMale &&
+				s->roles[0].equip.female == RefList{ "Dick.esm|0x81D" } && s->roles[0].equip.optional,
+				"equip object parses deduplicated candidate arrays and optional flag");
+
+			// Ordered candidate resolution picks the first loaded plugin.
+			const auto pick = [&](const std::string& loaded) {
+				return s->roles[0].equip.ResolveForGender("male", [&](const std::string& ref) -> std::optional<std::string> {
+					return ref == loaded ? std::optional<std::string>{ ref } : std::nullopt;
+				});
+			};
+			Check(pick("Haters Body.esm|0x804") == "Haters Body.esm|0x804",
+				"ResolveForGender picks the first loaded candidate");
+			Check(pick("Robert S Body Replacer.esm|0x804") == "Robert S Body Replacer.esm|0x804",
+				"ResolveForGender falls back to the second candidate when the first is unloaded");
+			Check(pick("GergelEbanex.esm|0x823") == "GergelEbanex.esm|0x823",
+				"ResolveForGender falls back to the third candidate when earlier plugins are unloaded");
+			Check(!pick("Other.esm|0x999").has_value(),
+				"ResolveForGender returns empty when no candidate is loaded");
+			Check(s->roles[0].equip.ResolveForGender("female", [&](const std::string& ref) -> std::optional<std::string> {
+				return ref == "Dick.esm|0x81D" ? std::optional<std::string>{ ref } : std::nullopt;
+			}) == "Dick.esm|0x81D", "ResolveForGender uses the female candidate list for female actors");
+
+			const auto plan = reg.BuildNodePlan(s, 2);
+			if (Check(plan.has_value() && plan->stages.size() == 3, "clip preserveBones plan builds three stages")) {
+				Check(plan->preserveBones[1] == RefList{ "C_GenitalsRoot", "L_Nipple" },
+					"plan preserves role-level preserveBones defaults");
+				Check(plan->stages[0].preserveBones[1] == RefList{ "C_GenitalsRoot", "L_Nipple" },
+					"stage without clip preserveBones inherits the role's preserveBones");
+				Check(plan->stages[1].preserveBones[1] == RefList{ "L_Nipple" },
+					"clip preserveBones replaces the role list for that stage and deduplicates case-insensitively");
+				Check(plan->stages[2].preserveBones[1].empty(),
+					"empty clip preserveBones clears the role default for that stage");
+				Check(OSF::Animation::HasValidRolePolicyShape(*plan, 2),
+					"valid per-stage preserveBones passes role-policy validation");
+				auto bad = *plan;
+				bad.stages[1].preserveBones.pop_back();
+				Check(!OSF::Animation::HasValidRolePolicyShape(bad, 2),
+					"mismatched per-stage preserveBones actor count fails role-policy validation");
+			}
+		} else {
+			Check(false, "equip.fallback.candidates loads");
+		}
+
+		if (const auto s = reg.Find("equip.bare.array")) {
+			Check(s->roles.size() == 1 && !s->roles[0].equip.optional &&
+				s->roles[0].equip.any == RefList{ "First.esm|0x1", "Second.esm|0x2" },
+				"bare equip array parses into any, warns+drops malformed entries, and defaults optional=false");
+		} else {
+			Check(false, "equip.bare.array loads");
+		}
+
+		if (const auto s = reg.Find("equip.template.merge")) {
+			Check(s->roles.size() == 1 && s->roles[0].equip.optional &&
+				s->roles[0].equip.male.size() == 3 &&
+				s->roles[0].equip.female == RefList{ "Alt.esm|0x10", "Alt2.esm|0x20" },
+				"template merge replaces one gender's equip list while retaining the other and optional flag");
+		} else {
+			Check(false, "equip.template.merge loads");
+		}
+
+		if (const auto s = reg.Find("equip.template.clear")) {
+			Check(s->roles.size() == 1 && s->roles[0].equip.Empty() && !s->roles[0].equip.optional,
+				"null equip override clears candidate lists and optional flag");
+		} else {
+			Check(false, "equip.template.clear loads");
+		}
+
+		Check(!reg.Find("equip.err.bad_optional") && !reg.Find("equip.err.unknown_key") &&
+			!reg.Find("equip.err.empty_entry") && !reg.Find("preserve.err.clip_type") &&
+			!reg.Find("preserve.err.clip_empty"),
+			"malformed equip options and clip preserveBones each reject their scene");
 	}
 
 }
@@ -677,7 +962,7 @@ int main(int argc, char** argv)
 	if (const auto s = reg.Find("test.legacy.inherit")) {
 		if (Check(s->roles.size() == 2, "legacy inherit: role count")) {
 			Check(s->roles[0].name == "bottom", "legacy inherit: role 0 name");
-			Check(s->roles[1].name == "top" && s->roles[1].equip.any == "Any.esm|0x123",
+			Check(s->roles[1].name == "top" && s->roles[1].equip.any == std::vector<std::string>{ "Any.esm|0x123" },
 				"legacy inherit: role 1 name + equip");
 		}
 	} else {
@@ -692,8 +977,8 @@ int main(int argc, char** argv)
 	if (const auto s = reg.Find("test.reg.refs")) {
 		if (Check(s->roles.size() == 2, "refs: role count")) {
 			Check(s->roles[0].name == "m", "refs: explicit name overrides the registry id");
-			Check(s->roles[0].equip.male == "Robert S Body Replacer.esm|0x804" &&
-				s->roles[0].equip.female == "Dick.esm|0x81D", "refs: equip expanded");
+			Check(s->roles[0].equip.male == std::vector<std::string>{ "Robert S Body Replacer.esm|0x804" } &&
+				s->roles[0].equip.female == std::vector<std::string>{ "Dick.esm|0x81D" }, "refs: equip expanded");
 			Check(s->roles[1].name == "f", "refs: preserved role name");
 			Check(s->roles[1].preserveBones.size() == 1 && s->roles[1].preserveBones[0] == "C_GenitalsRoot",
 				"refs: preserveBones expanded");
@@ -1110,7 +1395,7 @@ int main(int argc, char** argv)
 		Check(s->roles.size() == 3, "mmf: role count");
 		Check(s->roles[0].name == "m" && s->roles[1].name == "m2" && s->roles[2].name == "f",
 			"mmf: a repeated template auto-numbers (m, m2, f)");
-		Check(s->roles[1].gender == RoleGender::kMale && s->roles[1].equip.male == "Top.esm|0x111",
+		Check(s->roles[1].gender == RoleGender::kMale && s->roles[1].equip.male == std::vector<std::string>{ "Top.esm|0x111" },
 			"mmf: the numbered copy keeps the template's fields");
 		Check(s->roles[0].poseMode == PoseMode::kAdditive && s->roles[1].poseMode == PoseMode::kAdditive &&
 			s->roles[0].poseWeight == 0.75f && s->roles[1].poseWeight == 0.75f &&
@@ -1182,7 +1467,7 @@ int main(int argc, char** argv)
 	if (const auto s = reg.Find("test.tpl.skip")) {
 		Check(s->roles.size() == 3 && s->roles[0].name == "m" && s->roles[1].name == "m2" && s->roles[2].name == "m3",
 			"skip: automatic names skip explicitly reserved names");
-		Check(s->roles[1].equip.Empty() && s->roles[2].equip.male == "Top.esm|0x111",
+		Check(s->roles[1].equip.Empty() && s->roles[2].equip.male == std::vector<std::string>{ "Top.esm|0x111" },
 			"skip: the middle slot is the inline role, the renumbered one carries the template");
 	} else {
 		Check(false, "test.tpl.skip loads");
@@ -1195,7 +1480,8 @@ int main(int argc, char** argv)
 			"merge: offset merges by key (y replaced, x retained)");
 		Check(s->roles[0].offset.heading == static_cast<float>(90.0 * OSF::Util::kDegToRad),
 			"merge: unspecified offset keys (heading) are retained");
-		Check(s->roles[0].equip.male == "Top.esm|0x111" && s->roles[0].equip.female == "New.esm|0x999",
+		Check(s->roles[0].equip.male == std::vector<std::string>{ "Top.esm|0x111" } &&
+			s->roles[0].equip.female == std::vector<std::string>{ "New.esm|0x999" },
 			"merge: equip merges by key (female replaced, male retained)");
 		Check(s->roles[0].preserveBones.size() == 1 && s->roles[0].preserveBones[0] == "C_GenitalsRoot",
 			"merge: an unspecified array is retained");
@@ -1208,7 +1494,8 @@ int main(int argc, char** argv)
 	if (const auto s = reg.Find("test.tpl.alias1")) {
 		Check(s->roles.size() == 1 && s->roles[0].gender == RoleGender::kMale && s->roles[0].name == "geared",
 			"alias1: a top-level gender override drops the inherited filters.gender");
-		Check(s->roles[0].equip.male == "Suit.esm|0x333" && s->roles[0].equip.any == "Suit.esm|0x444",
+		Check(s->roles[0].equip.male == std::vector<std::string>{ "Suit.esm|0x333" } &&
+			s->roles[0].equip.any == std::vector<std::string>{ "Suit.esm|0x444" },
 			"alias1: unspecified fields are retained");
 		Check(s->roles[0].poseMode == PoseMode::kOverride && s->roles[0].poseWeight == 1.0f,
 			"alias1: a high poseWeight clamps to one without changing the default mode");
@@ -1631,6 +1918,8 @@ int main(int argc, char** argv)
 	CheckContactAlignmentNodes();
 	CheckCanonicalNodes();
 	CheckRoleSkeletons();
+	CheckEquippedArmorProps();
+	CheckEquipFallbacksAndClipPreserveBones();
 	CheckLegacy14();
 	return Finish("Scene registry");
 }

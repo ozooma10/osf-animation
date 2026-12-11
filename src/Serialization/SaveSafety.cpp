@@ -7,7 +7,6 @@
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
-#include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/FacePerformance.h"
 #include "Scene/SceneEventRelay.h"
@@ -25,6 +24,7 @@
 #endif
 
 #include <atomic>
+#include <cstdint>
 #include <optional>
 
 namespace OSF::Serialization::SaveSafety
@@ -83,16 +83,10 @@ namespace OSF::Serialization::SaveSafety
 
 		bool InstallRequestedSaveHook()
 		{
-			// 1.16.244: 98691+0x5E2 -> 98622. Gate the CALL5 destination before patching.
-			// Canonical evidence: OSF RE engine.save_load, Haters save-timeout run.
-			constexpr REL::ID pump{ 98691 }, save{ 98622 };
+			// 98691+0x5E2 -> 98622 (BGSSaveLoadManager request pump -> save dispatch).
+			constexpr REL::ID pump{ 98691 };
 			constexpr std::ptrdiff_t offset = 0x5E2;
-			const auto base = Util::CodeAddress(pump, offset + 5);
-			const auto expected = Util::CodeAddress(save);
-			const auto site = base + offset;
-			if (!base || !expected || *reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
-				REL::ASM::CALL5::TARGET(site) != expected) {
-				REX::ERROR("[Save] requested-save hook rejected: native dispatch differs from verified 1.16.244");
+			if (!Util::CodeAddress(pump, offset + 5)) {
 				return false;
 			}
 			auto& hook = RequestedSaveHookSlot();
@@ -167,7 +161,7 @@ namespace OSF::Serialization::SaveSafety
 					     a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToDesktop) &&
 						a_event.status == RE::SaveLoadEvent::Status::kSaveCompleted) {
 						// Exit save completed; drop live world state before Main Menu / New Game / Desktop teardown.
-						OnWorldReset(a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToDesktop
+						PersistenceHost::RevertForWorldReset(a_event.opType == RE::SaveLoadEvent::OpType::kExitSaveToDesktop
 							? "exit to desktop"
 							: "exit to main menu");
 					} else {
@@ -195,16 +189,48 @@ namespace OSF::Serialization::SaveSafety
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
 				RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 			{
-				if (!Papyrus::RegisterFunctions()) {
-					REX::ERROR("[Save] could not re-register OSF natives after load (GameVM unavailable); "
-						"OSF.* stays unbound until the next successful load");
-				}
 				PersistenceHost::OnLoadBackstop();
 				// The save itself may carry the AI-driven flag (free-camera saves), leaving the player stuck.
 				// No full StopAll here: it would discard scenes persistence clients just restored.
 				Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
 				// Recovers a camera left in an OSF alt state with its driver stopped.
 				Camera::CameraService::GetSingleton().OnPostLoad();
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		// Verified on 1.16.244.0: Main::ResetWorld (ID 99468) fires GameResetEvent synchronously
+		// before tearing down dynamic forms, GameVM, and replacing PlayerCharacter.
+		// Covers Unity/NG+, New Game, quit-to-menu without exitsave, and death-with-no-saves.
+		struct GameResetEvent
+		{
+			bool fullReset{};
+		};
+		static_assert(sizeof(GameResetEvent) == 1);
+
+		constexpr RE::BSTEventSourceBinding<GameResetEvent> kGameResetEventSource{
+			REL::ID{ 99638 },
+			RE::VTABLE::BSTGlobalEvent__EventSource_GameResetEvent_[0],
+			REL::ID{ 939772 }
+		};
+
+		class GameResetSink : public RE::BSTEventSink<GameResetEvent>
+		{
+		public:
+			static GameResetSink* GetSingleton()
+			{
+				// Process lifetime: registered with GameResetEvent source and never unregistered.
+				static auto* const instance = new GameResetSink();
+				return instance;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const GameResetEvent& a_event,
+				RE::BSTEventSource<GameResetEvent>*) override
+			{
+				REX::INFO("[Save] GameResetEvent (fullReset={}) — reverting world state before engine reset",
+					a_event.fullReset);
+				Scene::SceneEventRelay::GetSingleton().Clear();
+				PersistenceHost::RevertForWorldReset("game reset");
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
@@ -223,7 +249,11 @@ namespace OSF::Serialization::SaveSafety
 		gm.BeginWorldReset();
 		OSF_PROFILE_HOST_WORLD_RESET(a_reason ? a_reason : "unknown");
 		API::EngineServices::WorldReset();
-		// Drop queued old-world tasks now so captured NiPointers/sessions release before LoadGame() tears down the world.
+		// Clear Layer-B playback sinks (SceneRuntime slots, retiredParticipantRefs, props) and
+		// Layer-A sessions/graphs (Graph::target) BEFORE discarding world tasks, so any in-flight
+		// animation hook finishes under stateLock and cannot post a late actor NiPointer afterwards.
+		gm.StopAll(a_reason);
+		// Drop queued old-world tasks now so captured NiPointers/sessions release before teardown.
 		Util::NativeMainThreadQueue::DiscardWorldTasks();
 
 		// The AI-driven flag is serialized into saves, so clear it on every load even with no live lock.
@@ -235,9 +265,6 @@ namespace OSF::Serialization::SaveSafety
 		UI::FadeService::GetSingleton().OnStopAll();
 		UI::Subtitle::OnStopAll();
 		Audio::SoundService::GetSingleton().StopAll();
-
-		// Clear registered Layer-B playback sinks and drop Layer-A sessions/graphs.
-		gm.StopAll(a_reason);
 	}
 
 	void Tick()
@@ -258,6 +285,16 @@ namespace OSF::Serialization::SaveSafety
 		} else {
 			REX::WARN("[Save] SaveLoadEvent source null; relying on TESLoadGameEvent backstop");
 		}
+
+		auto* gameResetSrc = kGameResetEventSource.Get();
+		const bool gameResetRegistered = kGameResetEventSource.Matches(gameResetSrc);
+		if (gameResetRegistered) {
+			gameResetSrc->RegisterSink(GameResetSink::GetSingleton());
+			REX::DEBUG("[Save] registered GameResetEvent pre-teardown sink");
+		} else {
+			REX::WARN("[Save] GameResetEvent source verification failed; sink unavailable");
+		}
+		REX::INFO("[Feature] Game-Reset Safety Sink {}", gameResetRegistered ? "REGISTERED" : "UNAVAILABLE");
 
 		if (auto* src = RE::TESLoadGameEvent::GetEventSource()) {
 			src->RegisterSink(LoadGameSink::GetSingleton());

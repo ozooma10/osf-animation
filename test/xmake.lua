@@ -63,6 +63,18 @@ target("osf-hook-teardown-test")
     add_includedirs("../src")
     set_pcxxheader("../src/pch.h")
 
+target("osf-world-reset-test")
+    set_kind("binary")
+    set_default(false)
+    add_tests("default")
+    add_deps("commonlibsf")
+    add_packages("nlohmann_json", "ozz-animation")
+    add_files("../src/Serialization/SaveSafety.cpp", "../src/Serialization/PersistenceHost.cpp",
+              "../src/Serialization/PersistenceBroker.cpp", "../src/Util/NativeMainThreadQueue.cpp",
+              "WorldResetTest.cpp")
+    add_includedirs("../src")
+    set_pcxxheader("../src/pch.h")
+
 target("osf-scene-launcher-test")
     set_kind("binary")
     set_default(false)

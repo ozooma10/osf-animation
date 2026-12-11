@@ -220,7 +220,7 @@ namespace OSF::Animation
 			// Per skeleton joint, surviving rig-slot rebinds; reset at each clip replacement.
 			std::vector<PoseMath::OverrideBlendState>   overrideBlendStates;
 			ClipPoseFilter                              clipPoseFilter;
-			std::unordered_set<std::string>             preserveBones;
+			std::vector<std::string>                    preserveBones;  // sorted, unique lowercase rig names
 			const BoneMask::Mask*                       boneMask{ nullptr };  // static storage; null = every body bone binds
 			PoseMode                                    poseMode{ PoseMode::kOverride };
 			float                                       poseWeight{ 1.0f };
@@ -270,8 +270,7 @@ namespace OSF::Animation
 			const PlaybackSession::SegmentData& a_stage,
 			uint32_t                            a_stageIndex,
 			int                                 a_participantIndex,
-			const std::string&                  a_roleName,
-			const std::vector<std::string>*     a_preserveBones = nullptr);
+			const std::string&                  a_roleName);
 
 		void BeginFadeOut();
 		[[nodiscard]] bool IsFadedOut() const;

@@ -129,7 +129,8 @@
   {
     "feature": "Persistence and save safety",
     "native": [
-      "osf-persistence-test"
+      "osf-persistence-test",
+      "osf-world-reset-test"
     ],
     "runtime": [
       "persistence.save",

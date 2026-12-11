@@ -29,6 +29,7 @@ namespace OSF::Animation
 			stage.startTime = std::isfinite(source.startTime) && source.startTime > 0.0f ? source.startTime : 0.0f;
 			stage.placements = source.placements.empty() ? std::vector<ParticipantPlacement>(actorCount) : source.placements;
 			stage.masks = source.masks.empty() ? (plan.masks.empty() ? std::vector<std::string>(actorCount) : plan.masks) : source.masks;
+			stage.preserveBones = source.preserveBones.empty() ? (plan.preserveBones.empty() ? std::vector<std::vector<std::string>>(actorCount) : plan.preserveBones) : source.preserveBones;
 			stage.poseModes = source.poseModes.empty() ? (plan.poseModes.empty() ? std::vector<PoseMode>(actorCount, PoseMode::kOverride) : plan.poseModes) : source.poseModes;
 			stage.poseWeights = source.poseWeights.empty() ? (plan.poseWeights.empty() ? std::vector<float>(actorCount, 1.0f) : plan.poseWeights) : source.poseWeights;
 			stage.marks = source.marks;

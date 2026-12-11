@@ -35,16 +35,6 @@ namespace OSF::Camera
 		return *instance;
 	}
 
-	void CameraService::SetRawLayoutSupport(bool a_enabled)
-	{
-		Bridge::SetRawLayoutSupport(a_enabled);
-	}
-
-	bool CameraService::RawLayoutSupport() const
-	{
-		return Bridge::RawLayoutSupport();
-	}
-
 	void CameraService::ApplySettings(const OrbitUserSettings& a_settings)
 	{
 		seamlessExitEnabled.store(a_settings.seamlessExit, std::memory_order_release);
@@ -385,13 +375,6 @@ namespace OSF::Camera
 	{
 		CancelExitHandback();
 		const auto myModeEpoch = modeEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
-		if ((a_mode == CameraMode::kFreeFly || a_mode == CameraMode::kSceneOrbit) && !RawLayoutSupport()) {
-			static std::atomic<bool> warned{ false };
-			if (!warned.exchange(true, std::memory_order_relaxed)) {
-				REX::WARN("[Camera] free-fly/orbit disabled: raw camera layouts are not verified for this game version; using vanity orbit");
-			}
-			a_mode = CameraMode::kVanityOrbit;
-		}
 		ReconcilePlayerFreeCamOnSceneRetarget();
 		if (a_mode == CameraMode::kFreeFly) {
 			NativeFreeCamEnter(/*a_gamepadPassthrough*/ true);  // engine owns camera + input
@@ -509,9 +492,6 @@ namespace OSF::Camera
 
 	void CameraService::NativeFreeCamEnter(bool a_gamepadPassthrough)
 	{
-		if (!RawLayoutSupport()) {
-			return;
-		}
 		QueueTask([this, a_gamepadPassthrough]() {
 			if (!suppressBounce.load(std::memory_order_relaxed)) {
 				return;
@@ -615,7 +595,7 @@ namespace OSF::Camera
 			return;
 		}
 		auto* camera = RE::PlayerCamera::GetSingleton();
-		if (!RawLayoutSupport() || !camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
+		if (!camera || !camera->QCameraEquals(RE::CameraState::kFreeFly)) {
 			if (!exitGlide.finishing) {
 				exitGlide.finishing = true;
 				QueueTask([this]() { FinishFirstPersonExitGlide(); });
@@ -718,7 +698,7 @@ namespace OSF::Camera
 			// First-person baseline: swoop smoothly into live C_Head eye position inside FreeFly hooks
 			// BEFORE calling ForceFirstPerson() (avoids instant body-to-arms swap mid-air).
 			if (baseline.captured && baseline.wasFirstPerson && !Bridge::PlayerIsPilot() &&
-				snap.valid && RawLayoutSupport() && inFreeCam && InstallHooks()) {
+				snap.valid && inFreeCam && InstallHooks()) {
 				if (inFreeWalk) {
 					camera->SetCameraState(RE::CameraState::kFreeFly);
 				}
@@ -836,11 +816,6 @@ namespace OSF::Camera
 
 	void CameraService::DriveSceneOrbit(void* a_state)
 	{
-		if (!RawLayoutSupport()) {
-			DriverMode expected = DriverMode::kSceneOrbit;
-			driverMode.compare_exchange_strong(expected, DriverMode::kNone, std::memory_order_acq_rel);
-			return;
-		}
 		std::unique_lock l{ driveLock, std::try_to_lock };
 		if (!l.owns_lock() || driverMode.load(std::memory_order_acquire) != DriverMode::kSceneOrbit) {
 			return;
@@ -975,10 +950,6 @@ namespace OSF::Camera
 
 	void CameraService::ToggleFreeCam()
 	{
-		if (!RawLayoutSupport()) {
-			REX::DEBUG("[Camera] player free camera unavailable on this game version");
-			return;
-		}
 		// Flag flips once per press, so on/off can't double-acquire or double-release.
 		if (!playerFreeCamHeld.exchange(true, std::memory_order_relaxed)) {
 			// A scene-authored pure freefly stays scene-owned; only a native-assisted orbit swaps to pure TFC.
@@ -1064,10 +1035,6 @@ namespace OSF::Camera
 
 	bool CameraService::SceneOrbitAvailable() const
 	{
-		if (!RawLayoutSupport()) {
-			REX::DEBUG("[Camera] scene orbit unavailable — raw layouts are not verified for this game version");
-			return false;
-		}
 		// The orbit writes an absolute world transform; in space the ship frame re-bases underneath it (violent spinning).
 		if (Bridge::PlayerShipInSpace()) {
 			REX::DEBUG("[Camera] scene orbit unavailable — aboard a ship in space");
@@ -1204,7 +1171,7 @@ namespace OSF::Camera
 
 		if (pendingSyncArmed.load(std::memory_order_acquire)) {
 			auto* camera = RE::PlayerCamera::GetSingleton();
-			if (!camera || !RawLayoutSupport()) {
+			if (!camera) {
 				pendingSyncArmed.store(false, std::memory_order_release);
 				std::scoped_lock l{ lock };
 				pendingThirdPersonSync = {};

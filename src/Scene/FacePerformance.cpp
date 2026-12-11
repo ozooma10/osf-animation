@@ -133,9 +133,8 @@ namespace OSF::Scene::FacePerformance
 		}
 	}
 
-	void Initialize(bool a_verifiedRuntime)
+	void Initialize()
 	{
-		if (!a_verifiedRuntime) return;
 		getController = reinterpret_cast<GetController>(Util::CodeAddress(REL::ID(102385)));
 		setArchetype = reinterpret_cast<SetArchetype>(Util::CodeAddress(REL::ID(102388)));
 		refreshArchetype = reinterpret_cast<RefreshArchetype>(Util::CodeAddress(REL::ID(100511)));

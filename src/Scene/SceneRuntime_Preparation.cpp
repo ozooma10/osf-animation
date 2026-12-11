@@ -360,10 +360,10 @@ namespace OSF::Scene
 		// Settle the new destination's authored and provider claims before optional legacy gear.
 		if (p->context.kind == Kind::Transition && p->old.definition && !p->old.definition->legacyScene.empty())
 			p->changes.push_back({scope, {0, 0, ActorState::Operation::Equip, ActorState::LegacyGear}, true});
-		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object) {
+		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object, bool optional = false) {
 			if (!actor || !object)
 				return false;
-			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false });
+			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, optional });
 			return true;
 		};
 		const auto hide = [&](RE::Actor* actor, std::vector<ActorState::Store::Change>& changes) {
@@ -423,18 +423,29 @@ namespace OSF::Scene
 		};
 		addRequests(0);
 		if (p->defaults && p->target) {
-			for (std::size_t i=0;i<p->cast.size() && i<p->target->roles.size();++i) {
-				const auto& ref=p->target->roles[i].equip.ForGender(Matchmaking::ActorGenderTag(p->cast[i]));
-				if (ref.empty())
+			for (std::size_t i = 0; i < p->cast.size() && i < p->target->roles.size(); ++i) {
+				const auto& roleEquip = p->target->roles[i].equip;
+				const auto& refs = roleEquip.ForGender(Matchmaking::ActorGenderTag(p->cast[i]));
+				if (refs.empty())
 					continue;
-				auto* object = Util::ResolveBoundObject(ref);
-				// Published 1.4 skipped an unresolvable role item (plugin not installed) and played on.
-				if (!object && !p->target->legacyScene.empty()) {
-					REX::WARN("[Scene] scene {:#010x} role '{}' equip '{}' did not resolve to a loaded bound object; skipped",
-						p->context.scene, p->target->roles[i].name, ref);
-					continue;
+				auto* object = Registry::RoleEquip::ResolveFirst(refs, Util::ResolveBoundObject);
+				if (!object) {
+					std::string tried;
+					for (std::size_t r = 0; r < refs.size(); ++r) {
+						if (r > 0) tried += ", ";
+						tried += refs[r];
+					}
+					// Published 1.4 and explicit optional equips skip when no candidate resolves.
+					if (roleEquip.optional || !p->target->legacyScene.empty()) {
+						REX::WARN("[Scene] scene {:#010x} role '{}' equip '{}' did not resolve to a loaded bound object; skipped",
+							p->context.scene, p->target->roles[i].name, tried);
+						continue;
+					}
+					p->failureReason = "role '" + p->target->roles[i].name + "' equip '" + tried + "' did not resolve to a loaded bound object";
+					REX::WARN("[Scene] scene {:#010x} {}", p->context.scene, p->failureReason);
+					return false;
 				}
-				if (!addEquip(p->cast[i], object)) return false;
+				if (!addEquip(p->cast[i], object, roleEquip.optional)) return false;
 			}
 		}
 		std::vector<ActorState::Store::Change> apparel;
@@ -586,6 +597,24 @@ namespace OSF::Scene
 	void SceneRuntime::FinishPreparation(const std::shared_ptr<PreparedTransition>& p, Outcome outcome, bool applied)
 	{
 		OSF_PROFILE_SCOPE("Prep.Finish");
+		// Drop actor/ref NiPointers once the transition detaches from its slot so a pending _covers
+		// entry cannot pin old-world actors across a reset before the next TickPreparation().
+		struct ReleaseDetachedRefs
+		{
+			const std::shared_ptr<PreparedTransition>& p;
+			std::vector<std::shared_ptr<PreparedTransition>>& covers;
+			~ReleaseDetachedRefs()
+			{
+				if (!p) return;
+				if (p->coverReleased || !p->covered || p->reset) {
+					p->ClearRefs();
+					std::erase(covers, p);
+				} else {
+					p->anchorRef.reset();
+					p->playback.reset();
+				}
+			}
+		} releaseDetached{ p, _covers };
 		_preparations.erase(p->context.attempt);
 		if (p->reset || outcome == Outcome::WorldReset) {
 			if (p->covered) ReleaseCover(p);
@@ -792,24 +821,24 @@ namespace OSF::Scene
 			for (auto& s : _slots) {
 				if (s.cover) {
 					s.cover->reset = true;
-					s.cover->pins.clear();
-					s.cover->anchorRef.reset();
-					s.cover->playback.reset();
+					s.cover->ClearRefs();
 				}
 				if (s.preparation) {
 					s.preparation->reset = true;
-					s.preparation->pins.clear();
-					s.preparation->anchorRef.reset();
-					s.preparation->playback.reset();
+					s.preparation->ClearRefs();
 					pending.push_back(s.preparation);
 				}
 			}
 		}
 		_preparationSaving = false;
-		Util::NativeMainThreadQueue::Post([this, pending] {
-			for (const auto& p : pending)
-				if (p->context.attempt)
-					_preparers.Cancel(p->context.attempt, Outcome::WorldReset);
-		});
+		if (!pending.empty()) {
+			// Holds no actor/ref NiPointers (pins/anchorRef/playback were cleared above); persistent so
+			// DiscardWorldTasks() right after GraphManager::StopAll() still delivers Outcome::WorldReset.
+			Util::NativeMainThreadQueue::PostPersistent([this, pending] {
+				for (const auto& p : pending)
+					if (p->context.attempt)
+						_preparers.Cancel(p->context.attempt, Outcome::WorldReset);
+			});
+		}
 	}
 }
