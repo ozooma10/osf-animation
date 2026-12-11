@@ -301,14 +301,10 @@ namespace OSF::Scene
 			// Clear NiPointers on any detached preparation/cover so _covers/_starting cannot
 			// pin old-world actors across a reset before the next TickPreparation().
 			if (s->cover) {
-				s->cover->pins.clear();
-				s->cover->anchorRef.reset();
-				s->cover->playback.reset();
+				s->cover->ClearRefs();
 			}
 			if (s->preparation) {
-				s->preparation->pins.clear();
-				s->preparation->anchorRef.reset();
-				s->preparation->playback.reset();
+				s->preparation->ClearRefs();
 			}
 			// Keep only the roster, for async SCENE_END consumers; bounded FIFO.
 			const std::uint16_t gen = s->generation;

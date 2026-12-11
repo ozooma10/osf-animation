@@ -248,17 +248,25 @@ namespace OSF::Registry
 			return any;
 		}
 
-		// Returns the first non-null/truthy resolution across ForGender(a_gender) in authored order.
+		// Returns the first non-null/truthy resolution across a_refs in authored order.
 		template <class Resolver>
-		[[nodiscard]] auto ResolveForGender(std::string_view a_gender, Resolver&& a_resolve) const
+		[[nodiscard]] static auto ResolveFirst(const std::vector<std::string>& a_refs, Resolver&& a_resolve)
 			-> decltype(a_resolve(std::declval<const std::string&>()))
 		{
-			for (const auto& ref : ForGender(a_gender)) {
+			for (const auto& ref : a_refs) {
 				if (auto resolved = a_resolve(ref)) {
 					return resolved;
 				}
 			}
 			return {};
+		}
+
+		// Returns the first non-null/truthy resolution across ForGender(a_gender) in authored order.
+		template <class Resolver>
+		[[nodiscard]] auto ResolveForGender(std::string_view a_gender, Resolver&& a_resolve) const
+			-> decltype(a_resolve(std::declval<const std::string&>()))
+		{
+			return ResolveFirst(ForGender(a_gender), std::forward<Resolver>(a_resolve));
 		}
 	};
 

@@ -425,21 +425,25 @@ namespace OSF::Scene
 		if (p->defaults && p->target) {
 			for (std::size_t i = 0; i < p->cast.size() && i < p->target->roles.size(); ++i) {
 				const auto& roleEquip = p->target->roles[i].equip;
-				const auto  gender = Matchmaking::ActorGenderTag(p->cast[i]);
-				const auto& refs = roleEquip.ForGender(gender);
+				const auto& refs = roleEquip.ForGender(Matchmaking::ActorGenderTag(p->cast[i]));
 				if (refs.empty())
 					continue;
-				auto* object = roleEquip.ResolveForGender(gender, Util::ResolveBoundObject);
-				// Published 1.4 and explicit optional equips skip when no candidate resolves.
-				if (!object && (roleEquip.optional || !p->target->legacyScene.empty())) {
+				auto* object = Registry::RoleEquip::ResolveFirst(refs, Util::ResolveBoundObject);
+				if (!object) {
 					std::string tried;
 					for (std::size_t r = 0; r < refs.size(); ++r) {
 						if (r > 0) tried += ", ";
 						tried += refs[r];
 					}
-					REX::WARN("[Scene] scene {:#010x} role '{}' equip '{}' did not resolve to a loaded bound object; skipped",
-						p->context.scene, p->target->roles[i].name, tried);
-					continue;
+					// Published 1.4 and explicit optional equips skip when no candidate resolves.
+					if (roleEquip.optional || !p->target->legacyScene.empty()) {
+						REX::WARN("[Scene] scene {:#010x} role '{}' equip '{}' did not resolve to a loaded bound object; skipped",
+							p->context.scene, p->target->roles[i].name, tried);
+						continue;
+					}
+					p->failureReason = "role '" + p->target->roles[i].name + "' equip '" + tried + "' did not resolve to a loaded bound object";
+					REX::WARN("[Scene] scene {:#010x} {}", p->context.scene, p->failureReason);
+					return false;
 				}
 				if (!addEquip(p->cast[i], object, roleEquip.optional)) return false;
 			}
@@ -602,11 +606,12 @@ namespace OSF::Scene
 			~ReleaseDetachedRefs()
 			{
 				if (!p) return;
-				p->anchorRef.reset();
-				p->playback.reset();
 				if (p->coverReleased || !p->covered || p->reset) {
-					p->pins.clear();
+					p->ClearRefs();
 					std::erase(covers, p);
+				} else {
+					p->anchorRef.reset();
+					p->playback.reset();
 				}
 			}
 		} releaseDetached{ p, _covers };
@@ -816,15 +821,11 @@ namespace OSF::Scene
 			for (auto& s : _slots) {
 				if (s.cover) {
 					s.cover->reset = true;
-					s.cover->pins.clear();
-					s.cover->anchorRef.reset();
-					s.cover->playback.reset();
+					s.cover->ClearRefs();
 				}
 				if (s.preparation) {
 					s.preparation->reset = true;
-					s.preparation->pins.clear();
-					s.preparation->anchorRef.reset();
-					s.preparation->playback.reset();
+					s.preparation->ClearRefs();
 					pending.push_back(s.preparation);
 				}
 			}
