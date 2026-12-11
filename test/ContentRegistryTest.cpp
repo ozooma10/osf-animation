@@ -42,6 +42,28 @@ namespace OSF::Animation
 
 namespace
 {
+	struct TempDir
+	{
+		std::filesystem::path previous = std::filesystem::current_path();
+		std::filesystem::path root;
+
+		explicit TempDir(std::string_view a_name) :
+			root(previous.parent_path().parent_path() / "build" / a_name)
+		{
+			std::error_code ec;
+			std::filesystem::remove_all(root, ec);
+			std::filesystem::create_directories(root / "Data" / "OSF");
+			std::filesystem::current_path(root);
+		}
+
+		~TempDir()
+		{
+			std::error_code ec;
+			std::filesystem::current_path(previous, ec);
+			std::filesystem::remove_all(root, ec);
+		}
+	};
+
 	void CheckClipAvailability()
 	{
 		using namespace OSF::Registry;
@@ -404,24 +426,7 @@ namespace
 	{
 		using namespace OSF::Registry;
 		using OSF::Animation::SkeletonTarget;
-		struct TempDir
-		{
-			std::filesystem::path previous = std::filesystem::current_path();
-			std::filesystem::path root = previous.parent_path().parent_path() / "build" / "role-skeleton-fixture";
-			TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::remove_all(root, ec);
-				std::filesystem::create_directories(root / "Data" / "OSF");
-				std::filesystem::current_path(root);
-			}
-			~TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::current_path(previous, ec);
-				std::filesystem::remove_all(root, ec);
-			}
-		} dir;
+		TempDir dir("role-skeleton-fixture");
 
 		{
 			std::ofstream out(dir.root / "Data" / "OSF" / "skeletons.osf.json", std::ios::binary | std::ios::trunc);
@@ -507,24 +512,7 @@ namespace
 	void CheckEquippedArmorProps()
 	{
 		using namespace OSF::Registry;
-		struct TempDir
-		{
-			std::filesystem::path previous = std::filesystem::current_path();
-			std::filesystem::path root = previous.parent_path().parent_path() / "build" / "equipped-armor-props-fixture";
-			TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::remove_all(root, ec);
-				std::filesystem::create_directories(root / "Data" / "OSF");
-				std::filesystem::current_path(root);
-			}
-			~TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::current_path(previous, ec);
-				std::filesystem::remove_all(root, ec);
-			}
-		} dir;
+		TempDir dir("equipped-armor-props-fixture");
 
 		{
 			std::ofstream out(dir.root / "Data" / "OSF" / "props_exclude.osf.json", std::ios::binary | std::ios::trunc);
@@ -636,24 +624,7 @@ namespace
 		using namespace OSF::Registry;
 		using RefList = std::vector<std::string>;
 
-		struct TempDir
-		{
-			std::filesystem::path previous = std::filesystem::current_path();
-			std::filesystem::path root = previous.parent_path().parent_path() / "build" / "equip-preserve-fixture";
-			TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::remove_all(root, ec);
-				std::filesystem::create_directories(root / "Data" / "OSF");
-				std::filesystem::current_path(root);
-			}
-			~TempDir()
-			{
-				std::error_code ec;
-				std::filesystem::current_path(previous, ec);
-				std::filesystem::remove_all(root, ec);
-			}
-		} dir;
+		TempDir dir("equip-preserve-fixture");
 
 		{
 			std::ofstream out(dir.root / "Data" / "OSF" / "equip_preserve.osf.json", std::ios::binary | std::ios::trunc);

@@ -78,7 +78,6 @@ namespace
 			REX::INFO("[Feature] Main Animation Playback Hooks {}", OSF::Animation::GraphManager::GetSingleton().HooksInstalled() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Main-Loop Frame Hook INSTALLED");
 			REX::INFO("[Feature] Papyrus Reset Hook {}", OSF::Papyrus::BindHookInstalled() ? "INSTALLED" : "UNAVAILABLE");
-			REX::INFO("[Feature] Raw-layout Camera Controls AVAILABLE");
 			REX::INFO("[Feature] First-Person Scene Graph {}",
 				OSF::Util::FirstPersonSceneGraphAvailable() ? "AVAILABLE" : "UNAVAILABLE");
 			REX::INFO("[Feature] Scene Props AVAILABLE");
