@@ -130,7 +130,7 @@ namespace OSF::Registry
 					if (!oit->is_object()) {
 						throw std::runtime_error(a_subject + ": clip 'offset' must be an { x, y, z, heading } object");
 					}
-					clip.offset = Detail::ParseOffsetField(*oit);
+					clip.offset = Detail::ParseOffsetField(*oit, a_subject + ": clip 'offset'");
 				}
 				if (auto mit = a_clip.find("mask"); mit != a_clip.end()) {
 					if (!mit->is_string()) {
@@ -682,7 +682,8 @@ namespace OSF::Registry
 			bool                                                                   allOptionalUnloaded = false;  // every declared selector was optional and unloaded
 		};
 
-		std::optional<Animation::ParticipantPlacement> ParseOptionalOffset(const Util::JsonView& a_view, std::string_view a_field)
+		std::optional<Animation::ParticipantPlacement> ParseOptionalOffset(
+			const Util::JsonView& a_view, const std::string& a_subject, std::string_view a_field)
 		{
 			const auto* value = a_view.Find("offset");
 			if (!value) {
@@ -691,7 +692,7 @@ namespace OSF::Registry
 			if (!value->is_object()) {
 				a_view.Reject("offset", { .field = a_field }, "an { x, y, z, heading } object");
 			}
-			return Detail::ParseOffsetField(*value);
+			return Detail::ParseOffsetField(*value, a_subject + ": " + std::string(a_field));
 		}
 
 		// Returns resolved FormID, or std::nullopt when an optional plugin is unloaded; throws on all other failures.
@@ -740,7 +741,7 @@ namespace OSF::Registry
 
 			bool blockOptional = false;
 			view.Read("optional", blockOptional, { .field = "anchor.optional" });
-			if (const auto off = ParseOptionalOffset(view, "anchor.offset")) {
+			if (const auto off = ParseOptionalOffset(view, a_subject, "anchor.offset")) {
 				req.offset = *off;
 			}
 
@@ -767,7 +768,7 @@ namespace OSF::Registry
 					}
 					const Util::JsonView entryView{ a_entry, a_subject };
 					entryView.RejectUnknownKeys(kBaseKeys, "anchor.base entry has unknown field");
-					ParsedBaseEntry parsed{ {}, blockOptional, ParseOptionalOffset(entryView, "anchor.base entry 'offset'") };
+					ParsedBaseEntry parsed{ {}, blockOptional, ParseOptionalOffset(entryView, a_subject, "anchor.base entry 'offset'") };
 					static constexpr Util::JsonText kNeedForm{ .whole = "anchor.base object entry requires a non-empty string 'form'" };
 					if (!entryView.ReadNonEmpty("form", parsed.form, kNeedForm)) {
 						entryView.Reject("form", kNeedForm, {});
@@ -1674,10 +1675,7 @@ namespace OSF::Registry
 				if (const auto section = a_json.find("section"); section != a_json.end() && section->is_string()) {
 					stats.library = ToLower(section->get<std::string>()) == "library";
 				}
-				const auto skippedOptional = LoadOsfFile(a_json, a_source.file, loaded, clipLibrary, loadCtx);
-				if (skippedOptional > 0) {
-					stats.declaredNodes = stats.declaredNodes > skippedOptional ? stats.declaredNodes - skippedOptional : 0;
-				}
+				stats.skippedOptional = LoadOsfFile(a_json, a_source.file, loaded, clipLibrary, loadCtx);
 				stats.parseMs = std::chrono::duration<float, std::milli>(
 					std::chrono::steady_clock::now() - a_source.begun).count();
 			},
@@ -1772,7 +1770,8 @@ namespace OSF::Registry
 		AccumulateFileStats(a_next.nodes, a_next.clipAvailability, a_next.files, baseFileIndex);
 		a_next.authoredNodeCount = 0;
 		for (auto& stats : a_next.files) {
-			stats.rejectedNodes = stats.declaredNodes > stats.nodes ? stats.declaredNodes - stats.nodes : 0;
+			const std::uint32_t accounted = stats.nodes + stats.skippedOptional;
+			stats.rejectedNodes = stats.declaredNodes > accounted ? stats.declaredNodes - accounted : 0;
 			a_next.authoredNodeCount += stats.nodes;
 		}
 		BucketImportProblems(errors, pending, a_next.files, baseFileIndex);

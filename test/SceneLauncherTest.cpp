@@ -23,7 +23,7 @@ namespace
 	struct Calls
 	{
 		std::vector<std::string> order;
-		std::string id, path;
+		std::string id, path, anchorSceneId;
 		std::int32_t stage{};
 		std::vector<RE::Actor*> actors;
 		std::vector<std::string> roles, hud;
@@ -99,11 +99,11 @@ namespace OSF::Scene
 	{
 		return ref ? SceneRuntime::AnchorOverride{ true, { 1, 2, 3 }, heading.value_or(0.75f) } : SceneRuntime::AnchorOverride{};
 	}
-	std::optional<SceneRuntime::AnchorOverride> ResolveSceneAnchor(std::string_view, RE::TESObjectREFR* a_ref,
+	std::optional<SceneRuntime::AnchorOverride> ResolveSceneAnchor(std::string_view a_sceneId, RE::TESObjectREFR* a_ref,
 		std::optional<float> a_heading, bool a_hud)
 	{
 		calls.order.emplace_back("anchor");
-		calls.anchorRef = a_ref; calls.heading = a_heading; calls.anchorHud = a_hud;
+		calls.anchorSceneId = a_sceneId; calls.anchorRef = a_ref; calls.heading = a_heading; calls.anchorHud = a_hud;
 		if (!a_ref || calls.rejectAnchor) return std::nullopt;
 		return SceneRuntime::AnchorOverride{ true, { 11.0f, 22.0f, 33.0f }, a_heading.value_or(0.75f) };
 	}
@@ -313,6 +313,22 @@ int main()
 	DefLaunchOptions old;
 	old.stage = 2;
 	Check(LaunchDef("demo", cast, old, tag) == 42 && calls.stage == 2, "legacy stage indices address the container map, not the one-segment entry");
+	{
+		OSF::Registry::NodeDef third;
+		third.id = "compat/third";
+		third.stages.resize(1);
+		third.anchorBaseForms.push_back(456);
+		registry->nodes.emplace(third.id, std::move(third));
+		calls = {};
+		Check(LaunchDef("demo", cast, old, tag) == 0 && calls.anchorSceneId == "compat/third",
+			"direct launch at a later legacy stage checks that stage's anchor requirement instead of entry");
+		calls = {};
+		old.anchorRef = furniture;
+		Check(LaunchDef("demo", cast, old, tag) == 42 && calls.anchorSceneId == "compat/third" && calls.stage == 2,
+			"direct launch at a later legacy stage resolves furniture offset against the requested stage node");
+		old.anchorRef = nullptr;
+		registry->nodes.erase("compat/third");
+	}
 	old.stage = 3;
 	Check(!LaunchDef("demo", cast, old, tag), "Papyrus legacy out-of-range positive stage fails");
 	old.invalidStage = InvalidStagePolicy::kUseEntry;

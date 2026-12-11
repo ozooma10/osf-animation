@@ -791,6 +791,28 @@ namespace
 			"malformed equip options and clip preserveBones each reject their scene");
 	}
 
+	OSF::Registry::ContentRegistry::AnchorFormResolver MakeSyntheticAnchorResolver()
+	{
+		auto forms = std::make_shared<std::unordered_map<std::string, RE::TESFormID>>();
+		auto nextId = std::make_shared<RE::TESFormID>(1);
+		return [forms, nextId](const std::string& ref, bool) -> OSF::Util::FormRefResolution {
+			const auto parsed = OSF::Util::ParseFormRef(ref);
+			if (!parsed) {
+				return { OSF::Util::FormRefStatus::kMalformed, 0 };
+			}
+			const std::uint32_t top = parsed->local >> 24;
+			const std::uint32_t local = top == 0xFEu ? (parsed->local & 0x00000FFFu)
+				: top == 0xFDu ? (parsed->local & 0x0000FFFFu)
+				: (parsed->local & 0x00FFFFFFu);
+			const std::string key = OSF::Util::ToLower(parsed->plugin) + "|" + std::to_string(local);
+			auto [it, inserted] = forms->emplace(key, *nextId);
+			if (inserted) {
+				++(*nextId);
+			}
+			return { OSF::Util::FormRefStatus::kResolved, it->second };
+		};
+	}
+
 	void CheckAnchorVariantsAndOptionalPlugins()
 	{
 		using namespace OSF::Registry;
@@ -975,6 +997,21 @@ namespace
 						"placement": "followActor",
 						"anchor": { "optional": true, "base": ["SFBGS019.esm|0x000005"] },
 						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.offset_overflow",
+						"anchor": { "base": [{ "form": "Starfield.esm|0x174A8F", "offset": { "x": 1e100 } }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.offset_unknown_key",
+						"anchor": { "base": [{ "form": "Starfield.esm|0x174A8F", "offset": { "headng": 90 } }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.offset_non_number",
+						"anchor": { "base": "Starfield.esm|0x174A8F", "offset": { "y": "2" } },
+						"clip": "Fixture/x.glb"
 					}
 				]
 			})";
@@ -1030,23 +1067,26 @@ namespace
 		};
 		for (const auto* name : { "deimog_s2.osf.json", "deimog_s1.osf.json" }) {
 			const auto* stats = findStats(name);
-			Check(stats && stats->errors == 0 && stats->rejectedNodes == 0 && !stats->Rejected() && stats->nodes == 0,
-				std::string("unloaded optional anchor file '") + name + "' has zero errors and zero rejected nodes");
+			Check(stats && stats->declaredNodes == 1 && stats->skippedOptional == 1 &&
+				stats->errors == 0 && stats->rejectedNodes == 0 && !stats->Rejected() && stats->nodes == 0,
+				std::string("unloaded optional anchor file '") + name + "' keeps declaredNodes while reporting zero errors and zero rejected nodes");
 		}
 		if (const auto* bunk = findStats("bunkbed.osf.json")) {
-			Check(bunk->errors == 0 && bunk->rejectedNodes == 0 && bunk->nodes == 2,
+			Check(bunk->declaredNodes == 2 && bunk->skippedOptional == 0 &&
+				bunk->errors == 0 && bunk->rejectedNodes == 0 && bunk->nodes == 2,
 				"mixed optional anchor file reports zero errors");
 		} else {
 			Check(false, "bunkbed.osf.json present in FileStats");
 		}
 		if (const auto* partialS1 = findStats("partial_s1.osf.json")) {
-			Check(partialS1->declaredNodes == 1 && partialS1->nodes == 0 && partialS1->rejectedNodes == 1 && partialS1->errors == 1,
+			Check(partialS1->declaredNodes == 1 && partialS1->skippedOptional == 0 &&
+				partialS1->nodes == 0 && partialS1->rejectedNodes == 1 && partialS1->errors == 1,
 				"partially skipped schema-1 graph scene keeps declaredNodes intact when a sibling node fails");
 		} else {
 			Check(false, "partial_s1.osf.json present in FileStats");
 		}
 		if (const auto* errs = findStats("errors.osf.json")) {
-			Check(errs->errors == 9 && errs->rejectedNodes == 9 && errs->nodes == 0,
+			Check(errs->errors == 12 && errs->rejectedNodes == 12 && errs->nodes == 0,
 				"every invalid anchor scene rejects with an error rather than being silently omitted");
 		} else {
 			Check(false, "errors.osf.json present in FileStats");
@@ -1063,8 +1103,11 @@ namespace
 			hasError("scene 'anchor.err.missing_in_loaded_opt': anchor.base 'Starfield.esm|0xDEAD' did not resolve to a form") &&
 			hasError("scene 'anchor.err.required_unloaded': anchor.base 'SFBGS019.esm|0x000005' names an unloaded plugin") &&
 			hasError("scene 'anchor.err.anchor_unknown_key': anchor has unknown field 'bases'") &&
-			hasError("scene 'anchor.err.follow_actor_opt': placement 'followActor' cannot be combined with an 'anchor' requirement"),
-			"anchor rejections report accurate status-specific diagnostics including followActor and unknown anchor fields");
+			hasError("scene 'anchor.err.follow_actor_opt': placement 'followActor' cannot be combined with an 'anchor' requirement") &&
+			hasError("scene 'anchor.err.offset_overflow': anchor.base entry 'offset' field 'x' must be a finite number") &&
+			hasError("scene 'anchor.err.offset_unknown_key': anchor.base entry 'offset' has unknown field 'headng'") &&
+			hasError("scene 'anchor.err.offset_non_number': anchor.offset field 'y' must be a finite number"),
+			"anchor rejections report accurate status-specific diagnostics including offset overflow, unknown offset fields, and followActor");
 
 		// Pass 2: optional Creation plugins ARE loaded.
 		loadOptionalCreation = true;
@@ -1089,6 +1132,38 @@ namespace
 		}
 		Check(static_cast<bool>(reg.Find("anchor.partial.s1")),
 			"partially optional schema-1 graph scene loads cleanly once its optional plugin is installed");
+
+		// Pass 3: offline synthetic resolver masks pasted load-order bytes so conflicting variants still collide.
+		{
+			std::ofstream(temp.root / "Data" / "OSF" / "inspect_conflict.osf.json") << R"({
+				"schema": 2,
+				"nodes": [
+					{
+						"id": "anchor.inspect.load_order_conflict",
+						"anchor": {
+							"base": [
+								{ "form": "Starfield.esm|0x174A8F", "offset": { "y": -2.0 } },
+								{ "form": "Starfield.esm|0x01174A8F", "offset": { "y": 2.0 } }
+							]
+						},
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.inspect.esl_conflict",
+						"anchor": {
+							"base": [
+								{ "form": "SFBGS019.esm|0x000005", "offset": { "y": 1.0 } },
+								{ "form": "SFBGS019.esm|0xFE019005", "offset": { "y": 2.0 } }
+							]
+						},
+						"clip": "Fixture/x.glb"
+					}
+				]
+			})";
+			reg.LoadAll(MakeSyntheticAnchorResolver());
+			Check(!reg.Find("anchor.inspect.load_order_conflict") && !reg.Find("anchor.inspect.esl_conflict"),
+				"synthetic offline resolver masks pasted load-order bits to catch duplicate base offset conflicts");
+		}
 	}
 
 }
@@ -1101,20 +1176,7 @@ int main(int argc, char** argv)
 		spdlog::set_level(spdlog::level::off);
 		std::filesystem::current_path(argv[2]);
 		auto& registry = OSF::Registry::ContentRegistry::GetSingleton();
-		std::unordered_map<std::string, RE::TESFormID> syntheticForms;
-		RE::TESFormID nextSyntheticId = 1;
-		registry.LoadAll([&](const std::string& ref, bool) -> OSF::Util::FormRefResolution {
-			const auto parsed = OSF::Util::ParseFormRef(ref);
-			if (!parsed) {
-				return { OSF::Util::FormRefStatus::kMalformed, 0 };
-			}
-			const std::string key = OSF::Util::ToLower(parsed->plugin) + "|" + std::to_string(parsed->local);
-			auto [it, inserted] = syntheticForms.emplace(key, nextSyntheticId);
-			if (inserted) {
-				++nextSyntheticId;
-			}
-			return { OSF::Util::FormRefStatus::kResolved, it->second };
-		});
+		registry.LoadAll(MakeSyntheticAnchorResolver());
 		const auto snapshot = registry.ReadSnapshot();
 		nlohmann::json report = { { "assetAvailabilityVerified", false }, { "nodes", snapshot->nodes.size() },
 			{ "problems", registry.LoadErrors() }, { "files", nlohmann::json::array() },

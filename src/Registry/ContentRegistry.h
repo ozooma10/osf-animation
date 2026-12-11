@@ -417,9 +417,10 @@ namespace OSF::Registry
 		std::uint64_t bytes = 0;
 		float         parseMs = 0.0f;    // read + parse + validate wall time
 
-		std::uint32_t declaredNodes = 0; // authored, before validation
-		std::uint32_t hidden = 0;        //   ...of nodes, !clipsAvailable
-		std::uint32_t rejectedNodes = 0; // declaredNodes - nodes
+		std::uint32_t declaredNodes = 0;   // authored, before validation
+		std::uint32_t skippedOptional = 0; // cleanly omitted (unloaded optional anchor plugins)
+		std::uint32_t hidden = 0;          //   ...of nodes, !clipsAvailable
+		std::uint32_t rejectedNodes = 0;   // declaredNodes - nodes - skippedOptional
 		std::uint32_t unlisted = 0;
 		std::uint32_t anchored = 0;
 		std::uint32_t nodes = 0;
