@@ -63,7 +63,7 @@ Each node needs exactly one of `clip` (one actor, one stage) or `stages` (one or
 }
 ```
 
-A clip can be a Data-relative path or an object with `file`. For a named animation inside a GLB or glTF, use `{"file":"Wave.glb","anim":"WaveLeft"}` or `"Wave.glb:WaveLeft"`. Use `clipRoot` to share a path prefix. `naf:Wave.glb` resolves under `Data/NAF`. Object clips also accept a premeasured duration in seconds (`sec`, positive) and per-stage role overrides (`offset`, `mask`).
+A clip can be a Data-relative path or an object with `file`. For a named animation inside a GLB or glTF, use `{"file":"Wave.glb","anim":"WaveLeft"}` or `"Wave.glb:WaveLeft"`. Use `clipRoot` to share a path prefix. `naf:Wave.glb` resolves under `Data/NAF`. Object clips also accept a premeasured duration in seconds (`sec`, positive) and per-stage role overrides (`offset`, `mask`, `preserveBones`).
 
 A stage can be a clip array or an object with `clips`. Optional `name` and `tags` label the stage in the Browser. Stage indices start at zero.
 
@@ -86,9 +86,9 @@ Name a role to address it from a cue, action, sound, or named-cast start. An emp
 | `filters.keyword`, `filters.race` | One form reference or an array per filter. A keyword may be on the actor's base or race. The actor must match at least one value in **each** supplied filter. Unresolved or wrong-type filter forms fail at load. |
 | `offset` | Local `x`, `y`, `z` and `heading` in degrees, relative to the scene anchor. A clip's `offset` replaces the role offset for that stage. |
 | `poseMode`, `poseWeight` | `override` (default) uses the sampled pose. `additive` layers the clip's rest-relative rotation and translation over the actor's live pose. A finite `poseWeight` controls strength in either mode, clamped to `0`–`1` (default `1`). |
-| `mask`, `preserveBones` | Limit playback to `upperBody` (feathered at the spine), `arms`, `leftArm`, `rightArm`, `lowerBody`, or `hands`. A clip can override the role's mask for one stage. List individual bones in `preserveBones` to leave them engine-driven. Names match case-insensitively and each excluded bone must be named separately. |
+| `mask`, `preserveBones` | Limit playback to `upperBody` (feathered at the spine), `arms`, `leftArm`, `rightArm`, `lowerBody`, or `hands`. List individual bones in `preserveBones` to leave them engine-driven; names match case-insensitively and each excluded bone must be named separately. A clip can override the role's `mask` or `preserveBones` (including `[]`) for one stage. |
 | `skeleton` | `thirdPerson` (default) targets the actor's third-person skeleton. `firstPerson` targets the player's first-person viewmodel skeleton (player-only; rejected for NPCs and incompatible with world anchoring/pinning). Use `mask` (such as `arms`) and `followActor` + `playerInputLock: false` + `camera: "none"` to keep player camera and locomotion under engine control. |
-| `equip` | An item form reference or an object keyed by `male`, `female`, and optional `any` fallback. Schema 2 keeps existing equipment by default. An explicit role item must resolve during preparation. OSF releases the scene's equipment claims on cleanup. See [actor state](ACTOR_STATE.md). |
+| `equip` | A form reference, an ordered array of candidate form references (first loaded plugin wins), or an object keyed by `male`, `female`, and optional `any` fallback (each a string or candidate array), plus optional `"optional": true`. Schema 2 keeps existing equipment by default; an explicit role item must resolve during preparation unless `optional` is `true` (in which case missing plugins or conflicting provider claims are skipped). OSF releases the scene's equipment claims on cleanup. See [actor state](ACTOR_STATE.md). |
 
 A file-level `roles` **array** supplies the default cast. A node's own array replaces it. Use a file-level **object** to define reusable role templates instead:
 

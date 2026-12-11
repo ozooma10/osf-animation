@@ -115,11 +115,12 @@ namespace OSF::Animation
 					(!stage.animIds.empty() && stage.animIds.size() != stage.files.size()) ||
 					(!stage.placements.empty() && stage.placements.size() != a_actors.size()) ||
 					(!stage.masks.empty() && stage.masks.size() != a_actors.size()) ||
+					(!stage.preserveBones.empty() && stage.preserveBones.size() != a_actors.size()) ||
 					(!stage.poseModes.empty() && stage.poseModes.size() != a_actors.size()) ||
 					(!stage.poseWeights.empty() && stage.poseWeights.size() != a_actors.size())) {
-					REX::ERROR("[Anim] synchronized playback: segment {} does not match the actor count ({} files, {} anim ids, {} placements, {} masks, {} modes, {} weights, {} actors)",
+					REX::ERROR("[Anim] synchronized playback: segment {} does not match the actor count ({} files, {} anim ids, {} placements, {} masks, {} preserve, {} modes, {} weights, {} actors)",
 						s, stage.files.size(), stage.animIds.size(), stage.placements.size(), stage.masks.size(),
-						stage.poseModes.size(), stage.poseWeights.size(), a_actors.size());
+						stage.preserveBones.size(), stage.poseModes.size(), stage.poseWeights.size(), a_actors.size());
 					return false;
 				}
 				if (!std::isfinite(stage.timer)) {
@@ -539,9 +540,7 @@ namespace OSF::Animation
 				}
 				{
 					std::scoped_lock gl{ slot->stateLock };
-					static const std::vector<std::string> kNoPreservedBones;
 					const std::string roleName = a_plan.roleNames.empty() ? std::string{} : a_plan.roleNames[i];
-					const auto& preserveBones = a_plan.preserveBones.empty() ? kNoPreservedBones : a_plan.preserveBones[i];
 					const auto targetSkeleton = i < a_plan.skeletonTargets.size()
 						? a_plan.skeletonTargets[i]
 						: SkeletonTarget::kThirdPerson;
@@ -552,7 +551,7 @@ namespace OSF::Animation
 					slot->participant.hasAnchor = false;
 					slot->participant.anchorRevision++;
 					slot->participant.syncGroup.reset();
-					slot->ApplySegment(scene->stages[startSegment], startSegment, static_cast<int>(i), roleName, &preserveBones);
+					slot->ApplySegment(scene->stages[startSegment], startSegment, static_cast<int>(i), roleName);
 					slot->layer.lastSessionTick = initialTick;
 					slot->layer.localTime = initialTick.SampleTime(startSlot.anim->data->duration());
 				}

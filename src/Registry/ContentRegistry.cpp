@@ -143,6 +143,9 @@ namespace OSF::Registry
 					}
 					clip.mask = mask->id;
 				}
+				if (auto pit = a_clip.find("preserveBones"); pit != a_clip.end()) {
+					clip.preserveBones = Detail::ParsePreserveBones(*pit, a_subject + ": clip");
+				}
 				// Pre-measured duration spares the duration scan an archive walk.
 				if (auto sit = a_clip.find("sec"); sit != a_clip.end()) {
 					if (!sit->is_number() || sit->get<float>() <= 0.0f) {
@@ -151,7 +154,7 @@ namespace OSF::Registry
 					clip.sec = sit->get<float>();
 				}
 			} else {
-				throw std::runtime_error(a_subject + ": a clip must be a file string or a { file, anim?, offset?, mask?, sec? } object");
+				throw std::runtime_error(a_subject + ": a clip must be a file string or a { file, anim?, offset?, mask?, preserveBones?, sec? } object");
 			}
 			if (clip.file.empty()) {
 				throw std::runtime_error(a_subject + ": empty clip file");
@@ -1413,6 +1416,7 @@ namespace OSF::Registry
 					stage.animIds.push_back(clip.animId);
 					stage.placements.push_back(clip.offset.value_or(a_roles[a].offset));
 					stage.masks.push_back(clip.mask.value_or(a_roles[a].mask));
+					stage.preserveBones.push_back(clip.preserveBones.value_or(a_roles[a].preserveBones));
 				}
 				plan.stages.push_back(std::move(stage));
 			}

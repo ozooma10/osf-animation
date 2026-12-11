@@ -33,6 +33,8 @@ namespace OSF::Registry::Detail
 		std::string  autoBase;  // kAutomatic: template name; "" = stays anonymous
 	};
 
+	std::vector<std::string> ParsePreserveBones(const nlohmann::json& a_value, const std::string& a_subject);
+
 	SceneRole ParseRole(const nlohmann::json& a_role, const std::string& a_sceneId);
 
 	// "m" -> template copy; { "id": "m", ... } -> template merge-patched (RFC 7386) by the other keys;

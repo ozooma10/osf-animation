@@ -187,17 +187,15 @@ namespace OSF::Animation
 		const PlaybackSession::SegmentData& a_stage,
 		uint32_t                            a_stageIndex,
 		int                                 a_participantIndex,
-		const std::string&                  a_roleName,
-		const std::vector<std::string>*     a_preserveBones)
+		const std::string&                  a_roleName)
 	{
 		const auto  idx = static_cast<std::size_t>(a_participantIndex);
 		const auto& slot = a_stage.participants[idx];
 		const bool  hadLivePlacement = participant.hasLiveScenePlacement;
 		const auto  prevPlacement = EffectiveScenePlacement();
+		static const std::vector<std::string> kNoPreservedBones;
 		SetPosePolicy(a_stage.poseModes[idx], a_stage.poseWeights[idx], a_roleName);
-		if (a_preserveBones) {
-			SetPreserveBones(*a_preserveBones);
-		}
+		SetPreserveBones(idx < a_stage.preserveBones.size() ? a_stage.preserveBones[idx] : kNoPreservedBones);
 		SetBoneMask(a_stage.masks[idx]);
 		SetAnimation(slot.skeleton, slot.anim, slot.file);
 		layer.blendDuration = a_stage.blendIn;

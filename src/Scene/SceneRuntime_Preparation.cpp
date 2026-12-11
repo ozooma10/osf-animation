@@ -360,10 +360,10 @@ namespace OSF::Scene
 		// Settle the new destination's authored and provider claims before optional legacy gear.
 		if (p->context.kind == Kind::Transition && p->old.definition && !p->old.definition->legacyScene.empty())
 			p->changes.push_back({scope, {0, 0, ActorState::Operation::Equip, ActorState::LegacyGear}, true});
-		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object) {
+		const auto addEquip = [&](RE::Actor* actor, RE::TESBoundObject* object, bool optional = false) {
 			if (!actor || !object)
 				return false;
-			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, false });
+			p->changes.push_back({ scope, { actor->GetFormID(), object->GetFormID(), ActorState::Operation::Equip, ActorState::Authored, true }, false, true, optional });
 			return true;
 		};
 		const auto hide = [&](RE::Actor* actor, std::vector<ActorState::Store::Change>& changes) {
@@ -423,18 +423,25 @@ namespace OSF::Scene
 		};
 		addRequests(0);
 		if (p->defaults && p->target) {
-			for (std::size_t i=0;i<p->cast.size() && i<p->target->roles.size();++i) {
-				const auto& ref=p->target->roles[i].equip.ForGender(Matchmaking::ActorGenderTag(p->cast[i]));
-				if (ref.empty())
+			for (std::size_t i = 0; i < p->cast.size() && i < p->target->roles.size(); ++i) {
+				const auto& roleEquip = p->target->roles[i].equip;
+				const auto  gender = Matchmaking::ActorGenderTag(p->cast[i]);
+				const auto& refs = roleEquip.ForGender(gender);
+				if (refs.empty())
 					continue;
-				auto* object = Util::ResolveBoundObject(ref);
-				// Published 1.4 skipped an unresolvable role item (plugin not installed) and played on.
-				if (!object && !p->target->legacyScene.empty()) {
+				auto* object = roleEquip.ResolveForGender(gender, Util::ResolveBoundObject);
+				// Published 1.4 and explicit optional equips skip when no candidate resolves.
+				if (!object && (roleEquip.optional || !p->target->legacyScene.empty())) {
+					std::string tried;
+					for (std::size_t r = 0; r < refs.size(); ++r) {
+						if (r > 0) tried += ", ";
+						tried += refs[r];
+					}
 					REX::WARN("[Scene] scene {:#010x} role '{}' equip '{}' did not resolve to a loaded bound object; skipped",
-						p->context.scene, p->target->roles[i].name, ref);
+						p->context.scene, p->target->roles[i].name, tried);
 					continue;
 				}
-				if (!addEquip(p->cast[i], object)) return false;
+				if (!addEquip(p->cast[i], object, roleEquip.optional)) return false;
 			}
 		}
 		std::vector<ActorState::Store::Change> apparel;

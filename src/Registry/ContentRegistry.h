@@ -204,8 +204,9 @@ namespace OSF::Registry
 		std::string file;
 		std::string animId;
 		float       sec = 0.0f;  // pack-authored duration; 0 = unknown, probe at runtime
-		std::optional<Animation::ParticipantPlacement> offset;  // overrides the role's default placement
-		std::optional<std::string> mask;  // overrides the role's bone mask for this stage
+		std::optional<Animation::ParticipantPlacement> offset;         // overrides the role's default placement
+		std::optional<std::string>                     mask;           // overrides the role's bone mask for this stage
+		std::optional<std::vector<std::string>>        preserveBones;  // overrides the role's preserved bones for this stage
 	};
 
 	// timer/loops 0 = hold; a stage authoring neither defaults to loops=1 at parse.
@@ -224,17 +225,19 @@ namespace OSF::Registry
 	};
 
 	// Equipped at scene start, removed on every end path (kEquipItem ledger). "<Plugin>|0xLOCAL" refs
-	// resolved at fire time; an uninstalled plugin warns + skips rather than rejecting the scene.
+	// resolve at fire time in candidate order; the first loaded bound object wins. Schema 1 (and schema 2
+	// with `optional: true`) warns and skips when no candidate resolves.
 	struct RoleEquip
 	{
-		std::string male;
-		std::string female;
-		std::string any;  // fallback; also the bare-string form
+		std::vector<std::string> male;
+		std::vector<std::string> female;
+		std::vector<std::string> any;  // fallback; also the bare-string / bare-array form
+		bool                     optional = false;
 
 		[[nodiscard]] bool Empty() const noexcept { return male.empty() && female.empty() && any.empty(); }
 
-		// May return "" (caller skips).
-		[[nodiscard]] const std::string& ForGender(std::string_view a_gender) const noexcept
+		// Ordered candidate refs for a_gender (empty = nothing to equip).
+		[[nodiscard]] const std::vector<std::string>& ForGender(std::string_view a_gender) const noexcept
 		{
 			if (a_gender == "male" && !male.empty()) {
 				return male;
@@ -243,6 +246,19 @@ namespace OSF::Registry
 				return female;
 			}
 			return any;
+		}
+
+		// Returns the first non-null/truthy resolution across ForGender(a_gender) in authored order.
+		template <class Resolver>
+		[[nodiscard]] auto ResolveForGender(std::string_view a_gender, Resolver&& a_resolve) const
+			-> decltype(a_resolve(std::declval<const std::string&>()))
+		{
+			for (const auto& ref : ForGender(a_gender)) {
+				if (auto resolved = a_resolve(ref)) {
+					return resolved;
+				}
+			}
+			return {};
 		}
 	};
 

@@ -270,8 +270,7 @@ namespace OSF::Animation
 			const PlaybackSession::SegmentData& a_stage,
 			uint32_t                            a_stageIndex,
 			int                                 a_participantIndex,
-			const std::string&                  a_roleName,
-			const std::vector<std::string>*     a_preserveBones = nullptr);
+			const std::string&                  a_roleName);
 
 		void BeginFadeOut();
 		[[nodiscard]] bool IsFadedOut() const;
