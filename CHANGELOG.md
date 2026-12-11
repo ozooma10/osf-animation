@@ -14,10 +14,12 @@ All notable changes to OSF Animation are documented here.
   - `props.<id>.source.equippedArmor.excludeKeyword` (string or array) to exclude dual-keyword overlay items when resolving equipped armor props, plus preference for items with third-person worn models and world models.
   - `roles[].equip` candidate lists (ordered fallback forms) and optional role `equip` entries, with improved diagnostics for unresolved required role equips.
   - Per-clip `preserveBones` overrides (avoiding redundant mask rebuilds across stage switches when unchanged).
+  - Per-base `anchor.base` offsets (`{"form":"Plugin.esm|0xHEX","offset":{...},"optional":true}`) and `"optional": true` anchor/base plugin entries so furniture from unloaded plugins is skipped cleanly without load errors.
 
 ### Fixed
 - **New Universe (Unity) and New Game world resets:** Handle `GameResetEvent` to tear down live world state, scenes, and persistence caches before world reset; re-register `OSF.*` Papyrus natives on every `GameVM` reconstruction (`BindEverythingToScript`); update CommonLibSF for packed `TESFormRefCount` deltas so retired-world forms release cleanly.
 - **SFSE plugin compatibility:** Removed hardcoded game-version pins, role-emitter prologue checks, and the requested-save `CALL5` target gate so hooks chain cleanly alongside other SFSE plugins.
+- **Anchor & import fixes:** Fixed legacy stage anchor launching, tightened anchor parsing/offset validation/form lookup types, fixed optional-skip and `declaredNodes` import accounting, and used a synthetic anchor resolver in offline `--inspect` mode.
 - Simplified fade-removal queueing in `Hook_AnimGraphUpdate` and switched condition evaluation to CommonLibSF's `ConditionCheckParams` / `TESConditionItem::next`.
 
 ## [2.0.0] - 2026-12-07
