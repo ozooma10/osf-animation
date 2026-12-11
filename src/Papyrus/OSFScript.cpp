@@ -15,7 +15,6 @@
 #include "UI/HudMessage.h"
 #include "Util/ClipPath.h"
 #include "Util/Math.h"
-#include "Util/OptionalRelocation.h"
 #include "Util/StringUtil.h"
 
 #include "RE/B/BSScriptUtil.h"
@@ -25,9 +24,7 @@
 #include "REL/THook.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <cstring>
 #include <format>
 #include <optional>
 
@@ -787,11 +784,8 @@ namespace OSF::Papyrus
 
 	namespace
 	{
-		// Verified 1.16.244: GameVM::Ctor (116472)+0x802 is the sole call to BindEverythingToScript (117899).
-		// Gate the surrounding instructions rather than CALL5::TARGET so multiple plugins chain cleanly.
+		// GameVM::Ctor (116472)+0x802 calls BindEverythingToScript (117899).
 		constexpr std::ptrdiff_t kBindCallOffset = 0x802;
-		constexpr std::array<std::uint8_t, 3> kBindBefore{ 0x49, 0x8B, 0xCD };  // mov rcx, r13
-		constexpr std::array<std::uint8_t, 3> kBindAfter{ 0x48, 0x83, 0x3D };   // cmp qword ptr [rip+...], 0
 
 		using BindHook = REL::THook<void(OSFVM**)>;
 		std::optional<BindHook>& BindHookSlot()
@@ -912,23 +906,10 @@ namespace OSF::Papyrus
 		if (hook) {
 			return hook->GetEnabled();
 		}
-		const auto base = Util::CodeAddress(RE::ID::GameVM::Ctor, static_cast<std::size_t>(kBindCallOffset) + 8);
-		if (!base) {
-			REX::WARN("[Papyrus] GameVM::Ctor unavailable; falling back to kPostDataLoad/TESLoadGameEvent binding");
-			return false;
-		}
-		const auto* site = reinterpret_cast<const std::uint8_t*>(base + kBindCallOffset);
-		if (std::memcmp(site - kBindBefore.size(), kBindBefore.data(), kBindBefore.size()) != 0 ||
-			*site != 0xE8 ||
-			std::memcmp(site + 5, kBindAfter.data(), kBindAfter.size()) != 0) {
-			REX::WARN("[Papyrus] GameVM::Ctor+0x{:X} bind site mismatch; falling back to kPostDataLoad/TESLoadGameEvent binding",
-				kBindCallOffset);
-			return false;
-		}
 		hook.emplace("[Papyrus] BindEverythingToScript", RE::ID::GameVM::Ctor, kBindCallOffset, &BindEverythingToScript);
 		if (!hook->Init() || !hook->Enable()) {
 			hook.reset();
-			REX::ERROR("[Papyrus] could not install GameVM bind hook; falling back to kPostDataLoad/TESLoadGameEvent binding");
+			REX::ERROR("[Papyrus] could not install GameVM bind hook; OSF.* natives will not re-bind on GameVM reset");
 			return false;
 		}
 		REX::DEBUG("[Papyrus] installed GameVM::Ctor bind hook");
@@ -941,20 +922,15 @@ namespace OSF::Papyrus
 		return hook && hook->GetEnabled();
 	}
 
-	bool RegisterFunctions()
-	{
-		if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
-			return RegisterFunctionsImpl(gameVM->GetVM(), false);
-		}
-		return false;
-	}
-
 	bool RegisterFunctionsIfNeeded()
 	{
 		g_postDataLoad.store(true, std::memory_order_release);
 		if (g_boundFromHook.load(std::memory_order_acquire)) {
 			return true;
 		}
-		return RegisterFunctions();
+		if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
+			return RegisterFunctionsImpl(gameVM->GetVM(), false);
+		}
+		return false;
 	}
 }

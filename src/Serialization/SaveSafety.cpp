@@ -7,7 +7,6 @@
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
-#include "Papyrus/OSFScript.h"
 #include "Player/PlayerInputLockService.h"
 #include "Scene/FacePerformance.h"
 #include "Scene/SceneEventRelay.h"
@@ -26,7 +25,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstring>
 #include <optional>
 
 namespace OSF::Serialization::SaveSafety
@@ -197,10 +195,6 @@ namespace OSF::Serialization::SaveSafety
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
 				RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 			{
-				if (!Papyrus::BindHookInstalled() && !Papyrus::RegisterFunctions()) {
-					REX::ERROR("[Save] could not re-register OSF natives after load (GameVM unavailable); "
-						"OSF.* stays unbound until the next successful load");
-				}
 				PersistenceHost::OnLoadBackstop();
 				// The save itself may carry the AI-driven flag (free-camera saves), leaving the player stuck.
 				// No full StopAll here: it would discard scenes persistence clients just restored.
@@ -225,40 +219,6 @@ namespace OSF::Serialization::SaveSafety
 			RE::VTABLE::BSTGlobalEvent__EventSource_GameResetEvent_[0],
 			REL::ID{ 939772 }
 		};
-
-		RE::BSTEventSource<GameResetEvent>* ResolveGameResetEventSource(bool a_verifiedGameVersion)
-		{
-			if (!a_verifiedGameVersion) {
-				REX::WARN("[Save] skipping GameResetEvent sink on unverified game version");
-				return nullptr;
-			}
-			const auto& mod = REX::FModule::GetExecutingModule();
-			const auto  getter = Util::CodeAddress(kGameResetEventSource.GetGetterID());
-			const auto  expectedSource = Util::MappedAddress(
-				kGameResetEventSource.GetSourceID(), mod.GetSection(".data"), sizeof(std::uintptr_t));
-			const auto  expectedVtbl = Util::MappedAddress(
-				kGameResetEventSource.GetVtableID(), mod.GetSection(".rdata"), sizeof(std::uintptr_t));
-			if (!getter || !expectedSource || !expectedVtbl) {
-				REX::WARN("[Save] GameResetEvent AddressLib verification failed (getter={:#x}, source={:#x}, vtbl={:#x}); sink unavailable",
-					getter, expectedSource, expectedVtbl);
-				return nullptr;
-			}
-			using GetSourceFn = RE::BSTEventSource<GameResetEvent>* (*)();
-			auto* const source = reinterpret_cast<GetSourceFn>(getter)();
-			if (!source || reinterpret_cast<std::uintptr_t>(source) != expectedSource) {
-				REX::WARN("[Save] GameResetEvent source address mismatch (got={:#x}, expected={:#x}); sink unavailable",
-					reinterpret_cast<std::uintptr_t>(source), expectedSource);
-				return nullptr;
-			}
-			std::uintptr_t liveVtbl = 0;
-			std::memcpy(&liveVtbl, source, sizeof(liveVtbl));
-			if (liveVtbl != expectedVtbl) {
-				REX::WARN("[Save] GameResetEvent source vtable mismatch (got={:#x}, expected={:#x}); sink unavailable",
-					liveVtbl, expectedVtbl);
-				return nullptr;
-			}
-			return source;
-		}
 
 		class GameResetSink : public RE::BSTEventSink<GameResetEvent>
 		{
@@ -321,7 +281,7 @@ namespace OSF::Serialization::SaveSafety
 		EndSave();
 	}
 
-	void RegisterLoadEventSinks(bool a_verifiedGameVersion)
+	void RegisterLoadEventSinks()
 	{
 		PersistenceHost::RegisterEventSinks();
 		REX::INFO("[Feature] Requested-Save Safety Hook {}", InstallRequestedSaveHook() ? "INSTALLED" : "UNAVAILABLE");
@@ -332,11 +292,13 @@ namespace OSF::Serialization::SaveSafety
 			REX::WARN("[Save] SaveLoadEvent source null; relying on TESLoadGameEvent backstop");
 		}
 
-		auto* gameResetSrc = ResolveGameResetEventSource(a_verifiedGameVersion);
-		const bool gameResetRegistered = gameResetSrc != nullptr;
+		auto* gameResetSrc = kGameResetEventSource.Get();
+		const bool gameResetRegistered = kGameResetEventSource.Matches(gameResetSrc);
 		if (gameResetRegistered) {
 			gameResetSrc->RegisterSink(GameResetSink::GetSingleton());
 			REX::DEBUG("[Save] registered GameResetEvent pre-teardown sink");
+		} else {
+			REX::WARN("[Save] GameResetEvent source verification failed; sink unavailable");
 		}
 		REX::INFO("[Feature] Game-Reset Safety Sink {}", gameResetRegistered ? "REGISTERED" : "UNAVAILABLE");
 

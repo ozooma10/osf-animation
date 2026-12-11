@@ -298,6 +298,18 @@ namespace OSF::Scene
 		ActorState::Report(ActorState::Get().CloseSession(static_cast<std::uint32_t>(a_handle)), "release session");
 		std::lock_guard l{ _lock };
 		if (Slot* s = Resolve(a_handle)) {
+			// Clear NiPointers on any detached preparation/cover so _covers/_starting cannot
+			// pin old-world actors across a reset before the next TickPreparation().
+			if (s->cover) {
+				s->cover->pins.clear();
+				s->cover->anchorRef.reset();
+				s->cover->playback.reset();
+			}
+			if (s->preparation) {
+				s->preparation->pins.clear();
+				s->preparation->anchorRef.reset();
+				s->preparation->playback.reset();
+			}
 			// Keep only the roster, for async SCENE_END consumers; bounded FIFO.
 			const std::uint16_t gen = s->generation;
 			auto                                  result = std::move(s->preparationResult), error = std::move(s->preparationError);

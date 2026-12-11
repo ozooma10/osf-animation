@@ -103,7 +103,7 @@ Each entry: **system** (`path`) — role.
   Engaged **by default at scene start when the player is a participant** (the runtime calls
   `EngageDefaultPlayerInputLock`; a scene opts out with `playerInputLock:false`), and also by the explicit
   `osf.control.lock` action. Ref-counted per scene, ledger-tracked so it auto-releases on any end.
-- **Papyrus** (`src/Papyrus/OSFScript.*`) — natives bound via the `GameVM::Ctor` `BindEverythingToScript` hook on every VM rebuild (initial bind deferred to `kPostDataLoad` if `OSFTypes` isn't readable yet; `TESLoadGameEvent` fallback when the hook is unavailable).
+- **Papyrus** (`src/Papyrus/OSFScript.*`) — natives bound via the `GameVM::Ctor` `BindEverythingToScript` hook on every VM rebuild (initial bind deferred to `kPostDataLoad` if `OSFTypes` isn't readable yet).
 - **Save-safety** (`src/Serialization/SaveSafety.*`) — `GraphManager::StopAll` drops ALL scene/graph
   state on a world-replacing load or reset (`SaveLoadEvent` begin/exit-save sink + `GameResetEvent` pre-teardown sink + `TESLoadGameEvent` backstop).
 - **Shared persistence** (`src/API/OSFPersistenceAPI.h`, `src/Serialization/Persistence{Broker,Host}.*`) —
