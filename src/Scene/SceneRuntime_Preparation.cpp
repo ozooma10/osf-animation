@@ -806,10 +806,14 @@ namespace OSF::Scene
 			}
 		}
 		_preparationSaving = false;
-		Util::NativeMainThreadQueue::Post([this, pending] {
-			for (const auto& p : pending)
-				if (p->context.attempt)
-					_preparers.Cancel(p->context.attempt, Outcome::WorldReset);
-		});
+		if (!pending.empty()) {
+			// Holds no actor/ref NiPointers (pins/anchorRef/playback were cleared above); persistent so
+			// DiscardWorldTasks() right after GraphManager::StopAll() still delivers Outcome::WorldReset.
+			Util::NativeMainThreadQueue::PostPersistent([this, pending] {
+				for (const auto& p : pending)
+					if (p->context.attempt)
+						_preparers.Cancel(p->context.attempt, Outcome::WorldReset);
+			});
+		}
 	}
 }

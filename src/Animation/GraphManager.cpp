@@ -1497,6 +1497,7 @@ namespace OSF::Animation
 		OSF_PROFILE_COUNTER("Anim.GraphUpdate.Hit", 1);
 		// Shared stateLock pins the map entry; bind by reference to skip a refcount RMW on this hot path.
 		auto& g = iter->second;
+		const auto updateEpoch = gm._worldEpoch.load(std::memory_order_acquire);
 
 		std::vector<std::function<void()>> deferred;
 		{
@@ -1532,11 +1533,13 @@ namespace OSF::Animation
 				gm.QueueFadeRemovalIfDone(*g, deferred);
 			}
 		}
-		l.unlock();
-		{
+		// Flush under shared stateLock (same leaf lock order as QueuePlaybackEvents) when epoch is
+		// still current, so StopAll()'s unique stateLock + DiscardWorldTasks() cannot race a late keepAlive.
+		if (!deferred.empty() && gm._worldEpoch.load(std::memory_order_acquire) == updateEpoch) {
 			OSF_PROFILE_SCOPE("Anim.GraphUpdate.Flush");
 			FlushDeferredTasks(deferred);
 		}
+		l.unlock();
 	}
 
 	uint64_t GraphManager::Hook_ModelNodeUpdate(

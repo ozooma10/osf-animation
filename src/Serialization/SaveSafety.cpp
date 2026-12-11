@@ -14,6 +14,7 @@
 #include "Serialization/PersistenceHost.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
+#include "Util/Hooking.h"
 #include "Util/MonotonicClock.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "Util/OptionalRelocation.h"
@@ -23,7 +24,9 @@
 #include "Testing/AnimationSmoke.h"
 #endif
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <optional>
 
 namespace OSF::Serialization::SaveSafety
@@ -203,6 +206,82 @@ namespace OSF::Serialization::SaveSafety
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
+
+		// Verified on 1.16.244.0: Main::ResetWorld (ID 99468, RVA 0x1896280) fires
+		// BSTGlobalEvent::EventSource<GameResetEvent> synchronously at +0x69 (RVA 0x18962E9),
+		// strictly before tearing down dynamic forms, GameVM, and replacing PlayerCharacter.
+		// Covers Unity/NG+ (CreateStarbornGame, 0x86), New Game (0x85), quit-to-menu without
+		// exitsave (0x84), and death-with-no-saves — all paths that bypass BGSSaveLoadGame::LoadGame.
+		struct GameResetEvent
+		{
+			bool fullReset{};
+		};
+		static_assert(sizeof(GameResetEvent) == 1);
+
+		RE::BSTEventSource<GameResetEvent>* ResolveGameResetEventSource()
+		{
+			constexpr REL::ID kGetEventSource{ 99638 };
+			constexpr REL::ID kStaticSource{ 939772 };
+			constexpr std::array<std::uint8_t, 24> kPrologue{
+				0x48, 0x83, 0xEC, 0x28,
+				0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00,
+				0xBA, 0xB8, 0x00, 0x00, 0x00,
+				0x48, 0x8B, 0x08,
+				0x8B, 0x04, 0x0A
+			};
+			const auto fnAddr = Util::CodeAddress(kGetEventSource, kPrologue.size());
+			if (!Util::Hooking::PrologueMatches(fnAddr, kPrologue)) {
+				REX::WARN("[Save] GameResetEvent::GetEventSource (ID {}) prologue mismatch; sink unavailable",
+					kGetEventSource.id());
+				return nullptr;
+			}
+			using GetSourceFn = RE::BSTEventSource<GameResetEvent>* (*)();
+			auto* source = reinterpret_cast<GetSourceFn>(fnAddr)();
+			if (!source) {
+				REX::WARN("[Save] GameResetEvent::GetEventSource returned null");
+				return nullptr;
+			}
+			const auto& mod = REX::FModule::GetExecutingModule();
+			const auto expectedStatic = Util::MappedAddress(kStaticSource, mod.GetSection(".data"), sizeof(std::uintptr_t));
+			const auto expectedVtbl = Util::MappedAddress(
+				RE::VTABLE::BSTGlobalEvent__EventSource_GameResetEvent_[0], mod.GetSection(".rdata"), sizeof(std::uintptr_t));
+			const auto liveVtbl = *reinterpret_cast<const std::uintptr_t*>(source);
+			if (!expectedStatic || !expectedVtbl ||
+				reinterpret_cast<std::uintptr_t>(source) != expectedStatic ||
+				liveVtbl != expectedVtbl) {
+				REX::WARN("[Save] GameResetEvent source verification failed (ptr={:#x} expected={:#x}, vtbl={:#x} expected={:#x})",
+					reinterpret_cast<std::uintptr_t>(source), expectedStatic, liveVtbl, expectedVtbl);
+				return nullptr;
+			}
+			return source;
+		}
+
+		class GameResetSink : public RE::BSTEventSink<GameResetEvent>
+		{
+		public:
+			static GameResetSink* GetSingleton()
+			{
+				// Process lifetime: registered with GameResetEvent source and never unregistered.
+				static auto* const instance = new GameResetSink();
+				return instance;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const GameResetEvent& a_event,
+				RE::BSTEventSource<GameResetEvent>*) override
+			{
+				REX::INFO("[Save] GameResetEvent (fullReset={}) — reverting world state before engine reset",
+					a_event.fullReset);
+				// Main::ResetWorld tears down the Papyrus VM, dynamic forms, and replaces PlayerCharacter.
+				// Drop cached Papyrus receivers and revert persistence + Layer A/B/C state synchronously
+				// before PlayerCharacter is DecRef'd so retained actor NiPointers cannot keep the old
+				// PlayerCharacter alive across Unity/NG+ or New Game.
+				Scene::SceneEventRelay::GetSingleton().Clear();
+				if (!PersistenceHost::RevertForWorldReset("game reset")) {
+					OnWorldReset("game reset");
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
 	}
 
 	void OnWorldReset(const char* a_reason)
@@ -218,7 +297,11 @@ namespace OSF::Serialization::SaveSafety
 		gm.BeginWorldReset();
 		OSF_PROFILE_HOST_WORLD_RESET(a_reason ? a_reason : "unknown");
 		API::EngineServices::WorldReset();
-		// Drop queued old-world tasks now so captured NiPointers/sessions release before LoadGame() tears down the world.
+		// Clear Layer-B playback sinks (SceneRuntime slots, retiredParticipantRefs, props) and
+		// Layer-A sessions/graphs (Graph::target) BEFORE discarding world tasks, so any in-flight
+		// animation hook finishes under stateLock and cannot post a late actor NiPointer afterwards.
+		gm.StopAll(a_reason);
+		// Drop queued old-world tasks now so captured NiPointers/sessions release before teardown.
 		Util::NativeMainThreadQueue::DiscardWorldTasks();
 
 		// The AI-driven flag is serialized into saves, so clear it on every load even with no live lock.
@@ -230,9 +313,6 @@ namespace OSF::Serialization::SaveSafety
 		UI::FadeService::GetSingleton().OnStopAll();
 		UI::Subtitle::OnStopAll();
 		Audio::SoundService::GetSingleton().StopAll();
-
-		// Clear registered Layer-B playback sinks and drop Layer-A sessions/graphs.
-		gm.StopAll(a_reason);
 	}
 
 	void Tick()
@@ -253,6 +333,14 @@ namespace OSF::Serialization::SaveSafety
 		} else {
 			REX::WARN("[Save] SaveLoadEvent source null; relying on TESLoadGameEvent backstop");
 		}
+
+		bool gameResetRegistered = false;
+		if (auto* gameResetSrc = ResolveGameResetEventSource()) {
+			gameResetSrc->RegisterSink(GameResetSink::GetSingleton());
+			gameResetRegistered = true;
+			REX::DEBUG("[Save] registered GameResetEvent pre-teardown sink");
+		}
+		REX::INFO("[Feature] Game-Reset Safety Sink {}", gameResetRegistered ? "REGISTERED" : "UNAVAILABLE");
 
 		if (auto* src = RE::TESLoadGameEvent::GetEventSource()) {
 			src->RegisterSink(LoadGameSink::GetSingleton());

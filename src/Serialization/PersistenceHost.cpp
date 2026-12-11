@@ -280,6 +280,26 @@ namespace OSF::Serialization::PersistenceHost
 				_deleted.clear();
 			}
 
+			bool RevertForWorldReset(const char* reason)
+			{
+				OSF_PROFILE_SCOPE("Persist.RevertWorldReset");
+				std::lock_guard lifecycleLock(_lifecycleMutex);
+				if (!_ready.load(std::memory_order_acquire)) {
+					return false;
+				}
+				_loadInProgress.store(false, std::memory_order_release);
+				_loadDispatched = false;
+				_completedAwaitingBackstop = false;
+				{
+					std::lock_guard remapLock(_remapMutex);
+					_remapped.clear();
+					_deleted.clear();
+				}
+				REX::DEBUG("[Save] persistence revert for world reset ({})", reason ? reason : "unknown");
+				_broker.RevertAll();
+				return true;
+			}
+
 			void OnRemap(std::uint32_t oldID, std::uint32_t newID)
 			{
 				std::lock_guard lock(_remapMutex);
@@ -540,6 +560,7 @@ namespace OSF::Serialization::PersistenceHost
 	void BeginLoad(const char* reason) { Host::GetSingleton().BeginLoad(reason); }
 	void AbortLoad() { Host::GetSingleton().AbortLoad(); }
 	void OnLoadBackstop() { Host::GetSingleton().Backstop(); }
+	bool RevertForWorldReset(const char* reason) { return Host::GetSingleton().RevertForWorldReset(reason); }
 
 	const OSFPersistenceAPI* RequestAPI(std::uint32_t requestedVersion)
 	{
