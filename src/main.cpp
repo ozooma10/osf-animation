@@ -31,7 +31,7 @@ namespace
 {
 	// Last game version whose raw offsets were hand-checked.
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
-	// Persistence gateways/branches use 101 bytes; the main-loop and requested-save call hooks add up to 28.
+	// Persistence gateways/branches use 101 bytes; main-loop, requested-save, and GameVM bind call hooks add up to 42.
 	constexpr std::size_t kTrampolineBytes = 192;
 
 	void MessageCallback(SFSE::MessagingInterface::Message* a_msg)
@@ -66,7 +66,7 @@ namespace
 			OSF::Scene::SceneRuntime::GetSingleton().RegisterWithGraphManager();
 			{
 				OSF_PROFILE_SCOPE("Boot.Papyrus");
-				if (!OSF::Papyrus::RegisterFunctions()) {
+				if (!OSF::Papyrus::RegisterFunctionsIfNeeded()) {
 					REX::ERROR("[Boot] GameVM not available at kPostDataLoad, papyrus natives not registered");
 				}
 			}
@@ -80,6 +80,7 @@ namespace
 
 			REX::INFO("[Feature] Main Animation Playback Hooks {}", OSF::Animation::GraphManager::GetSingleton().HooksInstalled() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Main-Loop Frame Hook INSTALLED");
+			REX::INFO("[Feature] Papyrus Reset Hook {}", OSF::Papyrus::BindHookInstalled() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Raw-layout Camera Controls {}",
 				OSF::Camera::CameraService::GetSingleton().RawLayoutSupport() ? "AVAILABLE" : "UNAVAILABLE");
 			REX::INFO("[Feature] First-Person Scene Graph {}",
@@ -143,6 +144,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	if (!OSF::Maintenance::InstallFrameMaintenance()) {
 		return false;
 	}
+	OSF::Papyrus::InstallBindHook();
 	OSF::Animation::GraphManager::GetSingleton().InstallHooks();
 	OSF::Serialization::PersistenceHost::Initialize();
 	SFSE::GetMessagingInterface()->RegisterListener(MessageCallback);

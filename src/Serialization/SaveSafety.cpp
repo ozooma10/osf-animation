@@ -195,7 +195,7 @@ namespace OSF::Serialization::SaveSafety
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
 				RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 			{
-				if (!Papyrus::RegisterFunctions()) {
+				if (!Papyrus::BindHookInstalled() && !Papyrus::RegisterFunctions()) {
 					REX::ERROR("[Save] could not re-register OSF natives after load (GameVM unavailable); "
 						"OSF.* stays unbound until the next successful load");
 				}

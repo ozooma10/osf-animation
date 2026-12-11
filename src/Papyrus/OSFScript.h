@@ -9,6 +9,9 @@ namespace OSF::Papyrus
 	// Holds SceneOptions + SceneEvent; force-loaded so both are registered before bind/dispatch.
 	inline constexpr std::string_view TYPES_SCRIPT_NAME = "OSFTypes";
 
+	bool InstallBindHook();
+	bool BindHookInstalled();
 	void RegisterFunctions(RE::BSScript::IVirtualMachine* a_vm);
 	bool RegisterFunctions();
+	bool RegisterFunctionsIfNeeded();
 }
