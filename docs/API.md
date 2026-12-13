@@ -15,6 +15,65 @@ String v = OSF.GetVersion()         ; semver "major.minor.patch"
 
 Mods that require v2 can call `OSF.ReportMinimumVersion("My Mod", 2, 0, 0)` at startup.
 
+## Standalone actor speech
+
+OSF Animation 2.2.0 adds four functions for playing a newly generated file on a loaded
+actor without starting a scene. Install the matching DLL and scripts together. For optional
+support, check the numeric parts of `OSF.GetVersion()` before calling the new functions.
+`ReportMinimumVersion` displays a warning on older installations.
+
+```papyrus
+int line = OSF.PlayVoice(speaker, "OSF/MyMod/voice_00.mp3", 0.8)
+if line > 0
+    int status = OSF.GetVoiceState(line)
+    float seconds = OSF.GetVoiceDuration(line)
+endif
+; To interrupt the speaker, call OSF.StopVoice(speaker).
+```
+
+Pass a literal loose file relative to Data. Use WAV or MP3 for generated speech. The
+in-game tests also cover PCM WEM. FLAC and OGG filenames pass the extension check, but
+playback depends on decoder support. Rooted paths, parent traversal, sound pools and
+event names are refused.
+The optional volume defaults to 1 and clamps to 0–1. It scales decoded PCM. Raw WEM plays
+as stored. Duration is the full clip length in seconds, or `-1` while unavailable. WEM
+duration comes from Wwise and may arrive after playback starts.
+
+`PlayVoice` returns zero for immediate refusal. Poll a positive handle from a timer or
+with a short wait. A very short line can finish between polls.
+
+| State | Meaning | Suggested action |
+| --- | --- | --- |
+| 1 | Pending actor lookup, decoding or submission | Keep the file unchanged and poll again |
+| 2 | Posted to Wwise | The file can be reused. Wait for the end if needed |
+| 3 | Finished, including an interruption after posting | Advance the conversation |
+| -2 | Cancelled before posting, including supersession, actor loss or a world reset | Discard the line without replaying it |
+| -1 | Preparation or submission failed | Consider fallback if the line is still relevant |
+| 0 | Unknown or expired handle | Stop polling |
+
+One standalone channel per actor is shared by Papyrus and native callers. New requests
+supersede queued work immediately. A playing line continues until its replacement posts
+successfully. `StopVoice(actor)` cancels pending work and stops that actor's current
+standalone line, even if another mod requested it. It returns false for None. Authored
+scene sounds and separately owned audio channels continue independently. State 2 and 3
+describe engine events, so allow for output buffering when timing lip movement.
+
+The service tracks up to 64 speakers and retains the last 256 terminal outcomes. Discard
+handles on load. Finish writing before requesting playback. For MO2, ship a set of
+placeholder filenames and atomically replace a free one. A filename first created after
+launch may be invisible to the game. Avoid reusing a slot while its request is pending.
+
+Native plugins can request [engine services 1.1](../src/API/OSFEngineAPI.h). Call
+`PlayVoice` and `StopVoice` on the game thread. The two queries accept any thread.
+The original 1.0 table prefix remains available to existing plugins.
+
+```cpp
+if (const auto* api = OSF::API::RequestEngineAPI(0x00010001)) {
+    const auto line = api->PlayVoice(speaker, "OSF/MyMod/voice_00.mp3", 1.0f);
+    // Retain a positive handle and poll api->GetVoiceState(line) on later updates.
+}
+```
+
 ## Native clip pose callback
 
 A native plugin can resolve `OSF_RegisterClipPoseV1` from the OSF Animation DLL and register a callback before the clip starts playing. The service allows one registration per clip and copies the ordered joint names (64 at most) during registration. Name the clip as scenes and `Play` calls spell it; case, slash direction and a leading `Data` folder are ignored. The callback receives the actor's form ID, clip time in seconds and borrowed local transforms after sampling and before the rig blend. A missing joint has a null slot.

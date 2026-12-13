@@ -148,8 +148,10 @@ with libmp3lame for test fixtures. The test sends no keyboard or mouse input. Se
 The internal `SoundService::PlayChannel` option `FileLifetime::OneShot` reads a loose Data file
 on the audio worker each time. An owner creates and closes the channel as usual. Admission
 does not guarantee a Wwise post. The producer must finish writing before submission and keep
-the file stable while preparation is pending. The published engine table, Papyrus and ordinary
-scene sounds retain their existing behavior.
+the file stable while preparation is pending. [Standalone actor speech](../API.md#standalone-actor-speech)
+uses the same worker and buffer pool. The actor service resolves pending form IDs during
+frame maintenance and owns its private channels through completion or world replacement.
+Ordinary scene sounds retain their existing cache and channels.
 
 Up to 64 accepted one-shots can hold 128 MiB of posted media in total, separate from worker
 decode buffers and the permanent cache. Each post gives Wwise a unique callback cookie.
@@ -158,11 +160,18 @@ or a world reset. After five minutes without an end the engine logs once and kee
 buffer until the callback. The warning is diagnostic only. A callback cannot establish
 the exact time output reaches the device.
 
-The 2026-12-13 run on Starfield 1.16.244 released all 262 accepted posts. It verified fresh
+The initial 2026-12-13 run on Starfield 1.16.244 released all 262 accepted posts. It verified fresh
 decoded sizes on a rewritten WAV, replacement, explicit close, 256 distinct natural ends,
 mid-play save load, subsequent playback, disposal of a speaking actor and an MP3 replacement.
 The permanent media cache stayed at zero bytes. These checks measure Wwise events and
 buffer ownership. Audible output, positioning and dialogue mix need separate listening tests.
+
+The extended run that day added five posts through the public voice APIs. Engine services
+1.0 and 1.1 both resolved. Papyrus reported OSF 2.2.0 and agreed with C++ on the handle,
+20-second WAV duration and finished state. The run also verified pending cancellation,
+successful replacement, continued playback after a failed replacement, explicit stop and
+MP3 and PCM WEM durations. All 267 accepted posts were released. Both retained one-shot
+media and the permanent cache ended at zero bytes.
 
 **MO2 file visibility.** Identical MP3 bytes worked when atomically replacing a placeholder
 present at launch. A new filename created in the same mod directory after launch failed
