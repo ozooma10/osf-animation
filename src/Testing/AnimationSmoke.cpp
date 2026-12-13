@@ -86,6 +86,7 @@ namespace OSF::Testing::AnimationSmoke
 			Clock::time_point nextPoll{};
 			std::array<std::uint64_t, 8> oneShotChannels{};
 			unsigned oneShotFiles{}, worldResets{};
+			std::int32_t voiceHandle{}, previousVoice{};
 		};
 		State g;
 		std::atomic<bool> g_worldReset{ false };
@@ -807,6 +808,41 @@ namespace OSF::Testing::AnimationSmoke
 				{ "emitters", audio.EmittersForSmoke().size() } };
 		}
 
+		Json VoiceTrial(const std::string& action)
+		{
+			if (g.running) throw std::runtime_error("Voice trial cannot overlap the full smoke suite");
+			const auto* api = API::RequestEngineAPI();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !api || !API::RequestEngineAPI(0x10000) || !api->PlayVoice ||
+				!api->StopVoice || !api->GetVoiceState || !api->GetVoiceDuration)
+				throw std::runtime_error("Missing player or public service table");
+			if (action == "papyrus") {
+				if (!ProbeVoiceScript()) throw std::runtime_error("Could not dispatch Papyrus voice test");
+			} else if (action == "stop") {
+				if (!api->StopVoice(player)) throw std::runtime_error("StopVoice failed");
+			} else if (action == "play" || action == "cancel" || action == "missing" || action == "mp3" || action == "wem") {
+				const char* file = "OSF/OneShot/play.wav";
+				if (action == "missing") file = "OSF/OneShot/missing.wav";
+				if (action == "mp3") file = "OSF/OneShot/slot.mp3";
+				if (action == "wem") file = "OSF/OneShot/voice.wem";
+				g.previousVoice = g.voiceHandle;
+				g.voiceHandle = api->PlayVoice(player, file, 0.5f);
+				if (action == "cancel") api->StopVoice(player);
+			} else if (action != "status") throw std::runtime_error("Unknown voice trial action");
+			Json script;
+			{ std::lock_guard lock(feature.mutex); script = feature.papyrusVoice; }
+			if (script.is_object()) {
+				const auto handle = script.at("handle").get<std::int32_t>();
+				script["nativeState"] = api->GetVoiceState(handle);
+				script["nativeDuration"] = api->GetVoiceDuration(handle);
+			}
+			const auto stats = Audio::SoundService::GetSingleton().InspectOneShots();
+			return { { "version", api->version }, { "handle", g.voiceHandle }, { "state", api->GetVoiceState(g.voiceHandle) },
+				{ "seconds", api->GetVoiceDuration(g.voiceHandle) }, { "previous", api->GetVoiceState(g.previousVoice) },
+				{ "script", script }, { "posted", stats.posted }, { "reaped", stats.reaped }, { "bytes", stats.bytes },
+				{ "cachedBytes", Audio::Wwise::CachedBytesForSmoke() } };
+		}
+
 		void PollMailbox()
 		{
 			if (Clock::now() < g.nextPoll) return;
@@ -829,6 +865,7 @@ namespace OSF::Testing::AnimationSmoke
 				const auto command = request.at("command").get<std::string>();
 				if (command == "start") Start(request.at("args").at("runId").get<std::string>());
 				else if (command == "one-shot") response["data"] = OneShotTrial(request.at("args").at("runId").get<std::string>());
+				else if (command == "voice") response["data"] = VoiceTrial(request.at("args").at("runId").get<std::string>());
 				else if (command.starts_with("d3-")) {
 					if (g.running) throw std::runtime_error("D3 cannot overlap the full smoke suite");
 					response["data"] = D3AudioProbe::Command(command, request.value("args", Json::object()));

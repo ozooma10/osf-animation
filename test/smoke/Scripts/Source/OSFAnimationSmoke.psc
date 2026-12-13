@@ -4,6 +4,27 @@ Function Report(string runId, bool ready, string version, int token) Global Nati
 Function ReportEvent(int sceneHandle, int eventType, string cue) Global Native
 Function ReportPeer(string runId, Actor peer) Global Native
 Function ReportRetired(string runId) Global Native
+Function ReportVoice(int handle, int observed, float seconds, bool stopped, int ended, bool refused, string version) Global Native
+
+Function ProbeVoice() Global
+    Actor player = Game.GetPlayer()
+    bool refused = OSF.PlayVoice(player, "../bad.wav") == 0 && OSF.GetVoiceState(0) == 0 && OSF.GetVoiceDuration(0) == -1.0
+    int handle = OSF.PlayVoice(player, "OSF/OneShot/play.wav")
+    int tries = 0
+    while OSF.GetVoiceState(handle) == 1 && tries < 80
+        Utility.Wait(0.05)
+        tries += 1
+    endwhile
+    int observed = OSF.GetVoiceState(handle)
+    float seconds = OSF.GetVoiceDuration(handle)
+    bool stopped = OSF.StopVoice(player)
+    tries = 0
+    while OSF.GetVoiceState(handle) == 2 && tries < 80
+        Utility.Wait(0.05)
+        tries += 1
+    endwhile
+    ReportVoice(handle, observed, seconds, stopped, OSF.GetVoiceState(handle), refused, OSF.GetVersion())
+EndFunction
 
 Function Probe(string runId) Global
     int token = OSF.RegisterSceneCallbackStatic("OSFAnimationSmoke", "OnSceneEvent")

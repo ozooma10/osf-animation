@@ -39,7 +39,7 @@ function Build-OneShotEngine([string]$Destination) {
     }
 }
 
-function Write-OneShotWave([string]$Path, [int]$Frames, [int]$Period = 60) {
+function Write-OneShotWave([string]$Path, [int]$Frames, [int]$Period = 60, [switch]$Wem) {
     # 24 kHz mono PCM, low level. Replacing a file changes its frequency and decoded byte count.
     $wave = [byte[]]::new(2 * $Frames)
     for ($i = 0; $i -lt $Period; $i++) {
@@ -51,10 +51,17 @@ function Write-OneShotWave([string]$Path, [int]$Frames, [int]$Period = 60) {
     }
     $w = [IO.BinaryWriter]::new([IO.File]::Create($Path))
     try {
-        $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $wave.Length))
-        $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $w.Write([int]16)
-        $w.Write([int16]1); $w.Write([int16]1); $w.Write([int]24000); $w.Write([int]48000)
-        $w.Write([int16]2); $w.Write([int16]16); $w.Write([Text.Encoding]::ASCII.GetBytes('data'))
+        $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $wave.Length + 20 * [int]$Wem.IsPresent))
+        $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+        if ($Wem) { $w.Write([int]24); $w.Write([uint16]0xfffe) } else { $w.Write([int]16); $w.Write([int16]1) }
+        $w.Write([int16]1); $w.Write([int]24000); $w.Write([int]48000)
+        $w.Write([int16]2); $w.Write([int16]16)
+        if ($Wem) {
+            # 16-byte aligned Wwise PCM data, mono standard channel mask (Audio/PcmWem.h).
+            $w.Write([int16]6); $w.Write([int16]0); $w.Write([int]0x4101)
+            $w.Write([Text.Encoding]::ASCII.GetBytes('JUNK')); $w.Write([int]4); $w.Write([int]0)
+        }
+        $w.Write([Text.Encoding]::ASCII.GetBytes('data'))
         $w.Write([int]$wave.Length); $w.Write($wave)
     } finally { $w.Dispose() }
 }
@@ -64,6 +71,43 @@ function Wait-OneShot([long]$Posted, [int]$Live, [int]$Seconds = 6) {
         param($s) $s.posted -eq $Posted -and $s.reaped -eq ($Posted - $Live) -and $s.live -eq $Live -and
             ($Live -or ($s.bytes -eq 0 -and $s.playing -eq 0))
     } $Seconds
+}
+
+function Test-VoiceAPI {
+    $cancel = Invoke-AnimationCommand 'voice' 'cancel'
+    Assert-Test ($cancel.version -eq 0x10001 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.1 cancelled before posting' $cancel
+    $start = Invoke-AnimationCommand 'voice' 'play'
+    Assert-Test ($start.handle -gt 0 -and $start.state -eq 1 -and $start.seconds -eq -1) 'Native voice starts pending' $start
+    $first = Wait-Observed 'Native voice playing' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq 2 }
+    Assert-Test ($first.seconds -eq 20) 'Decoded WAV duration available' $first
+    $null = Invoke-AnimationCommand 'voice' 'play'
+    $second = Wait-Observed 'Standalone voice replaced' { Invoke-AnimationCommand 'voice' 'status' } {
+        param($s) $s.state -eq 2 -and $s.previous -eq 3
+    }
+    Assert-Test ($second.handle -ne $first.handle -and $second.seconds -eq 20) 'Replacement uses a fresh handle' $second
+    $null = Invoke-AnimationCommand 'voice' 'missing'
+    $failed = Wait-Observed 'Unreadable line failed' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq -1 }
+    Assert-Test ($failed.previous -eq 2) 'Failed replacement preserves current speech' $failed
+    $null = Invoke-AnimationCommand 'voice' 'stop'
+    $null = Wait-Observed 'Native stop completed' { Invoke-AnimationCommand 'voice' 'status' } {
+        param($s) $s.previous -eq 3 -and !$s.bytes
+    }
+    foreach ($format in 'mp3','wem') {
+        $null = Invoke-AnimationCommand 'voice' $format
+        $ended = Wait-Observed "Native $format completed" { Invoke-AnimationCommand 'voice' 'status' } {
+            param($s) $s.state -eq 3 -and !$s.bytes
+        }
+        $expected = if ($format -eq 'mp3') { 0.5 } else { 1.0 }
+        Assert-Test ([Math]::Abs($ended.seconds - $expected) -lt 0.1) "Native $format duration retained after completion" $ended
+    }
+    $null = Invoke-AnimationCommand 'voice' 'papyrus'
+    $response = Wait-Observed 'Papyrus reported voice test' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $null -ne $s.script }
+    $p = $response.script
+    Assert-Test ($p.handle -gt 0 -and $p.refused -and $p.observed -eq 2 -and $p.seconds -eq 20 -and $p.stopped -and
+        $p.ended -eq 3 -and $p.nativeState -eq $p.ended -and $p.nativeDuration -eq $p.seconds) 'Papyrus and C++ agree on the same voice' $response
+    Assert-Test ($response.posted -eq ($cancel.posted + 5) -and $response.reaped -eq $response.posted -and
+        !$response.bytes -and $response.cachedBytes -eq $cancel.cachedBytes) 'Public API released every posted clip' $response
+    $script:Run.voiceAPI = $response
 }
 
 $lock = $null
@@ -86,6 +130,7 @@ try {
     $sounds = Join-Path $AnimationStagedModRoot 'OSF/OneShot'
     [IO.Directory]::CreateDirectory($sounds) | Out-Null
     Write-OneShotWave (Join-Path $sounds 'play.wav') 480000
+    Write-OneShotWave (Join-Path $sounds 'voice.wem') 24000 -Wem
     & ffmpeg -nostdin -v error -i (Join-Path $sounds 'play.wav') -t 0.5 -codec:a libmp3lame (Join-Path $root 'new.mp3')
     if ($LASTEXITCODE) { throw 'MP3 generation failed' }
     [IO.File]::WriteAllBytes((Join-Path $sounds 'slot.mp3'), [byte[]]::new(1))
@@ -169,7 +214,8 @@ try {
     $script:Run.lateFilePosted = $late.posted -eq 263
     if ($script:Run.lateFilePosted) { $null = Wait-OneShot 263 0 }
     $null = Invoke-AnimationCommand 'one-shot' 'close'
-    $message = "One-shot lifecycle passed. MO2 file created after launch posted = $($script:Run.lateFilePosted)."
+    Test-VoiceAPI
+    $message = "One-shot lifecycle and public voice APIs passed. MO2 file created after launch posted = $($script:Run.lateFilePosted)."
     $outcome = 'passed'
 } catch {
     $message = $_.Exception.Message
