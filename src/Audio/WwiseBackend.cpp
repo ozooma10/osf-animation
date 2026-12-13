@@ -1,4 +1,5 @@
 #include "Audio/WwiseBackend.h"
+#include "Audio/OneShotMedia.h"
 #include "Testing/D3AudioProbe.h"
 #include "Testing/D3WwiseTrace.h"
 
@@ -139,7 +140,7 @@ namespace OSF::Audio::Wwise
 			return ext;
 		}
 
-		// Layout in Audio/PcmWem.h; copied into a 16-byte-aligned, cache-owned buffer.
+		// Layout in Audio/PcmWem.h; copied into a 16-byte-aligned buffer.
 		MediaBuffer BuildPcmWem(const std::int16_t* a_pcm, std::size_t a_frames, std::uint32_t a_channels, std::uint32_t a_sampleRate)
 		{
 			const std::vector<std::uint8_t> bytes = OSF::Audio::BuildPcmWemBytes(a_pcm, a_frames, a_channels, a_sampleRate);
@@ -173,6 +174,8 @@ namespace OSF::Audio::Wwise
 				}
 				channels = decoder.outputChannels;
 			}
+			// Close the file even on allocation failure while growing the decode buffers.
+			const std::unique_ptr<ma_decoder, decltype(&ma_decoder_uninit)> cleanup(&decoder, ma_decoder_uninit);
 			const std::uint32_t sampleRate = decoder.outputSampleRate;
 
 			// Chunked: mp3/vorbis report only an estimated length.
@@ -189,15 +192,12 @@ namespace OSF::Audio::Wwise
 				if (pcm.size() * sizeof(std::int16_t) > kMaxMediaBytes) {
 					REX::DEBUG("[Audio] decoded '{}' exceeds {} bytes — aborting",
 						std::filesystem::path(a_path).string(), kMaxMediaBytes);
-					ma_decoder_uninit(&decoder);
 					return {};
 				}
 				if (r != MA_SUCCESS || got < kFramesPerRead) {
 					break;
 				}
 			}
-			ma_decoder_uninit(&decoder);
-
 			if (pcm.empty()) {
 				REX::DEBUG("[Audio] '{}' decoded to 0 frames", std::filesystem::path(a_path).string());
 				return {};
@@ -293,7 +293,8 @@ namespace OSF::Audio::Wwise
 		}
 
 		// pInMemory, not szFile: the engine's file resolver is registry-gated, so a szFile post is accepted but silent.
-		std::uint32_t PostExternalOn(std::uint32_t a_eventID, const PreparedMedia& media, std::uint64_t a_gameObj)
+		std::uint32_t PostExternalOn(std::uint32_t a_eventID, const PreparedMedia& media, std::uint64_t a_gameObj,
+			void* a_oneShotCookie)
 		{
 #ifdef OSF_ANIMATION_SMOKE
 			const auto d3 = Testing::D3AudioProbe::Current();
@@ -308,6 +309,11 @@ namespace OSF::Audio::Wwise
 			ext.pInMemory = media.data;
 			ext.uiMemorySize = media.size;
 			ext.idFile = 0;
+			if (a_oneShotCookie) {
+				constexpr std::uint32_t kEndOfEvent = 1;
+				return RE::BGSAudio::AkSoundEngine::PostEvent(a_eventID, a_gameObj, kEndOfEvent,
+					reinterpret_cast<void*>(&OneShotMedia::EndOfEvent), a_oneShotCookie, 1, &ext, 0);
+			}
 #ifdef OSF_ANIMATION_SMOKE
 			void* traceCookie=Testing::D3WwiseTrace::Cookie(d3);
 			Testing::D3AudioProbe::Point(d3, "postNs");
@@ -399,10 +405,16 @@ namespace OSF::Audio::Wwise
 		return media;
 	}
 
-	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject)
+	OwnedMedia PrepareUncachedFile(const std::wstring& a_path)
+	{
+		const auto media = LoadMedia(a_path);
+		return { std::unique_ptr<void, OwnedMedia::Free>(media.data), media.size, media.codec };
+	}
+
+	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject, void* a_oneShotCookie)
 	{
 		const auto gameObject = a_gameObject != 0 ? a_gameObject : RE::BGSAudio::AkSoundEngine::kPlayerGameObject;
-		return PostExternalOn(kExternalSourceEvent, a_media, gameObject);
+		return PostExternalOn(kExternalSourceEvent, a_media, gameObject, a_oneShotCookie);
 	}
 
 	std::uint32_t PostExternalFile(const std::wstring& a_path, std::uint64_t a_gameObject)

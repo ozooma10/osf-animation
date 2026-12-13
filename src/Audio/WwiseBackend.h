@@ -1,5 +1,8 @@
 #pragma once
 
+#include <malloc.h>
+#include <memory>
+
 // Posts through the game's statically linked Wwise (RE::BGSAudio::AkSoundEngine), so the game mix applies.
 
 namespace OSF::Audio::Wwise
@@ -26,8 +29,20 @@ namespace OSF::Audio::Wwise
 		RE::BGSAudio::AkCodecID codec{ RE::BGSAudio::AkCodecID::kVorbis };
 	};
 	PreparedMedia PrepareExternalFile(const std::wstring& a_path);
+	// Uncached media belongs to the worker until Wwise accepts the post.
+	struct OwnedMedia
+	{
+		struct Free { void operator()(void* data) const noexcept { _aligned_free(data); } };
+		std::unique_ptr<void, Free> data;
+		std::uint32_t size{};
+		RE::BGSAudio::AkCodecID codec{};
+
+		PreparedMedia View() const noexcept { return { data.get(), size, codec }; }
+	};
+	OwnedMedia PrepareUncachedFile(const std::wstring& a_path);
 	// No file I/O or decoding. The caller serializes its final validity check and this commit.
-	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject = 0);
+	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject = 0,
+		void* a_oneShotCookie = nullptr);
 	// AK::SoundEngine::GetIDFromString: FNV-1 32-bit over the lowercased name (basis 0x811C9DC5, prime 0x1000193).
 	std::uint32_t HashEventName(std::string_view a_name);
 

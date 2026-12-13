@@ -170,6 +170,11 @@ namespace OSF::Audio
 	void SoundService::TickRoleEmitters()
 	{
 		std::lock_guard l{ lock };
+		OneShotMedia::Reap([this](std::uint64_t channel, std::uint32_t playing) {
+			// The channel may have closed or acquired a newer voice since the end callback.
+			const auto it = channels.find(channel);
+			if (it != channels.end() && it->second.playingID == playing) it->second.playingID = 0;
+		});
 		for (const auto id : Wwise::TickRoleEmitters()) {
 			// No pending decoder may post to an unregistered object. Commit checks the
 			// same registry under this lock; already-published voices stop by playing ID.
@@ -230,16 +235,18 @@ namespace OSF::Audio
 	}
 
 	bool SoundService::PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs,
-		std::uint64_t a_gameObject)
+		std::uint64_t a_gameObject, FileLifetime a_lifetime)
 	{
 		if (!a_detectedNs) a_detectedNs = Util::MonotonicNs();
 		if (!a_channel || a_spec.empty() || a_spec.size() > 4096 || a_spec.front() == '$') return false;
+		if (a_lifetime == FileLifetime::OneShot &&
+			(a_spec.find(':') != std::string::npos || a_spec.find('\0') != std::string::npos)) return false;
 		if (!a_spec.starts_with("event:")) {
 			const std::filesystem::path path(a_spec);
 			if (path.has_root_path()) return false;
 			for (const auto& part : path) if (part == "..") return false;
 		}
-		return PlayImpl(0, a_channel, a_spec, a_gameObject, a_detectedNs);
+		return PlayImpl(0, a_channel, a_spec, a_gameObject, a_detectedNs, a_lifetime);
 	}
 
 	SoundService::PlayTicket SoundService::BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs)
@@ -346,7 +353,8 @@ namespace OSF::Audio
 		(void)PlayImpl(a_slot, 0, a_dataRelPath, a_gameObject);
 	}
 
-	bool SoundService::PlayImpl(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath, std::uint64_t a_gameObject, std::uint64_t a_detectedNs)
+	bool SoundService::PlayImpl(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
+		std::uint64_t a_gameObject, std::uint64_t a_detectedNs, FileLifetime a_lifetime)
 	{
 		OSF_PROFILE_SCOPE("Audio.PlayImpl");
 		if (!a_detectedNs) a_detectedNs = Util::MonotonicNs();
@@ -385,7 +393,7 @@ namespace OSF::Audio
 		const auto key = a_channel && channels.at(a_channel).latestPending ? a_channel : 0;
 		const bool queued = AudioWorker::GetSingleton().Enqueue(
 			{a_channel, key,
-			[this, ticket, a_slot, a_channel, a_gameObject, rel, path = a_dataRelPath
+			[this, ticket, a_slot, a_channel, a_gameObject, a_lifetime, rel, path = a_dataRelPath
 #ifdef OSF_ANIMATION_SMOKE
 			, d3
 #endif
@@ -398,6 +406,17 @@ namespace OSF::Audio
 				{
 					std::lock_guard l{ lock };
 					if (!Ready(a_slot, a_channel, ticket, "cancelledBeforePrepareNs")) return;
+				}
+				if (a_lifetime == FileLifetime::OneShot) {
+					auto owned = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareUncachedFile(rel));
+					if (!owned.data) {
+						REX::WARN("[Audio] Temporary media preparation failed '{}'", path);
+						return;
+					}
+					OSF_PROFILE_SCOPE("Audio.Job.Commit");
+					(void)Commit(a_slot, a_channel, ticket, path, a_gameObject,
+						[&] { return OneShotMedia::Post(owned, a_channel, a_gameObject); });
+					return;
 				}
 				const auto media = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareExternalFile(rel));
 				if (!media.data) {

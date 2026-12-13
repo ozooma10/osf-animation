@@ -22,6 +22,9 @@ namespace
     std::unordered_set<std::uint64_t> emitterIds;
     std::vector<std::uint64_t> retiredEmitters;
     std::vector<std::uint32_t> posted, stopped;
+    std::vector<void*> cookies;
+    bool endDuringPost{};
+    void End(void* cookie) { OSF::Audio::OneShotMedia::EndOfEvent(1, &cookie); }
     std::uint32_t Post()
     {
         std::unique_lock l(fakeLock);
@@ -91,7 +94,22 @@ namespace OSF::Audio::Wwise
         static std::byte byte;
         return {&byte, 1, RE::BGSAudio::AkCodecID::kPCM};
     }
-    std::uint32_t PostPreparedFile(const PreparedMedia&, std::uint64_t) { return Post(); }
+    OwnedMedia PrepareUncachedFile(const std::wstring& path)
+    {
+        if (!PrepareExternalFile(path).data) return {};
+        // Model the byte budget with a short allocation. This backend never reads the samples.
+        const auto size = path.ends_with(L"large.wav") ? 64u << 20 : 16u;
+        return {std::unique_ptr<void, OwnedMedia::Free>(_aligned_malloc(16, 16)), size, RE::BGSAudio::AkCodecID::kPCM};
+    }
+    std::uint32_t PostPreparedFile(const PreparedMedia&, std::uint64_t, void* cookie)
+    {
+        const auto id = Post();
+        if (cookie && id) {
+            cookies.push_back(cookie);
+            if (endDuringPost) End(cookie);
+        }
+        return id;
+    }
     std::uint32_t PostEvent(std::uint32_t, std::uint64_t) { return Post(); }
     bool StopVoice(std::uint32_t voice)
     {
@@ -373,6 +391,100 @@ void TestSoundService()
     service.StopAll(); before = Posts(); service.Play(42,"event:test",emitter);
     Check(Stopped(resetSpatialVoice) && Posts() == before && emitterIds.empty(),
         "world reset stops spatial voices and unregisters emitters before stale submissions");
+
+    // One-shot buffers survive all stop paths until the corresponding end callback.
+    using Lifetime = OSF::Audio::SoundService::FileLifetime;
+    const auto playOnce = [&](std::uint64_t id, const std::string& file, std::uint64_t object = 0) {
+        return service.PlayChannel(id, file, 0, object, Lifetime::OneShot);
+    };
+    const auto retained = [&](std::size_t expected, std::size_t bytes) {
+        const auto stats = service.InspectOneShots();
+        return stats.count == expected && stats.bytes == bytes && stats.posted - stats.reaped == expected;
+    };
+    const auto once = service.CreateChannel(true);
+    Check(!playOnce(0,"a.wav") && !playOnce(once,"../file.wav") && !playOnce(once,"C:/file.wav") &&
+        !playOnce(once,"event:test") && !playOnce(once,"$pool.wav") && !playOnce(once,"/a.wav") &&
+        !playOnce(once,std::string("a\0.wav",6)), "one-shot requires a channel and a literal Data file");
+    Check(playOnce(once,"one.wav") && service.WaitIdleForTest() && retained(1,16), "temporary post retained");
+    const auto initial = Last();
+    const auto firstCookie = cookies.back();
+    RejectNext();
+    Check(playOnce(once,"bad.wav") && service.WaitIdleForTest() &&
+        playOnce(once,"missing.wav") && service.WaitIdleForTest() && !Stopped(initial) && retained(1,16),
+        "failed Wwise post or failed decode keeps the old voice without retaining a new buffer");
+    Check(playOnce(once,"one.wav") && service.WaitIdleForTest() && Stopped(initial) && retained(2,32),
+        "replacement retains both buffers until Wwise ends the old voice");
+    const auto replacement = Last();
+    const auto secondCookie = cookies.back();
+    End(firstCookie);
+    Check(retained(2,32), "Wwise callback only signals completion");
+    service.TickRoleEmitters();
+    Check(retained(1,16) && service.CloseChannel(once) && Stopped(replacement), "old end cannot clear new playing ID");
+    service.TickRoleEmitters();
+    Check(retained(1,16), "close is not a release fence");
+    End(secondCookie);
+    service.TickRoleEmitters();
+    const auto reused = service.CreateChannel();
+    Check(retained(0,0) && playOnce(reused,"reuse.wav") && service.WaitIdleForTest(), "slot reused after end");
+    auto currentCookie = cookies.back();
+    End(firstCookie);
+    OSF::Audio::OneShotMedia::EndOfEvent(8, &currentCookie);
+    OSF::Audio::OneShotMedia::EndOfEvent(1, nullptr);
+    service.TickRoleEmitters();
+    Check(retained(1,16), "stale or unrelated callbacks cannot release a reused slot");
+    const auto natural = Last();
+    End(currentCookie);
+    service.TickRoleEmitters();
+    Check(retained(0,0) && service.CloseChannel(reused) && !Stopped(natural), "natural end clears the matching voice");
+
+    for (int mode = 0; mode != 3; ++mode) {
+        const auto owner = service.CreateChannel();
+        const auto object = service.PrepareRoleEmitter(nullptr);
+        Check(playOnce(owner,"playing.wav",object) && service.WaitIdleForTest(), "one-shot actor voice started");
+        const auto active = Last();
+        before = Posts();
+        Arm();
+        Check(playOnce(owner,"decoding.wav",object), "second temporary job admitted");
+        Await();
+        if (mode == 0) service.CloseChannel(owner);
+        if (mode == 1) { retiredEmitters.push_back(object); service.TickRoleEmitters(); }
+        if (mode == 2) service.StopAll();
+        Release();
+        Check(service.WaitIdleForTest() && Posts() == before && Stopped(active) && retained(1,16),
+            "close, unload and world reset reject an in-flight post and retain the stopped media");
+        End(cookies.back());
+        service.TickRoleEmitters();
+        Check(retained(0,0), "delayed end after teardown releases temporary media");
+        service.StopAll();
+    }
+    const auto capped = service.CreateChannel();
+    for (int i = 0; i < 2; ++i) Check(playOnce(capped,"large.wav") && service.WaitIdleForTest(), "large clip submitted");
+    const auto full = Last();
+    Check(playOnce(capped,"excess.wav") && service.WaitIdleForTest() && Last() == full && !Stopped(full) &&
+        retained(2,OSF::Audio::OneShotMedia::kMaxBytes), "byte cap refuses a replacement without releasing live memory");
+    End(cookies[cookies.size()-2]); End(cookies.back());
+    service.TickRoleEmitters();
+    constexpr auto limit = OSF::Audio::OneShotMedia::kSlots;
+    const auto base = cookies.size();
+    for (std::size_t i = 0; i <= limit; ++i)
+        Check(playOnce(capped,"full.wav") && service.WaitIdleForTest(), "worker processed slot limit trial");
+    Check(retained(limit,limit*16) && cookies.size() == base + limit, "missing callback bounded by slot count");
+    std::thread callbacks([&] {
+        for (auto i = base; i < cookies.size(); ++i) End(cookies[i]);
+    });
+    service.TickRoleEmitters();
+    callbacks.join();
+    service.TickRoleEmitters();
+    Check(retained(0,0), "batch of concurrent callbacks recovers the full pool");
+    endDuringPost = true;
+    for (int i = 0; i < 512; ++i) {
+        Check(playOnce(capped,"line"+std::to_string(i)+".wav") && service.WaitIdleForTest() && retained(1,16),
+            "immediate callback survived publication");
+        service.TickRoleEmitters();
+        Check(retained(0,0), "temporary audio remains bounded over hundreds of plays");
+    }
+    endDuringPost = false;
+    service.StopAll();
 
     std::vector<std::uint64_t> handles;
     for (std::size_t i = 0; i < 4096; ++i) handles.push_back(service.CreateChannel());

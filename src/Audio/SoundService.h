@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Audio/WwiseBackend.h"
+#include "Audio/OneShotMedia.h"
 
 #include <cstdint>
 #include <deque>
@@ -31,12 +32,22 @@ namespace OSF::Audio
 		// Independent, bounded capability handles. Close retires the handle permanently and
 		// serializes with submission: no queued job can post after Close returns.
 		std::uint64_t CreateChannel(bool a_latestPending = false, std::uint32_t a_maxAgeMs = 0);
+		// OneShot reads a loose file on each job and retains its bytes only until EndOfEvent.
+		// A successful return means queue admission. Channel lifetime still belongs to the caller.
+		enum class FileLifetime { Cached, OneShot };
 		bool PlayChannel(std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_detectedNs = 0,
-			std::uint64_t a_gameObject = 0);
+			std::uint64_t a_gameObject = 0, FileLifetime a_lifetime = FileLifetime::Cached);
 		bool CloseChannel(std::uint64_t a_channel);
 		bool BindSlot(std::uint64_t a_slot, std::uint64_t a_channel);
 #ifdef OSF_AUDIO_TEST
 		bool WaitIdleForTest();
+#endif
+#if defined(OSF_AUDIO_TEST) || defined(OSF_ANIMATION_SMOKE)
+		OneShotMedia::Stats InspectOneShots()
+		{
+			std::lock_guard guard(lock);
+			return OneShotMedia::Inspect();
+		}
 #endif
 
 		// For world replacement (load); normal scene teardown lets short tails finish.
@@ -96,7 +107,8 @@ namespace OSF::Audio
 		void PublishVoice(std::uint64_t a_slot, std::uint32_t a_playingID, const PlayTicket& a_ticket, std::uint64_t a_gameObject = 0);
 		bool Commit(std::uint64_t a_slot, std::uint64_t a_channel, const PlayTicket& a_ticket,
 			std::string_view a_spec, std::uint64_t a_gameObject, const std::function<std::uint32_t()>& a_post);
-		bool PlayImpl(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_gameObject, std::uint64_t a_detectedNs = 0);
+		bool PlayImpl(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_spec, std::uint64_t a_gameObject,
+			std::uint64_t a_detectedNs = 0, FileLifetime a_lifetime = FileLifetime::Cached);
 
 		std::mutex lock;
 		std::unordered_map<std::uint64_t, SlotVoice> slots;
