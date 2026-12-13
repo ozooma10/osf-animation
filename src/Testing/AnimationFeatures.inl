@@ -95,13 +95,13 @@ void PapyrusRetired(RE::BSScript::IVirtualMachine&, std::uint32_t, std::monostat
 {
 	std::lock_guard lock(feature.mutex); if (feature.peerRun == run.c_str()) feature.peerRetired=true;
 }
-bool PeerCommand(bool retire)
+bool PeerCommand(bool retire, std::string run = {})
 {
 	auto* game=RE::GameVM::GetSingleton(); auto* vm=game ? game->GetVM() : nullptr;
 	if (!vm) return false;
 	vm->BindNativeMethod("OSFAnimationSmoke","ReportPeer",&PapyrusPeer,true,false);
 	vm->BindNativeMethod("OSFAnimationSmoke","ReportRetired",&PapyrusRetired,true,false);
-	const std::string run=g.snapshot["runId"].get<std::string>();
+	if (run.empty()) run=g.snapshot["runId"].get<std::string>();
 	RE::NiPointer<RE::Actor> peer;
 	{ std::lock_guard lock(feature.mutex); peer=feature.peer; }
 	return vm->DispatchStaticCall("OSFAnimationSmoke",retire ? "RetirePeer" : "SpawnPeer",[run,peer,retire](RE::BSScrapArray<RE::BSScript::Variable>& args) {

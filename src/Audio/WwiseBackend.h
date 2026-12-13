@@ -19,6 +19,7 @@ namespace OSF::Audio::Wwise
 		std::uint64_t id; std::uint32_t actor; RE::BGSAudio::AkSoundPosition position; std::uint64_t updates;
 	};
 	std::vector<EmitterObservation> ObserveRoleEmitters();
+	std::size_t CachedBytesForSmoke();
 #endif
 
 	// Borrowed from the process-lifetime media cache; preparation does no Wwise submission.

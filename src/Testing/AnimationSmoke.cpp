@@ -84,6 +84,8 @@ namespace OSF::Testing::AnimationSmoke
 			Clock::time_point phaseAt{};
 			Clock::time_point deadline{};
 			Clock::time_point nextPoll{};
+			std::array<std::uint64_t, 8> oneShotChannels{};
+			unsigned oneShotFiles{}, worldResets{};
 		};
 		State g;
 		std::atomic<bool> g_worldReset{ false };
@@ -759,6 +761,52 @@ namespace OSF::Testing::AnimationSmoke
 			return result;
 		}
 
+		// Standalone background acceptance, always using the real player or a disposable actor.
+		Json OneShotTrial(const std::string& action)
+		{
+			if (g.running) throw std::runtime_error("One-shot trial cannot overlap the full smoke suite");
+			auto& audio = Audio::SoundService::GetSingleton();
+			auto& channels = g.oneShotChannels;
+			RE::NiPointer<RE::Actor> peer;
+			bool retired{};
+			{
+				std::lock_guard guard(feature.mutex);
+				if (feature.peerRun == g.session) {
+					retired = feature.peerRetired;
+					if (retired) feature.peer.reset();
+					else peer = feature.peer;
+				}
+			}
+			bool loaded{};
+			if (peer) {
+				const auto data = peer->loadedData.LockRead();
+				loaded = *data && (*data)->data3D;
+			}
+			if (action == "spawn" || action == "retire") {
+				if ((action == "retire" && !peer) || !PeerCommand(action == "retire", g.session))
+					throw std::runtime_error("Could not dispatch disposable actor request");
+			} else if (action == "close") {
+				for (auto& channel : channels) if (channel) audio.CloseChannel(std::exchange(channel, 0));
+			} else if (action == "play" || action == "peer" || action == "batch" || action == "slot" || action == "late") {
+				const auto emitter = audio.PrepareRoleEmitter(action == "peer" ? peer.get() : RE::PlayerCharacter::GetSingleton());
+				if (!emitter) throw std::runtime_error("One-shot fixture requires a loaded actor");
+				const auto count = action == "batch" ? channels.size() : 1;
+				for (std::size_t i = 0; i < count; ++i) {
+					if (!channels[i]) channels[i] = audio.CreateChannel();
+					std::string file = "play.wav";
+					if (action == "batch") file = std::to_string(g.oneShotFiles++) + ".wav";
+					if (action == "slot" || action == "late") file = action + ".mp3";
+					if (!audio.PlayChannel(channels[i], "OSF/OneShot/" + file, 0, emitter,
+						Audio::SoundService::FileLifetime::OneShot)) throw std::runtime_error("One-shot admission failed");
+				}
+			} else if (action != "status") throw std::runtime_error("Unknown one-shot action");
+			const auto stats = audio.InspectOneShots();
+			return { { "live", stats.count }, { "bytes", stats.bytes }, { "posted", stats.posted }, { "reaped", stats.reaped },
+				{ "playing", audio.ChannelVoiceForSmoke(channels.front()) }, { "resets", g.worldResets }, { "batchFiles", g.oneShotFiles },
+				{ "cachedBytes", Audio::Wwise::CachedBytesForSmoke() }, { "peerLoaded", loaded }, { "retired", retired },
+				{ "emitters", audio.EmittersForSmoke().size() } };
+		}
+
 		void PollMailbox()
 		{
 			if (Clock::now() < g.nextPoll) return;
@@ -780,6 +828,7 @@ namespace OSF::Testing::AnimationSmoke
 				g.seenRequests.insert(id);
 				const auto command = request.at("command").get<std::string>();
 				if (command == "start") Start(request.at("args").at("runId").get<std::string>());
+				else if (command == "one-shot") response["data"] = OneShotTrial(request.at("args").at("runId").get<std::string>());
 				else if (command.starts_with("d3-")) {
 					if (g.running) throw std::runtime_error("D3 cannot overlap the full smoke suite");
 					response["data"] = D3AudioProbe::Command(command, request.value("args", Json::object()));
@@ -799,7 +848,12 @@ namespace OSF::Testing::AnimationSmoke
 		try {
 			if (!g.initialized) Initialize();
 			if (!g.enabled) return;
-			if (g_worldReset.exchange(false) && g.running) {
+			const bool reset = g_worldReset.exchange(false);
+			if (reset) {
+				g.oneShotChannels = {};
+				++g.worldResets;
+			}
+			if (reset && g.running) {
 				if (g.phase == 172) {
 					++feature.resets;
 					g.actor.reset(); g.scene = 0; g.soloOwned = false;

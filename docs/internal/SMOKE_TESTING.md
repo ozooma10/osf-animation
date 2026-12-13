@@ -137,6 +137,40 @@ The [author example](../examples/query-handoff/README.md) is compiled from its a
 source and its scene JSON is checked offline and loaded with the private fixtures.
 These checks do not establish visual pose quality or a real process restart.
 
+## Temporary audio playback
+
+Run `pwsh -NoProfile -File tools/test-one-shot.ps1` from this project with the game and MO2 closed.
+This separate background check uses the sibling harness, its disposable Animation fixture, the
+deployed hosts and an isolated instrumented engine build. It needs the CK compiler and FFmpeg
+with libmp3lame for test fixtures. The test sends no keyboard or mouse input. See
+`build/one-shot/<run>/result.json`, `events.jsonl` and `loaded-modules.json` for the results.
+
+The internal `SoundService::PlayChannel` option `FileLifetime::OneShot` reads a loose Data file
+on the audio worker each time. An owner creates and closes the channel as usual. Admission
+does not guarantee a Wwise post. The producer must finish writing before submission and keep
+the file stable while preparation is pending. The published engine table, Papyrus and ordinary
+scene sounds retain their existing behavior.
+
+Up to 64 accepted one-shots can hold 128 MiB of posted media in total, separate from worker
+decode buffers and the permanent cache. Each post gives Wwise a unique callback cookie.
+The frame tick frees the buffer once the matching end arrives, even across channel closure
+or a world reset. After five minutes without an end the engine logs once and keeps the
+buffer until the callback. The warning is diagnostic only. A callback cannot establish
+the exact time output reaches the device.
+
+The 2026-12-13 run on Starfield 1.16.244 released all 262 accepted posts. It verified fresh
+decoded sizes on a rewritten WAV, replacement, explicit close, 256 distinct natural ends,
+mid-play save load, subsequent playback, disposal of a speaking actor and an MP3 replacement.
+The permanent media cache stayed at zero bytes. These checks measure Wwise events and
+buffer ownership. Audible output, positioning and dialogue mix need separate listening tests.
+
+**MO2 file visibility.** Identical MP3 bytes worked when atomically replacing a placeholder
+present at launch. A new filename created in the same mod directory after launch failed
+preparation. The bench records this environment-dependent result as `lateFilePosted`.
+For AISS, ship a small ring of named placeholders. Write a complete temporary file and
+atomically replace an available slot before requesting playback. Keep each pending slot
+reserved until its worker has read the file.
+
 ## Results and automation
 
 Each invocation creates a new `build/smoke/<UTC timestamp>-<id>` directory containing:

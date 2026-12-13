@@ -405,6 +405,14 @@ namespace OSF::Audio::Wwise
 		return media;
 	}
 
+#ifdef OSF_ANIMATION_SMOKE
+	std::size_t CachedBytesForSmoke()
+	{
+		std::lock_guard cacheLock{ g_mediaCacheMutex };
+		return g_mediaCacheBytes;
+	}
+#endif
+
 	OwnedMedia PrepareUncachedFile(const std::wstring& a_path)
 	{
 		const auto media = LoadMedia(a_path);
