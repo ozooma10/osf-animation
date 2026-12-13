@@ -152,6 +152,21 @@ bool Function ReportMinimumVersion(string asConsumer, int aiMajor, int aiMinor =
 ; Open the in-game scene browser (the OSF UI overlay)
 bool Function OpenBrowser() Global Native
 
+; Voice lines (2.2.0). No scene required. Use a complete loose file relative to Data.
+; Returns a positive temporary handle, or 0 if refused. Never save handles across loads.
+; One line per actor. New requests supersede pending lines. Volume 0..1, ignored for raw WEM.
+int Function PlayVoice(Actor akActor, string asFile, float afVolume = 1.0) Global Native
+
+; -2 cancelled before posting, -1 failed, 0 unknown, 1 pending, 2 playing, 3 ended (including stops).
+; Keep the file unchanged while pending. Only the last 256 terminal outcomes are retained.
+int Function GetVoiceState(int aiVoice) Global Native
+
+; Full clip length in seconds or -1 if unavailable. WEM duration can arrive after posting.
+float Function GetVoiceDuration(int aiVoice) Global Native
+
+; Stops the actor's standalone voice and cancels pending speech. False for None.
+bool Function StopVoice(Actor akActor) Global Native
+
 ; Self-test: checks IsReady, then plays the built-in "solo" scene on the player for 5s.
 ; Console: cgf "OSF.Health"
 bool Function Health() Global

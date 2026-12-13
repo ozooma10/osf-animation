@@ -6,6 +6,7 @@
 #include "Animation/GraphManager.h"
 #include "Animation/Scene.h"
 #include "Audio/SoundService.h"
+#include "Audio/VoiceService.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Packs/PackReload.h"
 #include "Registry/ContentRegistry.h"
@@ -329,6 +330,26 @@ namespace OSF::Papyrus
 		{
 			OSF_PROFILE_SCOPE("Papyrus.IsReady");
 			return Animation::GraphManager::GetSingleton().HooksInstalled();
+		}
+
+		std::int32_t PlayVoice(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString file, float volume)
+		{
+			return Audio::VoiceService::Play(actor, file.c_str(), volume);
+		}
+
+		std::int32_t GetVoiceState(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		{
+			return Audio::VoiceService::GetState(handle);
+		}
+
+		float GetVoiceDuration(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		{
+			return Audio::VoiceService::GetDuration(handle);
+		}
+
+		bool StopVoice(OSFVM&, uint32_t, std::monostate, RE::Actor* actor)
+		{
+			return Audio::VoiceService::Stop(actor);
 		}
 
 		bool OpenBrowser(OSFVM&, uint32_t, std::monostate)
@@ -883,6 +904,10 @@ namespace OSF::Papyrus
 			a_vm->BindNativeMethod(SCRIPT_NAME, "IsReady", &IsReady, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "OpenBrowser", &OpenBrowser, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "PlayVoice", &PlayVoice, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceState", &GetVoiceState, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceDuration", &GetVoiceDuration, true, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StopVoice", &StopVoice, false, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "ReportMinimumVersion", &ReportMinimumVersion, true, false);
 			REX::INFO("[Papyrus] registered natives on script '{}'", SCRIPT_NAME);
 			return true;

@@ -137,7 +137,7 @@ target("osf-sound-registry-test")
     add_packages("nlohmann_json")
     add_defines("OSF_AUDIO_TEST")
     add_files("../src/Registry/SoundRegistry.cpp", "../src/Util/RegistryFileReader.cpp", "../src/Audio/SoundService.cpp",
-              "../src/Audio/OneShotMedia.cpp", "SoundRegistryTest.cpp", "SoundServiceTest.cpp")
+              "../src/Audio/OneShotMedia.cpp", "../src/Audio/VoiceService.cpp", "SoundRegistryTest.cpp", "SoundServiceTest.cpp")
     add_includedirs("../src")
     set_pcxxheader("../src/pch.h")
     set_rundir("fixtures")

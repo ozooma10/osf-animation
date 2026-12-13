@@ -3,6 +3,8 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cmath>
 #include <cstring>
 
 namespace OSF::Audio::OneShotMedia
@@ -14,6 +16,7 @@ namespace OSF::Audio::OneShotMedia
 			Wwise::OwnedMedia media;
 			std::uint64_t channel{}, warnAt{};
 			std::uint32_t playing{};
+			std::int32_t handle{};
 		};
 
 		struct Pool
@@ -21,6 +24,8 @@ namespace OSF::Audio::OneShotMedia
 			std::array<Slot, kSlots> slots{};
 			std::size_t count{}, bytes{};
 			std::uintptr_t generation{};
+			std::array<Result, 256> history{};
+			std::size_t next{};
 #if defined(OSF_AUDIO_TEST) || defined(OSF_ANIMATION_SMOKE)
 			std::uint64_t posted{}, reaped{};
 #endif
@@ -38,20 +43,55 @@ namespace OSF::Audio::OneShotMedia
 		// generation and slot, never a pointer into a potentially retired object.
 		static_assert(std::atomic<std::uintptr_t>::is_always_lock_free);
 		constinit std::array<std::atomic<std::uintptr_t>, kSlots> pending{};
+		// Upper word tags the reuse generation. Lower word holds Wwise duration in ms.
+		constinit std::array<std::atomic<std::uint64_t>, kSlots> durations{};
+
+		float Seconds(const Slot& slot, std::size_t i)
+		{
+			if (slot.media.seconds >= 0) return slot.media.seconds;
+			const auto ms = std::bit_cast<float>(static_cast<std::uint32_t>(durations[i].load(std::memory_order_acquire)));
+			return std::isfinite(ms) && ms > 0 ? ms / 1000.0f : -1.0f;
+		}
 	}
 
-	void EndOfEvent(std::uint32_t type, void* info) noexcept
+	void Record(Result result)
+	{
+		if (!result.handle) return;
+		auto& pool = Get();
+		pool.history[pool.next++ % pool.history.size()] = result;
+	}
+
+	Result Lookup(std::int32_t handle)
+	{
+		if (handle <= 0) return {};
+		const auto& pool = Get();
+		for (std::size_t i = 0; i < kSlots; ++i) {
+			const auto& slot = pool.slots[i];
+			if (slot.media.data && slot.handle == handle) return { handle, State::Playing, Seconds(slot, i) };
+		}
+		for (const auto& result : pool.history) if (result.handle == handle) return result;
+		return {};
+	}
+
+	void Callback(std::uint32_t type, void* info) noexcept
 	{
 		// AkCallbackInfo starts with the cookie (same ABI as D3WwiseTrace).
-		if (type != 1 || !info) return;
+		if ((type != 1 && type != 8) || !info) return;
 		std::uintptr_t cookie{};
 		std::memcpy(&cookie, info, sizeof(cookie));
 		if (!cookie) return;
-		auto& signal = pending[cookie % kSlots];
-		signal.compare_exchange_strong(cookie, 0, std::memory_order_release, std::memory_order_relaxed);
+		const auto i = cookie % kSlots;
+		if (type == 1) {
+			pending[i].compare_exchange_strong(cookie, 0, std::memory_order_release, std::memory_order_relaxed);
+		} else if (pending[i].load(std::memory_order_acquire) == cookie) {
+			std::uint32_t bits{};
+			std::memcpy(&bits, static_cast<const char*>(info) + 24, sizeof(bits));
+			std::uint64_t tag = (cookie / kSlots) << 32;
+			durations[i].compare_exchange_strong(tag, tag | bits, std::memory_order_release, std::memory_order_relaxed);
+		}
 	}
 
-	std::uint32_t Post(Wwise::OwnedMedia& media, std::uint64_t channel, std::uint64_t gameObject)
+	std::uint32_t Post(Wwise::OwnedMedia& media, std::uint64_t channel, std::uint64_t gameObject, std::int32_t handle)
 	{
 		auto& pool = Get();
 		if (!media.data || !media.size) return 0;
@@ -65,7 +105,8 @@ namespace OSF::Audio::OneShotMedia
 			// Arm before posting. Even a callback inside PostEvent must survive publication.
 			if (pool.generation == UINTPTR_MAX / kSlots) return 0;
 			const auto cookie = ++pool.generation * kSlots + i;
-			pending[i].store(cookie, std::memory_order_relaxed);
+			durations[i].store(pool.generation << 32, std::memory_order_relaxed);
+			pending[i].store(cookie, std::memory_order_release);
 			const auto playing = Wwise::PostPreparedFile(media.View(), gameObject, reinterpret_cast<void*>(cookie));
 			if (!playing) {
 				pending[i].store(0, std::memory_order_relaxed);
@@ -74,6 +115,7 @@ namespace OSF::Audio::OneShotMedia
 			slot.media = std::move(media);
 			slot.playing = playing;
 			slot.channel = channel;
+			slot.handle = handle;
 			slot.warnAt = Util::MonotonicMs() + 300000;
 			pool.bytes += slot.media.size;
 			++pool.count;
@@ -102,6 +144,7 @@ namespace OSF::Audio::OneShotMedia
 				}
 				continue;
 			}
+			Record({ slot.handle, State::Finished, Seconds(slot, i) });
 			pool.bytes -= slot.media.size;
 			--pool.count;
 			slot.media.data.reset();

@@ -105,6 +105,12 @@ namespace OSF::Audio::Wwise
         return id;
     }
 
+    std::uint64_t PrepareVoiceEmitter(std::uint32_t actorId)
+    {
+        auto* form = RE::TESForm::LookupByID(actorId);
+        return form ? PrepareRoleEmitter(form->As<RE::Actor>()) : 0;
+    }
+
     bool RoleEmitterCurrent(std::uint64_t id) { return !id || emitters.contains(id); }
 
     std::vector<std::uint64_t> TickRoleEmitters()

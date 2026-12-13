@@ -196,11 +196,17 @@ namespace OSF::Audio
 				}
 			}
 		}
+		TickSpeakers();
 	}
 
 	std::uint64_t SoundService::CreateChannel(bool a_latestPending, std::uint32_t a_maxAgeMs)
 	{
 		std::lock_guard l{ lock };
+		return CreateChannelLocked(a_latestPending, a_maxAgeMs);
+	}
+
+	std::uint64_t SoundService::CreateChannelLocked(bool a_latestPending, std::uint32_t a_maxAgeMs)
+	{
 		if (!nextChannel || channels.size() >= kMaxTrackedSlottedVoices) return 0;
 		const auto id = nextChannel++;
 		Channel channel;
@@ -213,6 +219,11 @@ namespace OSF::Audio
 	bool SoundService::CloseChannel(std::uint64_t a_channel)
 	{
 		std::lock_guard l{ lock };
+		return !speakers.contains(a_channel) && CloseChannelLocked(a_channel);
+	}
+
+	bool SoundService::CloseChannelLocked(std::uint64_t a_channel)
+	{
 		const auto it = channels.find(a_channel);
 		if (it == channels.end()) return false;
 		if (it->second.playingID) Wwise::StopVoice(it->second.playingID);
@@ -225,7 +236,7 @@ namespace OSF::Audio
 	bool SoundService::BindSlot(std::uint64_t a_slot, std::uint64_t a_channel)
 	{
 		std::lock_guard l{ lock };
-		if (!a_slot || !channels.contains(a_channel) || !nextSequence) return false;
+		if (!a_slot || !channels.contains(a_channel) || speakers.contains(a_channel) || !nextSequence) return false;
 		if (const auto it = bindings.find(a_slot); it != bindings.end()) return it->second == a_channel;
 		if (bindings.size() >= kMaxTrackedSlottedVoices) return false;
 		bindings.emplace(a_slot, a_channel);
@@ -238,7 +249,13 @@ namespace OSF::Audio
 		std::uint64_t a_gameObject, FileLifetime a_lifetime)
 	{
 		if (!a_detectedNs) a_detectedNs = Util::MonotonicNs();
-		if (!a_channel || a_spec.empty() || a_spec.size() > 4096 || a_spec.front() == '$') return false;
+		if (!a_channel || !ValidChannelSpec(a_spec, a_lifetime)) return false;
+		return PlayImpl(0, a_channel, a_spec, a_gameObject, a_detectedNs, a_lifetime);
+	}
+
+	bool SoundService::ValidChannelSpec(const std::string& a_spec, FileLifetime a_lifetime)
+	{
+		if (a_spec.empty() || a_spec.size() > 4096 || a_spec.front() == '$') return false;
 		if (a_lifetime == FileLifetime::OneShot &&
 			(a_spec.find(':') != std::string::npos || a_spec.find('\0') != std::string::npos)) return false;
 		if (!a_spec.starts_with("event:")) {
@@ -246,7 +263,7 @@ namespace OSF::Audio
 			if (path.has_root_path()) return false;
 			for (const auto& part : path) if (part == "..") return false;
 		}
-		return PlayImpl(0, a_channel, a_spec, a_gameObject, a_detectedNs, a_lifetime);
+		return true;
 	}
 
 	SoundService::PlayTicket SoundService::BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs)
@@ -264,6 +281,10 @@ namespace OSF::Audio
 	bool SoundService::TicketCurrent(std::uint64_t a_slot, std::uint64_t a_channel, const PlayTicket& a_ticket) const
 	{
 		if (!a_ticket.sequence || a_ticket.epoch != teardownEpoch) return false;
+		if (a_ticket.voice) {
+			const auto speaker = speakers.find(a_channel);
+			if (speaker == speakers.end() || speaker->second.pending != a_ticket.voice) return false;
+		}
 		if (a_channel) {
 			const auto it = channels.find(a_channel);
 			return it != channels.end() && it->second.sequence <= a_ticket.sequence;
@@ -294,10 +315,11 @@ namespace OSF::Audio
 		const auto playing = a_post();
 		if (!playing) {
 			l.unlock();
-			REX::WARN("[Audio] Wwise rejected '{}' — cue skipped", a_spec);
+			REX::WARN("[Audio] Audio submission failed '{}' — cue skipped", a_spec);
 			return false;
 		}
 		if (a_channel) {
+			if (a_ticket.voice) speakers.at(a_channel).pending = 0;
 			auto& voice = channels.at(a_channel);
 			if (voice.playingID) Wwise::StopVoice(voice.playingID);
 			voice.playingID = playing;
@@ -367,6 +389,7 @@ namespace OSF::Audio
 		// Admission, queue replacement and latest-admitted publication are one operation.
 		// Workers release the queue mutex before acquiring this service mutex.
 		std::unique_lock admission{lock};
+		if (a_channel && speakers.contains(a_channel)) return false;
 		const PlayTicket ticket = BeginPlay(a_slot, a_channel, a_detectedNs);
 		if (!ticket.sequence) return false;
 
@@ -375,6 +398,13 @@ namespace OSF::Audio
 			return Commit(a_slot, a_channel, ticket, a_dataRelPath, a_gameObject, [&] { return Wwise::PostEvent(*eventID, a_gameObject); });
 		}
 
+		return EnqueueFile(a_slot, a_channel, a_dataRelPath, a_gameObject, a_detectedNs, a_lifetime, ticket);
+	}
+
+	// Caller holds the service lock through enqueue and publication of the coalescing sequence.
+	bool SoundService::EnqueueFile(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
+		std::uint64_t a_gameObject, [[maybe_unused]] std::uint64_t a_detectedNs, FileLifetime a_lifetime, PlayTicket ticket)
+	{
 		const auto rel = (std::filesystem::path("Data") / a_dataRelPath).make_preferred().wstring();
 #ifdef OSF_ANIMATION_SMOKE
 		const auto d3 = Testing::D3AudioProbe::CaptureAudio(a_dataRelPath, a_slot);
@@ -408,14 +438,20 @@ namespace OSF::Audio
 					if (!Ready(a_slot, a_channel, ticket, "cancelledBeforePrepareNs")) return;
 				}
 				if (a_lifetime == FileLifetime::OneShot) {
-					auto owned = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareUncachedFile(rel));
-					if (!owned.data) {
-						REX::WARN("[Audio] Temporary media preparation failed '{}'", path);
-						return;
+					try {
+						auto owned = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareUncachedFile(rel, ticket.gain));
+						if (!owned.data) {
+							REX::WARN("[Audio] Temporary media preparation failed '{}'", path);
+						} else {
+							OSF_PROFILE_SCOPE("Audio.Job.Commit");
+							if (Commit(a_slot, a_channel, ticket, path, a_gameObject,
+								[&] { return OneShotMedia::Post(owned, a_channel, a_gameObject, ticket.voice); })) return;
+						}
+					} catch (...) {
+						if (ticket.voice) FailPending(a_channel, ticket.voice);
+						throw;
 					}
-					OSF_PROFILE_SCOPE("Audio.Job.Commit");
-					(void)Commit(a_slot, a_channel, ticket, path, a_gameObject,
-						[&] { return OneShotMedia::Post(owned, a_channel, a_gameObject); });
+					if (ticket.voice) FailPending(a_channel, ticket.voice);
 					return;
 				}
 				const auto media = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareExternalFile(rel));
@@ -434,7 +470,6 @@ namespace OSF::Audio
 #ifdef OSF_ANIMATION_SMOKE
 		if (queued) Testing::D3AudioProbe::Point(d3, "admittedNs");
 #endif
-		admission.unlock();
 		if (!queued) {
 #ifdef OSF_ANIMATION_SMOKE
 			Testing::D3AudioProbe::AudioContext context(d3);
@@ -456,6 +491,11 @@ namespace OSF::Audio
 			(void)id;
 			if (voice.playingID) Wwise::StopVoice(voice.playingID);
 		}
+		for (const auto& [channel, speaker] : speakers) {
+			(void)channel;
+			OneShotMedia::Record({ speaker.pending, OneShotMedia::State::Cancelled });
+		}
+		speakers.clear();
 		channels.clear();
 		AudioWorker::GetSingleton().Revoke();
 		bindings.clear();

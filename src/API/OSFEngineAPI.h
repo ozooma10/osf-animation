@@ -5,10 +5,17 @@
 #include "OSFPreparation.h"
 #include "OSFSceneAPI.h"
 
+#include <cstddef>
+
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010000;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010001;
+
+	enum VoiceState : std::int32_t {
+		VoiceCancelled = -2, VoiceFailed = -1, VoiceUnknown = 0, VoicePending = 1,
+		VoicePlaying = 2, VoiceFinished = 3
+	};
 
 	struct OSFTransitionOptions {
 		std::uint32_t size{sizeof(OSFTransitionOptions)};
@@ -261,11 +268,23 @@ namespace OSF::API
 		// Verified frame. Evaluates vanilla spacesuit/helmet drawn visibility conditions (distinct from worn state).
 		// Output is written only on Ok; returns Unavailable if the vanilla condition forms are missing or reshaped.
 		ActorStateStatus (*ReadActorEquipmentVisibility)(RE::Actor* actor, ActorEquipmentVisibility* out);
+
+		// Services 1.1. Game thread. Shared with Papyrus, independent of scene audio.
+		// Copies a literal Data-relative file. Volume 0..1, ignored for raw WEM.
+		// 0 = refused. A positive process-local handle starts pending. Never persist.
+		// One line per actor. A newer request cancels pending work and replaces
+		// the playing line only when its own post succeeds.
+		std::int32_t (*PlayVoice)(RE::Actor* actor, const char* file, float volume);
+		// Any thread. VoiceState values. Finished includes stops after a successful post.
+		// Cancelled means withdrawn before posting. The latest 256 outcomes remain queryable.
+		std::int32_t (*GetVoiceState)(std::int32_t handle);
+		float (*GetVoiceDuration)(std::int32_t handle); // Any thread. Seconds, -1 if unavailable.
+		bool (*StopVoice)(RE::Actor* actor); // Game thread. Stops this actor's line and cancels pending work.
 	};
 
-	inline constexpr std::size_t EngineRequiredSize(std::uint32_t) noexcept
+	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
 	{
-		return sizeof(OSFEngineAPI);
+		return version == 0x00010000 ? offsetof(OSFEngineAPI, PlayVoice) : sizeof(OSFEngineAPI);
 	}
 
 	inline const OSFEngineAPI* RequestEngineAPI(std::uint32_t version = kOSFEngineAPIVersion) noexcept

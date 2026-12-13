@@ -440,7 +440,7 @@ int main(int argc, char** argv)
 	Check(EngineClient::Connect(&api), "Browser accepts a complete 1.0 table");
 	--api.size;
 	Check(!EngineClient::Connect(&api), "Browser rejects an incomplete 1.0 table");
-	Check(!EngineTableSupported(kOSFEngineAPIVersion, api.version, api.size, sizeof(OSFEngineAPI)),
+	Check(!EngineTableSupported(0x00010000, api.version, api.size, EngineRequiredSize(0x00010000)),
 		"services 1.0 consumers reject a truncated table");
 	api.size = sizeof(api);
 	api.version=0x00070000;
@@ -453,7 +453,7 @@ int main(int argc, char** argv)
 	Check(EngineRequestSupported(kOSFEngineAPIVersion, kOSFEngineAPIVersion) &&
 		EngineRequestSupported(kOSFEngineAPIVersion, kOSFEngineAPIVersion + 1) &&
 		!EngineRequestSupported(kOSFEngineAPIVersion + 1, kOSFEngineAPIVersion),
-		"services minor compatibility starts at the complete 6.0 baseline");
+		"services minor compatibility starts at the complete 1.0 baseline");
 	Check(SceneRequestSupported(kOSFSceneAPIVersion, kOSFSceneAPIVersion) &&
 		SceneRequestSupported(kOSFSceneAPIVersion, kOSFSceneAPIVersion + 1) &&
 		!SceneRequestSupported(kOSFSceneAPIVersion + 1, kOSFSceneAPIVersion) &&

@@ -39,6 +39,11 @@ namespace OSF::Audio
 			std::uint64_t a_gameObject = 0, FileLifetime a_lifetime = FileLifetime::Cached);
 		bool CloseChannel(std::uint64_t a_channel);
 		bool BindSlot(std::uint64_t a_slot, std::uint64_t a_channel);
+
+		// One private channel per speaking reference. Only IDs cross the frame boundary.
+		std::int32_t PlayVoice(std::uint32_t actor, const char* file, float volume);
+		bool StopVoice(std::uint32_t actor);
+		OneShotMedia::Result QueryVoice(std::int32_t handle);
 #ifdef OSF_AUDIO_TEST
 		bool WaitIdleForTest();
 #endif
@@ -79,6 +84,8 @@ namespace OSF::Audio
 			std::uint64_t epoch = 0;
 			std::uint64_t sequence = 0;
 			std::uint64_t deadlineNs = 0;
+			std::int32_t voice = 0;
+			float gain = 1.0f;
 		};
 
 		struct SlotVoice
@@ -100,6 +107,22 @@ namespace OSF::Audio
 			std::uint64_t latestAdmitted{};
 		};
 
+		struct Speaker {
+			std::uint32_t actor{};
+			std::int32_t pending{};
+			std::string file; // moved to the worker queue on the frame tick
+			float gain{};
+			std::uint64_t emitter{};
+		};
+
+		static bool ValidChannelSpec(const std::string& spec, FileLifetime lifetime);
+		std::uint64_t CreateChannelLocked(bool latestPending, std::uint32_t maxAgeMs);
+		bool CloseChannelLocked(std::uint64_t channel);
+		void TickSpeakers();
+		bool EnqueueFile(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
+			std::uint64_t a_gameObject, std::uint64_t a_detectedNs, FileLifetime a_lifetime, PlayTicket ticket);
+		void FailPending(std::uint64_t channel, std::int32_t handle);
+
 		[[nodiscard]] PlayTicket BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs);
 		// Caller holds lock for these helpers. Commit holds it through post AND publication.
 		[[nodiscard]] bool TicketCurrent(std::uint64_t a_slot, std::uint64_t a_channel, const PlayTicket& a_ticket) const;
@@ -113,6 +136,8 @@ namespace OSF::Audio
 		std::mutex lock;
 		std::unordered_map<std::uint64_t, SlotVoice> slots;
 		std::unordered_map<std::uint64_t, Channel> channels;
+		std::unordered_map<std::uint64_t, Speaker> speakers; // keyed by private channel
+		std::uint32_t nextVoice{};
 		std::unordered_map<std::uint64_t, std::uint64_t> bindings;
 		std::deque<SlotOrderEntry> slotOrder;
 		std::deque<SlotVoice> unslottedVoices;           // stopped on world teardown

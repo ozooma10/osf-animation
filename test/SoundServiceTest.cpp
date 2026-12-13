@@ -1,4 +1,6 @@
 #include "Audio/SoundService.h"
+#include "Audio/VoiceService.h"
+#include "Audio/PcmWem.h"
 #include "Audio/WwiseBackend.h"
 #include "API/OSFEngineAPI.h"
 #include "Check.h"
@@ -24,7 +26,14 @@ namespace
     std::vector<std::uint32_t> posted, stopped;
     std::vector<void*> cookies;
     bool endDuringPost{};
-    void End(void* cookie) { OSF::Audio::OneShotMedia::EndOfEvent(1, &cookie); }
+    void End(void* cookie) { OSF::Audio::OneShotMedia::Callback(1, &cookie); }
+    void Duration(void* cookie, float ms)
+    {
+        struct Info { void* cookie; std::uint64_t object; std::uint32_t id, event; float ms; };
+        Info info{cookie,0,0,0,ms};
+        OSF::Audio::OneShotMedia::Callback(8, &info);
+    }
+    std::atomic<float> preparedGain{};
     std::uint32_t Post()
     {
         std::unique_lock l(fakeLock);
@@ -73,6 +82,10 @@ namespace
 namespace OSF::Audio::Wwise
 {
     std::uint64_t PrepareRoleEmitter(RE::Actor*) { emitterIds.insert(77); return 77; }
+    std::uint64_t PrepareVoiceEmitter(std::uint32_t actor) {
+        if (actor == 999) return 0;
+        emitterIds.insert(actor + 1000); return actor + 1000;
+    }
     bool RoleEmitterCurrent(std::uint64_t id) { return !id || emitterIds.contains(id); }
     std::vector<std::uint64_t> TickRoleEmitters() {
         auto ids = std::exchange(retiredEmitters,{});
@@ -82,7 +95,7 @@ namespace OSF::Audio::Wwise
     void ResetRoleEmitters() { emitterIds.clear(); }
     std::optional<std::uint32_t> ParseEventSpec(std::string_view value)
     { return value == "event:test" ? std::optional<std::uint32_t>(1) : std::nullopt; }
-    bool IsWwiseExternalSource(std::string_view value) { return value.ends_with(".wav"); }
+    bool IsWwiseExternalSource(std::string_view value) { return value.ends_with(".wav") || value.ends_with(".wem"); }
     PreparedMedia PrepareExternalFile(const std::wstring& path)
     {
         std::unique_lock l(fakeLock);
@@ -94,12 +107,14 @@ namespace OSF::Audio::Wwise
         static std::byte byte;
         return {&byte, 1, RE::BGSAudio::AkCodecID::kPCM};
     }
-    OwnedMedia PrepareUncachedFile(const std::wstring& path)
+    OwnedMedia PrepareUncachedFile(const std::wstring& path, float gain)
     {
+        preparedGain = gain;
         if (!PrepareExternalFile(path).data) return {};
         // Model the byte budget with a short allocation. This backend never reads the samples.
         const auto size = path.ends_with(L"large.wav") ? 64u << 20 : 16u;
-        return {std::unique_ptr<void, OwnedMedia::Free>(_aligned_malloc(16, 16)), size, RE::BGSAudio::AkCodecID::kPCM};
+        return {std::unique_ptr<void, OwnedMedia::Free>(_aligned_malloc(16, 16)), size,
+            RE::BGSAudio::AkCodecID::kPCM, path.ends_with(L".wem") ? -1.0f : 2.5f};
     }
     std::uint32_t PostPreparedFile(const PreparedMedia&, std::uint64_t, void* cookie)
     {
@@ -120,16 +135,13 @@ namespace OSF::Audio::Wwise
 void TestSoundService()
 {
     using namespace OSF::API;
-    Check(kOSFEngineAPIVersion == 0x00010000u &&
-        EngineTableSupported(0x00010000u, kOSFEngineAPIVersion,
-        sizeof(OSFEngineAPI), EngineRequiredSize(0x00010000u)) &&
-        !EngineTableSupported(0x00010000u, kOSFEngineAPIVersion,
-        sizeof(OSFEngineAPI) - 1, EngineRequiredSize(0x00010000u)) &&
-        EngineTableSupported(0x00010000u, kOSFEngineAPIVersion + 1,
-        sizeof(OSFEngineAPI), EngineRequiredSize(0x00010000u)) &&
-        !EngineTableSupported(0x00010001u, kOSFEngineAPIVersion,
-        sizeof(OSFEngineAPI), EngineRequiredSize(0x00010001u)),
-        "services 1.0 validates its full table boundary and minor compatibility");
+    constexpr auto oldSize = sizeof(OSFEngineAPI) - 4 * sizeof(void*);
+    Check(kOSFEngineAPIVersion == 0x00010001u && EngineRequiredSize(0x10000) == oldSize &&
+        EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10000)) &&
+        !EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize - 1, EngineRequiredSize(0x10000)) &&
+        !EngineTableSupported(0x10001, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10001)) &&
+        !EngineRequestSupported(0x10001, 0x10000) && !EngineRequestSupported(0x10002, kOSFEngineAPIVersion),
+        "services 1.1 appends four entries while retaining the entire 1.0 prefix");
     {
         OSF::Testing::D3QualificationState::CpuWindow window;
         Check(!window.Started() && !window.Snapshot(), "D3 CPU baseline is unavailable until the render thread is known");
@@ -428,8 +440,8 @@ void TestSoundService()
     Check(retained(0,0) && playOnce(reused,"reuse.wav") && service.WaitIdleForTest(), "slot reused after end");
     auto currentCookie = cookies.back();
     End(firstCookie);
-    OSF::Audio::OneShotMedia::EndOfEvent(8, &currentCookie);
-    OSF::Audio::OneShotMedia::EndOfEvent(1, nullptr);
+    Duration(currentCookie, 3000);
+    OSF::Audio::OneShotMedia::Callback(1, nullptr);
     service.TickRoleEmitters();
     Check(retained(1,16), "stale or unrelated callbacks cannot release a reused slot");
     const auto natural = Last();
@@ -484,6 +496,98 @@ void TestSoundService()
         Check(retained(0,0), "temporary audio remains bounded over hundreds of plays");
     }
     endDuringPost = false;
+    service.StopAll();
+
+    // Public voice handles are independent of Wwise playing IDs, channels and actor slots.
+    using OSF::Audio::VoiceService::GetState;
+    using OSF::Audio::VoiceService::GetDuration;
+    const auto tick = [&] { service.TickRoleEmitters(); Check(service.WaitIdleForTest(), "voice worker drained"); };
+    Check(!OSF::Audio::VoiceService::Play(nullptr,"a.wav",1) && !OSF::Audio::VoiceService::Stop(nullptr) &&
+        GetState(0) == VoiceUnknown && GetState(-1) == VoiceUnknown && GetDuration(0) == -1 &&
+        !service.PlayVoice(1,nullptr,1) && !service.PlayVoice(1,"event:test",1) &&
+        !service.PlayVoice(1,"$pool.wav",1) && !service.PlayVoice(1,"../file.wav",1) &&
+        !service.PlayVoice(1,"D:\\line.wav",1) && !service.PlayVoice(1,"a.txt",1),
+        "voice API refuses missing speakers, events, pools, invalid files and invalid handles");
+    std::array<std::int16_t,4> pcm{-32768, -1, 2048, 32767};
+    OSF::Audio::ApplyVoiceGain(pcm, 0.5f);
+    Check(pcm == std::array<std::int16_t,4>{-16384,0,1024,16383}, "half voice volume scales signed PCM");
+    OSF::Audio::ApplyVoiceGain(pcm, 0);
+    Check(pcm == std::array<std::int16_t,4>{}, "zero gain silences PCM");
+    before = Posts();
+    const auto pending = service.PlayVoice(1,"old.wav",1);
+    const auto activeA = service.PlayVoice(1,"new.wav",0.5f);
+    Check(pending > 0 && activeA > 0 && GetState(pending) == VoiceCancelled &&
+        GetState(activeA) == VoicePending && GetDuration(activeA) == -1 && Posts() == before,
+        "pre-frame replacement cancels old handle and defers actor resolution");
+    tick();
+    const auto idA = Last();
+    const auto cookieA = cookies.back();
+    Duration(cookieA,9000);
+    Check(GetState(activeA) == VoicePlaying && GetDuration(activeA) == 2.5f && preparedGain == 0.5f &&
+        Posts() == before + 1, "voice reports exact decoded length over estimated callback duration");
+    const auto activeB = service.PlayVoice(2,"b.wem",-5);
+    tick();
+    const auto idB = Last();
+    const auto cookieB = cookies.back();
+    Check(GetState(activeB) == VoicePlaying && !Stopped(idA) && GetDuration(activeB) == -1 &&
+        preparedGain == 0.0f, "second actor uses independent channel, negative volume clamps");
+    Duration(cookieB,4750);
+    Check(GetDuration(activeB) == 4.75f, "WEM length arrives asynchronously in milliseconds");
+    const auto missing = service.PlayVoice(1,"missing.wav",4);
+    tick();
+    Check(GetState(missing) == VoiceFailed && preparedGain == 1.0f && !Stopped(idA),
+        "failed replacement does not interrupt existing speech");
+    RejectNext();
+    const auto rejected = service.PlayVoice(1,"rejected.wav",std::numeric_limits<float>::quiet_NaN());
+    tick();
+    Check(GetState(rejected) == VoiceFailed && !Stopped(idA) && preparedGain == 1.0f,
+        "post rejection is a failure and NaN volume defaults to unity");
+    Arm();
+    const auto decoding = service.PlayVoice(1,"held.wav",1);
+    service.TickRoleEmitters(); Await();
+    const auto replacing = service.PlayVoice(1,"replacement.wav",1);
+    Release();
+    Check(service.WaitIdleForTest() && GetState(decoding) == VoiceCancelled && !Stopped(idA),
+        "new request fences an older worker immediately even before the next frame");
+    tick();
+    const auto replacementCookie = cookies.back();
+    const auto replacementId = Last();
+    Check(GetState(replacing) == VoicePlaying && Stopped(idA) && !Stopped(idB), "successful replacement stops only actor A");
+    End(cookieA); tick();
+    Check(GetState(activeA) == VoiceFinished && GetDuration(activeA) == 2.5f &&
+        GetState(replacing) == VoicePlaying, "stale end leaves current speech active");
+    const auto cancelled = service.PlayVoice(1,"discard.wav",1);
+    Check(service.StopVoice(1) && service.StopVoice(1) && Stopped(replacementId) && !Stopped(idB) &&
+        GetState(cancelled) == VoiceCancelled && GetState(replacing) == VoicePlaying,
+        "actor stop is idempotent and keeps posted handle alive until end");
+    End(replacementCookie); tick();
+    Check(GetState(replacing) == VoiceFinished && GetState(activeB) == VoicePlaying, "independent actor still active");
+    const auto unloaded = service.PlayVoice(999,"a.wav",1);
+    tick();
+    Check(GetState(unloaded) == VoiceCancelled, "unloaded actor cancels without requesting external fallback");
+    Arm();
+    const auto inFlight = service.PlayVoice(2,"decoding.wav",1);
+    service.TickRoleEmitters(); Await();
+    const auto queuedVoice = service.PlayVoice(3,"pending.wav",1);
+    before = Posts(); service.StopAll(); Release();
+    Check(service.WaitIdleForTest() && Stopped(idB) && Posts() == before &&
+        GetState(queuedVoice) == VoiceCancelled && GetState(inFlight) == VoiceCancelled, "load cancels both stages of pending voice work");
+    End(cookieB); tick();
+    Check(GetState(activeB) == VoiceFinished && GetDuration(activeB) == 4.75f && retained(0,0),
+        "post-load Wwise completion retains WEM duration");
+    const auto newWorldVoice = service.PlayVoice(2,"after.wem",1);
+    tick();
+    Duration(cookieA,7900);
+    Check(GetDuration(newWorldVoice) == -1, "old duration callback cannot modify a reused slot");
+    End(cookies.back()); tick();
+    Check(GetState(newWorldVoice) == VoiceFinished, "fresh speech after world replacement");
+    const auto firstHistory = service.PlayVoice(1,"a.wav",1);
+    for (int i = 0; i < 256; ++i) service.PlayVoice(1,"a.wav",1);
+    Check(GetState(firstHistory) == VoiceCancelled, "last 256 completed handles remain queryable");
+    service.StopVoice(1);
+    Check(GetState(firstHistory) == VoiceUnknown && GetDuration(firstHistory) == -1, "terminal history evicts only older handles");
+    for (std::uint32_t i = 1; i <= 64; ++i) Check(service.PlayVoice(i,"a.wav",1) > 0, "bounded speaker admission");
+    Check(service.PlayVoice(65,"excess.wav",1) == 0, "speaker cap refuses excess requests");
     service.StopAll();
 
     std::vector<std::uint64_t> handles;

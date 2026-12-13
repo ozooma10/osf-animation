@@ -153,7 +153,7 @@ namespace OSF::Audio::Wwise
 		}
 
 		// Empty on decode failure; the cue is skipped.
-		MediaBuffer DecodeToPcmWem(const std::wstring& a_path)
+		MediaBuffer DecodeToPcmWem(const std::wstring& a_path, float gain = 1.0f, float* seconds = nullptr)
 		{
 			ma_decoder_config cfg = ma_decoder_config_init(ma_format_s16, 0, 0);
 			ma_decoder decoder;
@@ -202,7 +202,10 @@ namespace OSF::Audio::Wwise
 				REX::DEBUG("[Audio] '{}' decoded to 0 frames", std::filesystem::path(a_path).string());
 				return {};
 			}
-			return BuildPcmWem(pcm.data(), pcm.size() / channels, channels, sampleRate);
+			ApplyVoiceGain(pcm, gain);
+			const auto frames = pcm.size() / channels;
+			if (seconds && sampleRate) *seconds = static_cast<float>(frames) / static_cast<float>(sampleRate);
+			return BuildPcmWem(pcm.data(), frames, channels, sampleRate);
 		}
 
 		MediaBuffer LoadMedia(const std::wstring& a_path)
@@ -310,9 +313,9 @@ namespace OSF::Audio::Wwise
 			ext.uiMemorySize = media.size;
 			ext.idFile = 0;
 			if (a_oneShotCookie) {
-				constexpr std::uint32_t kEndOfEvent = 1;
-				return RE::BGSAudio::AkSoundEngine::PostEvent(a_eventID, a_gameObj, kEndOfEvent,
-					reinterpret_cast<void*>(&OneShotMedia::EndOfEvent), a_oneShotCookie, 1, &ext, 0);
+				constexpr std::uint32_t kEndOfEvent = 1, kDuration = 8;
+				return RE::BGSAudio::AkSoundEngine::PostEvent(a_eventID, a_gameObj, kEndOfEvent | kDuration,
+					reinterpret_cast<void*>(&OneShotMedia::Callback), a_oneShotCookie, 1, &ext, 0);
 			}
 #ifdef OSF_ANIMATION_SMOKE
 			void* traceCookie=Testing::D3WwiseTrace::Cookie(d3);
@@ -413,10 +416,11 @@ namespace OSF::Audio::Wwise
 	}
 #endif
 
-	OwnedMedia PrepareUncachedFile(const std::wstring& a_path)
+	OwnedMedia PrepareUncachedFile(const std::wstring& a_path, float a_gain)
 	{
-		const auto media = LoadMedia(a_path);
-		return { std::unique_ptr<void, OwnedMedia::Free>(media.data), media.size, media.codec };
+		float seconds = -1.0f;
+		const auto media = LowerExtensionW(a_path) == L"wem" ? LoadWemFile(a_path) : DecodeToPcmWem(a_path, a_gain, &seconds);
+		return { std::unique_ptr<void, OwnedMedia::Free>(media.data), media.size, media.codec, seconds };
 	}
 
 	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject, void* a_oneShotCookie)

@@ -11,6 +11,7 @@ namespace OSF::Audio::Wwise
 	// these functions with submissions and world teardown. Zero selects listener.
 	void InitializeRoleEmitters();
 	std::uint64_t PrepareRoleEmitter(RE::Actor* a_actor);
+	std::uint64_t PrepareVoiceEmitter(std::uint32_t a_actorId);
 	bool RoleEmitterCurrent(std::uint64_t a_gameObject);
 	std::vector<std::uint64_t> TickRoleEmitters();
 	void ResetRoleEmitters();
@@ -37,10 +38,11 @@ namespace OSF::Audio::Wwise
 		std::unique_ptr<void, Free> data;
 		std::uint32_t size{};
 		RE::BGSAudio::AkCodecID codec{};
+		float seconds{ -1.0f };
 
 		PreparedMedia View() const noexcept { return { data.get(), size, codec }; }
 	};
-	OwnedMedia PrepareUncachedFile(const std::wstring& a_path);
+	OwnedMedia PrepareUncachedFile(const std::wstring& a_path, float a_gain = 1.0f);
 	// No file I/O or decoding. The caller serializes its final validity check and this commit.
 	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject = 0,
 		void* a_oneShotCookie = nullptr);

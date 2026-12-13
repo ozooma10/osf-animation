@@ -9,10 +9,19 @@
 
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace OSF::Audio
 {
+	// Gain has already been clamped to [0,1] at voice admission.
+	inline void ApplyVoiceGain(std::span<std::int16_t> pcm, float gain)
+	{
+		if (gain < 1.0f) {
+			for (auto& sample : pcm) sample = static_cast<std::int16_t>(sample * gain);
+		}
+	}
+
 	// numChannels | (eConfigType_Standard(1) << 8) | (speakerMask << 12). Only mono/stereo are RE-proven; callers downmix.
 	inline std::uint32_t AkChannelConfigFor(std::uint32_t a_channels)
 	{
