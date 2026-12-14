@@ -74,7 +74,7 @@ namespace OSF::Audio::Wwise
 			for (;;) {
 				ma_uint64 got = 0;
 				const ma_result r = ma_decoder_read_pcm_frames(&decoder, chunk.data(), kFramesPerRead, &got);
-				if (source && r != MA_SUCCESS && r != MA_AT_END) return {};
+				if (r != MA_SUCCESS && r != MA_AT_END) return {};
 				if (got * channels > kMaxMediaBytes / sizeof(std::int16_t) - pcm.size()) {
 					REX::DEBUG("[Audio] decoded '{}' exceeds {} bytes — aborting",
 						std::filesystem::path(a_path).string(), kMaxMediaBytes);
@@ -84,7 +84,7 @@ namespace OSF::Audio::Wwise
 					pcm.insert(pcm.end(), chunk.begin(),
 						chunk.begin() + static_cast<std::ptrdiff_t>(got * channels));
 				}
-				if (r != MA_SUCCESS || got < kFramesPerRead) {
+				if (r == MA_AT_END || got < kFramesPerRead) {
 					break;
 				}
 			}
