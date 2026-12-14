@@ -17,8 +17,8 @@ Mods that require v2 can call `OSF.ReportMinimumVersion("My Mod", 2, 0, 0)` at s
 
 ## Standalone actor speech
 
-OSF Animation 2.2.0 adds four functions for playing a newly generated file on a loaded
-actor without starting a scene. Install the matching DLL and scripts together. For optional
+OSF Animation 2.2.0 plays a complete line from a loose file or [directly from memory](#voice-playback-from-memory)
+on a loaded actor without starting a scene. Install the matching DLL and scripts together. For optional
 support, check the numeric parts of `OSF.GetVersion()` before calling the new functions.
 `ReportMinimumVersion` displays a warning on older installations.
 
@@ -39,13 +39,13 @@ The optional volume defaults to 1 and clamps to 0–1. It scales decoded PCM. Ra
 as stored. Duration is the full clip length in seconds, or `-1` while unavailable. WEM
 duration comes from Wwise and may arrive after playback starts.
 
-`PlayVoice` returns zero for immediate refusal. Poll a positive handle from a timer or
+`PlayVoice` and `PlayVoiceFromMemory` return zero for immediate refusal. Poll a positive handle from a timer or
 with a short wait. A very short line can finish between polls.
 
 | State | Meaning | Suggested action |
 | --- | --- | --- |
-| 1 | Pending actor lookup, decoding or submission | Keep the file unchanged and poll again |
-| 2 | Posted to Wwise | The file can be reused. Wait for the end if needed |
+| 1 | Pending actor lookup, decoding or submission | Poll again. File callers must keep the file unchanged |
+| 2 | Posted to Wwise | File callers may reuse the path. Wait for the end if needed |
 | 3 | Finished, including an interruption after posting | Advance the conversation |
 | -2 | Cancelled before posting, including supersession, actor loss or a world reset | Discard the line without replaying it |
 | -1 | Preparation or submission failed | Consider fallback if the line is still relevant |
@@ -59,7 +59,7 @@ scene sounds and separately owned audio channels continue independently. State 2
 describe engine events, so allow for output buffering when timing lip movement.
 
 The service tracks up to 64 speakers and retains the last 256 terminal outcomes. Discard
-handles on load. Finish writing before requesting playback. For MO2, ship a set of
+handles on load. For file playback under MO2, finish writing before requesting playback. Ship a set of
 placeholder filenames and atomically replace a free one. A filename first created after
 launch may be invisible to the game. Avoid reusing a slot while its request is pending.
 
@@ -71,6 +71,70 @@ The original 1.0 table prefix remains available to existing plugins.
 if (const auto* api = OSF::API::RequestEngineAPI(0x00010001)) {
     const auto line = api->PlayVoice(speaker, "OSF/MyMod/voice_00.mp3", 1.0f);
     // Retain a positive handle and poll api->GetVoiceState(line) on later updates.
+}
+```
+
+### Voice playback from memory
+
+Use `PlayVoiceFromMemory` to skip the loose file and MO2 filename mapping. Each call
+submits one complete line. OSF copies the input before returning, decodes on an audio
+worker, then holds the prepared audio until Wwise ends the event. The caller can release
+or overwrite the input immediately after the call, even while the handle is pending.
+The same actor channel, volume, stop, replacement and handle rules apply to both sources.
+Sending successive chunks would replace earlier speech.
+
+| Input | Sample rate argument | Channels argument |
+| --- | --- | --- |
+| Complete WAV, MP3 or FLAC bytes | 0 | 0 |
+| Raw interleaved signed 16-bit little-endian PCM | 8,000 through 96,000 Hz | 1 or 2 |
+
+Pass the exact byte count, including the container header for encoded audio. Raw PCM
+must contain whole frames. Each call accepts 1 byte through 16 MiB. OSF limits pending
+input copies to 64 MiB total, decoded PCM to 64 MiB per line and posted one-shot media
+to 128 MiB total. Invalid sizes, PCM parameters or unavailable shared memory return 0.
+A positive handle can still reach `-1` if decoding or submission fails. A cancelled
+handle (`-2`) should never trigger a fallback replay.
+
+**External generator and Papyrus.** Create a new Windows shared memory object named
+`Local\OSFVoice_<token>` in the game's Windows session. Use a fresh token of 1–64
+lowercase ASCII letters, digits, underscores or hyphens. Write the complete clip at
+offset zero. Pass the token alone and the byte count to the script through the mod's
+existing communication channel. Keep the mapping open and unchanged until the script
+acknowledges that the call returned. OSF opens the mapping read-only.
+
+```papyrus
+; For a complete MP3, WAV or FLAC in Local\OSFVoice_<token>
+int line = OSF.PlayVoiceFromMemory(speaker, token, byteCount)
+; Acknowledge receipt to the producer here, including when line == 0.
+; For raw 24 kHz mono PCM use the following call instead.
+; int line = OSF.PlayVoiceFromMemory(speaker, token, byteCount, 1.0, 24000, 1)
+```
+
+For example, a .NET producer can keep the mapping alive around its existing exchange
+with Papyrus. The mod supplies the notification and acknowledgement, including a
+timeout if the game quits.
+
+```csharp
+using System.IO.MemoryMappedFiles;
+
+string token = Guid.NewGuid().ToString("N");
+using var mapping = MemoryMappedFile.CreateNew(@"Local\OSFVoice_" + token, audio.Length);
+using (var view = mapping.CreateViewStream())
+    view.Write(audio, 0, audio.Length);
+// Send token and audio.Length, then await acknowledgement before leaving this scope.
+```
+
+**Native plugins.** Request engine services 1.2 and call on the game thread with a
+readable pointer. Check the size before narrowing it to a 32-bit count. Services 1.0
+and 1.1 remain available for existing clients.
+
+```cpp
+if (const auto* api = OSF::API::RequestEngineAPI(0x00010002)) {
+    if (!encoded.empty() && encoded.size() <= (16u << 20)) {
+        const auto line = api->PlayVoiceFromMemory(speaker, encoded.data(),
+            static_cast<std::uint32_t>(encoded.size()), 1.0f, 0, 0);
+        // Poll a positive handle with GetVoiceState and GetVoiceDuration.
+    }
 }
 ```
 

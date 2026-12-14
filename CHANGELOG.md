@@ -6,6 +6,7 @@ All notable changes to OSF Animation are documented here.
 
 - Added [standalone actor speech](docs/API.md#standalone-actor-speech) with `PlayVoice`, `GetVoiceState`, `GetVoiceDuration` and `StopVoice` for Papyrus and native engine services 1.1. Existing services 1.0 clients remain supported.
 - Standalone clips read fresh on each request, follow their actor and release temporary media on the Wwise end callback. Pending cancellation has a separate result from playback failure.
+- Added [voice playback from memory](docs/API.md#voice-playback-from-memory) for complete WAV, MP3, FLAC and raw PCM16 clips. Papyrus can read a producer's named shared memory. Native engine services 1.2 accept a byte buffer directly.
 
 ## [2.1.0] - 2026-12-11
 

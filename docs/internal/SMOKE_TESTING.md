@@ -173,12 +173,27 @@ successful replacement, continued playback after a failed replacement, explicit 
 MP3 and PCM WEM durations. All 267 accepted posts were released. Both retained one-shot
 media and the permanent cache ended at zero bytes.
 
+The [memory playback](../API.md#voice-playback-from-memory) run on the same build of
+Starfield verified services 1.0, 1.1 and 1.2. A native caller submitted 10 seconds of
+raw PCM and immediately overwrote its buffer. The pending input count reached zero
+while 480,064 bytes of Wwise media remained in use. A malformed replacement failed
+without cutting off the PCM. The test also cancelled a buffer before submission.
+
+For the cross-process test, FFmpeg generated fresh audio on stdout. The harness
+published each clip in a new shared mapping and sent only its token, length and format
+mode to Papyrus. The producer closed each mapping during playback. WAV, FLAC and
+PCM16 finished with a duration of 1.000 second and MP3 with 1.056 seconds. All 273
+posts across the suite were released. Pending copies, retained media and permanent
+cache each ended at zero bytes. In `result.json`, use `memoryVoice.<format>.script`
+for the Papyrus handle and its final native state. The outer handle still tracks the
+deliberately malformed native input.
+
 **MO2 file visibility.** Identical MP3 bytes worked when atomically replacing a placeholder
 present at launch. A new filename created in the same mod directory after launch failed
 preparation. The bench records this environment-dependent result as `lateFilePosted`.
-For AISS, ship a small ring of named placeholders. Write a complete temporary file and
+For file-based AISS playback, ship a small ring of named placeholders. Write a complete temporary file and
 atomically replace an available slot before requesting playback. Keep each pending slot
-reserved until its worker has read the file.
+reserved until its worker has read the file. The shared-memory path bypasses MO2 file lookup.
 
 ## Results and automation
 
