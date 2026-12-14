@@ -6,8 +6,20 @@ Function ReportPeer(string runId, Actor peer) Global Native
 Function ReportRetired(string runId) Global Native
 Function ReportVoice(int handle, int observed, float seconds, bool stopped, int ended, bool refused, string version) Global Native
 
-Function ProbeVoice() Global
+Function ProbeVoice(string token, int lengthBytes, bool raw) Global
     Actor player = Game.GetPlayer()
+    if token != ""
+        bool invalid = OSF.PlayVoiceFromMemory(player, token, -1) == 0 && OSF.PlayVoiceFromMemory(player, token, lengthBytes, 1.0, 24000, 0) == 0
+        int memoryLine
+        if raw
+            memoryLine = OSF.PlayVoiceFromMemory(player, token, lengthBytes, 0.5, 24000, 1)
+        else
+            memoryLine = OSF.PlayVoiceFromMemory(player, token, lengthBytes)
+        endif
+        ; The producer may close the mapping as soon as this call returns.
+        ReportVoice(memoryLine, OSF.GetVoiceState(memoryLine), OSF.GetVoiceDuration(memoryLine), false, 0, invalid, OSF.GetVersion())
+        return
+    endif
     bool refused = OSF.PlayVoice(player, "../bad.wav") == 0 && OSF.GetVoiceState(0) == 0 && OSF.GetVoiceDuration(0) == -1.0
     int handle = OSF.PlayVoice(player, "OSF/OneShot/play.wav")
     int tries = 0

@@ -118,15 +118,23 @@ void PapyrusVoice(RE::BSScript::IVirtualMachine&, std::uint32_t, std::monostate,
 		{ "stopped", stopped }, { "ended", ended }, { "refused", refused }, { "version", version.c_str() } };
 }
 
-bool ProbeVoiceScript()
+bool ProbeVoiceScript(std::string token = {}, std::int32_t bytes = 0, bool raw = false)
 {
 	auto* game = RE::GameVM::GetSingleton();
 	auto* vm = game ? game->GetVM() : nullptr;
 	if (!vm) return false;
 	{ std::lock_guard lock(feature.mutex); feature.papyrusVoice = nullptr; }
-	vm->BindNativeMethod("OSFAnimationSmoke", "ReportVoice", &PapyrusVoice, true, false);
-	return vm->DispatchStaticCall("OSFAnimationSmoke", "ProbeVoice", [](RE::BSScrapArray<RE::BSScript::Variable>& args) {
-		args.clear(); return true;
+	static decltype(vm) bound{};
+	if (bound != vm) {
+		vm->BindNativeMethod("OSFAnimationSmoke", "ReportVoice", &PapyrusVoice, true, false);
+		bound = vm;
+	}
+	return vm->DispatchStaticCall("OSFAnimationSmoke", "ProbeVoice", [token, bytes, raw](RE::BSScrapArray<RE::BSScript::Variable>& args) {
+		args.clear(); args.resize(3);
+		RE::BSScript::PackVariable(args[0], RE::BSFixedString(token));
+		RE::BSScript::PackVariable(args[1], bytes);
+		RE::BSScript::PackVariable(args[2], raw);
+		return true;
 	}, RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>(), 0);
 }
 

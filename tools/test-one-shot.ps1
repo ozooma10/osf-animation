@@ -75,7 +75,7 @@ function Wait-OneShot([long]$Posted, [int]$Live, [int]$Seconds = 6) {
 
 function Test-VoiceAPI {
     $cancel = Invoke-AnimationCommand 'voice' 'cancel'
-    Assert-Test ($cancel.version -eq 0x10001 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.1 cancelled before posting' $cancel
+    Assert-Test ($cancel.version -eq 0x10002 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.2 cancelled before posting' $cancel
     $start = Invoke-AnimationCommand 'voice' 'play'
     Assert-Test ($start.handle -gt 0 -and $start.state -eq 1 -and $start.seconds -eq -1) 'Native voice starts pending' $start
     $first = Wait-Observed 'Native voice playing' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq 2 }
@@ -108,6 +108,70 @@ function Test-VoiceAPI {
     Assert-Test ($response.posted -eq ($cancel.posted + 5) -and $response.reaped -eq $response.posted -and
         !$response.bytes -and $response.cachedBytes -eq $cancel.cachedBytes) 'Public API released every posted clip' $response
     $script:Run.voiceAPI = $response
+}
+
+function New-VoiceBytes([string]$Format) {
+    # Generate a new quiet tone to stdout. No file, plugin or Data folder holds these clips.
+    $encoder = [Diagnostics.ProcessStartInfo]::new((Get-Command ffmpeg -CommandType Application | Select-Object -First 1).Source)
+    $encoder.UseShellExecute = $false
+    $encoder.CreateNoWindow = $true
+    $encoder.RedirectStandardOutput = $true
+    $encoder.Arguments = "-nostdin -v error -f lavfi -i sine=frequency=330:sample_rate=24000:duration=1 -af volume=0.02 -f $Format pipe:1"
+    $stream = [IO.MemoryStream]::new()
+    $process = [Diagnostics.Process]::Start($encoder)
+    try {
+        $process.StandardOutput.BaseStream.CopyTo($stream)
+        $process.WaitForExit()
+        if ($process.ExitCode -or !$stream.Length) { throw "No $Format memory fixture" }
+        return ,$stream.ToArray()
+    } finally { $process.Dispose(); $stream.Dispose() }
+}
+
+function Test-MemoryVoice {
+    $cancel = Invoke-AnimationCommand 'voice' 'cancel-buffer'
+    Assert-Test ($cancel.handle -gt 0 -and $cancel.state -eq -2 -and $cancel.inputBytes -eq 0) 'Cancelled buffer released before posting' $cancel
+    $null = Invoke-AnimationCommand 'voice' 'play'
+    $null = Wait-Observed 'File before PCM' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq 2 }
+    $request = Invoke-AnimationCommand 'voice' 'pcm'
+    Assert-Test ($request.state -eq 1 -and $request.inputBytes -eq 480000) 'PCM copied before caller released it' $request
+    $playing = Wait-Observed 'PCM replaced file' { Invoke-AnimationCommand 'voice' 'status' } {
+        param($s) $s.state -eq 2 -and $s.previous -eq 3 -and $s.bytes -eq 480064 -and !$s.inputBytes
+    }
+    Assert-Test ($playing.seconds -eq 10) 'Native PCM duration and ownership' $playing
+    $null = Invoke-AnimationCommand 'voice' 'bad-buffer'
+    $failed = Wait-Observed 'Malformed memory input failed' { Invoke-AnimationCommand 'voice' 'status' } {
+        param($s) $s.state -eq -1 -and !$s.inputBytes
+    }
+    Assert-Test ($failed.previous -eq 2) 'Malformed replacement preserved PCM' $failed
+    $null = Invoke-AnimationCommand 'voice' 'stop'
+    $null = Wait-Observed 'PCM stopped' { Invoke-AnimationCommand 'voice' 'status' } {
+        param($s) $s.previous -eq 3 -and !$s.bytes
+    }
+
+    $results = [ordered]@{native=$playing}
+    foreach ($format in 'wav','mp3','flac','s16le') {
+        $bytes = New-VoiceBytes $format
+        $token = [guid]::NewGuid().ToString('N')
+        $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew("Local\OSFVoice_$token", $bytes.Length)
+        try {
+            $view = $mapping.CreateViewStream()
+            try { $view.Write($bytes, 0, $bytes.Length) } finally { $view.Dispose() }
+            $mode = if ($format -eq 's16le') { 'raw' } else { 'shared' }
+            $null = Invoke-AnimationCommand 'voice' ("{0}:{1}:{2}" -f $mode,$bytes.Length,$token)
+            $ack = Wait-Observed "Papyrus copied $format" { Invoke-AnimationCommand 'voice' 'status' } {
+                param($s) $null -ne $s.script
+            }
+        } finally { $mapping.Dispose() }
+        Assert-Test ($ack.script.handle -gt 0 -and $ack.script.refused) "Papyrus accepted $format from shared memory and rejected invalid sizes" $ack
+        $ended = Wait-Observed "$format finished after producer closed" { Invoke-AnimationCommand 'voice' 'status' } {
+            param($s) $s.script.nativeState -in @(-2,-1,3) -and !$s.bytes -and !$s.inputBytes
+        }
+        Assert-Test ($ended.script.nativeState -eq 3 -and [Math]::Abs($ended.script.nativeDuration - 1) -lt 0.12) "Shared $format completed with expected duration" $ended
+        $results[$format] = $ended
+    }
+    Assert-Test ($ended.posted -eq ($cancel.posted + 6) -and $ended.reaped -eq $ended.posted -and
+        $ended.inputBytes -eq 0 -and $ended.bytes -eq 0 -and $ended.cachedBytes -eq $cancel.cachedBytes) 'All memory inputs and posts released without cache growth' $ended
+    $script:Run.memoryVoice = $results
 }
 
 $lock = $null
@@ -215,7 +279,8 @@ try {
     if ($script:Run.lateFilePosted) { $null = Wait-OneShot 263 0 }
     $null = Invoke-AnimationCommand 'one-shot' 'close'
     Test-VoiceAPI
-    $message = "One-shot lifecycle and public voice APIs passed. MO2 file created after launch posted = $($script:Run.lateFilePosted)."
+    Test-MemoryVoice
+    $message = "One-shot lifecycle, native memory and Papyrus shared memory passed. MO2 file created after launch posted = $($script:Run.lateFilePosted)."
     $outcome = 'passed'
 } catch {
     $message = $_.Exception.Message

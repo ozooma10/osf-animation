@@ -108,13 +108,21 @@ namespace OSF::Testing::AnimationSmoke
 				});
 		}
 
-		Json ReadJson(const std::filesystem::path& a_path)
+		Json ReadJson(const std::filesystem::path& a_path, bool optionalRequest = false)
 		{
-			std::ifstream stream(a_path, std::ios::binary);
-			if (!stream) throw std::runtime_error("Cannot open mailbox JSON");
+			// The producer removes a completed request as soon as it sees the response.
+			// Another frame may already be checking the same request for a new ID.
+			const auto file = CreateFileW(a_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (file == INVALID_HANDLE_VALUE) {
+				if (optionalRequest && GetLastError() == ERROR_FILE_NOT_FOUND) return Json::object();
+				throw std::runtime_error("Cannot open mailbox JSON");
+			}
 			std::array<char, 65537> bytes{};
-			stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-			const auto count = stream.gcount();
+			DWORD count{};
+			const auto read = ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr);
+			CloseHandle(file);
+			if (!read) throw std::runtime_error("Cannot read mailbox JSON");
 			if (count > 65536) throw std::runtime_error("Mailbox JSON exceeds 64 KiB");
 			return Json::parse(bytes.data(), bytes.data() + count);
 		}
@@ -813,11 +821,30 @@ namespace OSF::Testing::AnimationSmoke
 			if (g.running) throw std::runtime_error("Voice trial cannot overlap the full smoke suite");
 			const auto* api = API::RequestEngineAPI();
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !api || !API::RequestEngineAPI(0x10000) || !api->PlayVoice ||
+			if (!player || !api || !API::RequestEngineAPI(0x10000) || !API::RequestEngineAPI(0x10001) ||
+				!api->PlayVoice || !api->PlayVoiceFromMemory ||
 				!api->StopVoice || !api->GetVoiceState || !api->GetVoiceDuration)
 				throw std::runtime_error("Missing player or public service table");
 			if (action == "papyrus") {
 				if (!ProbeVoiceScript()) throw std::runtime_error("Could not dispatch Papyrus voice test");
+			} else if (action.starts_with("shared:") || action.starts_with("raw:")) {
+				const auto first = action.find(':') + 1;
+				const auto last = action.find(':', first);
+				if (last == std::string::npos || !ProbeVoiceScript(action.substr(last + 1),
+					std::stoi(action.substr(first, last - first)), action.starts_with("raw:")))
+					throw std::runtime_error("Could not dispatch shared voice test");
+			} else if (action == "pcm" || action == "bad-buffer" || action == "cancel-buffer") {
+				std::vector<std::int16_t> samples(240000);
+				for (std::size_t i = 0; i < samples.size(); ++i) samples[i] = i % 60 < 30 ? 48 : -48;
+				if (api->PlayVoiceFromMemory(player, nullptr, 12, 1, 0, 0) ||
+					api->PlayVoiceFromMemory(player, samples.data(), 3, 1, 24000, 1))
+					throw std::runtime_error("Accepted invalid voice input");
+				g.previousVoice = g.voiceHandle;
+				g.voiceHandle = action == "bad-buffer" ?
+					api->PlayVoiceFromMemory(player, samples.data(), 8, 1, 0, 0) :
+					api->PlayVoiceFromMemory(player, samples.data(), static_cast<std::uint32_t>(samples.size() * 2), 0.5f, 24000, 1);
+				std::ranges::fill(samples, 0);
+				if (action == "cancel-buffer") api->StopVoice(player);
 			} else if (action == "stop") {
 				if (!api->StopVoice(player)) throw std::runtime_error("StopVoice failed");
 			} else if (action == "play" || action == "cancel" || action == "missing" || action == "mp3" || action == "wem") {
@@ -840,7 +867,7 @@ namespace OSF::Testing::AnimationSmoke
 			return { { "version", api->version }, { "handle", g.voiceHandle }, { "state", api->GetVoiceState(g.voiceHandle) },
 				{ "seconds", api->GetVoiceDuration(g.voiceHandle) }, { "previous", api->GetVoiceState(g.previousVoice) },
 				{ "script", script }, { "posted", stats.posted }, { "reaped", stats.reaped }, { "bytes", stats.bytes },
-				{ "cachedBytes", Audio::Wwise::CachedBytesForSmoke() } };
+				{ "inputBytes", Audio::VoiceBuffer::PendingBytes() }, { "cachedBytes", Audio::Wwise::CachedBytesForSmoke() } };
 		}
 
 		void PollMailbox()
@@ -849,7 +876,7 @@ namespace OSF::Testing::AnimationSmoke
 			g.nextPoll = Clock::now() + std::chrono::milliseconds(100);
 			const auto path = g.directory / "request.json";
 			if (!std::filesystem::exists(path)) return;
-			const auto request = ReadJson(path);
+			const auto request = ReadJson(path, true);
 			const auto id = request.value("id", std::string{});
 			if (!SafeId(id) || id == g.lastRequest) return;
 			g.lastRequest = id;
