@@ -188,6 +188,17 @@ cache each ended at zero bytes. In `result.json`, use `memoryVoice.<format>.scri
 for the Papyrus handle and its final native state. The outer handle still tracks the
 deliberately malformed native input.
 
+On 2026-12-14 the handle-stop run resolved services 1.0 through 1.3. Papyrus and
+C++ observed the same change from posted (`2`) to interrupted (`4`) and retained the
+20-second duration. Cancelling the incoming request left the current line playing.
+Stopping the current line preserved its pending replacement. Stale and duplicate
+stops failed. Actor-wide stop, successful replacement, save load and actor removal
+also produced `4`. Cancellation before posting yielded `-2`. MP3, PCM WEM and all four
+shared-memory formats ended normally (`3`). OSF released all 276 posted clips and
+finished with zero bytes in pending copies, posted media and the permanent cache.
+This isolated run used the deployed Settings 1.2.0 host, which logged a warning
+about the 1.3.1 minimum. It exercised the voice API independently of AISS.
+
 **MO2 file visibility.** Identical MP3 bytes worked when atomically replacing a placeholder
 present at launch. A new filename created in the same mod directory after launch failed
 preparation. The bench records this environment-dependent result as `lateFilePosted`.

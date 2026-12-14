@@ -6,7 +6,7 @@ OSF Animation is a native animation and scene-runtime framework for Starfield.
 Key Features:
 - Synced multi-actor AF/GLTF/GLB playback
 - Engine-native Wwise loose-file audio playback
-- [Standalone actor speech](docs/API.md#standalone-actor-speech) from files or [memory](docs/API.md#voice-playback-from-memory) through Papyrus or C++ in the 2.2.0 development build
+- [Standalone actor speech](docs/API.md#standalone-actor-speech) from files or [memory](docs/API.md#voice-playback-from-memory) through Papyrus or C++ in the 2.2.0 development build, with an [AISS integration example](docs/examples/aiss-voice/README.md)
 - [Native player compose callbacks](docs/API.md#player-compose-callbacks) with optional OSF Locomotion hook sharing in the 2.2.0 development build
 - Actor anchoring/pinning in the world
 - Player-control and camera locks

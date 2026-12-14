@@ -8,6 +8,7 @@ All notable changes to OSF Animation are documented here.
 - Added [standalone actor speech](docs/API.md#standalone-actor-speech) with `PlayVoice`, `GetVoiceState`, `GetVoiceDuration` and `StopVoice` for Papyrus and native engine services 1.1. Existing services 1.0 clients remain supported.
 - Standalone clips read fresh on each request, follow their actor and release temporary media on the Wwise end callback. Pending cancellation has a separate result from playback failure.
 - Added [voice playback from memory](docs/API.md#voice-playback-from-memory) for complete WAV, MP3, FLAC and raw PCM16 clips. Papyrus can read a producer's named shared memory. Native engine services 1.2 accept a byte buffer directly.
+- Added `StopVoiceByHandle` to Papyrus and native engine services 1.3. A cancelled turn can stop its own line without affecting another turn on the same actor. `GetVoiceState` reports `3` for a normal end, `4` for an OSF interruption after posting and `-2` for cancellation before posting. See the [AISS example](docs/examples/aiss-voice/README.md).
 
 ## [2.1.0] - 2026-12-11
 

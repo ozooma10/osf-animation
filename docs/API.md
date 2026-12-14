@@ -28,7 +28,7 @@ if line > 0
     int status = OSF.GetVoiceState(line)
     float seconds = OSF.GetVoiceDuration(line)
 endif
-; To interrupt the speaker, call OSF.StopVoice(speaker).
+; If this turn is cancelled later, call OSF.StopVoiceByHandle(line).
 ```
 
 Pass a literal loose file relative to Data. Use WAV or MP3 for generated speech. The
@@ -46,31 +46,45 @@ with a short wait. A very short line can finish between polls.
 | --- | --- | --- |
 | 1 | Pending actor lookup, decoding or submission | Poll again. File callers must keep the file unchanged |
 | 2 | Posted to Wwise | File callers may reuse the path. Wait for the end if needed |
-| 3 | Finished, including an interruption after posting | Advance the conversation |
+| 3 | Finished naturally from OSF's perspective. Wwise ended the event without an OSF stop | Mark the line complete |
+| 4 | Interrupted after posting by an OSF stop, replacement or teardown | End lip movement and discard the line without replaying it |
 | -2 | Cancelled before posting, including supersession, actor loss or a world reset | Discard the line without replaying it |
 | -1 | Preparation or submission failed | Consider fallback if the line is still relevant |
 | 0 | Unknown or expired handle | Stop polling |
 
-One standalone channel per actor is shared by Papyrus and native callers. New requests
-supersede queued work immediately. A playing line continues until its replacement posts
-successfully. `StopVoice(actor)` cancels pending work and stops that actor's current
-standalone line, even if another mod requested it. It returns false for None. Authored
-scene sounds and separately owned audio channels continue independently. State 2 and 3
-describe engine events, so allow for output buffering when timing lip movement.
+**Keep the handle with its dialogue turn.** Papyrus and native callers share one
+standalone channel per actor. If A is playing and B is pending, cancelling B leaves A
+playing. Stopping A leaves B pending. A new request supersedes pending work immediately
+and interrupts a playing line only once the replacement posts successfully.
+
+- `StopVoiceByHandle(line)` returns true once for a successful cancellation or stop
+  request. Pending work becomes `-2` immediately. Posted speech stays at `2` until OSF
+  processes the Wwise end callback, then becomes `4`. Invalid, expired, already stopped
+  or ended handles return false. A late stop cannot cut off a newer line.
+- `StopVoice(actor)` cancels pending work and stops the actor's current standalone
+  line, even if another mod requested it. It returns false for None. Authored scene
+  sounds and separately owned audio channels continue independently.
+
+State `3` also covers any end caused outside OSF that Wwise reports without a reason.
+These states describe engine events. They cannot confirm when the sound reached the
+speakers or how much the player heard. See the [AISS example](examples/aiss-voice/README.md)
+for one way to report playback to a dialogue queue.
 
 The service tracks up to 64 speakers and retains the last 256 terminal outcomes. Discard
 handles on load. For file playback under MO2, finish writing before requesting playback. Ship a set of
 placeholder filenames and atomically replace a free one. A filename first created after
 launch may be invisible to the game. Avoid reusing a slot while its request is pending.
 
-Native plugins can request [engine services 1.1](../src/API/OSFEngineAPI.h). Call
-`PlayVoice` and `StopVoice` on the game thread. The two queries accept any thread.
-The original 1.0 table prefix remains available to existing plugins.
+Native plugins can request [engine services 1.3](../src/API/OSFEngineAPI.h) for
+`StopVoiceByHandle`. Call both play and stop functions on the game thread. The two
+queries accept any thread. Services 1.0, 1.1 and 1.2 retain their table prefixes.
+Update callers of earlier 2.2.0 development builds to handle state `4` separately.
 
 ```cpp
-if (const auto* api = OSF::API::RequestEngineAPI(0x00010001)) {
+if (const auto* api = OSF::API::RequestEngineAPI(0x00010003)) {
     const auto line = api->PlayVoice(speaker, "OSF/MyMod/voice_00.mp3", 1.0f);
     // Retain a positive handle and poll api->GetVoiceState(line) on later updates.
+    // If this turn is cancelled, call api->StopVoiceByHandle(line).
 }
 ```
 
@@ -124,12 +138,12 @@ using (var view = mapping.CreateViewStream())
 // Send token and audio.Length, then await acknowledgement before leaving this scope.
 ```
 
-**Native plugins.** Request engine services 1.2 and call on the game thread with a
-readable pointer. Check the size before narrowing it to a 32-bit count. Services 1.0
-and 1.1 remain available for existing clients.
+**Native plugins.** Memory playback requires engine services 1.2 or later. Request
+1.3 to stop a specific line. Call on the game thread with a readable pointer.
+Check the size before narrowing it to a 32-bit count.
 
 ```cpp
-if (const auto* api = OSF::API::RequestEngineAPI(0x00010002)) {
+if (const auto* api = OSF::API::RequestEngineAPI(0x00010003)) {
     if (!encoded.empty() && encoded.size() <= (16u << 20)) {
         const auto line = api->PlayVoiceFromMemory(speaker, encoded.data(),
             static_cast<std::uint32_t>(encoded.size()), 1.0f, 0, 0);
