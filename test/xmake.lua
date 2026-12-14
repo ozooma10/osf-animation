@@ -1,3 +1,14 @@
+-- A separate consumer of deployed DLLs. Only test-compose.ps1 stages it.
+target("OSFComposeProbe")
+    set_default(false)
+    set_values("osf.test_only", true)
+    set_targetdir("$(builddir)/compose-probe")
+    add_rules("commonlibsf.plugin", {name = "OSFComposeProbe", author = "OSF", description = "Private compose probe"})
+    add_files("ComposeProbe.cpp")
+    add_includedirs("../src", "../../OSF Locomotion/include")
+    set_pcxxheader("../src/pch.h")
+target_end()
+
 target("osf-import-test")
     set_kind("binary")
     set_default(false)

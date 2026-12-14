@@ -6,7 +6,7 @@ includes("lib/commonlibsf")
 -- never reach CommonLib's install directory, which is the normal mod.
 rule("commonlib.plugin")
     after_build(function (target)
-        if target:installdir() and not target:values("osf.profiling") and not has_config("test_asan") then
+        if target:installdir() and not target:values("osf.profiling") and not target:values("osf.test_only") and not has_config("test_asan") then
             import("core.project.task")
             task.run("install", {target = target:name()})
         end

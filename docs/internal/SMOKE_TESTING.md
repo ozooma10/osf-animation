@@ -137,6 +137,30 @@ The [author example](../examples/query-handoff/README.md) is compiled from its a
 source and its scene JSON is checked offline and loaded with the private fixtures.
 These checks do not establish visual pose quality or a real process restart.
 
+## Player compose callbacks
+
+With the sibling OSF Locomotion and OSF Test Harness checkouts, deploy both
+releasedbg builds and start the harness desktop watcher. Run from OSF Animation
+with Starfield closed.
+
+```powershell
+xmake build OSFComposeProbe
+foreach ($case in 'Both','Animation','Locomotion') {
+    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script `
+        -ScriptPath 'OSF Animation\tools\test-compose.ps1' -ScriptArgs @('-Case',$case) -TimeoutSeconds 390
+    if ($LASTEXITCODE) { throw "Compose test failed for $case" }
+}
+```
+
+Each launch uses the pinned disposable player save and checks loaded DLL hashes
+and the owner of the model update hook. The private probe registers the same
+callbacks twice through each available export. It changes a finger joint by
+1–3 mm before composition and checks its world position afterward against the
+parent transform. With Locomotion present it checks that stage 200 ran first.
+With Animation present it starts and stops a clip between idle checks.
+See `build/compose-live/<run>/` for the report, loaded modules and probe log.
+Keep the probe out of normal profiles and release packages.
+
 ## Temporary audio playback
 
 Run `pwsh -NoProfile -File tools/test-one-shot.ps1` from this project with the game and MO2 closed.
