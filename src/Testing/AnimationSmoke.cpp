@@ -825,10 +825,10 @@ namespace OSF::Testing::AnimationSmoke
 		Json VoiceTrial(const std::string& action)
 		{
 			if (g.running) throw std::runtime_error("Voice trial cannot overlap the full smoke suite");
-			const auto* api = API::RequestEngineAPI();
+			const auto* api = API::RequestEngineAPI(0x10001);
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !api || !API::RequestEngineAPI(0x10000) || !API::RequestEngineAPI(0x10001) ||
-				!API::RequestEngineAPI(0x10002) || !api->PlayVoice || !api->PlayVoiceFromMemory || !api->StopVoiceByHandle ||
+			if (!player || !api || !API::RequestEngineAPI(0x10000) ||
+				!api->PlayVoice || !api->PlayVoiceFromMemory || !api->StopVoiceByHandle ||
 				!api->StopVoice || !api->GetVoiceState || !api->GetVoiceDuration)
 				throw std::runtime_error("Missing player or public service table");
 			if (action == "papyrus") {

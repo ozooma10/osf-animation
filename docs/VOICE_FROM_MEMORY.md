@@ -37,11 +37,11 @@ for queue handling and fallback.
 
 ## Native C++
 
-Call [engine services](../src/API/OSFEngineAPI.h) on the game thread. Version 1.2 adds
-`PlayVoiceFromMemory` and 1.3 adds `StopVoiceByHandle`.
+Request [engine services 1.1](../src/API/OSFEngineAPI.h) for all standalone voice functions.
+Start and stop playback on the game thread. You can query state and duration on any thread.
 
 ```cpp
-if (const auto* api = OSF::API::RequestEngineAPI(0x00010003)) {
+if (const auto* api = OSF::API::RequestEngineAPI(0x00010001)) {
     if (!encoded.empty() && encoded.size() <= (16u << 20)) {
         const auto line = api->PlayVoiceFromMemory(speaker, encoded.data(),
             static_cast<std::uint32_t>(encoded.size()), 1.0f, 0, 0);

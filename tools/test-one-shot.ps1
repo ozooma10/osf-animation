@@ -75,7 +75,7 @@ function Wait-OneShot([long]$Posted, [int]$Live, [int]$Seconds = 6) {
 
 function Test-VoiceAPI {
     $cancel = Invoke-AnimationCommand 'voice' 'cancel'
-    Assert-Test ($cancel.version -eq 0x10003 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.3 cancelled before posting' $cancel
+    Assert-Test ($cancel.version -eq 0x10001 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.1 cancelled before posting' $cancel
     $start = Invoke-AnimationCommand 'voice' 'play'
     Assert-Test ($start.handle -gt 0 -and $start.state -eq 1 -and $start.seconds -eq -1) 'Native voice starts pending' $start
     $first = Wait-Observed 'Native voice playing' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq 2 }

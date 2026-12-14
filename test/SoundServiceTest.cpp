@@ -137,19 +137,20 @@ namespace OSF::Audio::Wwise
 void TestSoundService()
 {
     using namespace OSF::API;
-    constexpr auto memorySize = sizeof(OSFEngineAPI) - sizeof(void*);
-    constexpr auto fileSize = memorySize - sizeof(void*);
-    constexpr auto oldSize = fileSize - 4 * sizeof(void*);
-    Check(kOSFEngineAPIVersion == 0x00010003u && EngineRequiredSize(0x10000) == oldSize &&
-        EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10000)) &&
-        !EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize - 1, EngineRequiredSize(0x10000)) &&
-        !EngineTableSupported(0x10001, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10001)) &&
-        EngineRequiredSize(0x10001) == fileSize && EngineTableSupported(0x10001, 0x10001, fileSize, EngineRequiredSize(0x10001)) &&
-        !EngineTableSupported(0x10002, kOSFEngineAPIVersion, fileSize, EngineRequiredSize(0x10002)) &&
-        EngineRequiredSize(0x10002) == memorySize && EngineTableSupported(0x10002, 0x10002, memorySize, EngineRequiredSize(0x10002)) &&
-        !EngineTableSupported(0x10003, kOSFEngineAPIVersion, memorySize, EngineRequiredSize(0x10003)) &&
-        !EngineRequestSupported(0x10003, 0x10002) && !EngineRequestSupported(0x10004, kOSFEngineAPIVersion),
-        "services 1.3 appends targeted voice stop and retains 1.0 through 1.2 table prefixes");
+    // Animation 2.1.0 shipped two uint32 fields followed by 59 function pointers.
+    constexpr auto baselineSize = 2 * sizeof(std::uint32_t) + 59 * sizeof(void*);
+    constexpr auto voiceSize = baselineSize + 6 * sizeof(void*);
+    Check(EngineRequiredSize(0x10000) == baselineSize &&
+        EngineTableSupported(0x10000, kOSFEngineAPIVersion, baselineSize, EngineRequiredSize(0x10000)) &&
+        !EngineTableSupported(0x10000, kOSFEngineAPIVersion, baselineSize - 1, EngineRequiredSize(0x10000)),
+        "services 1.0 retains the complete published table prefix");
+    Check(kOSFEngineAPIVersion == 0x10001 && EngineRequiredSize(0x10001) == voiceSize &&
+        EngineTableSupported(0x10001, kOSFEngineAPIVersion, voiceSize, EngineRequiredSize(0x10001)) &&
+        !EngineTableSupported(0x10001, 0x10001, offsetof(OSFEngineAPI, PlayVoiceFromMemory), EngineRequiredSize(0x10001)) &&
+        !EngineTableSupported(0x10001, 0x10002, offsetof(OSFEngineAPI, StopVoiceByHandle), EngineRequiredSize(0x10001)) &&
+        !EngineRequestSupported(0x10001, 0x10000) && !EngineRequestSupported(0x10002, kOSFEngineAPIVersion) &&
+        !EngineRequestSupported(0x10003, kOSFEngineAPIVersion),
+        "services 1.1 requires all six voice functions and rejects partial preview tables");
     {
         OSF::Testing::D3QualificationState::CpuWindow window;
         Check(!window.Started() && !window.Snapshot(), "D3 CPU baseline is unavailable until the render thread is known");

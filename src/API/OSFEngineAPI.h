@@ -10,7 +10,7 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010003;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010001;
 
 	enum VoiceState : std::int32_t {
 		VoiceCancelled = -2, VoiceFailed = -1, VoiceUnknown = 0, VoicePending = 1,
@@ -269,7 +269,8 @@ namespace OSF::API
 		// Output is written only on Ok; returns Unavailable if the vanilla condition forms are missing or reshaped.
 		ActorStateStatus (*ReadActorEquipmentVisibility)(RE::Actor* actor, ActorEquipmentVisibility* out);
 
-		// Services 1.1. Game thread. Shared with Papyrus, independent of scene audio.
+		// Services 1.1 adds all six standalone voice functions, shared with Papyrus.
+		// Game thread. Independent of scene audio.
 		// Copies a literal Data-relative file. Volume 0..1, ignored for raw WEM.
 		// 0 = refused. A positive process-local handle starts pending. Never persist.
 		// One line per actor. A newer request cancels pending work and replaces
@@ -281,14 +282,14 @@ namespace OSF::API
 		float (*GetVoiceDuration)(std::int32_t handle); // Any thread. Seconds, -1 if unavailable.
 		bool (*StopVoice)(RE::Actor* actor); // Game thread. Stops this actor's line and cancels pending work.
 
-		// Services 1.2. Game thread. Copies one complete clip (1 byte to 16 MiB)
+		// Game thread. Copies one complete clip (1 byte to 16 MiB)
 		// before returning. Pass 0,0 for encoded WAV/MP3/FLAC, or rate (8000..96000)
 		// and channels (1 or 2) for interleaved signed 16-bit little-endian PCM.
 		// Same handle, volume, replacement and stop rules as PlayVoice.
 		std::int32_t (*PlayVoiceFromMemory)(RE::Actor* actor, const void* data, std::uint32_t byteCount,
 			float volume, std::uint32_t sampleRate, std::uint32_t channels);
 
-		// Services 1.3. Game thread. Cancel just this pending line or request its stop.
+		// Game thread. Cancel just this pending line or request its stop.
 		// False for stale, ended or already stopping handles. Poll until EndOfEvent after a stop.
 		bool (*StopVoiceByHandle)(std::int32_t handle);
 	};
@@ -296,8 +297,6 @@ namespace OSF::API
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
 	{
 		if (version == 0x00010000) return offsetof(OSFEngineAPI, PlayVoice);
-		if (version == 0x00010001) return offsetof(OSFEngineAPI, PlayVoiceFromMemory);
-		if (version == 0x00010002) return offsetof(OSFEngineAPI, StopVoiceByHandle);
 		return sizeof(OSFEngineAPI);
 	}
 

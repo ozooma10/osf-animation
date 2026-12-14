@@ -146,7 +146,8 @@ std::int32_t StartSolo(RE::Actor* actor, const char* nodeId)
 
 Native scene callbacks run synchronously. Register with `RegisterSceneEventCallback` before starting
 and copy any data you need to keep. Use [RequestEngineAPI](../src/API/OSFEngineAPI.h) for catalog queries,
-live playback and speech (`PlayVoice`, `GetVoiceState`, `StopVoiceByHandle` in services 1.3).
+live playback and speech. Services 1.1 adds file and [memory playback](VOICE_FROM_MEMORY.md#native-c),
+state and duration queries, and stopping by actor or handle.
 For per-save data, see [OSFPersistenceAPI.h](../src/API/OSFPersistenceAPI.h).
 
 ### Player compose callbacks
