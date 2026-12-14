@@ -54,6 +54,11 @@ try {
     Reject-BrowserMutation { param($r) $r.testResults[0].assertionResults=@() } 'Missing browser assertion passed.'
     Reject-BrowserMutation { param($r) $r.testResults[0].name=(Join-Path $scratch 'tests/wrong.test.ts') } 'Wrong browser test file passed.'
     Reject-BrowserMutation { param($r) $r.testResults+= $r.testResults[0] } 'Duplicate browser file passed.'
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    $actualCoverage = @(Get-Content -LiteralPath "$PSScriptRoot/smoke/coverage.json" -Raw | ConvertFrom-Json)
+    $actualCases = @(Get-Content -LiteralPath "$PSScriptRoot/smoke/runtime-cases.json" -Raw | ConvertFrom-Json)
+    Test-SmokeCoverage $actualCoverage @(Get-SmokeNativeTargets $repoRoot) $actualCases
+    $checks++
     $coverage = @(@{feature='example';native=@('one','two');runtime=@('live');gap='visual check'})
     Test-SmokeCoverage $coverage @('one','two') @('live')
     $checks++

@@ -19,6 +19,14 @@
     "gap": "Live cases cross the compiled Papyrus VM and native ABI; compatibility with every downstream consumer remains separate."
   },
   {
+    "feature": "Player composition callbacks",
+    "native": [
+      "osf-compose-test"
+    ],
+    "runtime": [],
+    "gap": "The native suite checks callback ordering and rig changes. Run tools/test-compose.ps1 separately to exercise the live hook with and without Locomotion."
+  },
+  {
     "feature": "GLTF, GLB and gzip import",
     "native": [
       "osf-import-smoke-test"

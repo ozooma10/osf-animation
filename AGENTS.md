@@ -16,7 +16,7 @@ Keep player and mod-author guides in `docs/`. Engine design notes and release wo
 
 - **Native (C++/DLL):** build both DLLs + deploy with `xmake` (mode `releasedbg` — `xmake f -m releasedbg`,
   then `xmake`). This is the only thing an agent compiles.
-- **Tests:** `xmake test` builds and runs the eighteen engine-free C++ suites (profiler core, shared preparation/rollback, actor-state ownership/reconciliation, persistence broker, hook teardown, world reset,
+- **Tests:** `xmake test` builds and runs the engine-free C++ suites (profiler core, shared preparation/rollback, actor-state ownership/reconciliation, persistence broker, player composition, hook teardown, world reset,
   native scene-event callbacks, browser/engine API boundary, generated GLTF/GLB/gzip import fixtures,
   synthetic AF/rig/BA2 fixtures, playback session transitions/marks, frame clock/clip specs, clip-duration cache, additive pose math, orbit camera/input routing, shared scene launcher, sound registry, scene registry — the registry pair run from
   `test/fixtures`; the scene registry suite also exercises the production catalog builder). Run it after
