@@ -35,17 +35,23 @@ namespace
 }
 
 extern "C" __declspec(dllexport) bool __cdecl OSF_RegisterComposeV1(
-	OSF::API::PreComposeCallbackV1 pre, OSF::API::PostComposeCallbackV1 post, void* userData)
+	OSF::API::PreComposeCallbackV1 pre, OSF::API::PostComposeCallbackV1 post, void* userData) noexcept
 {
-	return OSF::Animation::Hooks::Installed() && g_compose.Register(pre, post, userData);
+	try {
+		return OSF::Animation::Hooks::Installed() && g_compose.Register(pre, post, userData);
+	} catch (...) { return false; }
 }
 
-extern "C" __declspec(dllexport) bool __cdecl OSF_AttachLocomotionV2(OSF::Compose::Driver driver)
+extern "C" __declspec(dllexport) bool __cdecl OSF_AttachLocomotionV1(OSF::Compose::Driver driver) noexcept
 {
-	if (!driver || !OSF::Animation::Hooks::Installed()) return false;
-	OSF::Compose::Driver empty = nullptr;
-	if (!g_locomotion.compare_exchange_strong(empty, driver)) return empty == driver;
-	REX::INFO("[Anim] Shared BGSModelNode::Update owner: Animation, Locomotion driver attached");
+	try {
+		if (!driver || !OSF::Animation::Hooks::Installed()) return false;
+		OSF::Compose::Driver empty = nullptr;
+		if (!g_locomotion.compare_exchange_strong(empty, driver)) return empty == driver;
+	} catch (...) { return false; }
+	try {
+		REX::INFO("[Anim] Shared BGSModelNode::Update owner: Animation, Locomotion driver attached");
+	} catch (...) { /* The driver is already published. */ }
 	return true;
 }
 

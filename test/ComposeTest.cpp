@@ -38,6 +38,7 @@ namespace
 		{
 			auto& p = *static_cast<Player*>(user);
 			p.order += 'A';
+			CHECK(pose->player == user && pose->modelNode == &p.model);
 			CHECK(pose->composeId == p.lastId && pose->result == 0xabcd12345678ULL);
 			if (p.model.rig) {
 				CHECK(pose->world == p.world && pose->world[28] == 9);
@@ -47,10 +48,42 @@ namespace
 			}
 		}
 	};
+
+	void TestFinalLayer()
+	{
+		Compose::Callbacks callbacks;
+		Player p;
+		CHECK(callbacks.Register(&Player::Before, &Player::After, &p));
+		const Compose::FinalLayer layer{ &p, [](void* context) {
+			auto& player = *static_cast<Player*>(context);
+			player.order += 'D';
+			player.locals[12] = 4;
+		}, &p, [](void* inspector) {
+			*static_cast<std::string*>(inspector) += 'I';
+		}, &p.order };
+
+		// Locomotion supplies the player and applies its pose before Pre.
+		const auto result = callbacks.Compose(&p.model, nullptr, p.root, &layer, [&] {
+			p.order += 'N';
+			p.world[28] = p.locals[28] + p.locals[12];
+			return 0xabcd12345678ULL;
+		});
+		CHECK(result == 0xabcd12345678ULL && p.order == "DPINA");
+
+		// A missing rig still runs both layer callbacks and the original update.
+		p.order.clear();
+		p.model.rig = nullptr;
+		CHECK(callbacks.Compose(&p.model, nullptr, p.root, &layer, [&] {
+			p.order += 'N';
+			return 42ULL;
+		}) == 42);
+		CHECK(p.order == "DIN");
+	}
 }
 
 int main()
 {
+	TestFinalLayer();
 	Compose::Callbacks callbacks;
 	Player p;
 	CHECK(!callbacks.Register(nullptr, nullptr, &p));
