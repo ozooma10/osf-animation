@@ -2,8 +2,9 @@
 
 The engine and the optional browser/wheel ship in one unified FOMOD release archive (`OSF Animation v<version>.zip`), built from this repository under the version in `xmake.lua`. Browser sources live in `extensions/browser/`; the root `tools/` and `packaging/` scripts own the build, deployment, FOMOD installer, and release entry points.
 
-The 2.0.0 release consists of **OSF Animation v2.0.0.zip**, with its `.sha256` checksum and `.manifest.json`.
-Player-facing install and upgrade notes are in [README.md](../../README.md#installing-or-upgrading-to-200) and [V2_MIGRATION.md](../V2_MIGRATION.md).
+The packager writes the build version into the staged FOMOD `info.xml`. When bumping `set_version` in `xmake.lua`, update both Settings schema versions and the Browser dependency on `osf.animation.engine`. `Test-BrowserBoundary.ps1` checks all three against the build version.
+
+Player-facing install and upgrade notes are in the [README](../../README.md#installing-or-upgrading-to-210) and [migration guide](../V2_MIGRATION.md).
 Release notes live in [CHANGELOG.md](../../CHANGELOG.md).
 
 ```powershell
@@ -22,7 +23,7 @@ The browser receipt binds the addon DLL, browser schema, and all generated view 
 
 The FOMOD installer layout:
 - **Core (required):** `OSF Animation.dll`, `OSF`/`OSFTypes`/`OSFAdvanced`/`OSFVoice` `.pex` and `.psc` files, `OSF/internal.osf.json`, the engine Settings schema (`osf.animation.engine.json`), and license documents. Contains no browser view, addon DLL, or vanilla/emote pack.
-- **Step 1 — Components (`SelectExactlyOne`):** **Install OSF Animation Browser** (preselected default; requires OSF UI 2.1.0+; installs `OSF Animation Browser.dll`, the web view, `osf.animation.browser.json`, Photo Mode poses, and license documents) or **Engine Only (Skip Browser)** (no OSF UI required).
+- **Step 1 — Components (`SelectExactlyOne`)** offers **Install OSF Animation Browser** by default. It requires OSF UI 2.1.1+ and installs `OSF Animation Browser.dll`, the web view, `osf.animation.browser.json`, Photo Mode poses, and license documents. **Engine Only (Skip Browser)** has no OSF UI requirement.
 - **Step 2 — Browser Content (visible only when Browser is selected):** optional **Vanilla + Creature Animation Library** (`Library/`) and **Emote Wheel Content** (`Immersion/`).
 
 The native bridge, world picking, browser sessions, wheel persistence, preferences, and hotkey registration live in `OSF Animation Browser.dll`. It consumes scene API 2.0 and engine services API 1.0, with no private engine sources or import library. `OSF.OpenBrowser()` is an optional forwarder. Core ships `osf.animation.engine.json` for playback, alignment, and diagnostics. Browser ships `osf.animation.browser.json`. OSF Settings loads and saves engine values with schema defaults when unsaved; Browser saves its preferences separately and its hotkeys need rebinding after the ID change. Replace any old engine or separate browser mods on upgrade so the obsolete `osf.animation.json` schema is removed. See [the engine services header](../../src/API/OSFEngineAPI.h) for callback and data lifetimes.

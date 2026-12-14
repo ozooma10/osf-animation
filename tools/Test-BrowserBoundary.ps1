@@ -46,11 +46,16 @@ $null = Invoke-WorkflowCached -Stamp (Join-Path $repo 'build/workflow-cache/brow
     }
     $coreSchema = Get-Content (Join-Path $repo 'dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json') -Raw | ConvertFrom-Json
     $browserSchema = Get-Content (Join-Path $repo 'extensions/browser/dist/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json') -Raw | ConvertFrom-Json
+    $version = [regex]::Match($build, '(?m)^[ \t]*set_version\("(\d+\.\d+\.\d+)"\)').Groups[1].Value
+    if (-not $version) { throw 'Could not read the plugin version from xmake.lua.' }
+    if ($coreSchema.version -cne $version -or $browserSchema.version -cne $version -or
+        $browserSchema.dependencies.'osf.animation.engine' -cne $version) {
+        throw "Both Settings schema versions and the Browser engine dependency must match xmake.lua ($version)."
+    }
     if ($coreSchema.dependencies.osfsettings -ne '1.3.1' -or $coreSchema.dependencies.PSObject.Properties['osfui'] -or
         $browserSchema.dependencies.osfui -ne '2.1.1' -or $browserSchema.dependencies.osfsettings -ne $coreSchema.dependencies.osfsettings -or
-        $browserSchema.dependencies.'osf.animation.engine' -ne $coreSchema.version -or $browserSchema.version -ne $coreSchema.version -or
         $coreSchema.expectedSettingsVersion -ne '1.3.1' -or $browserSchema.expectedSettingsVersion -ne '1.3.1') {
-        throw 'Both components require Settings 1.3.1, also through expectedSettingsVersion for Settings 1.1 and older. Only Browser requires UI 2.1.1 and matching engine version.'
+        throw 'Both components require Settings 1.3.1, also through expectedSettingsVersion for Settings 1.1 and older. Only Browser requires UI 2.1.1.'
     }
     $coreKeys = @(foreach ($group in $coreSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { if ($control.type -ne 'action') { $control.key } } })
     $browserKeys = @(foreach ($group in $browserSchema.groups.PSObject.Properties) { foreach ($control in $group.Value) { $control.key } })
