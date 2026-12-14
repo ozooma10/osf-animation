@@ -23,10 +23,24 @@ function Get-ReleaseArtifacts([string]$Repository, [string]$Kind) {
         $dll = 'windows/x64/releasedbg/OSF Animation Browser.dll'
         Assert-ProductionDll (Join-Path $Repository "$root/$dll")
         $view = 'osfui-animation-browser'
-        $files = @(@{path=$dll; sha256=(Get-FileHash -LiteralPath (Join-Path $Repository "$root/$dll")).Hash}) +
-            @(Get-ReleaseFileHashes (Join-Path $Repository "$root/$view") | ForEach-Object { @{path="$view/$($_.path)"; sha256=$_.sha256} })
+        $files = @(@{path=$dll; sha256=(Get-FileHash -LiteralPath (Join-Path $Repository "$root/$dll")).Hash})
+        $pdb = [IO.Path]::ChangeExtension($dll, 'pdb')
+        $symbols = Join-Path $Repository "$root/$pdb"
+        if (Test-Path -LiteralPath $symbols -PathType Leaf) {
+            $files += @{path=$pdb; sha256=(Get-FileHash -LiteralPath $symbols).Hash}
+        }
+        $files += @(Get-ReleaseFileHashes (Join-Path $Repository "$root/$view") | ForEach-Object { @{path="$view/$($_.path)"; sha256=$_.sha256} })
     } else { throw "Unknown release kind: $Kind" }
     return @{root=$root; files=$files}
+}
+
+function Get-BrowserInstallPath([string]$Artifact) {
+    if ($Artifact -cin @('windows/x64/releasedbg/OSF Animation Browser.dll', 'windows/x64/releasedbg/OSF Animation Browser.pdb')) {
+        return 'SFSE/Plugins/' + [IO.Path]::GetFileName($Artifact)
+    }
+    $prefix = 'osfui-animation-browser/'
+    if (-not $Artifact.StartsWith($prefix, [StringComparison]::Ordinal)) { throw "Unexpected browser artifact: $Artifact" }
+    return $Artifact.Substring($prefix.Length)
 }
 
 function Write-ReleaseBuildReceipt([string]$Repository, [string]$Kind, $Before) {
@@ -83,10 +97,9 @@ function Write-ReleaseArchive([string]$Stage, [string]$Archive, $BuildReceipt, [
     foreach ($receipt in $receipts) {
         foreach ($file in $receipt.files) {
             $relative = if ($receipt.kind -eq 'engine') { "Core/SFSE/Plugins/$($file.path)" }
-                elseif ($file.path -ceq 'windows/x64/releasedbg/OSF Animation Browser.dll') { 'Browser/SFSE/Plugins/OSF Animation Browser.dll' }
-                else { 'Browser/' + $file.path.Substring('osfui-animation-browser/'.Length) }
-            if ($receipt.kind -eq 'engine' -and $file.path -eq 'OSF Animation.pdb' -and -not (Test-Path (Join-Path $Stage $relative))) { continue }
+                else { 'Browser/' + (Get-BrowserInstallPath $file.path) }
             $staged = @($files | Where-Object path -CEQ $relative)
+            if ($staged.Count -eq 0 -and $relative -cin @('Core/SFSE/Plugins/OSF Animation.pdb', 'Browser/SFSE/Plugins/OSF Animation Browser.pdb')) { continue }
             if ($staged.Count -ne 1 -or $staged[0].sha256 -cne $file.sha256) { throw "Staged build artifact mismatch: $relative" }
         }
     }

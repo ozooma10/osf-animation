@@ -67,20 +67,25 @@ try {
     [IO.File]::AppendAllText($archive, 'tampered')
     Reject { Test-ReleaseArchive ($archive + '.manifest.json') } 'Archive checksum mismatch'
 
-    # A browser receipt binds both the native addon and the generated view.
+    # A browser receipt also binds symbols when available, even for a release that omits them.
     $browserDll = Join-Path $output 'OSF Animation Browser.dll'
+    $browserPdb = Join-Path $output 'OSF Animation Browser.pdb'
     $viewRoot = 'osfui-animation-browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser'
     $view = Join-Path $scratch "build/$viewRoot"
     $browserStage = Join-Path $scratch 'browser-stage'
     [IO.Directory]::CreateDirectory($view) | Out-Null
     [IO.File]::WriteAllText($browserDll, 'MZ browser fixture')
+    Set-Content $browserPdb 'matching symbols'
     Set-Content "$view/index.html" '<html>browser</html>'
     $schema = Join-Path $scratch 'build/osfui-animation-browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json'
     [IO.Directory]::CreateDirectory((Split-Path $schema)) | Out-Null
     Set-Content $schema '{"groups":{}}'
     Write-ReleaseBuildReceipt $scratch 'browser' $before
     $browserReceipt = Test-ReleaseBuildReceipt $scratch 'browser'
-    Check ($browserReceipt.files.Count -eq 3) 'Browser receipt must bind the DLL, view, and owned settings schema.'
+    Check ($browserReceipt.files.Count -eq 4) 'Browser receipt must bind the DLL, symbols, view, and owned settings schema.'
+    Set-Content $browserPdb 'unrelated symbols'
+    Reject { Test-ReleaseBuildReceipt $scratch 'browser' } 'Build output changed'
+    Set-Content $browserPdb 'matching symbols'
     Add-Content $schema 'changed'
     Reject { Test-ReleaseBuildReceipt $scratch 'browser' } 'Build output changed'
     Set-Content $schema '{"groups":{}}'
@@ -102,6 +107,10 @@ try {
     Copy-Item $browserDll $browserPlugins
     Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch
     Test-ReleaseArchive ($browserArchive + '.manifest.json'); $checks++
+    Copy-Item $browserPdb $browserPlugins
+    Add-Content "$browserPlugins/OSF Animation Browser.pdb" 'changed'
+    Reject { Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch } 'Staged build artifact mismatch'
+    Copy-Item $browserPdb $browserPlugins -Force
     [IO.File]::AppendAllText("$browserPlugins/OSF Animation Browser.dll", ' changed')
     Reject { Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch } 'Staged build artifact mismatch'
 
