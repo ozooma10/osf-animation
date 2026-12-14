@@ -49,7 +49,7 @@ with a short wait. A very short line can finish between polls.
 | 3 | Finished naturally from OSF's perspective. Wwise ended the event without an OSF stop | Mark the line complete |
 | 4 | Interrupted after posting by an OSF stop, replacement or teardown | End lip movement and discard the line without replaying it |
 | -2 | Cancelled before posting, including supersession, actor loss or a world reset | Discard the line without replaying it |
-| -1 | Preparation or submission failed | Consider fallback if the line is still relevant |
+| -1 | Wwise emitter setup or positioning, decoding, or submission failed before posting | Consider fallback if the line is still relevant |
 | 0 | Unknown or expired handle | Stop polling |
 
 **Keep the handle with its dialogue turn.** Papyrus and native callers share one

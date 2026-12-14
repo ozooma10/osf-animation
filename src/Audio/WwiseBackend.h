@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <malloc.h>
 #include <memory>
 
@@ -13,9 +14,15 @@ namespace OSF::Audio::Wwise
 	// these functions with submissions and world teardown. Zero selects listener.
 	void InitializeRoleEmitters();
 	std::uint64_t PrepareRoleEmitter(RE::Actor* a_actor);
-	std::uint64_t PrepareVoiceEmitter(std::uint32_t a_actorId);
+	enum class EmitterError { ActorUnavailable, BackendFailure };
+	using EmitterResult = std::expected<std::uint64_t, EmitterError>;
+	struct RetiredEmitter {
+		std::uint64_t id;
+		EmitterError reason;
+	};
+	EmitterResult PrepareVoiceEmitter(std::uint32_t a_actorId);
 	bool RoleEmitterCurrent(std::uint64_t a_gameObject);
-	std::vector<std::uint64_t> TickRoleEmitters();
+	std::vector<RetiredEmitter> TickRoleEmitters();
 	void ResetRoleEmitters();
 #ifdef OSF_ANIMATION_SMOKE
 	struct EmitterObservation {

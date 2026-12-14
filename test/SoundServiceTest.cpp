@@ -15,6 +15,7 @@
 namespace
 {
     using OSF::Test::Check;
+    using OSF::Audio::Wwise::EmitterError;
     std::mutex fakeLock;
     std::condition_variable fakeCV;
     bool holdPrepare{}, prepareEntered{}, holdPost{}, postEntered{}, rejectNext{};
@@ -22,7 +23,7 @@ namespace
     std::vector<std::wstring> preparedPaths;
     std::uint32_t nextVoice{1};
     std::unordered_set<std::uint64_t> emitterIds;
-    std::vector<std::uint64_t> retiredEmitters;
+    std::vector<OSF::Audio::Wwise::RetiredEmitter> retiredEmitters;
     std::vector<std::uint32_t> posted, stopped;
     std::vector<void*> cookies;
     bool endDuringPost{};
@@ -82,14 +83,15 @@ namespace
 namespace OSF::Audio::Wwise
 {
     std::uint64_t PrepareRoleEmitter(RE::Actor*) { emitterIds.insert(77); return 77; }
-    std::uint64_t PrepareVoiceEmitter(std::uint32_t actor) {
-        if (actor == 999) return 0;
+    EmitterResult PrepareVoiceEmitter(std::uint32_t actor) {
+        if (actor == 999) return std::unexpected(EmitterError::ActorUnavailable);
+        if (actor == 998) return std::unexpected(EmitterError::BackendFailure);
         emitterIds.insert(actor + 1000); return actor + 1000;
     }
     bool RoleEmitterCurrent(std::uint64_t id) { return !id || emitterIds.contains(id); }
-    std::vector<std::uint64_t> TickRoleEmitters() {
+    std::vector<RetiredEmitter> TickRoleEmitters() {
         auto ids = std::exchange(retiredEmitters,{});
-        for (auto id : ids) emitterIds.erase(id);
+        for (const auto& retired : ids) emitterIds.erase(retired.id);
         return ids;
     }
     void ResetRoleEmitters() { emitterIds.clear(); }
@@ -399,7 +401,7 @@ void TestSoundService()
     service.Play(42,"event:test",emitter); const auto positionedVoice = Last();
     Check(!Stopped(actorVoice), "authored role sounds leave an independent performance channel playing");
     Arm(); service.Play(43,"held.wav",emitter); Await(); before = Posts();
-    retiredEmitters.push_back(emitter);
+    retiredEmitters.push_back({emitter, EmitterError::ActorUnavailable});
     service.TickRoleEmitters(); Release();
     Check(service.WaitIdleForTest() && Posts() == before && Stopped(positionedVoice) && Stopped(actorVoice),
         "actor unload stops published spatial voices and rejects pending spatial submissions");
@@ -465,7 +467,7 @@ void TestSoundService()
         Check(playOnce(owner,"decoding.wav",object), "second temporary job admitted");
         Await();
         if (mode == 0) service.CloseChannel(owner);
-        if (mode == 1) { retiredEmitters.push_back(object); service.TickRoleEmitters(); }
+        if (mode == 1) { retiredEmitters.push_back({object, EmitterError::ActorUnavailable}); service.TickRoleEmitters(); }
         if (mode == 2) service.StopAll();
         Release();
         Check(service.WaitIdleForTest() && Posts() == before && Stopped(active) && retained(1,16),
@@ -575,6 +577,17 @@ void TestSoundService()
     const auto unloaded = service.PlayVoice(999,"a.wav",1);
     tick();
     Check(GetState(unloaded) == VoiceCancelled, "unloaded actor cancels without requesting external fallback");
+    for (auto reason : {EmitterError::ActorUnavailable, EmitterError::BackendFailure}) {
+        Arm();
+        const auto held = service.PlayVoice(3,"held.wav",1);
+        service.TickRoleEmitters(); Await();
+        before = Posts();
+        retiredEmitters.push_back({1003, reason});
+        service.TickRoleEmitters(); Release();
+        const auto expected = reason == EmitterError::ActorUnavailable ? VoiceCancelled : VoiceFailed;
+        Check(service.WaitIdleForTest() && GetState(held) == expected && Posts() == before && !Stopped(idB),
+            "retirement during decode preserves the cause and fences the worker");
+    }
     Arm();
     const auto inFlight = service.PlayVoice(2,"decoding.wav",1);
     service.TickRoleEmitters(); Await();
@@ -636,6 +649,11 @@ void TestSoundService()
     const auto gone = submit(999);
     service.TickRoleEmitters();
     Check(GetState(gone) == VoiceCancelled && !VoiceBuffer::PendingBytes(), "missing speaker drops input");
+    before = Posts();
+    const auto backendFailure = submit(998);
+    tick();
+    Check(GetState(backendFailure) == VoiceFailed && !VoiceBuffer::PendingBytes() && Posts() == before,
+        "emitter setup failure releases the snapshot and allows fallback before posting");
 
     const auto current = submit(1);
     tick();
@@ -666,7 +684,7 @@ void TestSoundService()
     End(currentCookieForHandle); tick();
     Check(GetState(current) == VoiceInterrupted && GetDuration(current) == 0.1f && !StopByHandle(current) &&
         GetState(incoming) == VoicePlaying && !Stopped(incomingId), "late end and stale handle leave replacement intact");
-    retiredEmitters.push_back(1001);
+    retiredEmitters.push_back({1001, EmitterError::ActorUnavailable});
     tick();
     Check(Stopped(incomingId) && !StopByHandle(incoming), "emitter retirement stops the published voice once");
     End(incomingCookie); tick();

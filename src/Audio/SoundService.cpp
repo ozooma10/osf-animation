@@ -179,7 +179,16 @@ namespace OSF::Audio
 				it->second.voiceHandle = 0;
 			}
 		});
-		for (const auto id : Wwise::TickRoleEmitters()) {
+		for (const auto& [id, reason] : Wwise::TickRoleEmitters()) {
+			// Resolve pending work while the retirement reason is still known.
+			// A posted voice follows the normal interruption and end callback path.
+			for (auto& [channel, speaker] : speakers) {
+				if (speaker.pending && speaker.emitter == id) {
+					OneShotMedia::Record({ speaker.pending, reason == Wwise::EmitterError::ActorUnavailable ?
+						OneShotMedia::State::Cancelled : OneShotMedia::State::Failed });
+					speaker.pending = 0;
+				}
+			}
 			// No pending decoder may post to an unregistered object. Commit checks the
 			// same registry under this lock; already-published voices stop by playing ID.
 			for (auto& [slot, voice] : slots) {

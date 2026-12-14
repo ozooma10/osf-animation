@@ -143,7 +143,8 @@ namespace OSF::Audio
 		const auto it = speakers.find(channel);
 		if (it == speakers.end() || it->second.pending != handle) return;
 		auto& speaker = it->second;
-		OneShotMedia::Record({ handle, Wwise::RoleEmitterCurrent(speaker.emitter) ? State::Failed : State::Cancelled });
+		// Actor loss and explicit cancellation already retired their pending handle.
+		OneShotMedia::Record({ handle, State::Failed });
 		speaker.pending = 0;
 	}
 
@@ -155,25 +156,32 @@ namespace OSF::Audio
 			auto& speaker = it->second;
 			if (speaker.buffer || !speaker.file.empty()) {
 				bool queued = false;
+				auto failure = State::Failed;
 				try {
-					speaker.emitter = Wwise::PrepareVoiceEmitter(speaker.actor);
-					auto ticket = BeginPlay(0, channel, 0);
-					ticket.voice = speaker.pending;
-					ticket.gain = speaker.gain;
-					queued = speaker.emitter && ticket.sequence &&
-						EnqueueMedia(0, channel, speaker.file, speaker.emitter, 0, FileLifetime::OneShot, ticket,
-							std::move(speaker.buffer));
+					const auto emitter = Wwise::PrepareVoiceEmitter(speaker.actor);
+					if (emitter) {
+						speaker.emitter = *emitter;
+						auto ticket = BeginPlay(0, channel, 0);
+						ticket.voice = speaker.pending;
+						ticket.gain = speaker.gain;
+						queued = ticket.sequence &&
+							EnqueueMedia(0, channel, speaker.file, speaker.emitter, 0, FileLifetime::OneShot, ticket,
+								std::move(speaker.buffer));
+					} else if (emitter.error() == Wwise::EmitterError::ActorUnavailable) {
+						failure = State::Cancelled;
+					}
 				} catch (...) {
 					REX::WARN("[Audio] Voice queue failed for actor {:08X}", speaker.actor);
 				}
 				speaker.file.clear();
 				speaker.buffer.reset();
 				if (!queued) {
-					OneShotMedia::Record({ speaker.pending, speaker.emitter ? State::Failed : State::Cancelled });
+					OneShotMedia::Record({ speaker.pending, failure });
 					speaker.pending = 0;
 				}
 			} else if (speaker.pending && !Wwise::RoleEmitterCurrent(speaker.emitter)) {
-				OneShotMedia::Record({ speaker.pending, State::Cancelled });
+				// Registry eviction can also invalidate an emitter between frame ticks.
+				OneShotMedia::Record({ speaker.pending, State::Failed });
 				speaker.pending = 0;
 			}
 			if (!speaker.pending && !channels.at(channel).playingID) {

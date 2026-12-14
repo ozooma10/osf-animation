@@ -69,21 +69,22 @@ namespace OSF::Audio::Wwise
         supported = true;
     }
 
-    std::uint64_t PrepareRoleEmitter(RE::Actor* actor)
+    static EmitterResult PrepareEmitter(RE::Actor* actor)
     {
         RE::BGSAudio::AkSoundPosition position{};
-        if (!supported || !Position(actor,position)) return 0;
+        if (!Position(actor,position)) return std::unexpected(EmitterError::ActorUnavailable);
+        if (!supported) return std::unexpected(EmitterError::BackendFailure);
         const auto now = Util::MonotonicMs();
         for (auto& [id, emitter] : emitters) {
             if (emitter.actor == actor->formID && emitter.identity == actor) {
                 emitter.lastUseMs = now;
                 if (SamePosition(position, emitter.position)) return id;
-                if (RE::BGSAudio::AkSoundEngine::SetPosition(id,position) != 1) return 0;
+                if (RE::BGSAudio::AkSoundEngine::SetPosition(id,position) != 1) return std::unexpected(EmitterError::BackendFailure);
                 emitter.position = position;
                 return id;
             }
         }
-        if (!nextObject) return 0;
+        if (!nextObject) return std::unexpected(EmitterError::BackendFailure);
         if (emitters.size() >= kMaxEmitters) {
             // Unregistering stops whatever still plays on it; a stale playing ID stops harmlessly.
             const auto oldest = std::min_element(emitters.begin(), emitters.end(),
@@ -94,10 +95,10 @@ namespace OSF::Audio::Wwise
             emitters.erase(oldest);
         }
         const auto id = kNamespace | nextObject++;
-        if (registerObject(id) != 1) return 0;
+        if (registerObject(id) != 1) return std::unexpected(EmitterError::BackendFailure);
         if (RE::BGSAudio::AkSoundEngine::SetPosition(id,position) != 1) {
             unregisterObject(id);
-            return 0;
+            return std::unexpected(EmitterError::BackendFailure);
         }
         emitters.emplace(id,Emitter{actor->formID,actor,now,position});
 #ifdef OSF_ANIMATION_SMOKE
@@ -107,25 +108,31 @@ namespace OSF::Audio::Wwise
         return id;
     }
 
-    std::uint64_t PrepareVoiceEmitter(std::uint32_t actorId)
+    std::uint64_t PrepareRoleEmitter(RE::Actor* actor)
+    {
+        return PrepareEmitter(actor).value_or(0);
+    }
+
+    EmitterResult PrepareVoiceEmitter(std::uint32_t actorId)
     {
         auto* form = RE::TESForm::LookupByID(actorId);
-        return form ? PrepareRoleEmitter(form->As<RE::Actor>()) : 0;
+        return PrepareEmitter(form ? form->As<RE::Actor>() : nullptr);
     }
 
     bool RoleEmitterCurrent(std::uint64_t id) { return !id || emitters.contains(id); }
 
-    std::vector<std::uint64_t> TickRoleEmitters()
+    std::vector<RetiredEmitter> TickRoleEmitters()
     {
-        std::vector<std::uint64_t> retired;
+        std::vector<RetiredEmitter> retired;
         for (auto it = emitters.begin(); it != emitters.end();) {
             auto* form = RE::TESForm::LookupByID(it->second.actor);
             auto* actor = form ? form->As<RE::Actor>() : nullptr;
             RE::BGSAudio::AkSoundPosition position{};
             // A stationary actor sends nothing; Wwise keeps the last position.
-            if (actor != it->second.identity || !Position(actor,position) ||
+            const bool unavailable = actor != it->second.identity || !Position(actor,position);
+            if (unavailable ||
                 (!SamePosition(position, it->second.position) && RE::BGSAudio::AkSoundEngine::SetPosition(it->first,position) != 1)) {
-                retired.push_back(it->first);
+                retired.push_back({it->first, unavailable ? EmitterError::ActorUnavailable : EmitterError::BackendFailure});
                 OneShotMedia::InterruptEmitter(it->first);
                 unregisterObject(it->first);
                 it = emitters.erase(it);
