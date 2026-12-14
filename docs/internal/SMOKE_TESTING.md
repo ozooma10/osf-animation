@@ -197,7 +197,7 @@ successful replacement, continued playback after a failed replacement, explicit 
 MP3 and PCM WEM durations. All 267 accepted posts were released. Both retained one-shot
 media and the permanent cache ended at zero bytes.
 
-The [memory playback](../API.md#voice-playback-from-memory) run on the same build of
+The [memory playback](../VOICE_FROM_MEMORY.md) run on the same build of
 Starfield verified services 1.0, 1.1 and 1.2. A native caller submitted 10 seconds of
 raw PCM and immediately overwrote its buffer. The pending input count reached zero
 while 480,064 bytes of Wwise media remained in use. A malformed replacement failed

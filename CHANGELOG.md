@@ -5,7 +5,7 @@ All notable changes to OSF Animation are documented here.
 ## [2.2.0] - Unreleased
 
 - Added [player compose callbacks](docs/API.md#player-compose-callbacks) before and after native composition. Updated OSF Locomotion can share Animation's hook, including when no OSF clip is playing.
-- Added [standalone actor speech](docs/API.md#standalone-actor-speech) on `OSFVoice`. Use `PlayFile` for a fresh loose file or [`PlayFromSharedMemory`](docs/API.md#voice-playback-from-memory) for a complete WAV, MP3, FLAC or raw PCM16 clip. Speech follows the actor and temporary audio is released after the Wwise end callback.
+- Added [standalone actor speech](docs/API.md#standalone-actor-speech) on `OSFVoice`. Use `PlayFile` for a fresh loose file or [`PlayFromSharedMemory`](docs/VOICE_FROM_MEMORY.md) for a complete WAV, MP3, FLAC or raw PCM16 clip. Speech follows the actor and temporary audio is released after the Wwise end callback.
 - `OSFVoice.GetPlaybackState` and `GetDuration` track each line. `StopByHandle` targets a single turn and `StopForActor` stops standalone speech on that actor. Named states distinguish `FINISHED()`, `INTERRUPTED()` and `CANCELLED()`. [AISS example](docs/examples/aiss-voice/README.md).
 - Native engine services add file playback in 1.1, direct buffers in 1.2 and `StopVoiceByHandle` in 1.3. Existing services 1.0 clients remain supported. Papyrus callers of earlier 2.2.0 previews need to recompile against `OSFVoice.psc`.
 

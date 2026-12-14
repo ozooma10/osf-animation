@@ -1,8 +1,8 @@
 # Playing an AISS turn through OSF Animation
 
 AISS queues each NPC reply and owns the speaker, lip timing and fallback player.
-[OSF Animation 2.2.0](../../API.md#voice-playback-from-memory) copies a complete
-clip from shared memory and plays it on that actor. The
+OSF Animation 2.2.0 copies a complete clip from [shared memory](../../VOICE_FROM_MEMORY.md)
+and plays it on that actor. The
 [Papyrus helper](OSFAISSVoiceExample.psc) shows how a quest using Cassiopeia can
 talk to the AISS backend. Compile against [OSFVoice.psc](../../../dist/Scripts/Source/OSFVoice.psc)
 and install its matching PEX with the engine. Both sides need the voice integration.
