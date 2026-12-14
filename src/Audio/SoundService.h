@@ -2,6 +2,7 @@
 
 #include "Audio/WwiseBackend.h"
 #include "Audio/OneShotMedia.h"
+#include "Audio/VoiceBuffer.h"
 
 #include <cstdint>
 #include <deque>
@@ -42,6 +43,7 @@ namespace OSF::Audio
 
 		// One private channel per speaking reference. Only IDs cross the frame boundary.
 		std::int32_t PlayVoice(std::uint32_t actor, const char* file, float volume);
+		std::int32_t PlayVoiceBuffer(std::uint32_t actor, VoiceBuffer::Ptr buffer, float volume);
 		bool StopVoice(std::uint32_t actor);
 		OneShotMedia::Result QueryVoice(std::int32_t handle);
 #ifdef OSF_AUDIO_TEST
@@ -110,7 +112,8 @@ namespace OSF::Audio
 		struct Speaker {
 			std::uint32_t actor{};
 			std::int32_t pending{};
-			std::string file; // moved to the worker queue on the frame tick
+			std::string file;
+			VoiceBuffer::Ptr buffer;
 			float gain{};
 			std::uint64_t emitter{};
 		};
@@ -118,9 +121,11 @@ namespace OSF::Audio
 		static bool ValidChannelSpec(const std::string& spec, FileLifetime lifetime);
 		std::uint64_t CreateChannelLocked(bool latestPending, std::uint32_t maxAgeMs);
 		bool CloseChannelLocked(std::uint64_t channel);
+		std::int32_t QueueVoice(std::uint32_t actor, std::string file, VoiceBuffer::Ptr buffer, float volume);
 		void TickSpeakers();
-		bool EnqueueFile(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
-			std::uint64_t a_gameObject, std::uint64_t a_detectedNs, FileLifetime a_lifetime, PlayTicket ticket);
+		bool EnqueueMedia(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
+			std::uint64_t a_gameObject, std::uint64_t a_detectedNs, FileLifetime a_lifetime, PlayTicket ticket,
+			VoiceBuffer::Ptr buffer = {});
 		void FailPending(std::uint64_t channel, std::int32_t handle);
 
 		[[nodiscard]] PlayTicket BeginPlay(std::uint64_t a_slot, std::uint64_t& a_channel, std::uint64_t a_detectedNs);

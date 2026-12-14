@@ -10,7 +10,7 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010001;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010002;
 
 	enum VoiceState : std::int32_t {
 		VoiceCancelled = -2, VoiceFailed = -1, VoiceUnknown = 0, VoicePending = 1,
@@ -280,11 +280,20 @@ namespace OSF::API
 		std::int32_t (*GetVoiceState)(std::int32_t handle);
 		float (*GetVoiceDuration)(std::int32_t handle); // Any thread. Seconds, -1 if unavailable.
 		bool (*StopVoice)(RE::Actor* actor); // Game thread. Stops this actor's line and cancels pending work.
+
+		// Services 1.2. Game thread. Copies one complete clip (1 byte to 16 MiB)
+		// before returning. Pass 0,0 for encoded WAV/MP3/FLAC, or rate (8000..96000)
+		// and channels (1 or 2) for interleaved signed 16-bit little-endian PCM.
+		// Same handle, volume, replacement and stop rules as PlayVoice.
+		std::int32_t (*PlayVoiceFromMemory)(RE::Actor* actor, const void* data, std::uint32_t byteCount,
+			float volume, std::uint32_t sampleRate, std::uint32_t channels);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
 	{
-		return version == 0x00010000 ? offsetof(OSFEngineAPI, PlayVoice) : sizeof(OSFEngineAPI);
+		if (version == 0x00010000) return offsetof(OSFEngineAPI, PlayVoice);
+		if (version == 0x00010001) return offsetof(OSFEngineAPI, PlayVoiceFromMemory);
+		return sizeof(OSFEngineAPI);
 	}
 
 	inline const OSFEngineAPI* RequestEngineAPI(std::uint32_t version = kOSFEngineAPIVersion) noexcept

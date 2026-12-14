@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
-#include <vector>
 
 namespace OSF::Audio
 {
@@ -29,15 +28,12 @@ namespace OSF::Audio
 		return a_channels | (1u << 8) | (speakerMask << 12);
 	}
 
-	// Not aligned; the caller copies into a 16-byte-aligned buffer for the AK post.
-	inline std::vector<std::uint8_t> BuildPcmWemBytes(const std::int16_t* a_pcm, std::size_t a_frames,
-	                                                  std::uint32_t a_channels, std::uint32_t a_sampleRate)
-	{
-		const std::uint32_t dataBytes =
-			static_cast<std::uint32_t>(a_frames * a_channels * sizeof(std::int16_t));
-		const std::uint32_t totalSize = 64u + dataBytes;
+	inline constexpr std::uint32_t kPcmWemHeaderBytes = 64;
 
-		std::vector<std::uint8_t> out(totalSize);
+	// Write directly into the final aligned Wwise allocation.
+	inline void WritePcmWemHeader(std::span<std::uint8_t, kPcmWemHeaderBytes> out, std::uint32_t dataBytes,
+		std::uint32_t a_channels, std::uint32_t a_sampleRate)
+	{
 		std::size_t at = 0;
 		const auto putBytes = [&](const void* a_src, std::size_t a_n) {
 			std::memcpy(out.data() + at, a_src, a_n);
@@ -47,7 +43,7 @@ namespace OSF::Audio
 		const auto putU32 = [&](std::uint32_t a_v) { putBytes(&a_v, 4); };
 
 		putBytes("RIFF", 4);
-		putU32(totalSize - 8u);  // RIFF chunk size = file size - 8
+		putU32(kPcmWemHeaderBytes + dataBytes - 8u);
 		putBytes("WAVE", 4);
 
 		putBytes("fmt ", 4);
@@ -68,10 +64,5 @@ namespace OSF::Audio
 
 		putBytes("data", 4);
 		putU32(dataBytes);
-		if (dataBytes != 0) {
-			putBytes(a_pcm, dataBytes);
-		}
-
-		return out;
 	}
 }

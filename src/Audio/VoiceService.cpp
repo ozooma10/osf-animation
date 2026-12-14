@@ -17,6 +17,26 @@ namespace OSF::Audio
 		} catch (...) { return 0; }
 	}
 
+	std::int32_t VoiceService::PlayMemory(RE::Actor* actor, const void* data, std::uint32_t bytes, float volume,
+		std::uint32_t sampleRate, std::uint32_t channels) noexcept
+	{
+		try {
+			if (!actor) return 0;
+			return SoundService::GetSingleton().PlayVoiceBuffer(actor->GetFormID(),
+				VoiceBuffer::Copy(data, bytes, sampleRate, channels), volume);
+		} catch (...) { return 0; }
+	}
+
+	std::int32_t VoiceService::PlayShared(RE::Actor* actor, const char* token, std::uint32_t bytes, float volume,
+		std::uint32_t sampleRate, std::uint32_t channels) noexcept
+	{
+		try {
+			if (!actor || !token) return 0;
+			return SoundService::GetSingleton().PlayVoiceBuffer(actor->GetFormID(),
+				VoiceBuffer::CopyShared(token, bytes, sampleRate, channels), volume);
+		} catch (...) { return 0; }
+	}
+
 	bool VoiceService::Stop(RE::Actor* actor) noexcept
 	{
 		try {
@@ -46,7 +66,17 @@ namespace OSF::Audio
 			REX::WARN("[Audio] PlayVoice requires a supported Data-relative file");
 			return 0;
 		}
+		return QueueVoice(actor, std::move(path), {}, volume);
+	}
 
+	std::int32_t SoundService::PlayVoiceBuffer(std::uint32_t actor, VoiceBuffer::Ptr buffer, float volume)
+	{
+		if (!actor || !buffer) return 0;
+		return QueueVoice(actor, {}, std::move(buffer), volume);
+	}
+
+	std::int32_t SoundService::QueueVoice(std::uint32_t actor, std::string path, VoiceBuffer::Ptr buffer, float volume)
+	{
 		std::lock_guard guard(lock);
 		// Process-local positive Papyrus integers. Vary the initial value across launches.
 		if (!nextVoice) nextVoice = 1u + static_cast<std::uint32_t>(Util::MonotonicNs() & 0x3fffffffu);
@@ -70,6 +100,7 @@ namespace OSF::Audio
 		OneShotMedia::Record({ speaker.pending, State::Cancelled });
 		speaker.pending = static_cast<std::int32_t>(nextVoice++);
 		speaker.file = std::move(path);
+		speaker.buffer = std::move(buffer);
 		speaker.gain = std::isnan(volume) ? 1.0f : std::clamp(volume, 0.0f, 1.0f);
 		speaker.emitter = 0;
 		return speaker.pending;
@@ -115,7 +146,7 @@ namespace OSF::Audio
 		for (auto it = speakers.begin(); it != speakers.end();) {
 			auto channel = it->first;
 			auto& speaker = it->second;
-			if (!speaker.file.empty()) {
+			if (speaker.buffer || !speaker.file.empty()) {
 				bool queued = false;
 				try {
 					speaker.emitter = Wwise::PrepareVoiceEmitter(speaker.actor);
@@ -123,11 +154,13 @@ namespace OSF::Audio
 					ticket.voice = speaker.pending;
 					ticket.gain = speaker.gain;
 					queued = speaker.emitter && ticket.sequence &&
-						EnqueueFile(0, channel, speaker.file, speaker.emitter, 0, FileLifetime::OneShot, ticket);
+						EnqueueMedia(0, channel, speaker.file, speaker.emitter, 0, FileLifetime::OneShot, ticket,
+							std::move(speaker.buffer));
 				} catch (...) {
 					REX::WARN("[Audio] Voice queue failed for actor {:08X}", speaker.actor);
 				}
 				speaker.file.clear();
+				speaker.buffer.reset();
 				if (!queued) {
 					OneShotMedia::Record({ speaker.pending, speaker.emitter ? State::Failed : State::Cancelled });
 					speaker.pending = 0;

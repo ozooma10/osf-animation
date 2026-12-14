@@ -135,6 +135,7 @@ namespace OSF::Audio
 						REX::ERROR("[Audio] background audio job failed with an unknown exception");
 					}
 #ifdef OSF_AUDIO_TEST
+					job.run = {}; // Release captured inputs before publishing idle to tests.
 					{ std::lock_guard l{ _mutex }; --_pending; }
 					_idle.notify_all();
 #endif
@@ -398,14 +399,15 @@ namespace OSF::Audio
 			return Commit(a_slot, a_channel, ticket, a_dataRelPath, a_gameObject, [&] { return Wwise::PostEvent(*eventID, a_gameObject); });
 		}
 
-		return EnqueueFile(a_slot, a_channel, a_dataRelPath, a_gameObject, a_detectedNs, a_lifetime, ticket);
+		return EnqueueMedia(a_slot, a_channel, a_dataRelPath, a_gameObject, a_detectedNs, a_lifetime, ticket);
 	}
 
 	// Caller holds the service lock through enqueue and publication of the coalescing sequence.
-	bool SoundService::EnqueueFile(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
-		std::uint64_t a_gameObject, [[maybe_unused]] std::uint64_t a_detectedNs, FileLifetime a_lifetime, PlayTicket ticket)
+	bool SoundService::EnqueueMedia(std::uint64_t a_slot, std::uint64_t a_channel, const std::string& a_dataRelPath,
+		std::uint64_t a_gameObject, [[maybe_unused]] std::uint64_t a_detectedNs, FileLifetime a_lifetime, PlayTicket ticket,
+		VoiceBuffer::Ptr buffer)
 	{
-		const auto rel = (std::filesystem::path("Data") / a_dataRelPath).make_preferred().wstring();
+		const auto rel = buffer ? std::wstring{} : (std::filesystem::path("Data") / a_dataRelPath).make_preferred().wstring();
 #ifdef OSF_ANIMATION_SMOKE
 		const auto d3 = Testing::D3AudioProbe::CaptureAudio(a_dataRelPath, a_slot);
 		if (a_channel) Testing::D3AudioProbe::Point(d3, "channel", a_channel);
@@ -423,7 +425,8 @@ namespace OSF::Audio
 		const auto key = a_channel && channels.at(a_channel).latestPending ? a_channel : 0;
 		const bool queued = AudioWorker::GetSingleton().Enqueue(
 			{a_channel, key,
-			[this, ticket, a_slot, a_channel, a_gameObject, a_lifetime, rel, path = a_dataRelPath
+			[this, ticket, a_slot, a_channel, a_gameObject, a_lifetime, rel,
+				path = a_dataRelPath.empty() ? std::string("voice buffer") : a_dataRelPath, input = std::move(buffer)
 #ifdef OSF_ANIMATION_SMOKE
 			, d3
 #endif
@@ -439,7 +442,8 @@ namespace OSF::Audio
 				}
 				if (a_lifetime == FileLifetime::OneShot) {
 					try {
-						auto owned = OSF_PROFILE_CALL("Audio.Job.Prepare", Wwise::PrepareUncachedFile(rel, ticket.gain));
+						auto owned = OSF_PROFILE_CALL("Audio.Job.Prepare", input ?
+							Wwise::PrepareVoiceBuffer(*input, ticket.gain) : Wwise::PrepareUncachedFile(rel, ticket.gain));
 						if (!owned.data) {
 							REX::WARN("[Audio] Temporary media preparation failed '{}'", path);
 						} else {

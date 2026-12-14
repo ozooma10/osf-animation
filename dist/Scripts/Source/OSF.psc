@@ -157,6 +157,12 @@ bool Function OpenBrowser() Global Native
 ; One line per actor. New requests supersede pending lines. Volume 0..1, ignored for raw WEM.
 int Function PlayVoice(Actor akActor, string asFile, float afVolume = 1.0) Global Native
 
+; Copy one complete clip (up to 16 MiB) from Local\OSFVoice_<token> before returning.
+; Pass just the token (1-64 lowercase ASCII letters, digits, _ or -) and the exact byte count.
+; WAV/MP3/FLAC use the defaults. Raw interleaved signed PCM16 LE needs Hz and 1 or 2 channels.
+; Returns the same kind of handle as PlayVoice. A zero result means refusal.
+int Function PlayVoiceFromMemory(Actor akActor, string asToken, int aiBytes, float afVolume = 1.0, int aiSampleRate = 0, int aiChannels = 0) Global Native
+
 ; -2 cancelled before posting, -1 failed, 0 unknown, 1 pending, 2 playing, 3 ended (including stops).
 ; Keep the file unchanged while pending. Only the last 256 terminal outcomes are retained.
 int Function GetVoiceState(int aiVoice) Global Native

@@ -134,10 +134,11 @@ target("osf-sound-registry-test")
     set_default(false)
     add_tests("default")
     add_deps("commonlibsf")
-    add_packages("nlohmann_json")
+    add_packages("nlohmann_json", "miniaudio")
     add_defines("OSF_AUDIO_TEST")
     add_files("../src/Registry/SoundRegistry.cpp", "../src/Util/RegistryFileReader.cpp", "../src/Audio/SoundService.cpp",
-              "../src/Audio/OneShotMedia.cpp", "../src/Audio/VoiceService.cpp", "SoundRegistryTest.cpp", "SoundServiceTest.cpp")
+              "../src/Audio/OneShotMedia.cpp", "../src/Audio/VoiceService.cpp", "../src/Audio/VoiceBuffer.cpp",
+              "../src/Audio/VoiceDecoder.cpp", "SoundRegistryTest.cpp", "SoundServiceTest.cpp", "VoiceBufferTest.cpp")
     add_includedirs("../src")
     set_pcxxheader("../src/pch.h")
     set_rundir("fixtures")

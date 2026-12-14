@@ -337,6 +337,14 @@ namespace OSF::Papyrus
 			return Audio::VoiceService::Play(actor, file.c_str(), volume);
 		}
 
+		std::int32_t PlayVoiceFromMemory(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString token,
+			std::int32_t bytes, float volume, std::int32_t sampleRate, std::int32_t channels)
+		{
+			if (bytes <= 0 || sampleRate < 0 || channels < 0) return 0;
+			return Audio::VoiceService::PlayShared(actor, token.c_str(), static_cast<std::uint32_t>(bytes), volume,
+				static_cast<std::uint32_t>(sampleRate), static_cast<std::uint32_t>(channels));
+		}
+
 		std::int32_t GetVoiceState(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
 		{
 			return Audio::VoiceService::GetState(handle);
@@ -905,6 +913,7 @@ namespace OSF::Papyrus
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "OpenBrowser", &OpenBrowser, false, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "PlayVoice", &PlayVoice, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "PlayVoiceFromMemory", &PlayVoiceFromMemory, false, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceState", &GetVoiceState, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceDuration", &GetVoiceDuration, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "StopVoice", &StopVoice, false, false);

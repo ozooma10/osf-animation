@@ -3,8 +3,6 @@
 #include "Testing/D3AudioProbe.h"
 #include "Testing/D3WwiseTrace.h"
 
-#include "Audio/PcmWem.h"
-
 #include <cctype>
 #include <charconv>
 #include <condition_variable>
@@ -17,20 +15,6 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
-
-// miniaudio is used only as a decoder; device I/O is compiled out. Not /Wall-clean.
-#pragma warning(push, 0)
-#define MINIAUDIO_IMPLEMENTATION
-#define MA_NO_ENCODING
-#define MA_NO_GENERATION
-#define MA_NO_DEVICE_IO
-#include <miniaudio.h>
-#pragma warning(pop)
-
-// A miniaudio platform header defines ERROR, which breaks REX::ERROR.
-#ifdef ERROR
-#undef ERROR
-#endif
 
 namespace OSF::Audio::Wwise
 {
@@ -58,7 +42,6 @@ namespace OSF::Audio::Wwise
 		// AK reads pInMemory zero-copy for the whole playback, so cached buffers are never freed.
 		using MediaBuffer = PreparedMedia;
 
-		constexpr std::size_t kMaxMediaBytes = 64u << 20;       // per clip
 		constexpr std::size_t kMaxMediaCacheBytes = 256u << 20;  // aggregate, process lifetime
 		constexpr std::size_t kMaxMediaCacheEntries = 4096;
 
@@ -138,74 +121,6 @@ namespace OSF::Audio::Wwise
 				c = static_cast<wchar_t>(std::towlower(c));
 			}
 			return ext;
-		}
-
-		// Layout in Audio/PcmWem.h; copied into a 16-byte-aligned buffer.
-		MediaBuffer BuildPcmWem(const std::int16_t* a_pcm, std::size_t a_frames, std::uint32_t a_channels, std::uint32_t a_sampleRate)
-		{
-			const std::vector<std::uint8_t> bytes = OSF::Audio::BuildPcmWemBytes(a_pcm, a_frames, a_channels, a_sampleRate);
-			auto* buf = static_cast<std::uint8_t*>(_aligned_malloc(bytes.size(), 16));
-			if (buf == nullptr) {
-				return {};
-			}
-			std::memcpy(buf, bytes.data(), bytes.size());
-			return MediaBuffer{ buf, static_cast<std::uint32_t>(bytes.size()), RE::BGSAudio::AkCodecID::kPCM };
-		}
-
-		// Empty on decode failure; the cue is skipped.
-		MediaBuffer DecodeToPcmWem(const std::wstring& a_path, float gain = 1.0f, float* seconds = nullptr)
-		{
-			ma_decoder_config cfg = ma_decoder_config_init(ma_format_s16, 0, 0);
-			ma_decoder decoder;
-			if (ma_decoder_init_file_w(a_path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
-				REX::DEBUG("[Audio] cannot decode '{}'", std::filesystem::path(a_path).string());
-				return {};
-			}
-
-			std::uint32_t channels = decoder.outputChannels;
-			// Only mono/stereo AkChannelConfig masks are RE-proven; re-open forcing a stereo downmix.
-			if (channels > 2) {
-				ma_decoder_uninit(&decoder);
-				cfg = ma_decoder_config_init(ma_format_s16, 2, 0);
-				if (ma_decoder_init_file_w(a_path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
-					REX::DEBUG("[Audio] cannot re-open '{}' for stereo downmix",
-						std::filesystem::path(a_path).string());
-					return {};
-				}
-				channels = decoder.outputChannels;
-			}
-			// Close the file even on allocation failure while growing the decode buffers.
-			const std::unique_ptr<ma_decoder, decltype(&ma_decoder_uninit)> cleanup(&decoder, ma_decoder_uninit);
-			const std::uint32_t sampleRate = decoder.outputSampleRate;
-
-			// Chunked: mp3/vorbis report only an estimated length.
-			std::vector<std::int16_t> pcm;
-			constexpr std::size_t kFramesPerRead = 4096;
-			std::vector<std::int16_t> chunk(kFramesPerRead * channels);
-			for (;;) {
-				ma_uint64 got = 0;
-				const ma_result r = ma_decoder_read_pcm_frames(&decoder, chunk.data(), kFramesPerRead, &got);
-				if (got != 0) {
-					pcm.insert(pcm.end(), chunk.begin(),
-						chunk.begin() + static_cast<std::ptrdiff_t>(got * channels));
-				}
-				if (pcm.size() * sizeof(std::int16_t) > kMaxMediaBytes) {
-					REX::DEBUG("[Audio] decoded '{}' exceeds {} bytes — aborting",
-						std::filesystem::path(a_path).string(), kMaxMediaBytes);
-					return {};
-				}
-				if (r != MA_SUCCESS || got < kFramesPerRead) {
-					break;
-				}
-			}
-			if (pcm.empty()) {
-				REX::DEBUG("[Audio] '{}' decoded to 0 frames", std::filesystem::path(a_path).string());
-				return {};
-			}
-			ApplyVoiceGain(pcm, gain);
-			const auto frames = pcm.size() / channels;
-			if (seconds && sampleRate) *seconds = static_cast<float>(frames) / static_cast<float>(sampleRate);
-			return BuildPcmWem(pcm.data(), frames, channels, sampleRate);
 		}
 
 		MediaBuffer LoadMedia(const std::wstring& a_path)

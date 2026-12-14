@@ -135,13 +135,16 @@ namespace OSF::Audio::Wwise
 void TestSoundService()
 {
     using namespace OSF::API;
-    constexpr auto oldSize = sizeof(OSFEngineAPI) - 4 * sizeof(void*);
-    Check(kOSFEngineAPIVersion == 0x00010001u && EngineRequiredSize(0x10000) == oldSize &&
+    constexpr auto fileSize = sizeof(OSFEngineAPI) - sizeof(void*);
+    constexpr auto oldSize = fileSize - 4 * sizeof(void*);
+    Check(kOSFEngineAPIVersion == 0x00010002u && EngineRequiredSize(0x10000) == oldSize &&
         EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10000)) &&
         !EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize - 1, EngineRequiredSize(0x10000)) &&
         !EngineTableSupported(0x10001, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10001)) &&
-        !EngineRequestSupported(0x10001, 0x10000) && !EngineRequestSupported(0x10002, kOSFEngineAPIVersion),
-        "services 1.1 appends four entries while retaining the entire 1.0 prefix");
+        EngineRequiredSize(0x10001) == fileSize && EngineTableSupported(0x10001, 0x10001, fileSize, EngineRequiredSize(0x10001)) &&
+        !EngineTableSupported(0x10002, kOSFEngineAPIVersion, fileSize, EngineRequiredSize(0x10002)) &&
+        !EngineRequestSupported(0x10002, 0x10001) && !EngineRequestSupported(0x10003, kOSFEngineAPIVersion),
+        "services 1.2 appends memory playback and retains the entire 1.0 and 1.1 prefixes");
     {
         OSF::Testing::D3QualificationState::CpuWindow window;
         Check(!window.Started() && !window.Snapshot(), "D3 CPU baseline is unavailable until the render thread is known");
@@ -589,6 +592,60 @@ void TestSoundService()
     for (std::uint32_t i = 1; i <= 64; ++i) Check(service.PlayVoice(i,"a.wav",1) > 0, "bounded speaker admission");
     Check(service.PlayVoice(65,"excess.wav",1) == 0, "speaker cap refuses excess requests");
     service.StopAll();
+
+    using OSF::Audio::VoiceBuffer;
+    std::array<std::int16_t, 2400> raw{};
+    const auto submit = [&](std::uint32_t actor) {
+        return service.PlayVoiceBuffer(actor, VoiceBuffer::Copy(raw.data(), sizeof(raw), 24000, 1), 1);
+    };
+    Check(!OSF::Audio::VoiceService::PlayMemory(nullptr,raw.data(),sizeof(raw),1,24000,1) &&
+        !service.PlayVoiceBuffer(1,{},1) && !submit(0) && !VoiceBuffer::PendingBytes(), "invalid memory submission refused");
+    const auto superseded = submit(1);
+    const auto fromFile = service.PlayVoice(1,"file.wav",1);
+    Check(GetState(superseded) == VoiceCancelled && !VoiceBuffer::PendingBytes(), "file supersedes staged buffer");
+    service.TickRoleEmitters();
+    Check(service.WaitIdleForTest() && GetState(fromFile) == VoicePlaying, "file playing before buffer replacement");
+    const auto fileId = Last();
+    const auto fileCookie = cookies.back();
+    const auto bad = service.PlayVoiceBuffer(1, VoiceBuffer::Copy(raw.data(), 8, 0, 0), 1);
+    service.TickRoleEmitters();
+    Check(service.WaitIdleForTest() && GetState(bad) == VoiceFailed && !Stopped(fileId) && !VoiceBuffer::PendingBytes(),
+        "undecodable input preserves the playing file and releases its snapshot");
+    const auto fileReads = prepareCount;
+    const auto fromMemory = submit(1);
+    Check(GetState(fromMemory) == VoicePending && VoiceBuffer::PendingBytes() == sizeof(raw), "snapshot held until frame");
+    service.TickRoleEmitters();
+    Check(service.WaitIdleForTest() && GetState(fromMemory) == VoicePlaying && GetDuration(fromMemory) == 0.1f &&
+        Stopped(fileId) && !VoiceBuffer::PendingBytes() && prepareCount == fileReads, "memory replaces file without file preparation");
+    End(fileCookie); service.TickRoleEmitters();
+    Check(retained(1,64 + sizeof(raw)) && service.StopVoice(1) && retained(1,64 + sizeof(raw)),
+        "input released while posted media survives stop");
+    End(cookies.back()); service.TickRoleEmitters();
+    Check(retained(0,0) && GetState(fromMemory) == VoiceFinished, "posted memory held only until Wwise end");
+    const auto gone = submit(999);
+    service.TickRoleEmitters();
+    Check(GetState(gone) == VoiceCancelled && !VoiceBuffer::PendingBytes(), "missing speaker drops input");
+
+    // Hold both workers so that coalescing and revocation act on actual queued memory jobs.
+    Arm();
+    service.PlayVoice(1,"gate.wav",1); service.PlayVoice(2,"gate.wav",1);
+    service.TickRoleEmitters(); AwaitPreparations(2);
+    before = Posts();
+    const auto queuedBuffer = submit(3);
+    service.TickRoleEmitters();
+    const auto coalesced = submit(3);
+    service.TickRoleEmitters();
+    Check(GetState(queuedBuffer) == VoiceCancelled && VoiceBuffer::PendingBytes() == sizeof(raw),
+        "coalescing drops only the older snapshot");
+    Check(service.StopVoice(3) && GetState(coalesced) == VoiceCancelled && !VoiceBuffer::PendingBytes(),
+        "stop removes a queued snapshot");
+    const auto queuedBeforeReset = submit(3);
+    service.TickRoleEmitters();
+    const auto stagedBeforeReset = submit(4);
+    service.StopAll(); Release();
+    Check(service.WaitIdleForTest() && GetState(queuedBeforeReset) == VoiceCancelled &&
+        GetState(stagedBeforeReset) == VoiceCancelled && Posts() == before && !VoiceBuffer::PendingBytes(),
+        "world reset releases staged and queued snapshots without posting");
 
     std::vector<std::uint64_t> handles;
     for (std::size_t i = 0; i < 4096; ++i) handles.push_back(service.CreateChannel());

@@ -3,6 +3,8 @@
 #include <malloc.h>
 #include <memory>
 
+namespace OSF::Audio { class VoiceBuffer; }
+
 // Posts through the game's statically linked Wwise (RE::BGSAudio::AkSoundEngine), so the game mix applies.
 
 namespace OSF::Audio::Wwise
@@ -42,7 +44,10 @@ namespace OSF::Audio::Wwise
 
 		PreparedMedia View() const noexcept { return { data.get(), size, codec }; }
 	};
+	inline constexpr std::size_t kMaxMediaBytes = 64u << 20;
+	PreparedMedia DecodeToPcmWem(const std::wstring& path, float gain = 1.0f, float* seconds = nullptr);
 	OwnedMedia PrepareUncachedFile(const std::wstring& a_path, float a_gain = 1.0f);
+	OwnedMedia PrepareVoiceBuffer(const VoiceBuffer& source, float gain);
 	// No file I/O or decoding. The caller serializes its final validity check and this commit.
 	std::uint32_t PostPreparedFile(const PreparedMedia& a_media, std::uint64_t a_gameObject = 0,
 		void* a_oneShotCookie = nullptr);
