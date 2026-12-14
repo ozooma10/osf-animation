@@ -1,4 +1,5 @@
 #include "GraphManager.h"
+#include "API/ComposeRegistry.h"
 #include "API/ContactLandmarkResolver.h"
 #include "API/OSFPlaybackQuery.h"
 #include "Animation/AnimationHooks.h"
@@ -16,6 +17,34 @@
 #include <cmath>
 #include <cstddef>
 #include <spdlog/spdlog.h>
+
+namespace
+{
+	OSF::Compose::DriverSlot g_locomotion;
+	std::atomic<const RE::BGSModelNode*> g_playerModel{};
+
+	// Reject foreign models without acquiring the player's loadedData lock on
+	// every skeleton in the world. A cache hit is only a hint, verified below.
+	const RE::BGSModelNode* PlayerModel(RE::PlayerCharacter* player)
+	{
+		auto root = OSF::Util::ResolveActor3D(player);
+		auto* fade = OSF::Util::GetAsFadeNode(root.get());
+		return fade ? fade->bgsModelNode.get() : nullptr;
+	}
+}
+
+extern "C" __declspec(dllexport) const OSF::API::ComposeAPIv1* __cdecl OSF_RequestComposeAPI(std::uint32_t version)
+{
+	return OSF::Animation::Hooks::Installed() ? OSF::Compose::LocalAPI(version) : nullptr;
+}
+
+extern "C" __declspec(dllexport) const OSF::API::ComposeAPIv1* __cdecl OSF_AttachLocomotionV1(OSF::Compose::Driver driver)
+{
+	auto* api = OSF_RequestComposeAPI(OSF::API::kComposeVersion);
+	if (!api || !g_locomotion.AttachOnce(driver)) return nullptr;
+	REX::INFO("[Anim] Shared BGSModelNode::Update owner: Animation, Locomotion driver attached");
+	return api;
+}
 
 namespace OSF::Animation
 {
@@ -803,6 +832,7 @@ namespace OSF::Animation
 
 	void GraphManager::StopAll(const char* a_reason)
 	{
+		g_playerModel.store(nullptr, std::memory_order_release);
 		// Copy first so a clear callback may unregister itself without re-entering _sinkLock.
 		std::vector<PlaybackClearHandler> clearHandlers;
 		{
@@ -1322,6 +1352,9 @@ namespace OSF::Animation
 
 	void GraphManager::MaintenanceTick()
 	{
+		if (Compose::LocalRegistry().Listening()) {
+			g_playerModel.store(PlayerModel(RE::PlayerCharacter::GetSingleton()), std::memory_order_release);
+		}
 		const auto activeActors = graphCount.load(std::memory_order_relaxed);
 		OSF_PROFILE_GAUGE("Anim.Maint.ActiveActors", activeActors);
 		if (activeActors == 0) {
@@ -1533,6 +1566,16 @@ namespace OSF::Animation
 	uint64_t GraphManager::Hook_ModelNodeUpdate(
 		RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 	{
+		return Compose::Run(g_locomotion.Get(), a_this, a_parentTransform, a_updateData, a_outputTransform,
+			[&](const Compose::FinalLayer* layer) {
+				return ComposeModel(a_this, a_parentTransform, a_updateData, a_outputTransform, layer);
+			});
+	}
+
+	uint64_t GraphManager::ComposeModel(
+		RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform,
+		const Compose::FinalLayer* a_finalLayer)
+	{
 		std::shared_ptr<Graph> contactGraph;
 		RE::TESObjectREFR* contactOwner = nullptr;
 		Graph::ComposeContactState contactState;
@@ -1629,7 +1672,19 @@ namespace OSF::Animation
 			}
 		}
 
-		const auto result = Hooks::CallOriginalModelNodeUpdate(a_this, a_parentTransform, a_updateData, a_outputTransform);
+		// This is deliberately outside the graph-count gate and both locks.
+		// Locomotion already verified its player's live root. Standalone Animation
+		// also needs to drive subscribers when there is no clip or graph at all.
+		auto& registry = Compose::LocalRegistry();
+		RE::PlayerCharacter* player = nullptr;
+		if (!a_finalLayer && registry.Listening() && a_this &&
+			a_this == g_playerModel.load(std::memory_order_acquire)) {
+			auto* candidate = RE::PlayerCharacter::GetSingleton();
+			if (PlayerModel(candidate) == a_this) player = candidate;
+		}
+		const auto result = registry.Compose(a_this, player, a_parentTransform, a_finalLayer, [&] {
+			return Hooks::CallOriginalModelNodeUpdate(a_this, a_parentTransform, a_updateData, a_outputTransform);
+		});
 		if (contactGraph) {
 			auto& gm = GetSingleton();
 			std::shared_lock mapLock(gm.stateLock);

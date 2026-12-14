@@ -7,6 +7,7 @@ Key Features:
 - Synced multi-actor AF/GLTF/GLB playback
 - Engine-native Wwise loose-file audio playback
 - [Standalone actor speech](docs/API.md#standalone-actor-speech) from files or [memory](docs/API.md#voice-playback-from-memory) through Papyrus or C++ in the 2.2.0 development build
+- [Native player compose callbacks](docs/API.md#player-compose-callbacks) with optional OSF Locomotion hook sharing in the 2.2.0 development build
 - Actor anchoring/pinning in the world
 - Player-control and camera locks
 - Optional full-screen fade effects

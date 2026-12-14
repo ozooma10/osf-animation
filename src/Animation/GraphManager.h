@@ -10,6 +10,8 @@
 #include <functional>
 #include <type_traits>
 
+namespace OSF::Compose { struct FinalLayer; }
+
 namespace OSF::Animation
 {
 	class PreparedPlayback;
@@ -222,6 +224,9 @@ namespace OSF::Animation
 		// the original lands in the same compose, and it keeps running for AI-frozen actors.
 		static uint64_t Hook_ModelNodeUpdate(
 			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform);
+		static uint64_t ComposeModel(
+			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform,
+			const Compose::FinalLayer* a_finalLayer);
 
 		// BSFadeNode::Update / UpdateSelected (vfuncs 73 / 74): stamps 1P NiNode skeletons (which lack a
 		// BGSModelNode) right before NiNode::Update composes world transforms.

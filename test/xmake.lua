@@ -54,6 +54,13 @@ target("osf-native-scene-event-test")
     add_includedirs("../src")
     set_pcxxheader("../src/pch.h")
 
+target("osf-compose-test")
+    set_kind("binary")
+    set_default(false)
+    add_tests("default")
+    add_files("ComposeTest.cpp")
+    add_includedirs("../src")
+
 target("osf-hook-teardown-test")
     set_kind("binary")
     set_default(false)
