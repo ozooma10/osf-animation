@@ -29,7 +29,8 @@ Function ProbeVoice(string token, int lengthBytes, bool raw) Global
     endwhile
     int observed = OSF.GetVoiceState(handle)
     float seconds = OSF.GetVoiceDuration(handle)
-    bool stopped = OSF.StopVoice(player)
+    bool stopped = OSF.StopVoiceByHandle(handle)
+    refused = refused && !OSF.StopVoiceByHandle(handle) && !OSF.StopVoiceByHandle(0)
     tries = 0
     while OSF.GetVoiceState(handle) == 2 && tries < 80
         Utility.Wait(0.05)

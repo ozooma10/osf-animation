@@ -75,22 +75,31 @@ function Wait-OneShot([long]$Posted, [int]$Live, [int]$Seconds = 6) {
 
 function Test-VoiceAPI {
     $cancel = Invoke-AnimationCommand 'voice' 'cancel'
-    Assert-Test ($cancel.version -eq 0x10002 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.2 cancelled before posting' $cancel
+    Assert-Test ($cancel.version -eq 0x10003 -and $cancel.handle -gt 0 -and $cancel.state -eq -2) 'Services 1.3 cancelled before posting' $cancel
     $start = Invoke-AnimationCommand 'voice' 'play'
     Assert-Test ($start.handle -gt 0 -and $start.state -eq 1 -and $start.seconds -eq -1) 'Native voice starts pending' $start
     $first = Wait-Observed 'Native voice playing' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq 2 }
     Assert-Test ($first.seconds -eq 20) 'Decoded WAV duration available' $first
     $null = Invoke-AnimationCommand 'voice' 'play'
     $second = Wait-Observed 'Standalone voice replaced' { Invoke-AnimationCommand 'voice' 'status' } {
-        param($s) $s.state -eq 2 -and $s.previous -eq 3
+        param($s) $s.state -eq 2 -and $s.previous -eq 4
     }
     Assert-Test ($second.handle -ne $first.handle -and $second.seconds -eq 20) 'Replacement uses a fresh handle' $second
+    $stale = Invoke-AnimationCommand 'voice' 'stop-stale'
+    Assert-Test ($stale.handle -eq $second.handle -and $stale.state -eq 2) 'Stale handle cannot stop replacement' $stale
+    $kept = Invoke-AnimationCommand 'voice' 'cancel-incoming'
+    Assert-Test ($kept.handle -eq $second.handle -and $kept.state -eq 2) 'Cancelling pending line preserves current speech' $kept
+    $null = Invoke-AnimationCommand 'voice' 'stop-outgoing'
+    $next = Wait-Observed 'Pending line survived targeted stop' { Invoke-AnimationCommand 'voice' 'status' } {
+        param($s) $s.state -eq 2 -and $s.previous -eq 4
+    }
+    Assert-Test ($next.handle -ne $kept.handle -and $next.seconds -eq 20) 'Stopping current speech preserves incoming line' $next
     $null = Invoke-AnimationCommand 'voice' 'missing'
     $failed = Wait-Observed 'Unreadable line failed' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $s.state -eq -1 }
     Assert-Test ($failed.previous -eq 2) 'Failed replacement preserves current speech' $failed
     $null = Invoke-AnimationCommand 'voice' 'stop'
     $null = Wait-Observed 'Native stop completed' { Invoke-AnimationCommand 'voice' 'status' } {
-        param($s) $s.previous -eq 3 -and !$s.bytes
+        param($s) $s.previous -eq 4 -and !$s.bytes
     }
     foreach ($format in 'mp3','wem') {
         $null = Invoke-AnimationCommand 'voice' $format
@@ -104,8 +113,8 @@ function Test-VoiceAPI {
     $response = Wait-Observed 'Papyrus reported voice test' { Invoke-AnimationCommand 'voice' 'status' } { param($s) $null -ne $s.script }
     $p = $response.script
     Assert-Test ($p.handle -gt 0 -and $p.refused -and $p.observed -eq 2 -and $p.seconds -eq 20 -and $p.stopped -and
-        $p.ended -eq 3 -and $p.nativeState -eq $p.ended -and $p.nativeDuration -eq $p.seconds) 'Papyrus and C++ agree on the same voice' $response
-    Assert-Test ($response.posted -eq ($cancel.posted + 5) -and $response.reaped -eq $response.posted -and
+        $p.ended -eq 4 -and $p.nativeState -eq $p.ended -and $p.nativeDuration -eq $p.seconds) 'Papyrus and C++ agree on targeted interruption' $response
+    Assert-Test ($response.posted -eq ($cancel.posted + 6) -and $response.reaped -eq $response.posted -and
         !$response.bytes -and $response.cachedBytes -eq $cancel.cachedBytes) 'Public API released every posted clip' $response
     $script:Run.voiceAPI = $response
 }
@@ -135,7 +144,7 @@ function Test-MemoryVoice {
     $request = Invoke-AnimationCommand 'voice' 'pcm'
     Assert-Test ($request.state -eq 1 -and $request.inputBytes -eq 480000) 'PCM copied before caller released it' $request
     $playing = Wait-Observed 'PCM replaced file' { Invoke-AnimationCommand 'voice' 'status' } {
-        param($s) $s.state -eq 2 -and $s.previous -eq 3 -and $s.bytes -eq 480064 -and !$s.inputBytes
+        param($s) $s.state -eq 2 -and $s.previous -eq 4 -and $s.bytes -eq 480064 -and !$s.inputBytes
     }
     Assert-Test ($playing.seconds -eq 10) 'Native PCM duration and ownership' $playing
     $null = Invoke-AnimationCommand 'voice' 'bad-buffer'
@@ -143,9 +152,9 @@ function Test-MemoryVoice {
         param($s) $s.state -eq -1 -and !$s.inputBytes
     }
     Assert-Test ($failed.previous -eq 2) 'Malformed replacement preserved PCM' $failed
-    $null = Invoke-AnimationCommand 'voice' 'stop'
+    $null = Invoke-AnimationCommand 'voice' 'stop-previous'
     $null = Wait-Observed 'PCM stopped' { Invoke-AnimationCommand 'voice' 'status' } {
-        param($s) $s.previous -eq 3 -and !$s.bytes
+        param($s) $s.previous -eq 4 -and !$s.bytes
     }
 
     $results = [ordered]@{native=$playing}
@@ -164,7 +173,7 @@ function Test-MemoryVoice {
         } finally { $mapping.Dispose() }
         Assert-Test ($ack.script.handle -gt 0 -and $ack.script.refused) "Papyrus accepted $format from shared memory and rejected invalid sizes" $ack
         $ended = Wait-Observed "$format finished after producer closed" { Invoke-AnimationCommand 'voice' 'status' } {
-            param($s) $s.script.nativeState -in @(-2,-1,3) -and !$s.bytes -and !$s.inputBytes
+            param($s) $s.script.nativeState -in @(-2,-1,3,4) -and !$s.bytes -and !$s.inputBytes
         }
         Assert-Test ($ended.script.nativeState -eq 3 -and [Math]::Abs($ended.script.nativeDuration - 1) -lt 0.12) "Shared $format completed with expected duration" $ended
         $results[$format] = $ended
@@ -232,29 +241,30 @@ try {
 
     $save = @(Get-ChildItem -LiteralPath $script:SaveRoot -Filter '*.sfs' -File)
     if ($save.Count -ne 1 -or $save[0].BaseName -notmatch '^[A-Za-z0-9_-]+$') { throw 'Expected one private fixture save' }
-    $null = Invoke-AnimationCommand 'one-shot' 'play'
-    $before = Wait-OneShot 259 1
+    $null = Invoke-AnimationCommand 'one-shot' 'load'
+    $before = Wait-OneShot 260 2
+    Assert-Test ($before.voiceState -eq 2) 'Standalone voice posted before save load' $before
     $null = Invoke-ConsoleCommand ('load "' + $save[0].BaseName + '"')
     $after = Wait-Observed 'Save load while playing' { Invoke-AnimationCommand 'one-shot' 'status' } {
-        param($s) $s.resets -gt $before.resets -and $s.reaped -eq 259 -and !$s.live -and !$s.bytes
+        param($s) $s.resets -gt $before.resets -and $s.reaped -eq 260 -and !$s.live -and !$s.bytes
     } 45
     $null = Wait-Observed 'Loaded gameplay' { Get-GameState } { param($s) $s.loaded -and !$s.snapshotStale } 30
-    Assert-Test (!$after.playing) 'World replacement stopped and released the active voice' $after
+    Assert-Test (!$after.playing -and $after.voiceState -eq 4) 'World replacement interrupted speech and released both clips' $after
     Write-OneShotWave (Join-Path $privateSounds 'play.wav') 6000
     $null = Invoke-AnimationCommand 'one-shot' 'play'
-    $restored = Wait-OneShot 260 0
-    Assert-Test ($restored.reaped -eq 260) 'Fresh voice after load completed naturally' $restored
+    $restored = Wait-OneShot 261 0
+    Assert-Test ($restored.reaped -eq 261) 'Fresh voice after load completed naturally' $restored
     Write-OneShotWave (Join-Path $privateSounds 'play.wav') 480000
     $null = Invoke-AnimationCommand 'one-shot' 'spawn'
     $null = Wait-Observed 'Disposable actor loaded' { Invoke-AnimationCommand 'one-shot' 'status' } { param($s) $s.peerLoaded }
     $null = Invoke-AnimationCommand 'one-shot' 'peer'
-    $speaker = Wait-OneShot 261 1
-    Assert-Test ($speaker.playing -and $speaker.emitters -gt $restored.emitters) 'Separate emitter playing on temporary actor' $speaker
+    $speaker = Wait-OneShot 263 2
+    Assert-Test ($speaker.playing -and $speaker.voiceState -eq 2 -and $speaker.emitters -gt $restored.emitters) 'Separate emitter playing on temporary actor' $speaker
     $null = Invoke-AnimationCommand 'one-shot' 'retire'
     $retired = Wait-Observed 'Actor disabled and deleted' { Invoke-AnimationCommand 'one-shot' 'status' } {
         param($s) $s.retired -and $s.emitters -eq $restored.emitters -and !$s.live -and !$s.playing
     } 10
-    Assert-Test (!$retired.bytes -and $retired.reaped -eq 261) 'Actor unload released the playing clip' $retired
+    Assert-Test (!$retired.bytes -and $retired.reaped -eq 263 -and $retired.voiceState -eq 4) 'Actor unload interrupted speech and released both clips' $retired
 
     # Same bytes, differing only in whether the filename was mapped at launch.
     $slot = Join-Path $privateSounds 'slot.mp3'
@@ -264,7 +274,7 @@ try {
     Copy-Item -LiteralPath $slot -Destination $latePath
     Assert-Test ((Get-FileHash $slot).Hash -eq (Get-FileHash $latePath).Hash) 'MP3 control files match'
     $null = Invoke-AnimationCommand 'one-shot' 'slot'
-    $mapped = Wait-OneShot 262 0
+    $mapped = Wait-OneShot 264 0
     Assert-Test ($mapped.cachedBytes -eq $baseline.cachedBytes) 'MP3 atomically replaced at a pre-mapped path completed' $mapped
     $log = Join-Path $script:Run.logs 'OSF Animation.log'
     $offset = (Get-Item -LiteralPath $log).Length
@@ -274,9 +284,9 @@ try {
         $s.failed = (Get-Item -LiteralPath $log).Length -gt $offset -and
             [bool](Select-String -LiteralPath $log -SimpleMatch "Temporary media preparation failed 'OSF/OneShot/late.mp3'" -Quiet)
         $s
-    } { param($s) $s.failed -or $s.posted -eq 263 }
-    $script:Run.lateFilePosted = $late.posted -eq 263
-    if ($script:Run.lateFilePosted) { $null = Wait-OneShot 263 0 }
+    } { param($s) $s.failed -or $s.posted -eq 265 }
+    $script:Run.lateFilePosted = $late.posted -eq 265
+    if ($script:Run.lateFilePosted) { $null = Wait-OneShot 265 0 }
     $null = Invoke-AnimationCommand 'one-shot' 'close'
     Test-VoiceAPI
     Test-MemoryVoice

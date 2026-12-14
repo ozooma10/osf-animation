@@ -86,7 +86,7 @@ namespace OSF::Testing::AnimationSmoke
 			Clock::time_point nextPoll{};
 			std::array<std::uint64_t, 8> oneShotChannels{};
 			unsigned oneShotFiles{}, worldResets{};
-			std::int32_t voiceHandle{}, previousVoice{};
+			std::int32_t voiceHandle{}, previousVoice{}, teardownVoice{};
 		};
 		State g;
 		std::atomic<bool> g_worldReset{ false };
@@ -796,9 +796,14 @@ namespace OSF::Testing::AnimationSmoke
 					throw std::runtime_error("Could not dispatch disposable actor request");
 			} else if (action == "close") {
 				for (auto& channel : channels) if (channel) audio.CloseChannel(std::exchange(channel, 0));
-			} else if (action == "play" || action == "peer" || action == "batch" || action == "slot" || action == "late") {
-				const auto emitter = audio.PrepareRoleEmitter(action == "peer" ? peer.get() : RE::PlayerCharacter::GetSingleton());
+			} else if (action == "play" || action == "load" || action == "peer" || action == "batch" || action == "slot" || action == "late") {
+				auto* actor = action == "peer" ? peer.get() : RE::PlayerCharacter::GetSingleton();
+				const auto emitter = audio.PrepareRoleEmitter(actor);
 				if (!emitter) throw std::runtime_error("One-shot fixture requires a loaded actor");
+				if (action == "load" || action == "peer") {
+					g.teardownVoice = audio.PlayVoice(actor->GetFormID(), "OSF/OneShot/play.wav", 0.5f);
+					if (!g.teardownVoice) throw std::runtime_error("Missing standalone voice for teardown");
+				}
 				const auto count = action == "batch" ? channels.size() : 1;
 				for (std::size_t i = 0; i < count; ++i) {
 					if (!channels[i]) channels[i] = audio.CreateChannel();
@@ -811,6 +816,7 @@ namespace OSF::Testing::AnimationSmoke
 			} else if (action != "status") throw std::runtime_error("Unknown one-shot action");
 			const auto stats = audio.InspectOneShots();
 			return { { "live", stats.count }, { "bytes", stats.bytes }, { "posted", stats.posted }, { "reaped", stats.reaped },
+				{ "voiceState", static_cast<std::int32_t>(audio.QueryVoice(g.teardownVoice).state) },
 				{ "playing", audio.ChannelVoiceForSmoke(channels.front()) }, { "resets", g.worldResets }, { "batchFiles", g.oneShotFiles },
 				{ "cachedBytes", Audio::Wwise::CachedBytesForSmoke() }, { "peerLoaded", loaded }, { "retired", retired },
 				{ "emitters", audio.EmittersForSmoke().size() } };
@@ -822,7 +828,7 @@ namespace OSF::Testing::AnimationSmoke
 			const auto* api = API::RequestEngineAPI();
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (!player || !api || !API::RequestEngineAPI(0x10000) || !API::RequestEngineAPI(0x10001) ||
-				!api->PlayVoice || !api->PlayVoiceFromMemory ||
+				!API::RequestEngineAPI(0x10002) || !api->PlayVoice || !api->PlayVoiceFromMemory || !api->StopVoiceByHandle ||
 				!api->StopVoice || !api->GetVoiceState || !api->GetVoiceDuration)
 				throw std::runtime_error("Missing player or public service table");
 			if (action == "papyrus") {
@@ -844,16 +850,29 @@ namespace OSF::Testing::AnimationSmoke
 					api->PlayVoiceFromMemory(player, samples.data(), 8, 1, 0, 0) :
 					api->PlayVoiceFromMemory(player, samples.data(), static_cast<std::uint32_t>(samples.size() * 2), 0.5f, 24000, 1);
 				std::ranges::fill(samples, 0);
-				if (action == "cancel-buffer") api->StopVoice(player);
+				if (action == "cancel-buffer" && (!api->StopVoiceByHandle(g.voiceHandle) || api->StopVoiceByHandle(g.voiceHandle)))
+					throw std::runtime_error("Cancel must succeed only once");
+			} else if (action == "cancel-incoming") {
+				const auto incoming = api->PlayVoice(player, "OSF/OneShot/play.wav", 0.5f);
+				if (!api->StopVoiceByHandle(incoming) || api->GetVoiceState(incoming) != API::VoiceCancelled)
+					throw std::runtime_error("Could not cancel pending replacement");
+			} else if (action == "stop-stale") {
+				if (api->StopVoiceByHandle(g.previousVoice)) throw std::runtime_error("Stale stop succeeded");
+			} else if (action == "stop-previous") {
+				if (!api->StopVoiceByHandle(g.previousVoice) || api->StopVoiceByHandle(g.previousVoice))
+					throw std::runtime_error("Targeted stop must succeed only once");
 			} else if (action == "stop") {
 				if (!api->StopVoice(player)) throw std::runtime_error("StopVoice failed");
-			} else if (action == "play" || action == "cancel" || action == "missing" || action == "mp3" || action == "wem") {
+			} else if (action == "play" || action == "stop-outgoing" || action == "cancel" || action == "missing" || action == "mp3" || action == "wem") {
 				const char* file = "OSF/OneShot/play.wav";
 				if (action == "missing") file = "OSF/OneShot/missing.wav";
 				if (action == "mp3") file = "OSF/OneShot/slot.mp3";
 				if (action == "wem") file = "OSF/OneShot/voice.wem";
 				g.previousVoice = g.voiceHandle;
 				g.voiceHandle = api->PlayVoice(player, file, 0.5f);
+				if (action == "stop-outgoing" && (!api->StopVoiceByHandle(g.previousVoice) ||
+					api->GetVoiceState(g.voiceHandle) != API::VoicePending))
+					throw std::runtime_error("Targeted stop disturbed pending replacement");
 				if (action == "cancel") api->StopVoice(player);
 			} else if (action != "status") throw std::runtime_error("Unknown voice trial action");
 			Json script;
