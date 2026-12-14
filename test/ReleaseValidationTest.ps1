@@ -136,13 +136,19 @@ try {
 
     Copy-Item "$repository/tools/verify-papyrus.py" "$scratch/tools"
     Copy-Item "$repository/src/Papyrus/OSFScript.cpp" "$scratch/src/Papyrus"
-    foreach ($name in @('OSF','OSFTypes','OSFAdvanced')) {
+    Copy-Item "$repository/src/Papyrus/OSFScript.h" "$scratch/src/Papyrus"
+    foreach ($name in @('OSF','OSFTypes','OSFAdvanced','OSFVoice')) {
         Copy-Item "$repository/dist/Scripts/Source/$name.psc" "$scratch/dist/Scripts/Source"
         Copy-Item "$repository/dist/Scripts/$name.pex" "$scratch/dist/Scripts"
         (Get-Item "$scratch/dist/Scripts/Source/$name.psc").LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
         (Get-Item "$scratch/dist/Scripts/$name.pex").LastWriteTimeUtc = [DateTime]::UtcNow
     }
     Test-ReleasePapyrus $scratch; $checks++
+    $bindings = "$scratch/src/Papyrus/OSFScript.cpp"
+    $originalBindings = Get-Content -LiteralPath $bindings -Raw
+    Set-Content -LiteralPath $bindings -Value ($originalBindings.Replace('VOICE_SCRIPT_NAME, "PlayFile"', 'SCRIPT_NAME, "PlayFile"'))
+    Reject { Test-ReleasePapyrus $scratch } 'Compiled Papyrus signature validation failed'
+    Set-Content -LiteralPath $bindings -Value $originalBindings
     (Get-Item "$scratch/dist/Scripts/Source/OSF.psc").LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1)
     Reject { Test-ReleasePapyrus $scratch } 'newer than its PEX'
     (Get-Item "$scratch/dist/Scripts/Source/OSF.psc").LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)

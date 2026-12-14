@@ -53,27 +53,27 @@ Int Function Submit(String wire, String dispatchId, String sessionId, String req
         Return -4
     EndIf
     If !speaker || speaker.IsDisabled() || speaker.IsDead()
-        Return -2
+        Return OSFVoice.CANCELLED()
     EndIf
-    Return OSF.PlayVoiceFromMemory(speaker, dispatchId, fields[2] as Int, fields[3] as Float)
+    Return OSFVoice.PlayFromSharedMemory(speaker, dispatchId, fields[2] as Int, fields[3] as Float)
 EndFunction
 
 ; Report only the current owner's result. Retry a failed write without replaying.
 Int Function Report(String dispatchId, Int line) Global
-    If dispatchId == "" || line < -2
+    If dispatchId == "" || line < OSFVoice.CANCELLED()
         Return -4
     EndIf
     Int result = line
     Int durationMs = -1
     If line > 0
-        result = OSF.GetVoiceState(line)
-        Float seconds = OSF.GetVoiceDuration(line)
+        result = OSFVoice.GetPlaybackState(line)
+        Float seconds = OSFVoice.GetDuration(line)
         If seconds >= 0.0
             durationMs = (seconds * 1000.0) as Int
         EndIf
     ElseIf line == 0
         ; Immediate refusal. A queried 0 means unknown and must never trigger a replay.
-        result = -1
+        result = OSFVoice.FAILED()
     EndIf
     String value = dispatchId + "|" + (result as String) + "|" + (durationMs as String)
     If CassiopeiaPapyrusExtender.WriteIni(".\\Data\\SFSE\\AISS\\audio\\", "osf_voice_ack", "voice", "receipt", value)
@@ -83,5 +83,5 @@ Int Function Report(String dispatchId, Int line) Global
 EndFunction
 
 Bool Function Cancel(Int line) Global
-    Return OSF.StopVoiceByHandle(line)
+    Return OSFVoice.StopByHandle(line)
 EndFunction

@@ -1,7 +1,9 @@
 # OSF Animation API
 
-Call the global `OSF` script from any Papyrus script. The function signatures are in
-[OSF.psc](../dist/Scripts/Source/OSF.psc) and [OSFAdvanced.psc](../dist/Scripts/Source/OSFAdvanced.psc).
+Use [OSF.psc](../dist/Scripts/Source/OSF.psc) for animation, scenes and framework checks,
+[OSFAdvanced.psc](../dist/Scripts/Source/OSFAdvanced.psc) for advanced playback, and
+[OSFVoice.psc](../dist/Scripts/Source/OSFVoice.psc) for standalone speech.
+All three expose global Papyrus functions.
 
 
 ## Readiness
@@ -22,13 +24,21 @@ on a loaded actor without starting a scene. Install the matching DLL and scripts
 support, check the numeric parts of `OSF.GetVersion()` before calling the new functions.
 `ReportMinimumVersion` displays a warning on older installations.
 
+If you used a 2.2.0 preview with voice functions on `OSF`, recompile your scripts
+against `OSFVoice.psc`. Install the matching `OSFVoice.pex`, `OSF.pex` and DLL.
+Earlier previews have the same version string. The native engine API is unchanged.
+
 ```papyrus
-int line = OSF.PlayVoice(speaker, "OSF/MyMod/voice_00.mp3", 0.8)
+int line = OSFVoice.PlayFile(speaker, "OSF/MyMod/voice_00.mp3", 0.8)
 if line > 0
-    int status = OSF.GetVoiceState(line)
-    float seconds = OSF.GetVoiceDuration(line)
+    ; Keep line with this turn and check it on subsequent timer ticks.
+    int status = OSFVoice.GetPlaybackState(line)
+    float seconds = OSFVoice.GetDuration(line)
+    if status == OSFVoice.FINISHED()
+        Debug.Trace("Voice line completed")
+    endif
 endif
-; If this turn is cancelled later, call OSF.StopVoiceByHandle(line).
+; If this turn is cancelled later, call OSFVoice.StopByHandle(line).
 ```
 
 Pass a literal loose file relative to Data. Use WAV or MP3 for generated speech. The
@@ -39,29 +49,31 @@ The optional volume defaults to 1 and clamps to 0–1. It scales decoded PCM. Ra
 as stored. Duration is the full clip length in seconds, or `-1` while unavailable. WEM
 duration comes from Wwise and may arrive after playback starts.
 
-`PlayVoice` and `PlayVoiceFromMemory` return zero for immediate refusal. Poll a positive handle from a timer or
-with a short wait. A very short line can finish between polls.
+`OSFVoice.PlayFile` and `OSFVoice.PlayFromSharedMemory` return zero for immediate
+refusal. Poll a positive handle with `OSFVoice.GetPlaybackState(line)` from a timer
+or with a short wait. Compare the result with the named functions below. The numeric
+values also apply to native clients and receipts sent to external generators.
 
-| State | Meaning | Suggested action |
-| --- | --- | --- |
-| 1 | Pending actor lookup, decoding or submission | Poll again. File callers must keep the file unchanged |
-| 2 | Posted to Wwise | File callers may reuse the path. Wait for the end if needed |
-| 3 | Finished naturally from OSF's perspective. Wwise ended the event without an OSF stop | Mark the line complete |
-| 4 | Interrupted after posting by an OSF stop, replacement or teardown | End lip movement and discard the line without replaying it |
-| -2 | Cancelled before posting, including supersession, actor loss or a world reset | Discard the line without replaying it |
-| -1 | Wwise emitter setup or positioning, decoding, or submission failed before posting | Consider fallback if the line is still relevant |
-| 0 | Unknown or expired handle | Stop polling |
+| Papyrus constant | Value | Meaning | Suggested action |
+| --- | --- | --- | --- |
+| `OSFVoice.PENDING()` | 1 | Pending actor lookup, decoding or submission | Poll again. File callers must keep the file unchanged |
+| `OSFVoice.PLAYING()` | 2 | Posted to Wwise | File callers may reuse the path. Wait for the end if needed |
+| `OSFVoice.FINISHED()` | 3 | Finished naturally from OSF's perspective. Wwise ended the event without an OSF stop | Mark the line complete |
+| `OSFVoice.INTERRUPTED()` | 4 | Interrupted after posting by an OSF stop, replacement or teardown | End lip movement and discard the line without replaying it |
+| `OSFVoice.CANCELLED()` | -2 | Cancelled before posting, including supersession, actor loss or a world reset | Discard the line without replaying it |
+| `OSFVoice.FAILED()` | -1 | Wwise emitter setup or positioning, decoding, or submission failed before posting | Consider fallback if the line is still relevant |
+| `OSFVoice.UNKNOWN()` | 0 | Unknown or expired handle | Stop polling |
 
 **Keep the handle with its dialogue turn.** Papyrus and native callers share one
 standalone channel per actor. If A is playing and B is pending, cancelling B leaves A
 playing. Stopping A leaves B pending. A new request supersedes pending work immediately
 and interrupts a playing line only once the replacement posts successfully.
 
-- `StopVoiceByHandle(line)` returns true once for a successful cancellation or stop
+- `OSFVoice.StopByHandle(line)` returns true once for a successful cancellation or stop
   request. Pending work becomes `-2` immediately. Posted speech stays at `2` until OSF
   processes the Wwise end callback, then becomes `4`. Invalid, expired, already stopped
   or ended handles return false. A late stop cannot cut off a newer line.
-- `StopVoice(actor)` cancels pending work and stops the actor's current standalone
+- `OSFVoice.StopForActor(actor)` cancels pending work and stops the actor's current standalone
   line, even if another mod requested it. It returns false for None. Authored scene
   sounds and separately owned audio channels continue independently.
 
@@ -90,7 +102,8 @@ if (const auto* api = OSF::API::RequestEngineAPI(0x00010003)) {
 
 ### Voice playback from memory
 
-Use `PlayVoiceFromMemory` to skip the loose file and MO2 filename mapping. Each call
+Use `OSFVoice.PlayFromSharedMemory` in Papyrus or `PlayVoiceFromMemory` in C++
+to skip the loose file and MO2 filename mapping. Each call
 submits one complete line. OSF copies the input before returning, decodes on an audio
 worker, then holds the prepared audio until Wwise ends the event. The caller can release
 or overwrite the input immediately after the call, even while the handle is pending.
@@ -118,10 +131,10 @@ acknowledges that the call returned. OSF opens the mapping read-only.
 
 ```papyrus
 ; For a complete MP3, WAV or FLAC in Local\OSFVoice_<token>
-int line = OSF.PlayVoiceFromMemory(speaker, token, byteCount)
+int line = OSFVoice.PlayFromSharedMemory(speaker, token, byteCount)
 ; Acknowledge receipt to the producer here, including when line == 0.
 ; For raw 24 kHz mono PCM use the following call instead.
-; int line = OSF.PlayVoiceFromMemory(speaker, token, byteCount, 1.0, 24000, 1)
+; int line = OSFVoice.PlayFromSharedMemory(speaker, token, byteCount, 1.0, 24000, 1)
 ```
 
 For example, a .NET producer can keep the mapping alive around its existing exchange

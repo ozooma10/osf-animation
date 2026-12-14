@@ -19,8 +19,9 @@ Key Features:
 
 - **Players:** [docs/SCENE_CAMERA.md](docs/SCENE_CAMERA.md) - scene orbit camera controls (mouse, keyboard, and controller), seamless free-fly handoff, and OSF Settings camera options.
 
-- **Quest/consumer-mod authors:** [docs/API.md](docs/API.md) - Papyrus integration guide and the API stability policy;
-  per-native reference in [dist/Scripts/Source/OSF.psc](dist/Scripts/Source/OSF.psc).
+- **Quest and mod authors** can start with the [Papyrus guide](docs/API.md) and see
+  [OSF.psc](dist/Scripts/Source/OSF.psc) for scenes or [OSFVoice.psc](dist/Scripts/Source/OSFVoice.psc)
+  for [actor speech](docs/API.md#standalone-actor-speech).
 
 - **Pack authors:** [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)
   ship animation scenes with JSON plus GLB/AF clips, no Papyrus or scripting required; full schema in [docs/SCENE_SCHEMA.md](docs/SCENE_SCHEMA.md).

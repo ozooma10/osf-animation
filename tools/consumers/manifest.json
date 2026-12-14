@@ -195,7 +195,7 @@
     }
   },
   "pexConsumers": {
-    "comment": "Bytecode contract check: every OSF/OSFAdvanced call and OSFTypes struct member in these payloads is validated against the current dist/Scripts contract.",
+    "comment": "Bytecode contract check: every OSF/OSFAdvanced/OSFVoice call and OSFTypes struct member in these payloads is validated against the current dist/Scripts contract.",
     "AISS": "MO2/mods/AISS - AI Settled Systems",
     "AISS5": "OSF Animation/build/all-consumers-20261202-090857/downloads/AISS5",
     "Cumstellation": "OSF Animation/build/all-consumers-20261202-090857/downloads/Overlay",

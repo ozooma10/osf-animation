@@ -21,7 +21,7 @@ The ZIP has a `.sha256` and `.manifest.json` companion. The manifest records the
 The browser receipt binds the addon DLL, browser schema, and all generated view files together; neither can change after verification. `Test-BrowserBoundary.ps1` rejects private engine includes/linkage. Inside the unified archive, `Core/` and `Browser/` remain strictly separated with zero destination path collisions.
 
 The FOMOD installer layout:
-- **Core (required):** `OSF Animation.dll`, `OSF`/`OSFTypes`/`OSFAdvanced` `.pex` and `.psc` files, `OSF/internal.osf.json`, the engine Settings schema (`osf.animation.engine.json`), and license documents. Contains no browser view, addon DLL, or vanilla/emote pack.
+- **Core (required):** `OSF Animation.dll`, `OSF`/`OSFTypes`/`OSFAdvanced`/`OSFVoice` `.pex` and `.psc` files, `OSF/internal.osf.json`, the engine Settings schema (`osf.animation.engine.json`), and license documents. Contains no browser view, addon DLL, or vanilla/emote pack.
 - **Step 1 — Components (`SelectExactlyOne`):** **Install OSF Animation Browser** (preselected default; requires OSF UI 2.1.0+; installs `OSF Animation Browser.dll`, the web view, `osf.animation.browser.json`, Photo Mode poses, and license documents) or **Engine Only (Skip Browser)** (no OSF UI required).
 - **Step 2 — Browser Content (visible only when Browser is selected):** optional **Vanilla + Creature Animation Library** (`Library/`) and **Emote Wheel Content** (`Immersion/`).
 

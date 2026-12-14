@@ -337,7 +337,8 @@ function Test-SmokeArchives([string]$Directory, [string]$ExpectedDllHash, [strin
         }
         $required = @(
             'Core/SFSE/Plugins/OSF Animation.dll',
-            'Core/Scripts/OSF.pex', 'Core/Scripts/OSFTypes.pex', 'Core/Scripts/OSFAdvanced.pex',
+            'Core/Scripts/OSF.pex', 'Core/Scripts/OSFTypes.pex', 'Core/Scripts/OSFAdvanced.pex', 'Core/Scripts/OSFVoice.pex',
+            'Core/Scripts/Source/OSFVoice.psc',
             'Core/OSF/internal.osf.json',
             'Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json',
             'Browser/SFSE/Plugins/OSF Animation Browser.dll',

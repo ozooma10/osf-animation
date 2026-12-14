@@ -72,7 +72,7 @@ function Test-ReleaseBuildReceipt([string]$Repository, [string]$Kind) {
 }
 
 function Test-ReleasePapyrus([string]$Repository) {
-    foreach ($name in @('OSF','OSFTypes','OSFAdvanced')) {
+    foreach ($name in @('OSF','OSFTypes','OSFAdvanced','OSFVoice')) {
         $source = Get-Item -LiteralPath (Join-Path $Repository "dist/Scripts/Source/$name.psc")
         $compiled = Get-Item -LiteralPath (Join-Path $Repository "dist/Scripts/$name.pex")
         if ($source.LastWriteTimeUtc -gt $compiled.LastWriteTimeUtc) { throw "$name.psc is newer than its PEX. Recompile Papyrus before packaging." }

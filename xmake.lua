@@ -60,7 +60,7 @@ target("OSF Animation")
 
     -- CommonLib deploys the DLL/PDB and these payloads through its install rule. The profiling override inherits every payload from the normal mod through MO2's virtual file system.
     if not has_config("profiling") and not has_config("test_asan") then
-        for _, script in ipairs({"OSF", "OSFTypes", "OSFAdvanced"}) do
+        for _, script in ipairs({"OSF", "OSFTypes", "OSFAdvanced", "OSFVoice"}) do
             add_installfiles("dist/Scripts/" .. script .. ".pex", { prefixdir = "Scripts" })
             add_installfiles("dist/Scripts/Source/" .. script .. ".psc", { prefixdir = "Scripts/Source" })
         end

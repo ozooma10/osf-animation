@@ -332,12 +332,12 @@ namespace OSF::Papyrus
 			return Animation::GraphManager::GetSingleton().HooksInstalled();
 		}
 
-		std::int32_t PlayVoice(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString file, float volume)
+		std::int32_t PlayFile(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString file, float volume)
 		{
 			return Audio::VoiceService::Play(actor, file.c_str(), volume);
 		}
 
-		std::int32_t PlayVoiceFromMemory(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString token,
+		std::int32_t PlayFromSharedMemory(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString token,
 			std::int32_t bytes, float volume, std::int32_t sampleRate, std::int32_t channels)
 		{
 			if (bytes <= 0 || sampleRate < 0 || channels < 0) return 0;
@@ -345,22 +345,22 @@ namespace OSF::Papyrus
 				static_cast<std::uint32_t>(sampleRate), static_cast<std::uint32_t>(channels));
 		}
 
-		std::int32_t GetVoiceState(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		std::int32_t GetPlaybackState(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
 		{
 			return Audio::VoiceService::GetState(handle);
 		}
 
-		float GetVoiceDuration(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		float GetDuration(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
 		{
 			return Audio::VoiceService::GetDuration(handle);
 		}
 
-		bool StopVoice(OSFVM&, uint32_t, std::monostate, RE::Actor* actor)
+		bool StopForActor(OSFVM&, uint32_t, std::monostate, RE::Actor* actor)
 		{
 			return Audio::VoiceService::Stop(actor);
 		}
 
-		bool StopVoiceByHandle(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		bool StopByHandle(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
 		{
 			return Audio::VoiceService::StopByHandle(handle);
 		}
@@ -917,14 +917,15 @@ namespace OSF::Papyrus
 			a_vm->BindNativeMethod(SCRIPT_NAME, "IsReady", &IsReady, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "OpenBrowser", &OpenBrowser, false, false);
-			a_vm->BindNativeMethod(SCRIPT_NAME, "PlayVoice", &PlayVoice, false, false);
-			a_vm->BindNativeMethod(SCRIPT_NAME, "PlayVoiceFromMemory", &PlayVoiceFromMemory, false, false);
-			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceState", &GetVoiceState, true, false);
-			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceDuration", &GetVoiceDuration, true, false);
-			a_vm->BindNativeMethod(SCRIPT_NAME, "StopVoice", &StopVoice, false, false);
-			a_vm->BindNativeMethod(SCRIPT_NAME, "StopVoiceByHandle", &StopVoiceByHandle, false, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "ReportMinimumVersion", &ReportMinimumVersion, true, false);
-			REX::INFO("[Papyrus] registered natives on script '{}'", SCRIPT_NAME);
+
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "PlayFile", &PlayFile, false, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "PlayFromSharedMemory", &PlayFromSharedMemory, false, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "GetPlaybackState", &GetPlaybackState, true, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "GetDuration", &GetDuration, true, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "StopForActor", &StopForActor, false, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "StopByHandle", &StopByHandle, false, false);
+			REX::INFO("[Papyrus] registered natives on '{}', '{}' and '{}'", SCRIPT_NAME, ADVANCED_SCRIPT_NAME, VOICE_SCRIPT_NAME);
 			return true;
 		}
 

@@ -4,8 +4,9 @@ AISS queues each NPC reply and owns the speaker, lip timing and fallback player.
 [OSF Animation 2.2.0](../../API.md#voice-playback-from-memory) copies a complete
 clip from shared memory and plays it on that actor. The
 [Papyrus helper](OSFAISSVoiceExample.psc) shows how a quest using Cassiopeia can
-talk to the AISS backend. Both sides need the voice integration. The helper is
-an example and isn't installed by OSF Animation.
+talk to the AISS backend. Compile against [OSFVoice.psc](../../../dist/Scripts/Source/OSFVoice.psc)
+and install its matching PEX with the engine. Both sides need the voice integration.
+OSF Animation ships the voice API. The quest helper is an example for AISS authors.
 
 ## Follow one turn
 
@@ -79,7 +80,7 @@ osf_voice=5c6d449f26284643955d0c659a429308|124567890|1200|0.7500|20
 ```
 
 4. The quest checks the session, request, turn and speaker and calls
-   `OSF.PlayVoiceFromMemory`. OSF copies the bytes before returning. Only the
+   `OSFVoice.PlayFromSharedMemory`. OSF copies the bytes before returning. Only the
    quest writes `audio/osf_voice_ack.ini`. Its receipt contains the dispatch,
    state and full duration in milliseconds (`-1` while unknown).
 
@@ -89,6 +90,10 @@ receipt=5c6d449f26284643955d0c659a429308|2|1540
 ```
 
 ## Finish, cancel or fall back
+
+The quest polls `OSFVoice.GetPlaybackState(line)` and reads `OSFVoice.GetDuration(line)`.
+Use `OSFVoice.PENDING()` and `OSFVoice.PLAYING()` to decide when to poll again.
+Keep the [numeric state values](../../API.md#standalone-actor-speech) in receipts.
 
 Accept only a complete receipt for the current dispatch. The first valid receipt
 allows the backend to close the mapping, including when the state is still pending.
@@ -112,6 +117,6 @@ that turn. Never replay on a missing receipt, interruption or timeout.
 
 Bound the queue wait separately from the 12-second startup timeout. On state `2`,
 use the maximum seconds from `fields[4]`. If the record changes or playback times
-out, stop only that handle with `StopVoiceByHandle`. Allow up to five seconds for
+out, stop only that handle with `OSFVoice.StopByHandle`. Allow up to five seconds for
 the end callback. Stop reporting once another dispatch owns the quest's handle.
 With caching disabled, successful memory playback needs no audio file.

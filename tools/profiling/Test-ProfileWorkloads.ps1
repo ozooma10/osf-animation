@@ -156,7 +156,7 @@ try {
         $viewFiles[[IO.Path]::GetRelativePath($viewDir, $file.FullName)] = (Get-FileHash -LiteralPath $file.FullName).Hash
     }
     $scripts = [ordered]@{}
-    foreach ($name in 'OSF.pex','OSFAdvanced.pex') {
+    foreach ($name in 'OSF.pex','OSFAdvanced.pex','OSFVoice.pex') {
         $scripts[$name] = (Get-FileHash -LiteralPath "$payload/Scripts/$name").Hash
     }
     Write-JsonFile "$runPath/binary-identity.json" @{profileHash=$hash;papyrus=$scripts;browserHash=(Get-FileHash $browserDll).Hash;browserView=$viewFiles;uiHash=(Get-FileHash $uiDll).Hash;settingsHash=(Get-FileHash $settingsDll).Hash}

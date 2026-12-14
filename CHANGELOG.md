@@ -5,10 +5,9 @@ All notable changes to OSF Animation are documented here.
 ## [2.2.0] - Unreleased
 
 - Added [player compose callbacks](docs/API.md#player-compose-callbacks) before and after native composition. Updated OSF Locomotion can share Animation's hook, including when no OSF clip is playing.
-- Added [standalone actor speech](docs/API.md#standalone-actor-speech) with `PlayVoice`, `GetVoiceState`, `GetVoiceDuration` and `StopVoice` for Papyrus and native engine services 1.1. Existing services 1.0 clients remain supported.
-- Standalone clips read fresh on each request, follow their actor and release temporary media on the Wwise end callback. Pending cancellation has a separate result from playback failure.
-- Added [voice playback from memory](docs/API.md#voice-playback-from-memory) for complete WAV, MP3, FLAC and raw PCM16 clips. Papyrus can read a producer's named shared memory. Native engine services 1.2 accept a byte buffer directly.
-- Added `StopVoiceByHandle` to Papyrus and native engine services 1.3. A cancelled turn can stop its own line without affecting another turn on the same actor. `GetVoiceState` reports `3` for a normal end, `4` for an OSF interruption after posting and `-2` for cancellation before posting. See the [AISS example](docs/examples/aiss-voice/README.md).
+- Added [standalone actor speech](docs/API.md#standalone-actor-speech) on `OSFVoice`. Use `PlayFile` for a fresh loose file or [`PlayFromSharedMemory`](docs/API.md#voice-playback-from-memory) for a complete WAV, MP3, FLAC or raw PCM16 clip. Speech follows the actor and temporary audio is released after the Wwise end callback.
+- `OSFVoice.GetPlaybackState` and `GetDuration` track each line. `StopByHandle` targets a single turn and `StopForActor` stops standalone speech on that actor. Named states distinguish `FINISHED()`, `INTERRUPTED()` and `CANCELLED()`. [AISS example](docs/examples/aiss-voice/README.md).
+- Native engine services add file playback in 1.1, direct buffers in 1.2 and `StopVoiceByHandle` in 1.3. Existing services 1.0 clients remain supported. Papyrus callers of earlier 2.2.0 previews need to recompile against `OSFVoice.psc`.
 
 ## [2.1.0] - 2026-12-11
 

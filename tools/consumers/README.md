@@ -42,7 +42,7 @@ No game session; covers every consumer with a local payload:
   `*.sounds.json` through the standalone production registry
   (`osf-scene-registry-test --inspect`): parse errors, validation problems,
   node/clip counts.
-- **Papyrus contract** — every `OSF`/`OSFAdvanced` call and `OSFTypes` struct
+- **Papyrus contract** — every `OSF`/`OSFAdvanced`/`OSFVoice` call and `OSFTypes` struct
   member in consumer bytecode (`pexConsumers`) against the current
   `dist/Scripts` contract. Catches removed/renamed natives and arity changes.
 - **Asset coverage** — locates every referenced clip (loose + BA2) and decodes

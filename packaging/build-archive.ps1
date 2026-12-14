@@ -37,7 +37,7 @@ $browserDll = Join-Path $repo "build/windows/x64/releasedbg/OSF Animation Browse
 $browserPdb = [IO.Path]::ChangeExtension($browserDll, 'pdb')
 $dist = Join-Path $repo 'dist'
 # OSFTest is dev-only and never ships.
-$apiScripts = @('OSF', 'OSFTypes', 'OSFAdvanced')
+$apiScripts = @('OSF', 'OSFTypes', 'OSFAdvanced', 'OSFVoice')
 if ($CompilePapyrus) {
     $pc = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield\Tools\Papyrus Compiler\PapyrusCompiler.exe'
     if (-not (Test-Path $pc)) { Die "-CompilePapyrus: compiler not found at $pc" }
@@ -152,8 +152,8 @@ $mver = ($verLabel -replace '[^0-9.].*$', '')   # 1.1.0-beta -> 1.1.0
 Step 'Verifying staged payload'
 $coreRequired = @(
     'Core/SFSE/Plugins/OSF Animation.dll',
-    'Core/Scripts/OSF.pex', 'Core/Scripts/OSFTypes.pex', 'Core/Scripts/OSFAdvanced.pex',
-    'Core/Scripts/Source/OSF.psc', 'Core/Scripts/Source/OSFTypes.psc', 'Core/Scripts/Source/OSFAdvanced.psc',
+    'Core/Scripts/OSF.pex', 'Core/Scripts/OSFTypes.pex', 'Core/Scripts/OSFAdvanced.pex', 'Core/Scripts/OSFVoice.pex',
+    'Core/Scripts/Source/OSF.psc', 'Core/Scripts/Source/OSFTypes.psc', 'Core/Scripts/Source/OSFAdvanced.psc', 'Core/Scripts/Source/OSFVoice.psc',
     'Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json',
     'Core/SFSE/Plugins/OSF Animation/LICENSE',      # GPL-3.0 text (required to distribute)
     'Core/SFSE/Plugins/OSF Animation/EXCEPTIONS',   # GPL 7 modding/linking exception

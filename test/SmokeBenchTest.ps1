@@ -170,7 +170,8 @@ try {
         } finally { $archive.Dispose() }
     }
     $releaseEntries = @('Core/SFSE/Plugins/OSF Animation.dll','Core/Scripts/OSF.pex','Core/Scripts/OSFTypes.pex',
-        'Core/Scripts/OSFAdvanced.pex','Core/OSF/internal.osf.json','Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json',
+        'Core/Scripts/OSFAdvanced.pex','Core/Scripts/OSFVoice.pex','Core/Scripts/Source/OSFVoice.psc',
+        'Core/OSF/internal.osf.json','Core/SFSE/Plugins/OSF/Settings/schemas/osf.animation.engine.json',
         'Browser/SFSE/Plugins/OSF Animation Browser.dll','Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/index.html',
         'Browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser/manifest.json','Browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json',
         'Browser/OSF/vanilla/vanilla-photomode.osf.json','Immersion/OSF/immersion/emotes.osf.json','fomod/ModuleConfig.xml')
@@ -182,6 +183,10 @@ try {
     $checks++
     Reject { Test-SmokeArchives $validArchives 'WRONG' $archiveHash } 'Wrong engine DLL hash passed.'
     Reject { Test-SmokeArchives $validArchives $archiveHash 'WRONG' } 'Wrong browser DLL hash passed.'
+    $missingVoice = Join-Path $scratch 'missing-voice'
+    [IO.Directory]::CreateDirectory($missingVoice) | Out-Null
+    New-TestArchive (Join-Path $missingVoice 'OSF Animation v1.zip') ($releaseEntries -cne 'Core/Scripts/OSFVoice.pex')
+    Reject { Test-SmokeArchives $missingVoice $archiveHash $archiveHash } 'Core passed without the standalone voice script.'
     $duplicates = Join-Path $scratch 'duplicate-release'
     [IO.Directory]::CreateDirectory($duplicates) | Out-Null
     Copy-Item -LiteralPath (Join-Path $validArchives 'OSF Animation v1.zip') -Destination (Join-Path $duplicates 'OSF Animation v1.zip')
