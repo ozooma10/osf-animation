@@ -1,10 +1,7 @@
 #include "Check.h"
-#include "API/ComposeRegistry.h"
+#include "API/ComposeCallbacks.h"
 
-#include <atomic>
-#include <latch>
 #include <string>
-#include <thread>
 
 using namespace OSF;
 
@@ -14,7 +11,7 @@ namespace
 	struct Rig { Buffer* local; Buffer* world; std::uint16_t* parents; };
 	struct Model { Rig* rig; std::uint16_t rigBoneCount; };
 
-	struct Fixture
+	struct Player
 	{
 		float locals[32]{};
 		float world[32]{};
@@ -25,153 +22,77 @@ namespace
 		Model model{ &rig, 2 };
 		std::string order;
 		std::uint64_t lastId{};
-		std::uint64_t token{};
-		bool invalidate{};
 
-		static void Before(const API::PreComposeV1* view, void* ctx)
+		static void Before(const API::PreComposeV1* pose, void* user)
 		{
-			auto& f = *static_cast<Fixture*>(ctx);
-			f.order += 'P';
-			CHECK(view->player == ctx && view->modelNode == &f.model);
-			CHECK(view->root == f.root && view->parents == f.parents);
-			CHECK(view->boneCount == 2 && view->locals[12] == 4);
-			CHECK(view->composeId > f.lastId);
-			f.lastId = view->composeId;
-			view->locals[28] = view->locals[12] + 1;
-			CHECK(!Compose::LocalRegistry().Unregister(f.token));
+			auto& p = *static_cast<Player*>(user);
+			p.order += 'P';
+			CHECK(pose->player == user && pose->modelNode == &p.model);
+			CHECK(pose->boneCount == 2 && pose->parents == p.parents && pose->root == p.root);
+			CHECK(pose->composeId > p.lastId);
+			p.lastId = pose->composeId;
+			pose->locals[28] = pose->locals[12] + 1;
 		}
 
-		static void After(const API::PostComposeV1* view, void* ctx)
+		static void After(const API::PostComposeV1* pose, void* user)
 		{
-			auto& f = *static_cast<Fixture*>(ctx);
-			f.order += 'A';
-			CHECK(view->composeId == f.lastId && view->result == 0xabcd12345678ULL);
-			if (f.invalidate) {
-				CHECK(view->world == nullptr && view->locals == nullptr && view->boneCount == 0);
+			auto& p = *static_cast<Player*>(user);
+			p.order += 'A';
+			CHECK(pose->composeId == p.lastId && pose->result == 0xabcd12345678ULL);
+			if (p.model.rig) {
+				CHECK(pose->world == p.world && pose->world[28] == 9);
+				CHECK(pose->locals == p.locals && pose->locals[12] == 4);
 			} else {
-				CHECK(view->locals == f.locals && view->world == f.world);
-				CHECK(view->world[28] == 9 && view->locals[12] == 4);
+				CHECK(!pose->world && !pose->locals && pose->boneCount == 0);
 			}
 		}
-
-		static void Drive(const Compose::Update* update)
-		{
-			auto& f = *static_cast<Fixture*>(update->data);
-			CHECK(update->model == &f.model && update->parent == f.root && update->output == f.world);
-			f.order += 'L';
-			const Compose::FinalLayer layer{ &f, [](void* ctx) {
-				auto& scene = *static_cast<Fixture*>(ctx);
-				CHECK(scene.locals[12] == 3);
-				scene.locals[12] = 4;
-				scene.order += 'F';
-			}, &f };
-			CHECK(update->compose(update->context, &layer) == 0xabcd12345678ULL);
-			CHECK(update->compose(update->context, nullptr) == 0xabcd12345678ULL);
-			f.order += 'T';
-		}
-
-		void Run(Compose::Driver driver)
-		{
-			order.clear();
-			const auto result = Compose::Run(driver, &model, root, this, world, [&](const Compose::FinalLayer* layer) {
-				// With no driver or scene, the engine pose is the only input.
-				if (layer) order += 'S';
-				locals[12] = layer ? 3.0f : 4.0f;
-				const auto ret = Compose::LocalRegistry().Compose(&model, layer ? nullptr : this, root, layer, [&] {
-					order += 'N';
-					world[28] = locals[28] + locals[12];
-					if (invalidate) model.rig = nullptr;
-					return 0xabcd12345678ULL;
-				});
-				locals[12] = 0;
-				order += 'C';
-				return ret;
-			});
-			CHECK(result == 0xabcd12345678ULL);
-			model.rig = &rig;
-		}
 	};
-
-	void TestLifetime()
-	{
-		struct Pause
-		{
-			std::latch entered{ 1 };
-			std::latch resume{ 1 };
-			std::atomic_bool retired{};
-			std::atomic_bool observed{};
-		} pause;
-		Compose::Registry registry;
-		Fixture f;
-		const auto token = registry.Register(nullptr, [](const API::PostComposeV1*, void* ctx) {
-			auto& state = *static_cast<Pause*>(ctx);
-			CHECK(!state.retired.load());
-			state.observed.store(true);
-		}, &pause, 0);
-		CHECK(token != 0);
-		std::jthread job([&] {
-			registry.Compose(&f.model, &f, nullptr, nullptr, [&] {
-				pause.entered.count_down();
-				pause.resume.wait();
-				return 1u;
-			});
-		});
-		pause.entered.wait();
-		std::jthread remove([&] {
-			CHECK(registry.Unregister(token));
-			CHECK(pause.observed.load());
-			pause.retired.store(true);
-		});
-		while (registry.Listening()) std::this_thread::yield();
-		CHECK(!pause.retired.load());
-		pause.resume.count_down();
-		job.join();
-		remove.join();
-		CHECK(pause.retired && !registry.Unregister(token));
-	}
 }
 
 int main()
 {
-	CHECK(Compose::LocalAPI(0) == nullptr);
-	auto* api = Compose::LocalAPI(API::kComposeVersion);
-	CHECK(api && api->size == sizeof(*api) && api->version == API::kComposeVersion);
-	CHECK(!api->Register(nullptr, nullptr, nullptr, 0));
-	CHECK(!api->Unregister(0));
-
-	Compose::DriverSlot slot;
-	CHECK(!slot.Get() && !slot.AttachOnce(nullptr));
-	CHECK(slot.AttachOnce(&Fixture::Drive) && slot.AttachOnce(&Fixture::Drive));
-	CHECK(!slot.AttachOnce([](const Compose::Update*) {}));
-
-	Fixture f;
-	f.token = api->Register(&Fixture::Before, &Fixture::After, &f, 10);
-	const auto tie = api->Register([](const API::PreComposeV1*, void* ctx) {
-		static_cast<Fixture*>(ctx)->order += 'B';
-	}, nullptr, &f, 10);
-	const auto early = api->Register([](const API::PreComposeV1*, void* ctx) {
-		static_cast<Fixture*>(ctx)->order += 'E';
+	Compose::Callbacks callbacks;
+	Player p;
+	CHECK(!callbacks.Register(nullptr, nullptr, &p));
+	CHECK(!callbacks.Listening());
+	CHECK(callbacks.Register(&Player::Before, &Player::After, &p));
+	CHECK(callbacks.Register(&Player::Before, &Player::After, &p));
+	CHECK(callbacks.Register([](const API::PreComposeV1*, void* user) {
+		static_cast<Player*>(user)->order += 'B';
 		throw 1;
-	}, [](const API::PostComposeV1*, void* ctx) {
-		static_cast<Fixture*>(ctx)->order += 'R';
-		throw 2;
-	}, &f, -5);
-	CHECK(f.token && tie && early);
-	f.Run(slot.Get());
-	CHECK(f.order == "LSFEPBNRACT");
-	f.Run(nullptr);
-	CHECK(f.order == "EPBNRAC");
-	f.invalidate = true;
-	f.Run([](const Compose::Update*) {}); // lost continuation still composes exactly once
-	CHECK(f.order == "EPBNRAC");
+	}, nullptr, &p));
+
+	// No scene or locomotion layer. A new listener between the two phases
+	// must wait until the next update, even for a post-only registration.
+	for (int i = 0; i < 3; ++i) {
+		p.order.clear();
+		p.locals[12] = 4;
+		const auto result = callbacks.Compose(&p.model, &p, p.root, nullptr, [&] {
+			p.order += 'N';
+			p.world[28] = p.locals[28] + p.locals[12];
+			CHECK(callbacks.Register(nullptr, [](const API::PostComposeV1*, void* user) {
+				static_cast<Player*>(user)->order += 'L';
+				throw 2;
+			}, &p));
+			if (i == 2) p.model.rig = nullptr;
+			return 0xabcd12345678ULL;
+		});
+		CHECK(result == 0xabcd12345678ULL);
+		p.locals[12] = 0;  // contact cleanup follows publication
+		CHECK(p.order == (i == 0 ? "PBNA" : "PBNAL"));
+	}
 
 	std::uint64_t native = 0;
 	auto pass = [&] { return ++native; };
-	CHECK(Compose::LocalRegistry().Compose(&f.model, nullptr, nullptr, nullptr, pass) == 1);
-	f.model.rig = nullptr;
-	CHECK(Compose::LocalRegistry().Compose(&f.model, &f, nullptr, nullptr, pass) == 2);
-	CHECK(api->Unregister(f.token) && api->Unregister(tie) && api->Unregister(early));
-	CHECK(!Compose::LocalRegistry().Listening());
-	TestLifetime();
+	CHECK(callbacks.Compose(&p.model, &p, nullptr, nullptr, pass) == 1);
+	p.model.rig = &p.rig;
+	CHECK(callbacks.Compose(&p.model, nullptr, nullptr, nullptr, pass) == 2);
+	CHECK(p.order == "PBNAL");
+
+	Compose::Callbacks full;
+	int contexts[33]{};
+	for (int i = 0; i < 32; ++i) CHECK(full.Register(&Player::Before, nullptr, &contexts[i]));
+	CHECK(!full.Register(&Player::Before, nullptr, &contexts[32]));
+	CHECK(full.Register(&Player::Before, nullptr, &contexts[0]));
 	return Test::Finish("compose callbacks");
 }
