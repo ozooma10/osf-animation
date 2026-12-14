@@ -10,11 +10,11 @@
 namespace OSF::API
 {
 	// Services 1.0 is the first published table; future minor versions append fields.
-	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010002;
+	inline constexpr std::uint32_t kOSFEngineAPIVersion = 0x00010003;
 
 	enum VoiceState : std::int32_t {
 		VoiceCancelled = -2, VoiceFailed = -1, VoiceUnknown = 0, VoicePending = 1,
-		VoicePlaying = 2, VoiceFinished = 3
+		VoicePlaying = 2, VoiceFinished = 3, VoiceInterrupted = 4
 	};
 
 	struct OSFTransitionOptions {
@@ -275,7 +275,7 @@ namespace OSF::API
 		// One line per actor. A newer request cancels pending work and replaces
 		// the playing line only when its own post succeeds.
 		std::int32_t (*PlayVoice)(RE::Actor* actor, const char* file, float volume);
-		// Any thread. VoiceState values. Finished includes stops after a successful post.
+		// Any thread. Finished = Wwise ended without an OSF stop. Interrupted = OSF stopped a posted line.
 		// Cancelled means withdrawn before posting. The latest 256 outcomes remain queryable.
 		std::int32_t (*GetVoiceState)(std::int32_t handle);
 		float (*GetVoiceDuration)(std::int32_t handle); // Any thread. Seconds, -1 if unavailable.
@@ -287,12 +287,17 @@ namespace OSF::API
 		// Same handle, volume, replacement and stop rules as PlayVoice.
 		std::int32_t (*PlayVoiceFromMemory)(RE::Actor* actor, const void* data, std::uint32_t byteCount,
 			float volume, std::uint32_t sampleRate, std::uint32_t channels);
+
+		// Services 1.3. Game thread. Cancel just this pending line or request its stop.
+		// False for stale, ended or already stopping handles. Poll until EndOfEvent after a stop.
+		bool (*StopVoiceByHandle)(std::int32_t handle);
 	};
 
 	inline constexpr std::size_t EngineRequiredSize(std::uint32_t version) noexcept
 	{
 		if (version == 0x00010000) return offsetof(OSFEngineAPI, PlayVoice);
 		if (version == 0x00010001) return offsetof(OSFEngineAPI, PlayVoiceFromMemory);
+		if (version == 0x00010002) return offsetof(OSFEngineAPI, StopVoiceByHandle);
 		return sizeof(OSFEngineAPI);
 	}
 

@@ -163,7 +163,8 @@ int Function PlayVoice(Actor akActor, string asFile, float afVolume = 1.0) Globa
 ; Returns the same kind of handle as PlayVoice. A zero result means refusal.
 int Function PlayVoiceFromMemory(Actor akActor, string asToken, int aiBytes, float afVolume = 1.0, int aiSampleRate = 0, int aiChannels = 0) Global Native
 
-; -2 cancelled before posting, -1 failed, 0 unknown, 1 pending, 2 playing, 3 ended (including stops).
+; -2 cancelled before posting, -1 failed, 0 unknown, 1 pending, 2 posted to Wwise.
+; 3 finished without an OSF stop, 4 interrupted after posting. Both require the Wwise end callback.
 ; Keep the file unchanged while pending. Only the last 256 terminal outcomes are retained.
 int Function GetVoiceState(int aiVoice) Global Native
 
@@ -172,6 +173,10 @@ float Function GetVoiceDuration(int aiVoice) Global Native
 
 ; Stops the actor's standalone voice and cancels pending speech. False for None.
 bool Function StopVoice(Actor akActor) Global Native
+
+; Cancel this pending line or request a stop of this playing line only. Other handles are unaffected.
+; False for invalid, expired, ended or already stopping handles. A posted line stays 2 until its end.
+bool Function StopVoiceByHandle(int aiVoice) Global Native
 
 ; Self-test: checks IsReady, then plays the built-in "solo" scene on the player for 5s.
 ; Console: cgf "OSF.Health"

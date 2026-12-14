@@ -171,10 +171,13 @@ namespace OSF::Audio
 	void SoundService::TickRoleEmitters()
 	{
 		std::lock_guard l{ lock };
-		OneShotMedia::Reap([this](std::uint64_t channel, std::uint32_t playing) {
+		OneShotMedia::Reap([this](std::uint64_t channel, std::uint32_t playing, std::int32_t handle) {
 			// The channel may have closed or acquired a newer voice since the end callback.
 			const auto it = channels.find(channel);
-			if (it != channels.end() && it->second.playingID == playing) it->second.playingID = 0;
+			if (it != channels.end() && it->second.playingID == playing && it->second.voiceHandle == handle) {
+				it->second.playingID = 0;
+				it->second.voiceHandle = 0;
+			}
 		});
 		for (const auto id : Wwise::TickRoleEmitters()) {
 			// No pending decoder may post to an unregistered object. Commit checks the
@@ -192,9 +195,7 @@ namespace OSF::Audio
 			}
 			for (auto& [channel, voice] : channels) {
 				(void)channel;
-				if (voice.gameObject == id && voice.playingID) {
-					Wwise::StopVoice(voice.playingID); voice.playingID = 0;
-				}
+				if (voice.gameObject == id) StopChannelVoiceLocked(voice);
 			}
 		}
 		TickSpeakers();
@@ -223,11 +224,48 @@ namespace OSF::Audio
 		return !speakers.contains(a_channel) && CloseChannelLocked(a_channel);
 	}
 
+	bool SoundService::StopChannelVoiceLocked(Channel& voice)
+	{
+		if (!voice.playingID) return false;
+		const bool stopped = voice.voiceHandle ? OneShotMedia::Interrupt(voice.voiceHandle) : Wwise::StopVoice(voice.playingID);
+		voice.playingID = 0;
+		voice.voiceHandle = 0;
+		return stopped;
+	}
+
+	bool SoundService::StopVoiceByHandle(std::int32_t handle)
+	{
+		if (handle <= 0) return false;
+		std::lock_guard guard(lock);
+		for (auto it = speakers.begin(); it != speakers.end(); ++it) {
+			auto& speaker = it->second;
+			auto& channel = channels.at(it->first);
+			if (speaker.pending == handle) {
+				// Clearing pending fences an in-flight decoder at Commit. A queued
+				// replacement can be removed without touching the current line.
+				OneShotMedia::Record({ handle, OneShotMedia::State::Cancelled });
+				speaker.pending = 0;
+				speaker.file.clear();
+				speaker.buffer.reset();
+				if (channel.playingID) AudioWorker::GetSingleton().Revoke(it->first);
+			} else if (channel.voiceHandle == handle) {
+				// Leave any newer pending submission (and its worker ticket) intact.
+				if (!StopChannelVoiceLocked(channel)) return false;
+			} else continue;
+			if (!speaker.pending && !channel.playingID) {
+				CloseChannelLocked(it->first);
+				speakers.erase(it);
+			}
+			return true;
+		}
+		return false;
+	}
+
 	bool SoundService::CloseChannelLocked(std::uint64_t a_channel)
 	{
 		const auto it = channels.find(a_channel);
 		if (it == channels.end()) return false;
-		if (it->second.playingID) Wwise::StopVoice(it->second.playingID);
+		StopChannelVoiceLocked(it->second);
 		channels.erase(it);
 		AudioWorker::GetSingleton().Revoke(a_channel);
 		std::erase_if(bindings, [=](const auto& entry) { return entry.second == a_channel; });
@@ -322,8 +360,9 @@ namespace OSF::Audio
 		if (a_channel) {
 			if (a_ticket.voice) speakers.at(a_channel).pending = 0;
 			auto& voice = channels.at(a_channel);
-			if (voice.playingID) Wwise::StopVoice(voice.playingID);
+			StopChannelVoiceLocked(voice);
 			voice.playingID = playing;
+			voice.voiceHandle = a_ticket.voice;
 			voice.gameObject = a_gameObject;
 			voice.sequence = a_ticket.sequence;
 			voice.latestAdmitted = std::max(voice.latestAdmitted, a_ticket.sequence);
@@ -491,9 +530,9 @@ namespace OSF::Audio
 		if (++teardownEpoch == 0) {
 			teardownEpoch = 1;
 		}
-		for (const auto& [id, voice] : channels) {
+		for (auto& [id, voice] : channels) {
 			(void)id;
-			if (voice.playingID) Wwise::StopVoice(voice.playingID);
+			StopChannelVoiceLocked(voice);
 		}
 		for (const auto& [channel, speaker] : speakers) {
 			(void)channel;

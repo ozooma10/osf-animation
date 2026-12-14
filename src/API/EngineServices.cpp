@@ -468,7 +468,7 @@ namespace OSF::API::EngineServices
 			&ActorStateAPI::ReadEquipmentVisibility,
 			&Audio::VoiceService::Play, &Audio::VoiceService::GetState,
 			&Audio::VoiceService::GetDuration, &Audio::VoiceService::Stop,
-			&Audio::VoiceService::PlayMemory };
+			&Audio::VoiceService::PlayMemory, &Audio::VoiceService::StopByHandle };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

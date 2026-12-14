@@ -11,7 +11,7 @@ namespace OSF::Audio::OneShotMedia
 	inline constexpr std::size_t kSlots = 64;
 	inline constexpr std::size_t kMaxBytes = 128u << 20;
 
-	enum class State : std::int32_t { Cancelled = -2, Failed = -1, Unknown, Pending, Playing, Finished };
+	enum class State : std::int32_t { Cancelled = -2, Failed = -1, Unknown, Pending, Playing, Finished, Interrupted };
 	struct Result {
 		std::int32_t handle{};
 		State state{};
@@ -21,7 +21,10 @@ namespace OSF::Audio::OneShotMedia
 	void Record(Result result);
 	Result Lookup(std::int32_t handle);
 	std::uint32_t Post(Wwise::OwnedMedia& media, std::uint64_t channel, std::uint64_t gameObject, std::int32_t handle = 0);
-	void Reap(const std::function<void(std::uint64_t channel, std::uint32_t playing)>& onEnd);
+	// Called under the service lock. Stop records intent, only EndOfEvent releases the bytes.
+	bool Interrupt(std::int32_t handle);
+	void InterruptEmitter(std::uint64_t gameObject);
+	void Reap(const std::function<void(std::uint64_t channel, std::uint32_t playing, std::int32_t handle)>& onEnd);
 	void Callback(std::uint32_t type, void* info) noexcept;
 
 #if defined(OSF_AUDIO_TEST) || defined(OSF_ANIMATION_SMOKE)

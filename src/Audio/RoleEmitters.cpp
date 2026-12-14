@@ -1,4 +1,5 @@
 #include "Audio/WwiseBackend.h"
+#include "Audio/OneShotMedia.h"
 #include "Util/MonotonicClock.h"
 #include "Util/OptionalRelocation.h"
 
@@ -88,6 +89,7 @@ namespace OSF::Audio::Wwise
             const auto oldest = std::min_element(emitters.begin(), emitters.end(),
                 [](const auto& a, const auto& b) { return a.second.lastUseMs < b.second.lastUseMs; });
             REX::DEBUG("[Audio] role emitters full; evicting {:#x} for actor {:08X}", oldest->first, oldest->second.actor);
+            OneShotMedia::InterruptEmitter(oldest->first);
             unregisterObject(oldest->first);
             emitters.erase(oldest);
         }
@@ -124,6 +126,7 @@ namespace OSF::Audio::Wwise
             if (actor != it->second.identity || !Position(actor,position) ||
                 (!SamePosition(position, it->second.position) && RE::BGSAudio::AkSoundEngine::SetPosition(it->first,position) != 1)) {
                 retired.push_back(it->first);
+                OneShotMedia::InterruptEmitter(it->first);
                 unregisterObject(it->first);
                 it = emitters.erase(it);
             } else {

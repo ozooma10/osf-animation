@@ -135,16 +135,19 @@ namespace OSF::Audio::Wwise
 void TestSoundService()
 {
     using namespace OSF::API;
-    constexpr auto fileSize = sizeof(OSFEngineAPI) - sizeof(void*);
+    constexpr auto memorySize = sizeof(OSFEngineAPI) - sizeof(void*);
+    constexpr auto fileSize = memorySize - sizeof(void*);
     constexpr auto oldSize = fileSize - 4 * sizeof(void*);
-    Check(kOSFEngineAPIVersion == 0x00010002u && EngineRequiredSize(0x10000) == oldSize &&
+    Check(kOSFEngineAPIVersion == 0x00010003u && EngineRequiredSize(0x10000) == oldSize &&
         EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10000)) &&
         !EngineTableSupported(0x10000, kOSFEngineAPIVersion, oldSize - 1, EngineRequiredSize(0x10000)) &&
         !EngineTableSupported(0x10001, kOSFEngineAPIVersion, oldSize, EngineRequiredSize(0x10001)) &&
         EngineRequiredSize(0x10001) == fileSize && EngineTableSupported(0x10001, 0x10001, fileSize, EngineRequiredSize(0x10001)) &&
         !EngineTableSupported(0x10002, kOSFEngineAPIVersion, fileSize, EngineRequiredSize(0x10002)) &&
-        !EngineRequestSupported(0x10002, 0x10001) && !EngineRequestSupported(0x10003, kOSFEngineAPIVersion),
-        "services 1.2 appends memory playback and retains the entire 1.0 and 1.1 prefixes");
+        EngineRequiredSize(0x10002) == memorySize && EngineTableSupported(0x10002, 0x10002, memorySize, EngineRequiredSize(0x10002)) &&
+        !EngineTableSupported(0x10003, kOSFEngineAPIVersion, memorySize, EngineRequiredSize(0x10003)) &&
+        !EngineRequestSupported(0x10003, 0x10002) && !EngineRequestSupported(0x10004, kOSFEngineAPIVersion),
+        "services 1.3 appends targeted voice stop and retains 1.0 through 1.2 table prefixes");
     {
         OSF::Testing::D3QualificationState::CpuWindow window;
         Check(!window.Started() && !window.Snapshot(), "D3 CPU baseline is unavailable until the render thread is known");
@@ -504,9 +507,11 @@ void TestSoundService()
     // Public voice handles are independent of Wwise playing IDs, channels and actor slots.
     using OSF::Audio::VoiceService::GetState;
     using OSF::Audio::VoiceService::GetDuration;
+    using OSF::Audio::VoiceService::StopByHandle;
     const auto tick = [&] { service.TickRoleEmitters(); Check(service.WaitIdleForTest(), "voice worker drained"); };
     Check(!OSF::Audio::VoiceService::Play(nullptr,"a.wav",1) && !OSF::Audio::VoiceService::Stop(nullptr) &&
         GetState(0) == VoiceUnknown && GetState(-1) == VoiceUnknown && GetDuration(0) == -1 &&
+        !StopByHandle(0) && !StopByHandle(-1) && !StopByHandle(123) &&
         !service.PlayVoice(1,nullptr,1) && !service.PlayVoice(1,"event:test",1) &&
         !service.PlayVoice(1,"$pool.wav",1) && !service.PlayVoice(1,"../file.wav",1) &&
         !service.PlayVoice(1,"D:\\line.wav",1) && !service.PlayVoice(1,"a.txt",1),
@@ -556,15 +561,17 @@ void TestSoundService()
     const auto replacementCookie = cookies.back();
     const auto replacementId = Last();
     Check(GetState(replacing) == VoicePlaying && Stopped(idA) && !Stopped(idB), "successful replacement stops only actor A");
+    Check(!StopByHandle(activeA) && !StopByHandle(rejected) && !StopByHandle(decoding) && !Stopped(replacementId),
+        "stale requests cannot interrupt a replacement before the old end callback");
     End(cookieA); tick();
-    Check(GetState(activeA) == VoiceFinished && GetDuration(activeA) == 2.5f &&
+    Check(GetState(activeA) == VoiceInterrupted && GetDuration(activeA) == 2.5f && !StopByHandle(activeA) &&
         GetState(replacing) == VoicePlaying, "stale end leaves current speech active");
     const auto cancelled = service.PlayVoice(1,"discard.wav",1);
     Check(service.StopVoice(1) && service.StopVoice(1) && Stopped(replacementId) && !Stopped(idB) &&
         GetState(cancelled) == VoiceCancelled && GetState(replacing) == VoicePlaying,
         "actor stop is idempotent and keeps posted handle alive until end");
     End(replacementCookie); tick();
-    Check(GetState(replacing) == VoiceFinished && GetState(activeB) == VoicePlaying, "independent actor still active");
+    Check(GetState(replacing) == VoiceInterrupted && GetState(activeB) == VoicePlaying, "actor stop interrupts only its own line");
     const auto unloaded = service.PlayVoice(999,"a.wav",1);
     tick();
     Check(GetState(unloaded) == VoiceCancelled, "unloaded actor cancels without requesting external fallback");
@@ -576,19 +583,23 @@ void TestSoundService()
     Check(service.WaitIdleForTest() && Stopped(idB) && Posts() == before &&
         GetState(queuedVoice) == VoiceCancelled && GetState(inFlight) == VoiceCancelled, "load cancels both stages of pending voice work");
     End(cookieB); tick();
-    Check(GetState(activeB) == VoiceFinished && GetDuration(activeB) == 4.75f && retained(0,0),
+    Check(GetState(activeB) == VoiceInterrupted && GetDuration(activeB) == 4.75f && retained(0,0),
         "post-load Wwise completion retains WEM duration");
     const auto newWorldVoice = service.PlayVoice(2,"after.wem",1);
     tick();
     Duration(cookieA,7900);
     Check(GetDuration(newWorldVoice) == -1, "old duration callback cannot modify a reused slot");
-    End(cookies.back()); tick();
-    Check(GetState(newWorldVoice) == VoiceFinished, "fresh speech after world replacement");
+    const auto naturalId = Last();
+    End(cookies.back());
+    Check(!StopByHandle(newWorldVoice) && !Stopped(naturalId), "end arriving before the frame tick wins over a late stop");
+    tick();
+    Check(GetState(newWorldVoice) == VoiceFinished && !StopByHandle(newWorldVoice), "natural completion cannot be interrupted");
     const auto firstHistory = service.PlayVoice(1,"a.wav",1);
     for (int i = 0; i < 256; ++i) service.PlayVoice(1,"a.wav",1);
     Check(GetState(firstHistory) == VoiceCancelled, "last 256 completed handles remain queryable");
     service.StopVoice(1);
-    Check(GetState(firstHistory) == VoiceUnknown && GetDuration(firstHistory) == -1, "terminal history evicts only older handles");
+    Check(GetState(firstHistory) == VoiceUnknown && GetDuration(firstHistory) == -1 && !StopByHandle(firstHistory),
+        "terminal history evicts only older handles");
     for (std::uint32_t i = 1; i <= 64; ++i) Check(service.PlayVoice(i,"a.wav",1) > 0, "bounded speaker admission");
     Check(service.PlayVoice(65,"excess.wav",1) == 0, "speaker cap refuses excess requests");
     service.StopAll();
@@ -621,10 +632,50 @@ void TestSoundService()
     Check(retained(1,64 + sizeof(raw)) && service.StopVoice(1) && retained(1,64 + sizeof(raw)),
         "input released while posted media survives stop");
     End(cookies.back()); service.TickRoleEmitters();
-    Check(retained(0,0) && GetState(fromMemory) == VoiceFinished, "posted memory held only until Wwise end");
+    Check(retained(0,0) && GetState(fromMemory) == VoiceInterrupted, "posted memory held only until Wwise end");
     const auto gone = submit(999);
     service.TickRoleEmitters();
     Check(GetState(gone) == VoiceCancelled && !VoiceBuffer::PendingBytes(), "missing speaker drops input");
+
+    const auto current = submit(1);
+    tick();
+    const auto currentId = Last();
+    const auto currentCookieForHandle = cookies.back();
+    const auto toCancel = submit(1);
+    Check(StopByHandle(toCancel) && !StopByHandle(toCancel) && GetState(toCancel) == VoiceCancelled &&
+        !VoiceBuffer::PendingBytes() && GetState(current) == VoicePlaying && !Stopped(currentId),
+        "cancelling a staged buffer preserves the same actor's playing line");
+    Arm();
+    const auto cancelDuringDecode = service.PlayVoice(1,"held.wav",1);
+    service.TickRoleEmitters(); Await();
+    before = Posts();
+    Check(StopByHandle(cancelDuringDecode) && GetState(cancelDuringDecode) == VoiceCancelled,
+        "cancelling a decoding handle fences its commit");
+    Release();
+    Check(service.WaitIdleForTest() && Posts() == before && !Stopped(currentId), "cancelled decoder leaves current line alone");
+    Arm();
+    const auto incoming = service.PlayVoice(1,"replacement.wav",1);
+    service.TickRoleEmitters(); Await();
+    Check(StopByHandle(current) && Stopped(currentId) && !StopByHandle(current) && GetState(current) == VoicePlaying &&
+        GetState(incoming) == VoicePending && retained(1,64 + sizeof(raw)),
+        "targeted stop preserves an in-flight replacement and retains bytes until the callback");
+    Release();
+    Check(service.WaitIdleForTest() && GetState(incoming) == VoicePlaying, "replacement commits after targeted stop");
+    const auto incomingId = Last();
+    const auto incomingCookie = cookies.back();
+    End(currentCookieForHandle); tick();
+    Check(GetState(current) == VoiceInterrupted && GetDuration(current) == 0.1f && !StopByHandle(current) &&
+        GetState(incoming) == VoicePlaying && !Stopped(incomingId), "late end and stale handle leave replacement intact");
+    retiredEmitters.push_back(1001);
+    tick();
+    Check(Stopped(incomingId) && !StopByHandle(incoming), "emitter retirement stops the published voice once");
+    End(incomingCookie); tick();
+    Check(GetState(incoming) == VoiceInterrupted && retained(0,0), "actor unload classifies interruption");
+    const auto evicted = submit(1);
+    tick();
+    OSF::Audio::OneShotMedia::InterruptEmitter(1001);
+    End(cookies.back()); tick();
+    Check(GetState(evicted) == VoiceInterrupted && retained(0,0), "eviction marks interruption before unregister ends the voice");
 
     // Hold both workers so that coalescing and revocation act on actual queued memory jobs.
     Arm();
@@ -637,7 +688,7 @@ void TestSoundService()
     service.TickRoleEmitters();
     Check(GetState(queuedBuffer) == VoiceCancelled && VoiceBuffer::PendingBytes() == sizeof(raw),
         "coalescing drops only the older snapshot");
-    Check(service.StopVoice(3) && GetState(coalesced) == VoiceCancelled && !VoiceBuffer::PendingBytes(),
+    Check(StopByHandle(coalesced) && GetState(coalesced) == VoiceCancelled && !VoiceBuffer::PendingBytes(),
         "stop removes a queued snapshot");
     const auto queuedBeforeReset = submit(3);
     service.TickRoleEmitters();

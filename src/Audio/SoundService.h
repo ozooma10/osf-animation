@@ -45,6 +45,7 @@ namespace OSF::Audio
 		std::int32_t PlayVoice(std::uint32_t actor, const char* file, float volume);
 		std::int32_t PlayVoiceBuffer(std::uint32_t actor, VoiceBuffer::Ptr buffer, float volume);
 		bool StopVoice(std::uint32_t actor);
+		bool StopVoiceByHandle(std::int32_t handle);
 		OneShotMedia::Result QueryVoice(std::int32_t handle);
 #ifdef OSF_AUDIO_TEST
 		bool WaitIdleForTest();
@@ -104,6 +105,7 @@ namespace OSF::Audio
 		};
 
 		struct Channel : SlotVoice {
+			std::int32_t voiceHandle{}; // published standalone line, independent of Speaker::pending
 			bool latestPending{};
 			std::uint32_t maxAgeMs{};
 			std::uint64_t latestAdmitted{};
@@ -120,6 +122,7 @@ namespace OSF::Audio
 
 		static bool ValidChannelSpec(const std::string& spec, FileLifetime lifetime);
 		std::uint64_t CreateChannelLocked(bool latestPending, std::uint32_t maxAgeMs);
+		static bool StopChannelVoiceLocked(Channel& voice);
 		bool CloseChannelLocked(std::uint64_t channel);
 		std::int32_t QueueVoice(std::uint32_t actor, std::string file, VoiceBuffer::Ptr buffer, float volume);
 		void TickSpeakers();

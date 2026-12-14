@@ -14,9 +14,10 @@ namespace OSF::Audio::OneShotMedia
 		struct Slot
 		{
 			Wwise::OwnedMedia media;
-			std::uint64_t channel{}, warnAt{};
+			std::uint64_t channel{}, gameObject{}, warnAt{};
 			std::uint32_t playing{};
 			std::int32_t handle{};
+			bool interrupted{};
 		};
 
 		struct Pool
@@ -46,12 +47,39 @@ namespace OSF::Audio::OneShotMedia
 		// Upper word tags the reuse generation. Lower word holds Wwise duration in ms.
 		constinit std::array<std::atomic<std::uint64_t>, kSlots> durations{};
 
+		bool RequestStop(Slot& slot, std::size_t i)
+		{
+			// EndOfEvent may already have won, even though Reap hasn't run yet.
+			// The callback never touches the slot and may fire inside StopPlayingID.
+			if (!slot.media.data || !slot.handle || slot.interrupted || !pending[i].load(std::memory_order_acquire))
+				return false;
+			slot.interrupted = Wwise::StopVoice(slot.playing);
+			return slot.interrupted;
+		}
+
 		float Seconds(const Slot& slot, std::size_t i)
 		{
 			if (slot.media.seconds >= 0) return slot.media.seconds;
 			const auto ms = std::bit_cast<float>(static_cast<std::uint32_t>(durations[i].load(std::memory_order_acquire)));
 			return std::isfinite(ms) && ms > 0 ? ms / 1000.0f : -1.0f;
 		}
+	}
+
+	bool Interrupt(std::int32_t handle)
+	{
+		if (handle <= 0) return false;
+		auto& slots = Get().slots;
+		for (std::size_t i = 0; i < kSlots; ++i)
+			if (slots[i].handle == handle) return RequestStop(slots[i], i);
+		return false;
+	}
+
+	void InterruptEmitter(std::uint64_t gameObject)
+	{
+		// UnregisterGameObj itself can end speech, including on eviction.
+		auto& slots = Get().slots;
+		for (std::size_t i = 0; i < kSlots; ++i)
+			if (slots[i].gameObject == gameObject) RequestStop(slots[i], i);
 	}
 
 	void Record(Result result)
@@ -115,7 +143,9 @@ namespace OSF::Audio::OneShotMedia
 			slot.media = std::move(media);
 			slot.playing = playing;
 			slot.channel = channel;
+			slot.gameObject = gameObject;
 			slot.handle = handle;
+			slot.interrupted = false;
 			slot.warnAt = Util::MonotonicMs() + 300000;
 			pool.bytes += slot.media.size;
 			++pool.count;
@@ -127,7 +157,7 @@ namespace OSF::Audio::OneShotMedia
 		return 0;
 	}
 
-	void Reap(const std::function<void(std::uint64_t, std::uint32_t)>& onEnd)
+	void Reap(const std::function<void(std::uint64_t, std::uint32_t, std::int32_t)>& onEnd)
 	{
 		auto& pool = Get();
 		if (!pool.count) return;
@@ -144,14 +174,14 @@ namespace OSF::Audio::OneShotMedia
 				}
 				continue;
 			}
-			Record({ slot.handle, State::Finished, Seconds(slot, i) });
+			Record({ slot.handle, slot.interrupted ? State::Interrupted : State::Finished, Seconds(slot, i) });
 			pool.bytes -= slot.media.size;
 			--pool.count;
 			slot.media.data.reset();
 #if defined(OSF_AUDIO_TEST) || defined(OSF_ANIMATION_SMOKE)
 			++pool.reaped;
 #endif
-			onEnd(slot.channel, slot.playing);
+			onEnd(slot.channel, slot.playing, slot.handle);
 		}
 	}
 

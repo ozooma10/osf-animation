@@ -11,4 +11,5 @@ namespace OSF::Audio::VoiceService
 	std::int32_t GetState(std::int32_t handle) noexcept;
 	float GetDuration(std::int32_t handle) noexcept;
 	bool Stop(RE::Actor* actor) noexcept;
+	bool StopByHandle(std::int32_t handle) noexcept;
 }

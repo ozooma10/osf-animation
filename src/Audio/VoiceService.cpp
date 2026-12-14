@@ -44,6 +44,13 @@ namespace OSF::Audio
 		} catch (...) { return false; }
 	}
 
+	bool VoiceService::StopByHandle(std::int32_t handle) noexcept
+	{
+		try {
+			return SoundService::GetSingleton().StopVoiceByHandle(handle);
+		} catch (...) { return false; }
+	}
+
 	std::int32_t VoiceService::GetState(std::int32_t handle) noexcept
 	{
 		try {

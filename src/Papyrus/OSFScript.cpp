@@ -360,6 +360,11 @@ namespace OSF::Papyrus
 			return Audio::VoiceService::Stop(actor);
 		}
 
+		bool StopVoiceByHandle(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		{
+			return Audio::VoiceService::StopByHandle(handle);
+		}
+
 		bool OpenBrowser(OSFVM&, uint32_t, std::monostate)
 		{
 			OSF_PROFILE_SCOPE("Papyrus.OpenBrowser");
@@ -917,6 +922,7 @@ namespace OSF::Papyrus
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceState", &GetVoiceState, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVoiceDuration", &GetVoiceDuration, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "StopVoice", &StopVoice, false, false);
+			a_vm->BindNativeMethod(SCRIPT_NAME, "StopVoiceByHandle", &StopVoiceByHandle, false, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "ReportMinimumVersion", &ReportMinimumVersion, true, false);
 			REX::INFO("[Papyrus] registered natives on script '{}'", SCRIPT_NAME);
 			return true;
