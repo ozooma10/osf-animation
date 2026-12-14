@@ -1,50 +1,68 @@
 Scriptname OSFAISSVoiceExample Hidden
 
-; Example for an AISS quest timer. The backend owns tts_state.ini.
-; Call once per fresh dispatch, after checking the game session and OSF version.
-; Pass the actor from the matching response, never a substitute speaker.
-Int Function Submit(Actor speaker, String requestId, Int turnIndex, String dispatchId) Global
-    String folder = ".\\Data\\SFSE\\AISS\\audio\\"
-    If !speaker || requestId == "" || dispatchId == ""
-        Return -2
+; Capture the dispatch when the quest accepts this response. Save the exact
+; speaker reference, request, turn and current voice session alongside it.
+String Function GetDispatch(String requestId, Int turnIndex, String speakerRefId) Global
+    String folder = ".\\Data\\SFSE\\AISS\\responses\\"
+    String dispatchId = CassiopeiaPapyrusExtender.ReadIni(folder, "latest_response", "response", "osf_dispatch")
+    If dispatchId == "" || requestId == ""
+        Return ""
     EndIf
-    If CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "osf_dispatch") != dispatchId
-        Return -2
+    If CassiopeiaPapyrusExtender.ReadIni(folder, "latest_response", "response", "request_id") != requestId
+        Return ""
     EndIf
-    String request = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "request_id")
-    String turn = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "turn_index")
-    String refId = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "speaker_ref_id")
-    String provider = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "provider")
-    String status = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "status")
-    String ready = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "ready")
-    If request != requestId || turn != (turnIndex as String) || ready != "1" || status != "ready" || provider == "" || provider == "none"
-        Return -2
+    If CassiopeiaPapyrusExtender.ReadIni(folder, "latest_response", "response", "turn_index") != (turnIndex as String)
+        Return ""
     EndIf
-    If refId == "" || CassiopeiaPapyrusExtender.HexToInt(refId) != speaker.GetFormID() || speaker.IsDisabled() || speaker.IsDead()
-        Return -2
+    If CassiopeiaPapyrusExtender.ReadIni(folder, "latest_response", "response", "speaker_ref_id") != speakerRefId
+        Return ""
     EndIf
-    String source = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "osf_source")
-    Int byteCount = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "osf_bytes") as Int
-    String gain = CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "osf_volume")
-    If gain == ""
-        Return -2
+    If CassiopeiaPapyrusExtender.ReadIni(folder, "latest_response", "response", "osf_dispatch") != dispatchId
+        Return ""
     EndIf
-    Float volume = gain as Float
-    ; Each key is read separately. Recheck the dispatch before starting a line.
-    If CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "osf_dispatch") != dispatchId
-        Return -2
-    EndIf
-    If source == "memory"
-        Return OSF.PlayVoiceFromMemory(speaker, dispatchId, byteCount, volume)
-    ElseIf source == "slot"
-        Return OSF.PlayVoice(speaker, "SFSE/AISS/audio/osf_voice_00.mp3", volume)
-    EndIf
-    Return -2
+    Return dispatchId
 EndFunction
 
-; Call on submission and again from the quest timer. Return the reported OSF state.
-; -3 is local to this example and means retry the write without resubmitting audio.
+; A previous turn may still own this record when the response arrives.
+String Function CurrentVoice() Global
+    Return CassiopeiaPapyrusExtender.ReadIni(".\\Data\\SFSE\\AISS\\audio\\", "tts_state", "tts", "osf_voice")
+EndFunction
+
+; The quest claims the matching dispatch once and guards against session changes.
+; -4 is local to this example. A stale or invalid record must never be acknowledged.
+Int Function Submit(String wire, String dispatchId, String sessionId, String requestId, Int turnIndex, String speakerRefId) Global
+    If wire == "" || dispatchId == "" || sessionId == "" || requestId == ""
+        Return -4
+    EndIf
+    String[] fields = CassiopeiaPapyrusExtender.SplitStr(wire, "|")
+    If fields.Length != 5 || fields[0] != dispatchId || fields[1] != sessionId
+        Return -4
+    EndIf
+    String folder = ".\\Data\\SFSE\\AISS\\audio\\"
+    If CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "request_id") != requestId
+        Return -4
+    EndIf
+    If CassiopeiaPapyrusExtender.ReadIni(folder, "tts_state", "tts", "turn_index") != (turnIndex as String)
+        Return -4
+    EndIf
+    Actor speaker = None
+    If speakerRefId != "" && speakerRefId != "00000000"
+        speaker = Game.GetForm(CassiopeiaPapyrusExtender.HexToInt(speakerRefId)) as Actor
+    EndIf
+    If CurrentVoice() != wire
+        Return -4
+    EndIf
+    If !speaker || speaker.IsDisabled() || speaker.IsDead()
+        Return -2
+    EndIf
+    Return OSF.PlayVoiceFromMemory(speaker, dispatchId, fields[2] as Int, fields[3] as Float)
+EndFunction
+
+; Report only the current owner's result. Retry a failed write without replaying.
 Int Function Report(String dispatchId, Int line) Global
+    If dispatchId == "" || line < -2
+        Return -4
+    EndIf
     Int result = line
     Int durationMs = -1
     If line > 0
@@ -64,7 +82,6 @@ Int Function Report(String dispatchId, Int line) Global
     Return -3
 EndFunction
 
-; Use the handle kept with the cancelled turn. Poll until terminal even if stop returns false.
 Bool Function Cancel(Int line) Global
     Return OSF.StopVoiceByHandle(line)
 EndFunction

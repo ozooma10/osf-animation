@@ -1,94 +1,117 @@
 # Playing an AISS turn through OSF Animation
 
-Use [OSFAISSVoiceExample.psc](OSFAISSVoiceExample.psc) from an AISS quest timer for
-one NPC turn. It uses Cassiopeia and [OSF Animation 2.2.0](../../API.md#standalone-actor-speech).
-The helper and the extra INI keys below are an integration example. They require
-changes on the AISS side. OSF Animation itself has no dependency on AISS.
+AISS queues each NPC reply and owns the speaker, lip timing and fallback player.
+[OSF Animation 2.2.0](../../API.md#voice-playback-from-memory) copies a complete
+clip from shared memory and plays it on that actor. The
+[Papyrus helper](OSFAISSVoiceExample.psc) shows how a quest using Cassiopeia can
+talk to the AISS backend. Both sides need the voice integration. The helper is
+an example and isn't installed by OSF Animation.
+
+## Follow one turn
 
 ```papyrus
-; Once, for the matching response and a fresh dispatch. Keep line on the quest.
-line = OSFAISSVoiceExample.Submit(speaker, requestId, turnIndex, dispatchId)
+; When the quest accepts a response, save these values with this turn.
+String dispatchId = OSFAISSVoiceExample.GetDispatch(requestId, turnIndex, speakerRefId)
+; Ignore empty or duplicate IDs. Start one bounded worker per accepted dispatch.
 
-; Immediately and on subsequent timer ticks, until a terminal receipt succeeds.
-int reported = OSFAISSVoiceExample.Report(dispatchId, line)
+; On a worker tick, while the saved session still matches the quest's session
+String wire = OSFAISSVoiceExample.CurrentVoice()
+If wire == ""
+    Return ; Wait for the queue on a later tick.
+EndIf
+String[] fields = CassiopeiaPapyrusExtender.SplitStr(wire, "|")
+If fields.Length == 0 || fields[0] != dispatchId
+    Return ; Another line still owns the queue.
+EndIf
+If fields.Length != 5 || fields[1] != sessionId
+    Return ; End this worker on fallback, malformed data or a stale session.
+EndIf
 
-; In the cancellation handler for this turn only, before discarding its handle.
-; OSFAISSVoiceExample.Cancel(line)
+; Claim this dispatch once. Store the handle and deadline on the owning turn.
+Int line = OSFAISSVoiceExample.Submit(wire, dispatchId, sessionId, requestId, turnIndex, speakerRefId)
+If line == -4
+    Return ; Lost ownership. Don't write a receipt.
+EndIf
+Int reported = OSFAISSVoiceExample.Report(dispatchId, line)
+; On later ticks, repeat only Report until the terminal receipt succeeds.
+; To cancel this turn, call OSFAISSVoiceExample.Cancel(line) for a positive handle.
 ```
 
-## Send one complete clip
+The snippet shows three separate quest steps. Capture the response once, poll
+until this dispatch reaches the front, then submit **once** and poll its handle.
+Keep the worker running even if lip animation is disabled. The response can
+change while the previous turn still owns the audio queue. Never substitute the
+current conversation target for the saved speaker.
 
-In AISS 5.0.63, `Source/Backend/lib/ttsProviders.js` already has the complete
-`audioBuffer` in `maybeGenerateAndPlayTts`. Keep synthesis, queue ordering, scene
-checks and lip animation in AISS. Select one playback route per turn. For the OSF
-route, skip the external player in `enqueueAudio` and publish the dispatch only
-when this clip reaches the front. Return the dialogue response without waiting
-for the game to acknowledge it. The quest needs that response to find the actor.
+## Files and ownership
 
-Start with an MP3 and a placeholder shipped at
-`Data/SFSE/AISS/audio/osf_voice_00.mp3`. Atomically replace it before publishing
-`ready`. MO2 can miss files first created after game launch. Use the existing
-`writeTtsStateIni` to include these fields alongside the topic and timing data
-in `Data/SFSE/AISS/audio/tts_state.ini`.
+All paths below are relative to `Data/SFSE/AISS/`. These examples use the same
+dispatch throughout.
+
+1. The quest publishes a fresh nine-digit `voice_session` in `requests/active_plugins.ini`
+   under `[osf_animation]` when OSF is ready and version 2.2.0 or later. On load,
+   stop the old handle, clear pending turns and rotate the session. Clear the
+   session when unavailable. The backend checks readiness, version and session.
+2. With `playback_route = "osf"`, the backend generates a fresh 32-character
+   lowercase hex token per attempt. It returns the dialogue response without
+   waiting for playback. Capture these fields from `responses/latest_response.ini`.
+
+```ini
+[response]
+request_id=example_42
+turn_index=1
+speaker_ref_id=00001234
+osf_dispatch=5c6d449f26284643955d0c659a429308
+```
+
+3. At the front of the queue, the backend writes the complete encoded clip
+   (WAV, MP3 or FLAC, up to 16 MiB) to `Local\OSFVoice_<dispatch>`. It publishes
+   one `osf_voice` value in `audio/tts_state.ini`. The fields are dispatch,
+   session, exact byte count, volume and maximum playback seconds. Only the
+   backend writes this file. Keep the mapping open and unchanged until a matching
+   receipt arrives or the dispatch expires.
 
 ```ini
 [tts]
 request_id=example_42
 turn_index=1
-provider=elevenlabs
-ready=1
-status=ready
-speaker_ref_id=00001234
-osf_dispatch=5c6d449f26284643955d0c659a429308
-osf_source=slot
-osf_volume=0.8
+osf_voice=5c6d449f26284643955d0c659a429308|124567890|1200|0.7500|20
 ```
 
-Copy the response's actual `speaker_ref_id` into the TTS state. Use a fresh
-32-character lowercase hex `osf_dispatch` for every attempt, including retries.
-Keep it on state updates. Pass the computed playback volume in the range 0–1.
-
-For [memory playback](../../API.md#voice-playback-from-memory), set
-`osf_source=memory` and `osf_bytes` to the exact encoded length. Have a producer
-hold the complete WAV, MP3 or FLAC in `Local\OSFVoice_<osf_dispatch>` until receipt.
-This needs a Windows mapping producer on the backend. Bypass AISS's cache write
-for uncached lines if the goal is to avoid disk entirely.
-
-## Match the turn and acknowledge it
-
-Use a timer in `x2357aissquestscript.psc` that runs even with lip animation off.
-Check the game session, OSF availability and version, and the response's request,
-turn and actor. Skip silent turns (`provider=none`). Record the dispatch as claimed
-**before** calling `Submit` so another tick cannot submit it twice.
-
-The backend remains the only writer of `tts_state.ini`. Ship a writable
-`osf_voice_ack.ini` beside it, visible to both processes. Only Papyrus writes
-the receipt. Its fields are dispatch ID, state and full clip duration in
-milliseconds (`-1` if unknown).
+4. The quest checks the session, request, turn and speaker and calls
+   `OSF.PlayVoiceFromMemory`. OSF copies the bytes before returning. Only the
+   quest writes `audio/osf_voice_ack.ini`. Its receipt contains the dispatch,
+   state and full duration in milliseconds (`-1` while unknown).
 
 ```ini
 [voice]
 receipt=5c6d449f26284643955d0c659a429308|2|1540
 ```
 
-Accept only a complete receipt for the active dispatch. A matching receipt means
-the call has returned and the backend can release the mapping. Keep a file slot
-reserved while state `1` is pending. Let receipts drive the queue on this route,
-including when the next clip was queued early. An estimated startup delay or
-duration timer can advance the queue while the speaker is still talking.
+## Finish, cancel or fall back
 
-| Receipt | AISS action |
+Accept only a complete receipt for the current dispatch. The first valid receipt
+allows the backend to close the mapping, including when the state is still pending.
+
+| Receipt state | Backend action |
 | --- | --- |
-| `1` | Keep waiting. |
-| `2` | Publish `playing` once for lip sync. Wwise accepted the line. Device buffering can add delay. |
-| `3` | Finish as `played`. Short clips can skip the observed `2`. |
-| `4` or `-2` | Finish as `canceled` and end lip movement. Skip replay. |
-| `-1` | Submission failed or was refused. Consider fallback only if the turn is still current. |
+| `1` | Wait for OSF to finish preparing the clip. |
+| `2` | Start lip timing once. Wwise accepted the line. |
+| `3` | Finish as played. Short clips can skip the observed `2`. |
+| `4` or `-2` | End lip movement and cancel without replay. |
+| `-1` | Allow the existing player only if playback never started and the turn is still current. |
 | `0` | The handle is unknown. End tracking without replay. |
 
-The helper maps a stale request to `-2` and an immediate play refusal to `-1`.
-A local `Report` result of `-3` means the INI write failed. Retry the report
-without submitting audio again. On cancellation call `Cancel` with the saved
-handle and keep polling for the final state. Clear handles on load. Bound all
-waits, invalidate timed-out dispatches and avoid automatic replay on a missing
-receipt, since the line may already have played.
+`Report` maps an immediate refusal (handle zero) to `-1`. Its local `-3` means
+retry the receipt write with the same handle. A local `-4` means abandon the
+worker without acknowledging a stale record. Neither local value goes on disk.
+
+If mapping creation fails before publication, AISS can reuse the synthesis with
+its existing player. A matching `<dispatch>|fallback` ends the quest's wait for
+that turn. Never replay on a missing receipt, interruption or timeout.
+
+Bound the queue wait separately from the 12-second startup timeout. On state `2`,
+use the maximum seconds from `fields[4]`. If the record changes or playback times
+out, stop only that handle with `StopVoiceByHandle`. Allow up to five seconds for
+the end callback. Stop reporting once another dispatch owns the quest's handle.
+With caching disabled, successful memory playback needs no audio file.
