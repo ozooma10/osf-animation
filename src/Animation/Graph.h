@@ -110,7 +110,7 @@ namespace OSF::Animation
 		struct ComposeContactState
 		{
 			ContactFrame frame;
-			HandEdits    handEdits{};
+			std::array<HandEdits, kMaxHandContacts> handEdits{};
 			bool         active{ false };
 		};
 
@@ -189,7 +189,7 @@ namespace OSF::Animation
 			ParticipantPlacement         alignDelta{};
 			ContactBones                 contactBones;
 			std::array<LegBinding, 2>    contactLegs;
-			HandBinding                  handBinding;
+			std::array<HandBinding, kMaxHandContacts> handBindings{};
 		};
 
 		// Single-layer clip sampling, pose policy, blend state, and OSF-owned pose buffers (L0).
@@ -340,11 +340,11 @@ namespace OSF::Animation
 			bool                       a_stillOwned,
 			const ComposeContactState& a_state);
 
-		void         ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& root, HandEdits& edits);
+		void         ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& root, std::size_t handIndex, HandEdits& edits);
 		void         PublishHandSurface(const RE::BGSModelNode& model, const FootPlant::Transform& root,
-			const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, bool fresh);
+			const PlaybackSession::SegmentData& stage, std::size_t handIndex, bool fresh);
 		void         SolveHandContact(const RE::BGSModelNode& model, const FootPlant::Transform& root,
-			const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, HandEdits& edits);
+			const PlaybackSession::SegmentData& stage, std::size_t handIndex, HandEdits& edits);
 		ContactFrame PrepareContact(const RE::BGSModelNode& model);
 		void         AimContactSegment(const RE::BGSModelNode& model, const RE::NiTransform& root, ContactFrame& frame);
 		static void  RestoreContactAim(const RE::BGSModelNode& model, const ContactFrame& frame);

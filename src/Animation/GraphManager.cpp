@@ -199,10 +199,12 @@ namespace OSF::Animation
 		ContactTracking::StageContacts ResolveStageLandmarks(PlaybackSession& session, std::uint32_t stage, const std::vector<RE::Actor*>& actors)
 		{
 			ContactTracking::StageContacts result;
-			const auto& hand = session.stages[stage].handContact;
-			if (hand && hand->surfaceRole < actors.size()) {
-				auto& fit = result.hand.emplace(MeasureWornSurface(actors[hand->surfaceRole], *hand));
-				REX::DEBUG("[Anim] hand surface actor={:08X} bone={} model={} depth={:.4f}", actors[hand->surfaceRole]->GetFormID(), hand->surfaceBone, fit.source, fit.depth);
+			const auto& hands = session.stages[stage].handContacts;
+			for (std::size_t i = 0; i < hands.size() && i < result.hands.size(); ++i) {
+				const auto& hand = hands[i];
+				if (hand.surfaceRole >= actors.size()) continue;
+				auto& fit = result.hands[i].emplace(MeasureWornSurface(actors[hand.surfaceRole], hand));
+				REX::DEBUG("[Anim] hand surface actor={:08X} bone={} model={} depth={:.4f}", actors[hand.surfaceRole]->GetFormID(), hand.surfaceBone, fit.source, fit.depth);
 			}
 			const auto& contact = session.stages[stage].contactAlignment;
 			if (!contact || !contact->UsesClipTargets()) return result;
@@ -695,7 +697,7 @@ namespace OSF::Animation
 		}
 		const auto targetStage = static_cast<std::uint32_t>(a_stage);
 		const auto& stageData = scene->stages[targetStage];
-		if (stageData.handContact || (stageData.contactAlignment && stageData.contactAlignment->UsesClipTargets())) {
+		if (!stageData.handContacts.empty() || (stageData.contactAlignment && stageData.contactAlignment->UsesClipTargets())) {
 			std::shared_ptr<PlaybackSession> sessionRef;
 			for (const auto& s : playbackSessions) {
 				if (s.get() == scene) {

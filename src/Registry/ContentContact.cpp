@@ -233,7 +233,8 @@ namespace OSF::Registry::Detail
 	Animation::HandContactSpec ParseHandContact(
 		const json&        a_value,
 		std::size_t        a_actorCount,
-		const std::string& a_subject)
+		const std::string& a_subject,
+		bool               a_clearanceOnly)
 	{
 		if (!a_value.is_object()) {
 			throw std::runtime_error(a_subject + " requires an object");
@@ -279,7 +280,13 @@ namespace OSF::Registry::Detail
 			return RE::NiPoint3{ p[0] * k, p[1] * k, p[2] * k };
 		};
 		spec.palm = vector("palm");
-		spec.palmNormal = vector("palmNormal", true);
+		spec.clearanceOnly = a_clearanceOnly;
+		if (a_clearanceOnly) {
+			if (!a_value.contains("handProbes") || a_value.contains("digits") || a_value.contains("palmNormal"))
+				throw std::runtime_error(a_subject + " needs handProbes and preserves authored wrist and finger rotations");
+		} else {
+			spec.palmNormal = vector("palmNormal", true);
+		}
 		auto probes = [&](const json& points, const char* key, std::size_t limit, std::vector<RE::NiPoint3>& out) {
 			if (!points.is_array() || points.empty() || points.size() > limit) {
 				throw std::runtime_error(a_subject + " expects 1 to " + std::to_string(limit) + " " + key);

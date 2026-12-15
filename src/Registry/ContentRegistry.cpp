@@ -536,7 +536,22 @@ namespace OSF::Registry
 						" clip(s) but the scene has " + std::to_string(actorCount) + " role(s)");
 				}
 				if (const auto hand = jStage.find("handContact"); hand != jStage.end()) {
-					info.handContact = Detail::ParseHandContact(*hand, actorCount, a_subject + " handContact");
+					info.handContacts.push_back(Detail::ParseHandContact(*hand, actorCount, a_subject + " handContact"));
+				}
+				if (const auto hands = jStage.find("handClearance"); hands != jStage.end()) {
+					if (!info.handContacts.empty() || !hands->is_array() || hands->empty() || hands->size() > Animation::kMaxHandContacts)
+						throw std::runtime_error(a_subject + " needs one or two handClearance entries without handContact");
+					std::unordered_set<std::string> joints;
+					for (const auto& entry : *hands) {
+						auto spec = Detail::ParseHandContact(entry, actorCount, a_subject + " handClearance", true);
+						if (!info.handContacts.empty() && (spec.handRole != info.handContacts.front().handRole ||
+							spec.surfaceRole != info.handContacts.front().surfaceRole))
+							throw std::runtime_error(a_subject + " handClearance must share a role pair");
+						for (const auto& joint : spec.chain)
+							if (!joints.insert(ToLower(joint)).second)
+								throw std::runtime_error(a_subject + " handClearance needs independent arm joints");
+						info.handContacts.push_back(std::move(spec));
+					}
 				}
 				if (const auto contact = jStage.find("contactAlignment"); contact != jStage.end()) {
 					info.contactAlignment = Detail::ParseContactAlignment(*contact, actorCount,
@@ -1568,7 +1583,7 @@ namespace OSF::Registry
 				stage.loops = sd.loops;
 				stage.hold = sd.hold;
 				stage.contactAlignment = sd.contactAlignment;
-				stage.handContact = sd.handContact;
+				stage.handContacts = sd.handContacts;
 				for (size_t a = 0; a < a_actorCount; ++a) {
 					const auto& clip = sd.clips[a];
 					stage.files.push_back(clip.file);

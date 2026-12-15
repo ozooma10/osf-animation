@@ -282,6 +282,10 @@ Use lowercase letters, digits, periods, underscores, or hyphens in landmark IDs 
 
 An anchored stage can declare one `handContact`. OSF fits the surface at stage entry using the other actor’s skin and equipped third-person armor addon models. During playback it skins the fitted garment patch with the actor’s current pose, aligns the palm to the outward direction, and solves the upper arm, forearm, and wrist. A stage can use this together with mouth alignment and planted feet.
 
+For hands that slide during a reach or embrace, use `handClearance` on the stage. It accepts an array of one or two objects using the fields below. Omit `palmNormal` and `digits` and supply `handProbes` for each hand. The arms must have distinct joints and share the same hand and surface roles. A stage may use only one of `handContact` and `handClearance`.
+
+Clearance preserves the animated wrist orientation and finger pose. OSF projects the probes at the moving wrist onto the posed patch and moves the arm outward by the smallest displacement that clears the sampled points, subject to the correction limit and arm reach. A missing patch or a hand already clear of the surface leaves the authored pose unchanged. Choose a window that starts before the initial contact and ends after release. Calibrate the probes on the pose during contact, since the pads move rigidly with the wrist.
+
 ```json
 "handContact": {
   "handRole": 0, "surfaceRole": 1,

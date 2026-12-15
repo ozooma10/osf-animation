@@ -35,7 +35,7 @@ namespace OSF::Animation
 			stage.marks = source.marks;
 			if (plan.anchored) {
 				stage.contactAlignment = source.contactAlignment;
-				stage.handContact = source.handContact;
+				stage.handContacts = source.handContacts;
 			}
 			stage.participants.reserve(actorCount);
 			for (std::size_t i = 0; i < actorCount; ++i) {

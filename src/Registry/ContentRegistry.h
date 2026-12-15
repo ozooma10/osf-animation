@@ -222,7 +222,7 @@ namespace OSF::Registry
 		float                    hold = -1.0f;
 		std::vector<StageClip>   clips;         // one per role, role order
 		std::optional<Animation::ContactAlignmentSpec> contactAlignment;
-		std::optional<Animation::HandContactSpec>      handContact;
+		std::vector<Animation::HandContactSpec>        handContacts;
 	};
 
 	// Equipped at scene start, removed on every end path (kEquipItem ledger). "<Plugin>|0xLOCAL" refs

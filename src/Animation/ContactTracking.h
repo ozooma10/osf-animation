@@ -17,7 +17,7 @@ namespace OSF::Animation
 		using Clock = std::chrono::steady_clock;
 		struct StageContacts
 		{
-			std::optional<SurfaceFit> hand;
+			std::array<std::optional<SurfaceFit>, kMaxHandContacts> hands{};
 			std::optional<std::array<ContactMarker, 3>> markers;
 		};
 		struct Observation
@@ -56,7 +56,8 @@ namespace OSF::Animation
 			RE::NiPoint3                        tangent{}, bitangent{};
 			float                               scale{ 1 };
 			std::optional<SurfaceSample>        sample;
-		} hand;
+		};
+		std::array<HandSurface, kMaxHandContacts> hands{};
 		int reportedPhaseBin = -1;
 		std::uint32_t stage = UINT32_MAX;
 		std::array<std::uint64_t, 2> bindings{};
@@ -67,9 +68,9 @@ namespace OSF::Animation
 		bool reported = false;
 
 		// Caller holds lock. The sampled revision also distinguishes restarts of the same index.
-		bool HasHand(std::uint32_t index, std::uint64_t revision) const noexcept
+		bool HasHand(std::uint32_t index, std::uint64_t revision, std::size_t slot) const noexcept
 		{
-			return revision && hand.stage == index && stageRevision == revision;
+			return revision && slot < hands.size() && hands[slot].stage == index && stageRevision == revision;
 		}
 
 		void Publish(std::uint32_t index, StageContacts contacts)
@@ -81,12 +82,14 @@ namespace OSF::Animation
 			samples = {};
 			solution.reset();
 			reportedPhaseBin = -1;
-			hand = {};
-			if (contacts.hand) {
+			hands = {};
+			for (std::size_t i = 0; i < hands.size(); ++i) {
+				if (!contacts.hands[i]) continue;
+				auto& hand = hands[i];
 				hand.stage = index;
 				hand.patchRevision = landmarkRevision;
-				hand.depth = contacts.hand->depth;
-				hand.patch = std::move(contacts.hand->patch);
+				hand.depth = contacts.hands[i]->depth;
+				hand.patch = std::move(contacts.hands[i]->patch);
 			}
 		}
 	};

@@ -2,6 +2,47 @@
   "schema": 2,
   "nodes": [
     {
+      "id": "contact/clearance",
+      "stages": [{"clips":["a.glb","b.glb"], "handClearance":[
+        {"handRole":0,"surfaceRole":1,"chain":["LA","LB","Left"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]},
+        {"handRole":0,"surfaceRole":1,"chain":["RA","RB","Right"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]}
+      ]}]
+    },
+    {
+      "id": "invalid/arm-overlap",
+      "stages": [{"clips":["a.glb","b.glb"], "handClearance":[
+        {"handRole":0,"surfaceRole":1,"chain":["LA","LB","Left"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]},
+        {"handRole":0,"surfaceRole":1,"chain":["ra","lb","Right"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]}
+      ]}]
+    },
+    {
+      "id": "invalid/reversed-arm",
+      "stages": [{"clips":["a.glb","b.glb"], "handClearance":[
+        {"handRole":0,"surfaceRole":1,"chain":["LA","LB","Left"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]},
+        {"handRole":1,"surfaceRole":0,"chain":["RA","RB","Right"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]}
+      ]}]
+    },
+    {
+      "id": "invalid/no-probes",
+      "stages": [{"clips":["a.glb","b.glb"], "handClearance":[
+        {"handRole":0,"surfaceRole":1,"chain":["LA","LB","Left"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[]}
+      ]}]
+    },
+    {
+      "id": "invalid/extra-arm",
+      "stages": [{"clips":["a.glb","b.glb"], "handClearance":[
+        {"handRole":0,"surfaceRole":1,"chain":["LA","LB","Left"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]},
+        {"handRole":0,"surfaceRole":1,"chain":["RA","RB","Right"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]},
+        {"handRole":0,"surfaceRole":1,"chain":["X","Y","Z"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]}
+      ]}]
+    },
+    {
+      "id": "invalid/mixed-hands",
+      "stages": [{"clips":["a.glb","b.glb"], "handClearance":[
+        {"handRole":0,"surfaceRole":1,"chain":["RA","RB","Right"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]]}
+      ], "handContact":{"handRole":0,"surfaceRole":1,"chain":["LA","LB","Left"],"surfaceBone":"Arm","palm":[0,0,0],"center":[0,0,0],"normal":[1,0,0],"patchRadius":0.03,"fallbackDepth":0.08,"clearance":0.002,"maxDistance":0.06,"handProbes":[[0.1,0,0]],"palmNormal":[1,0,0]}}]
+    },
+    {
       "id": "invalid/hand-same-role",
       "stages": [{"clips":["a.glb","b.glb"], "handContact":{"handRole":0,"surfaceRole":0}}]
     },

@@ -20,7 +20,7 @@ namespace OSF::Animation
 		std::string landmark;  // named source marker requests a body-qualified live point at publication
 	};
 
-	inline constexpr std::size_t kMaxHandDigits = 5, kMaxDigitProbes = 16;
+	inline constexpr std::size_t kMaxHandContacts = 2, kMaxHandDigits = 5, kMaxDigitProbes = 16;
 
 	// A thumb or finger that closes onto the worn surface once the hand is seated.
 	struct HandDigitSpec
@@ -41,6 +41,7 @@ namespace OSF::Animation
 		std::vector<HandDigitSpec> digits;
 		float                      patchRadius{}, fallbackDepth{}, clearance{}, maxDistance{};
 		float                      start{}, end{ 1 };
+		bool                       clearanceOnly{};
 	};
 
 	struct PlantedFoot

@@ -23,5 +23,6 @@ namespace OSF::Registry::Detail
 	Animation::HandContactSpec ParseHandContact(
 		const nlohmann::json& a_value,
 		std::size_t           a_actorCount,
-		const std::string&    a_subject);
+		const std::string&    a_subject,
+		bool               a_clearanceOnly = false);
 }
