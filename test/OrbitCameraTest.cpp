@@ -1128,6 +1128,30 @@ int main()
 		const auto menuOnly = ComputeInputRouting({ .routingFlags = kRouteSuppressSceneMenu });
 		Check(!menuOnly.engaged && !menuOnly.captureOrbit,
 			"SuppressSceneMenu alone keeps idle input thunk unengaged");
+
+		const auto locked = ComputeInputRouting({ .playerLocked = true });
+		Check(locked.engaged && locked.blockJump && !locked.captureOrbit && !idle.blockJump && !orbit.blockJump,
+			"Jump belongs to the player lock, independent of camera mode");
+		Check(!ComputeInputRouting({ .menuOwnsInput = true, .playerLocked = true }).blockJump &&
+			!ComputeInputRouting({ .cursorMenuOpen = true, .playerLocked = true }).blockJump &&
+			!ComputeInputRouting({ .routingFlags = kRouteSuppressRawMouse, .playerLocked = true }).blockJump,
+			"menus keep their own input");
+		JumpButtons jump;
+		const JumpButtons::Button key{ 0, 0, 0x4A }, pad{ 2, 1, 0x8000 };
+		Check(!jump.Consume(key, true, true, "Jump", false) &&
+			!jump.Consume(key, true, false, "Jump", true) && !jump.Consume(key, false, false, "Jump", true),
+			"a pre-scene jump keeps its release");
+		Check(!jump.Consume(key, true, true, "Activate", true) &&
+			jump.Consume(key, true, true, "Jump", true) && jump.Consume(pad, true, true, "Jump", true),
+			"only translated Jump presses are captured, across devices");
+		Check(jump.Consume(key, true, false, "", false) && jump.Consume(key, false, true, "", false) &&
+			jump.Held() && jump.Consume(pad, false, false, "Jump", false) && !jump.Held(),
+			"consume owned repeats and releases after unlock");
+		Check(jump.Consume(key, true, true, "Jump", true) && !jump.Consume(key, true, true, "Accept", false) && !jump.Held(),
+			"a fresh press retires stale ownership");
+		jump.Consume(key, true, true, "Jump", true);
+		jump.Clear();
+		Check(!jump.Held() && !jump.Consume(key, false, false, "Jump", false), "device and world resets clear ownership");
 	}
 
 	// 22. Non-finite inputs (NaN / Inf) in Enter and Step must not corrupt OrbitCamera state.

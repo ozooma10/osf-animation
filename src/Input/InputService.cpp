@@ -157,6 +157,8 @@ namespace OSF::Input
 		}
 		DirectorState                                          g_director;
 		OrbitCaptureState                                      g_orbit;
+		JumpButtons                                             g_jumpButtons;  // input thread only
+		std::atomic_bool                                        g_resetJumpButtons{};
 
 		void CaptureThumbstick(const RE::InputEvent* a_event)
 		{
@@ -293,6 +295,7 @@ namespace OSF::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
+			if (g_resetJumpButtons.exchange(false, std::memory_order_acq_rel)) g_jumpButtons.Clear();
 			const auto capGen = g_orbit.captureGeneration.load(std::memory_order_acquire);
 			if (capGen != g_orbit.seenCaptureGeneration) {
 				g_orbit.seenCaptureGeneration = capGen;
@@ -304,11 +307,12 @@ namespace OSF::Input
 			ctx.captureMouse = g_orbit.captureMouse.load(std::memory_order_acquire);
 			ctx.routingFlags = g_orbit.inputRouting.load(std::memory_order_relaxed);
 			ctx.nativeFreeCamGamepad = g_orbit.nativeFreeCamGamepad.load(std::memory_order_relaxed);
+			ctx.playerLocked = Player::PlayerInputLockService::GetSingleton().IsPlayerInputLocked();
 			// Idle frames skip the menu query; every consumer below is gated on one of these.
-			const bool anyConsumer = ctx.legacyButtons || ctx.captureMouse ||
+			const bool anyConsumer = ctx.playerLocked || ctx.legacyButtons || ctx.captureMouse ||
 			                         (ctx.routingFlags & ~kRouteSuppressSceneMenu) != 0;
 			ctx.menuOwnsInput = anyConsumer && MenuOwnsInput();
-			ctx.cursorMenuOpen = ctx.captureMouse && !ctx.menuOwnsInput &&
+			ctx.cursorMenuOpen = (ctx.captureMouse || ctx.playerLocked) && !ctx.menuOwnsInput &&
 			                     (ctx.routingFlags & kRouteSuppressRawMouse) == 0 && CursorMenuOpen();
 
 			const InputRoutingDecision route = ComputeInputRouting(ctx);
@@ -337,7 +341,7 @@ namespace OSF::Input
 					g_orbit.padRightTrigger.store(0.0f, std::memory_order_relaxed);
 				}
 			}
-			if (route.engaged && !ctx.menuOwnsInput) {
+			if ((route.engaged && !ctx.menuOwnsInput) || g_jumpButtons.Held()) {
 				OSF_PROFILE_SCOPE("Input.Engaged");
 				float frameDx = 0.0f;
 				float frameDy = 0.0f;
@@ -347,6 +351,19 @@ namespace OSF::Input
 				bool  rmbHeld = route.captureOrbit && g_orbit.mouseRightHeld.load(std::memory_order_relaxed);
 				for (const auto* event = a_queueHead; event; event = event->next) {
 					const auto et = event->eventType;
+					if (et == RE::InputEvent::EventType::kDeviceConnect) g_jumpButtons.Clear();
+					if (et == RE::InputEvent::EventType::kButton && (route.blockJump || g_jumpButtons.Held())) {
+						const auto* btn = static_cast<const RE::ButtonEvent*>(event);
+						// QUserEvent can return DISABLED under the movement layer. The
+						// translated name still identifies Jump regardless of the binding.
+						if (g_jumpButtons.Consume({ static_cast<std::uint32_t>(btn->deviceType), btn->deviceID, btn->idCode },
+								btn->value > 0.0f, btn->heldDownSecs == 0.0f, btn->strUserEvent,
+								route.blockJump && btn->status != RE::InputEvent::Status::kStop)) {
+							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
+							continue;
+						}
+					}
+					if (ctx.menuOwnsInput || !route.engaged) continue;
 					if (ctx.captureMouse && et == RE::InputEvent::EventType::kDeviceConnect) {
 						g_orbit.ResetGamepad();
 						frameActorStep = 0;
@@ -570,6 +587,7 @@ namespace OSF::Input
 
 	void InputService::OnStopAll()
 	{
+		g_resetJumpButtons.store(true, std::memory_order_release);
 		Grant snapshot;
 		{
 			std::scoped_lock l{ g_director.grantLock };
