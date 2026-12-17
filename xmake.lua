@@ -29,6 +29,25 @@ add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 add_includedirs("shared")
 
+if os.isfile("../OSF HotPatch/xmake/hotpatch.lua") then
+    includes("../OSF HotPatch/xmake/hotpatch.lua")
+else
+    option("hotpatch")
+        set_default(false)
+        set_showmenu(true)
+        set_description("Enable dev-only /FUNCTIONPADMIN:16 hot-patchable prologue padding (never ship)")
+    option_end()
+    rule("osf.hotpatch")
+        on_config(function (target)
+            if has_config("hotpatch") then
+                target:set("values", "osf.hotpatch", true)
+                target:add("defines", "OSF_HOTPATCH=1")
+                target:add("shflags", "/FUNCTIONPADMIN:16", "/OPT:NOREF", "/OPT:NOICF", "/DEBUG:FULL", "/INCREMENTAL:NO", { force = true })
+            end
+        end)
+    rule_end()
+end
+
 option("test_asan")
     set_default(false)
     set_showmenu(true)
@@ -50,6 +69,7 @@ target("OSF Animation")
         description = "OSF Animation - native animations and scenes for Starfield",
         email = "98544147+ozooma10@users.noreply.github.com"
     })
+    add_rules("osf.hotpatch")
 
     add_packages("fastgltf", "ozz-animation", "zlib", "nlohmann_json", "miniaudio")
     add_files("src/**.cpp")

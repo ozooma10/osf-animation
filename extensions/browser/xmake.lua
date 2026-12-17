@@ -4,6 +4,7 @@ target("OSF Animation Browser")
         author = "ozooma10",
         description = "Optional OSF Animation browser and emote wheel"
     })
+    add_rules("osf.hotpatch")
     add_packages("nlohmann_json")
     add_files("src/**.cpp")
     if has_config("animation_smoke") then

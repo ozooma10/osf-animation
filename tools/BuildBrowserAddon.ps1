@@ -28,7 +28,7 @@ Push-Location $repo
 try {
     $env:XSE_SF_MODS_PATH = Join-Path $repo ('build/packages/browser-native-' + [guid]::NewGuid().ToString('N'))
     $env:XSE_SF_GAME_PATH = $null
-    & xmake f -y -p windows -a x64 -m releasedbg -o build --animation_smoke=n --profiling=n
+    & xmake f -y -p windows -a x64 -m releasedbg -o build --animation_smoke=n --profiling=n --hotpatch=n
     if ($LASTEXITCODE) { throw 'Browser native configuration failed.' }
     & xmake build -y "-j$Jobs" 'OSF Animation Browser'
     if ($LASTEXITCODE) { throw 'Browser native build failed.' }
