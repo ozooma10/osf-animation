@@ -162,11 +162,11 @@ namespace OSF::Registry::Detail
 			r.preserveBones = ParsePreserveBones(*bit, "scene '" + a_sceneId + "': role '" + r.name + "'");
 		}
 		if (auto oit = a_role.find("offset"); oit != a_role.end()) {
+			const std::string offsetSubject = "scene '" + a_sceneId + "': role '" + r.name + "': 'offset'";
 			if (!oit->is_object()) {
-				throw std::runtime_error("scene '" + a_sceneId + "': role '" + r.name +
-					"': 'offset' must be an { x, y, z, heading } object");
+				throw std::runtime_error(offsetSubject + " must be an { x, y, z, heading } object");
 			}
-			r.offset = ParseOffsetField(*oit);
+			r.offset = ParseOffsetField(*oit, offsetSubject);
 		}
 		// Soft: a malformed ref is dropped with a warning, never rejecting the scene.
 		if (auto qit = a_role.find("equip"); qit != a_role.end()) {

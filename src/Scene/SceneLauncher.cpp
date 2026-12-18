@@ -128,7 +128,8 @@ namespace OSF::Scene
 		if (!ValidActors(a_actors, a_logTag)) {
 			return 0;
 		}
-		const auto def = Registry::ContentRegistry::GetSingleton().Find(a_sceneId);
+		const auto& registry = Registry::ContentRegistry::GetSingleton();
+		const auto def = registry.Find(a_sceneId);
 		if (!def) {
 			REX::ERROR("{}: no scene '{}'", a_logTag, a_sceneId);
 			return 0;
@@ -137,9 +138,16 @@ namespace OSF::Scene
 		if (!stage) {
 			return 0;
 		}
+		auto anchorDef = def;
+		if (def->legacyStages && !def->legacyStages->empty() && *stage > 0 &&
+			static_cast<std::size_t>(*stage) < def->legacyStages->size()) {
+			if (const auto stageDef = registry.Find((*def->legacyStages)[*stage], def)) {
+				anchorDef = stageDef;
+			}
+		}
 		auto anchor = a_opts.worldAnchor;
-		if (a_opts.anchorRef || def->RequiresAnchor()) {
-			const auto resolved = ResolveSceneAnchor(a_sceneId, a_opts.anchorRef, a_opts.headingRad, a_opts.emitHud);
+		if (a_opts.anchorRef || anchorDef->RequiresAnchor()) {
+			const auto resolved = ResolveSceneAnchor(anchorDef->id, a_opts.anchorRef, a_opts.headingRad, a_opts.emitHud);
 			if (!resolved) {
 				return 0;
 			}

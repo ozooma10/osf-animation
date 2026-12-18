@@ -12,6 +12,7 @@
 using OSF::Test::Check;
 using OSF::Test::Finish;
 void TestSoundService();
+void TestVoiceBuffer();
 
 namespace
 {
@@ -56,7 +57,8 @@ int main()
 
 	{
 		const std::array<std::int16_t, 4> pcm{ 0, 1, -2, 0x1234 };
-		const auto wem = OSF::Audio::BuildPcmWemBytes(pcm.data(), 2, 2, 48000);
+		std::vector<std::uint8_t> wem(OSF::Audio::kPcmWemHeaderBytes + sizeof(pcm));
+		OSF::Audio::WritePcmWemHeader(std::span(wem).first<OSF::Audio::kPcmWemHeaderBytes>(), sizeof(pcm), 2, 48000);
 		if (Check(wem.size() == 72, "PCM WEM includes its fixed header and stereo payload")) {
 			Check(std::memcmp(wem.data(), "RIFF", 4) == 0 &&
 				std::memcmp(wem.data() + 8, "WAVE", 4) == 0 &&
@@ -73,12 +75,11 @@ int main()
 				"PCM WEM padding aligns the sample payload");
 			Check(std::memcmp(wem.data() + 56, "data", 4) == 0 && ReadU32(wem, 60) == sizeof(pcm),
 				"PCM WEM data chunk describes the payload");
-			Check(std::memcmp(wem.data() + 64, pcm.data(), sizeof(pcm)) == 0,
-				"PCM WEM copies samples at the aligned payload offset");
 		}
 	}
 	{
-		const auto wem = OSF::Audio::BuildPcmWemBytes(nullptr, 0, 1, 44100);
+		std::vector<std::uint8_t> wem(OSF::Audio::kPcmWemHeaderBytes);
+		OSF::Audio::WritePcmWemHeader(std::span(wem).first<OSF::Audio::kPcmWemHeaderBytes>(), 0, 1, 44100);
 		if (Check(wem.size() == 64, "empty PCM WEM is a header-only file")) {
 			Check(ReadU32(wem, 60) == 0, "empty PCM WEM has no sample payload");
 			Check(ReadU16(wem, 22) == 1 && ReadU32(wem, 28) == 88200 && ReadU16(wem, 32) == 2,
@@ -87,6 +88,7 @@ int main()
 		}
 	}
 
+	TestVoiceBuffer();
 	TestSoundService();
 	return Finish("Sound registry, PCM/WEM and audio cancellation");
 }

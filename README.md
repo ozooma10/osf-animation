@@ -6,6 +6,8 @@ OSF Animation is a native animation and scene-runtime framework for Starfield.
 Key Features:
 - Synced multi-actor AF/GLTF/GLB playback
 - Engine-native Wwise loose-file audio playback
+- [Standalone actor speech](docs/API.md#standalone-actor-speech) through Papyrus or C++ in the 2.2.0 development build. [AISS example](docs/examples/aiss-voice/README.md)
+- [Native player compose callbacks](docs/API.md#player-compose-callbacks) with optional OSF Locomotion hook sharing in the 2.2.0 development build
 - Actor anchoring/pinning in the world
 - Player-control and camera locks
 - Optional full-screen fade effects
@@ -17,8 +19,9 @@ Key Features:
 
 - **Players:** [docs/SCENE_CAMERA.md](docs/SCENE_CAMERA.md) - scene orbit camera controls (mouse, keyboard, and controller), seamless free-fly handoff, and OSF Settings camera options.
 
-- **Quest/consumer-mod authors:** [docs/API.md](docs/API.md) - Papyrus integration guide and the API stability policy;
-  per-native reference in [dist/Scripts/Source/OSF.psc](dist/Scripts/Source/OSF.psc).
+- **Quest and mod authors** can start with the [Papyrus guide](docs/API.md) and see
+  [OSF.psc](dist/Scripts/Source/OSF.psc) for scenes or [OSFVoice.psc](dist/Scripts/Source/OSFVoice.psc)
+  for [actor speech](docs/API.md#standalone-actor-speech).
 
 - **Pack authors:** [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)
   ship animation scenes with JSON plus GLB/AF clips, no Papyrus or scripting required; full schema in [docs/SCENE_SCHEMA.md](docs/SCENE_SCHEMA.md).
@@ -27,16 +30,15 @@ Key Features:
 
 - **SFSE**
 - **Address Library for SFSE Plugins**
-- **OSF Settings 1.3.0+** - owns engine settings, diagnostics, and hotkeys.
+- **OSF Settings 1.3.1+** - owns engine settings, diagnostics, and hotkeys.
 
 ### Optional
-- **OSF UI 2.1.0+ and OSF Animation Browser** - optional, together provide the in-game browser and wheel. Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
+- **OSF UI 2.1.1+** - required only if you select the optional **OSF Animation Browser** component during installation (provides the in-game browser and emote wheel). Open **OSF Animation Browser** in Settings' Launcher tab or bind an Animation hotkey.
 
-## Installing or upgrading to 2.0.0
+## Installing or upgrading to 2.1.0
 
-Install **OSF Animation v2.0.0.zip** for the engine. For the browser and wheel, also install **OSF Animation Browser v2.0.0.zip** and OSF UI 2.1.0+. 
-The Browser installer includes Starfield's Photo Mode poses. The full vanilla and creature animation library and
-the wheel emotes are optional. 
+Install **OSF Animation v2.1.0.zip** with MO2 or Vortex. The FOMOD installer always installs the core engine and lets you choose between **Engine + Animation Browser** (requires OSF UI 2.1.1+, includes Starfield's Photo Mode poses, with the full vanilla/creature library and wheel emotes as optional Step 2 content) or **Engine Only** (no OSF UI required).
+If you previously installed a separate `OSF Animation Browser` mod, remove it when upgrading to the unified archive.
 
 To check playback with just the engine and its requirements, load a save and choose **OSF Settings → OSF Animation → Playback → Test Animation**. Return to gameplay to see your character cower for five seconds and receive a pass or fail notification. You can also run `cgf "OSF.Health"` from the console.
 
@@ -54,7 +56,7 @@ xmake
 
 `xmake` builds both native DLL targets. `xmake build "OSF Animation"` builds only the engine.
 The engine source lives in `src/`; the browser extension owns `src/`, `ui/`,
-`packaging/fomod/`, and its native target under `extensions/browser/`.
+and its native target under `extensions/browser/`.
 The root build explicitly includes `extensions/browser/xmake.lua`.
 When `XSE_SF_MODS_PATH` is set, xmake installs each plugin and its distribution files
 under:
@@ -64,13 +66,13 @@ under:
 %XSE_SF_MODS_PATH%\OSF Animation Browser\
 ```
 
-The optional browser has its own build and MO2 folder:
+For local development, the browser builds and deploys to its own MO2 folder:
 
 ```powershell
 pwsh -NoProfile -File tools/BuildBrowserAddon.ps1
 ```
 
-That command builds the addon DLL, verifies the web view, and deploys both to `%XSE_SF_MODS_PATH%\OSF Animation Browser\` when the environment variable is set. Release archives are built separately with `packaging/build-archive.ps1` and `packaging/build-browser-addon.ps1`.
+That command builds the addon DLL, verifies the web view, and deploys both to `%XSE_SF_MODS_PATH%\OSF Animation Browser\` when the environment variable is set. The unified FOMOD release archive (including the optional Browser component) is built with `packaging/build-archive.ps1`.
 
 The Papyrus API is exposed as `OSF.*`.
 

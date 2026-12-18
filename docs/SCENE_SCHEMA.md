@@ -219,8 +219,8 @@ By default, `prop` also names the template. Use `"prop":"spare","use":"helmet"` 
 | Field | Default and overrides |
 | --- | --- |
 | `placement` | `anchorAndPin` places participants relative to the scene anchor and holds their positions and headings. `followActor` plays on each actor wherever they stand. For a mobile gesture, pair it with `playerInputLock: false` and `camera: "none"`. |
-| `anchor` | Normally the first participant supplies the anchor. To require furniture, supply a `keyword`, a `base`, or both, for example `{"keyword":"Starfield.esm\|0x0EF961","offset":{"y":-12}}`. Each selector accepts a form reference or array. The caller must supply a matching world reference. An anchor requirement is incompatible with `followActor`. |
-| `playerInputLock` | Defaults to `true` when the player participates. Set `false` to keep ordinary player input. |
+| `anchor` | Normally the first participant supplies the anchor. To require furniture, supply a `keyword`, a `base`, or both, for example `{"keyword":"Starfield.esm\|0x0EF961","offset":{"y":-12}}`. `keyword` accepts a form reference or array; `base` accepts a form reference, an object `{"form":"Plugin.esm\|0xHEX","offset":{...},"optional":true}`, or a mixed array. A per-base `offset` replaces `anchor.offset` when that base form matches. Set `"optional": true` on `anchor` or an individual `base` entry to skip entries from unloaded plugins without load errors (malformed references or missing forms in a loaded plugin still fail); if every optional selector in a node's anchor comes from unloaded plugins, that node is omitted cleanly. The caller must supply a matching world reference. An anchor requirement is incompatible with `followActor`. |
+| `playerInputLock` | Defaults to `true` when the player participates. The movement lock also consumes gameplay Jump presses by action name. A press that began before the lock keeps its release. Set `false` to keep ordinary player input. |
 | `sceneControls` | Defaults to `true`, granting OSF scene controls. Use `false` to disable all, or an object such as `{"disable":["speed","align"],"locked":true}`. Capabilities are `advance`, `navigate`, `speed`, `align`, `freecam`, and `end`. `locked` prevents the player from ending the scene through these controls. The object also accepts `enabled`. File and node disable lists combine. |
 | `fade` | Defaults to `false`. Set `true` for a brief fade to black and back at the start of a player-participant scene. |
 | `camera` | Defaults to `scene_orbit`, framing the participants (see [SCENE_CAMERA.md](SCENE_CAMERA.md) for player controls and settings). Other postures are `freefly`, `vanity_orbit`, and `thirdperson_hold`. Use `none` to leave the camera alone. Camera changes apply to player-participant scenes. |
@@ -281,6 +281,10 @@ Use lowercase letters, digits, periods, underscores, or hyphens in landmark IDs 
 ## Hand contact with another actor
 
 An anchored stage can declare one `handContact`. OSF fits the surface at stage entry using the other actor’s skin and equipped third-person armor addon models. During playback it skins the fitted garment patch with the actor’s current pose, aligns the palm to the outward direction, and solves the upper arm, forearm, and wrist. A stage can use this together with mouth alignment and planted feet.
+
+For hands that slide during a reach or embrace, use `handClearance` on the stage. It accepts an array of one or two objects using the fields below. Omit `palmNormal` and `digits` and supply `handProbes` for each hand. The arms must have distinct joints and share the same hand and surface roles. A stage may use only one of `handContact` and `handClearance`.
+
+Clearance preserves the animated wrist orientation and finger pose. OSF projects the probes at the moving wrist onto the posed patch and moves the arm outward by the smallest displacement that clears the sampled points, subject to the correction limit and arm reach. A missing patch or a hand already clear of the surface leaves the authored pose unchanged. Choose a window that starts before the initial contact and ends after release. Calibrate the probes on the pose during contact, since the pads move rigidly with the wrist.
 
 ```json
 "handContact": {

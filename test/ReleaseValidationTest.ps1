@@ -67,20 +67,25 @@ try {
     [IO.File]::AppendAllText($archive, 'tampered')
     Reject { Test-ReleaseArchive ($archive + '.manifest.json') } 'Archive checksum mismatch'
 
-    # A browser receipt binds both the native addon and the generated view.
+    # A browser receipt also binds symbols when available, even for a release that omits them.
     $browserDll = Join-Path $output 'OSF Animation Browser.dll'
+    $browserPdb = Join-Path $output 'OSF Animation Browser.pdb'
     $viewRoot = 'osfui-animation-browser/SFSE/Plugins/OSF/UI/views/osf.animation/browser'
     $view = Join-Path $scratch "build/$viewRoot"
     $browserStage = Join-Path $scratch 'browser-stage'
     [IO.Directory]::CreateDirectory($view) | Out-Null
     [IO.File]::WriteAllText($browserDll, 'MZ browser fixture')
+    Set-Content $browserPdb 'matching symbols'
     Set-Content "$view/index.html" '<html>browser</html>'
     $schema = Join-Path $scratch 'build/osfui-animation-browser/SFSE/Plugins/OSF/Settings/schemas/osf.animation.browser.json'
     [IO.Directory]::CreateDirectory((Split-Path $schema)) | Out-Null
     Set-Content $schema '{"groups":{}}'
     Write-ReleaseBuildReceipt $scratch 'browser' $before
     $browserReceipt = Test-ReleaseBuildReceipt $scratch 'browser'
-    Check ($browserReceipt.files.Count -eq 3) 'Browser receipt must bind the DLL, view, and owned settings schema.'
+    Check ($browserReceipt.files.Count -eq 4) 'Browser receipt must bind the DLL, symbols, view, and owned settings schema.'
+    Set-Content $browserPdb 'unrelated symbols'
+    Reject { Test-ReleaseBuildReceipt $scratch 'browser' } 'Build output changed'
+    Set-Content $browserPdb 'matching symbols'
     Add-Content $schema 'changed'
     Reject { Test-ReleaseBuildReceipt $scratch 'browser' } 'Build output changed'
     Set-Content $schema '{"groups":{}}'
@@ -102,18 +107,48 @@ try {
     Copy-Item $browserDll $browserPlugins
     Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch
     Test-ReleaseArchive ($browserArchive + '.manifest.json'); $checks++
+    Copy-Item $browserPdb $browserPlugins
+    Add-Content "$browserPlugins/OSF Animation Browser.pdb" 'changed'
+    Reject { Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch } 'Staged build artifact mismatch'
+    Copy-Item $browserPdb $browserPlugins -Force
     [IO.File]::AppendAllText("$browserPlugins/OSF Animation Browser.dll", ' changed')
     Reject { Write-ReleaseArchive $browserStage $browserArchive $browserReceipt '' $scratch } 'Staged build artifact mismatch'
 
+    # Unified archive binds both engine and browser receipts together.
+    Copy-Item $browserDll $browserPlugins -Force
+    $combinedStage = Join-Path $scratch 'combined-stage'
+    Copy-Item "$stage/Core" "$combinedStage/Core" -Recurse
+    Copy-Item "$browserStage/Browser" "$combinedStage/Browser" -Recurse
+    $combinedArchive = Join-Path $scratch 'combined.zip'
+    Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $browserReceipt) '' $scratch
+    Test-ReleaseArchive ($combinedArchive + '.manifest.json'); $checks++
+    $combinedManifest = Get-Content ($combinedArchive + '.manifest.json') -Raw | ConvertFrom-Json
+    Check ($combinedManifest.build.engine.kind -ceq 'engine' -and $combinedManifest.build.browser.kind -ceq 'browser') 'Combined manifest did not record both build receipts.'
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $receipt) '' $scratch } 'Duplicate build receipt kinds'
+    $staleBrowser = $browserReceipt | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    $staleBrowser.source.sha256 = 'DIFFERENT'
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $staleBrowser) '' $scratch } 'same source fingerprint'
+    [IO.File]::AppendAllText("$combinedStage/Browser/SFSE/Plugins/OSF Animation Browser.dll", ' changed')
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $browserReceipt) '' $scratch } 'Staged build artifact mismatch'
+    Copy-Item $browserDll "$combinedStage/Browser/SFSE/Plugins" -Force
+    [IO.File]::AppendAllText("$combinedStage/Core/SFSE/Plugins/OSF Animation.dll", ' changed')
+    Reject { Write-ReleaseArchive $combinedStage $combinedArchive @($receipt, $browserReceipt) '' $scratch } 'Staged build artifact mismatch'
+
     Copy-Item "$repository/tools/verify-papyrus.py" "$scratch/tools"
     Copy-Item "$repository/src/Papyrus/OSFScript.cpp" "$scratch/src/Papyrus"
-    foreach ($name in @('OSF','OSFTypes','OSFAdvanced')) {
+    Copy-Item "$repository/src/Papyrus/OSFScript.h" "$scratch/src/Papyrus"
+    foreach ($name in @('OSF','OSFTypes','OSFAdvanced','OSFVoice')) {
         Copy-Item "$repository/dist/Scripts/Source/$name.psc" "$scratch/dist/Scripts/Source"
         Copy-Item "$repository/dist/Scripts/$name.pex" "$scratch/dist/Scripts"
         (Get-Item "$scratch/dist/Scripts/Source/$name.psc").LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
         (Get-Item "$scratch/dist/Scripts/$name.pex").LastWriteTimeUtc = [DateTime]::UtcNow
     }
     Test-ReleasePapyrus $scratch; $checks++
+    $bindings = "$scratch/src/Papyrus/OSFScript.cpp"
+    $originalBindings = Get-Content -LiteralPath $bindings -Raw
+    Set-Content -LiteralPath $bindings -Value ($originalBindings.Replace('VOICE_SCRIPT_NAME, "PlayFile"', 'SCRIPT_NAME, "PlayFile"'))
+    Reject { Test-ReleasePapyrus $scratch } 'Compiled Papyrus signature validation failed'
+    Set-Content -LiteralPath $bindings -Value $originalBindings
     (Get-Item "$scratch/dist/Scripts/Source/OSF.psc").LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1)
     Reject { Test-ReleasePapyrus $scratch } 'newer than its PEX'
     (Get-Item "$scratch/dist/Scripts/Source/OSF.psc").LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)

@@ -59,7 +59,7 @@ if (-not $relativeOutput.StartsWith('..') -and -not [IO.Path]::IsPathRooted($rel
 $report = [ordered]@{
     startedUtc=[DateTime]::UtcNow.ToString('o'); finishedUtc=$null; outcome='running'
     scope=$(if ($RunGame) { 'offline+runtime' } elseif ($PrepareOnly) { 'offline+prepare' } else { 'offline' }); completeAutomatedSuite=$false; automatedPassed=$false
-    source=$null; runtime=$null; productionDllSha256=$null; runtimeDllSha256=$null; hosts=$Hosts
+    source=$null; runtime=$null; productionDllSha256=$null; productionBrowserDllSha256=$null; runtimeDllSha256=$null; hosts=$Hosts
     runtimeCases=@($runtimeCases | ForEach-Object { @{name=$_;status='not-run';message='No live result from this invocation.'} })
     nativeCases=@(); browserCases=@(); browserTestReport=$null
     coverage=$coverage; unverified=$unverified
@@ -181,16 +181,16 @@ try {
         $files = @(Get-ChildItem -LiteralPath (Join-Path $ui 'tests') -Recurse -File |
             Where-Object Name -Match '\.test\.tsx?$' | ForEach-Object { [IO.Path]::GetRelativePath($ui,$_.FullName).Replace('\','/') })
         Test-SmokeBrowserReceipt $browserReceipt $ui $files $browserStarted
+        $report.productionBrowserDllSha256 = (Get-FileHash -LiteralPath (Join-Path $repo 'build/windows/x64/releasedbg/OSF Animation Browser.dll')).Hash
         $script:stage.message = "$($report.browserCases.Count) browser assertions, verified dependency install, typecheck, and production build"
     }
     Invoke-SmokeStage 'distribution' {
         $archives = Join-Path $directory 'archives'
         Invoke-SmokeCommand 'pwsh' @('-NoProfile','-File',(Join-Path $repo 'packaging/build-archive.ps1'),'-SkipBuild','-OutDir',$archives)
-        Invoke-SmokeCommand 'pwsh' @('-NoProfile','-File',(Join-Path $repo 'packaging/build-browser-addon.ps1'),'-SkipBuild','-OutDir',$archives)
-        Test-SmokeArchives $archives $report.productionDllSha256
+        Test-SmokeArchives $archives $report.productionDllSha256 $report.productionBrowserDllSha256
         Get-ChildItem -LiteralPath $archives -Filter '*.zip' -File | Get-FileHash |
             Select-Object Path,Hash | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'archive-hashes.json')
-        $script:stage.message = 'Engine and browser ZIP contents verified; production DLL hash matches'
+        $script:stage.message = 'Unified release ZIP contents verified; engine and browser production DLL hashes match'
     } @('production-build','browser')
     Invoke-SmokeStage 'install-matrix' {
         $results = @(Test-SmokeInstall (Join-Path $directory 'archives') (Join-Path $directory 'disposable-installs'))

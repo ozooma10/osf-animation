@@ -6,7 +6,7 @@ manifest.json it runs, without launching the game:
 
   1. Registry inspection: each offline group's scene/sound definitions through
      the standalone production registry (osf-scene-registry-test --inspect).
-  2. Papyrus contract check: every OSF/OSFAdvanced call and OSFTypes struct
+  2. Papyrus contract check: every OSF/OSFAdvanced/OSFVoice call and OSFTypes struct
      member in consumer bytecode against the current dist/Scripts contract.
   3. Asset coverage: locate every referenced clip (loose files and BA2
      archives) and decode it with the native importers.
@@ -134,7 +134,7 @@ for label, sources in manifest['offlineGroups'].items():
 write('catalog.json', catalog)
 
 # --- 2. Papyrus bytecode contract check ------------------------------------
-contracts = {k: Pex(repo / 'dist/Scripts' / (k + '.pex')).read() for k in ('OSF', 'OSFAdvanced', 'OSFTypes')}
+contracts = {k: Pex(repo / 'dist/Scripts' / (k + '.pex')).read() for k in ('OSF', 'OSFAdvanced', 'OSFVoice', 'OSFTypes')}
 functions = {k.lower(): {f['name']: len(f['parameters']) for f in v['functions']} for k, v in contracts.items()}
 members = {(m['struct'], m['name']) for m in contracts['OSFTypes']['members']}
 pex = {}
@@ -156,7 +156,7 @@ for label, rel in manifest['pexConsumers'].items():
             for ins in f['instructions']:
                 a = ins['args']
                 op = ins['opcode']
-                if op == 25 and a[0] in ('osf', 'osfadvanced'):
+                if op == 25 and a[0] in ('osf', 'osfadvanced', 'osfvoice'):
                     row = [path.name, f['name'], a[0], a[1], len(a[-1])]
                     result['calls'].append(row)
                     if functions[a[0]].get(a[1]) != len(a[-1]):

@@ -56,6 +56,7 @@ namespace OSF::Animation
 	{
 		float x = 0.0f, y = 0.0f, z = 0.0f;
 		float heading = 0.0f;  // radians, relative to anchor heading
+		bool operator==(const ParticipantPlacement&) const noexcept = default;
 	};
 	inline ParticipantPlacement AddPlacement(const ParticipantPlacement& a, const ParticipantPlacement& b)
 	{
@@ -191,7 +192,7 @@ namespace OSF::Animation
 			float startTime = 0.0f;                        // clip-local entry secs (>= 0); skips earlier one-shot marks
 			std::vector<TimedMark> marks;
 			std::optional<ContactAlignmentSpec> contactAlignment;
-			std::optional<HandContactSpec>      handContact;
+			std::vector<HandContactSpec>        handContacts;
 		};
 		std::vector<Segment> stages;
 		std::vector<std::vector<std::string>> preserveBones;
@@ -292,7 +293,7 @@ class PlaybackSession : public std::enable_shared_from_this<PlaybackSession>
 			float startTime = 0.0f;                        // clip-local entry secs (>= 0); skips earlier one-shot marks
 			std::vector<TimedMark> marks;
 			std::optional<ContactAlignmentSpec> contactAlignment;
-			std::optional<HandContactSpec>      handContact;
+			std::vector<HandContactSpec>        handContacts;
 		};
 
 		struct Tick

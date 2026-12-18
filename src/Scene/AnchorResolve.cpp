@@ -200,6 +200,6 @@ namespace OSF::Scene
 		}
 		const RefTransform base = RenderedTransform(a_ref);
 		const float        baseHeading = a_headingRad ? *a_headingRad : base.heading;
-		return ComposeSceneAnchor({ true, base.pos, baseHeading }, def->anchorOffset);
+		return ComposeSceneAnchor({ true, base.pos, baseHeading }, def->AnchorOffsetFor(a_ref));
 	}
 }

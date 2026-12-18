@@ -4,6 +4,7 @@ namespace OSF::Papyrus
 {
 	inline constexpr std::string_view SCRIPT_NAME = "OSF";
 	inline constexpr std::string_view ADVANCED_SCRIPT_NAME = "OSFAdvanced";
+	inline constexpr std::string_view VOICE_SCRIPT_NAME = "OSFVoice";
 
 	// Must stay non-Native: the VM only loads .pex struct types for non-Native scripts.
 	// Holds SceneOptions + SceneEvent; force-loaded so both are registered before bind/dispatch.

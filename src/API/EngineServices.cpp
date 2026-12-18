@@ -11,6 +11,7 @@
 #include "ActorState/Service.h"
 #include "Animation/GraphManager.h"
 #include "Audio/SoundService.h"
+#include "Audio/VoiceService.h"
 #include "Camera/CameraService.h"
 #include "Input/InputService.h"
 #include "Matchmaking/Matchmaker.h"
@@ -464,7 +465,10 @@ namespace OSF::API::EngineServices
 					return Scene::SceneRuntime::GetSingleton().SetFollowUp(handle, id, names, options);
 				} catch (...) { return false; }
 			},
-			&ActorStateAPI::ReadEquipmentVisibility };
+			&ActorStateAPI::ReadEquipmentVisibility,
+			&Audio::VoiceService::Play, &Audio::VoiceService::GetState,
+			&Audio::VoiceService::GetDuration, &Audio::VoiceService::Stop,
+			&Audio::VoiceService::PlayMemory, &Audio::VoiceService::StopByHandle };
 	}
 	void WorldReset() { Scene::FacePerformance::WorldReset(); ActorState::Get().Reset(); g_state.ResetWorld(); }
 	void ContentReloaded() { g_state.Notify(static_cast<std::uint32_t>(EngineEvent::ContentReloaded)); }

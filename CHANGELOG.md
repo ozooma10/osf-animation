@@ -2,6 +2,33 @@
 
 All notable changes to OSF Animation are documented here.
 
+## [2.2.0] - Unreleased
+
+- Added [player compose callbacks](docs/API.md#player-compose-callbacks) before and after native composition. Updated OSF Locomotion can share Animation's hook, including when no OSF clip is playing.
+- Added [standalone actor speech](docs/API.md#standalone-actor-speech) on `OSFVoice`. Use `PlayFile` for a fresh loose file or [`PlayFromSharedMemory`](docs/VOICE_FROM_MEMORY.md) for a complete WAV, MP3, FLAC or raw PCM16 clip. Speech follows the actor and temporary audio is released after the Wwise end callback.
+- `OSFVoice.GetPlaybackState` and `GetDuration` track each line. `StopByHandle` targets a single turn and `StopForActor` stops standalone speech on that actor. Named states distinguish `FINISHED()`, `INTERRUPTED()` and `CANCELLED()`. [AISS example](docs/examples/aiss-voice/README.md).
+- Engine services 1.1 adds all six native speech functions. Existing services 1.0 clients remain supported. Native callers of earlier 2.2.0 previews should rebuild with the current `OSFEngineAPI.h` and request 1.1. Papyrus preview callers should recompile against `OSFVoice.psc`.
+
+## [2.1.0] - 2026-12-11
+
+### Requirements
+- Requires **OSF Settings 1.3.1+**.
+- The optional **OSF Animation Browser** component requires **OSF UI 2.1.1+** and matching **OSF Animation 2.1.0**.
+
+### Added
+- **Unified FOMOD release archive:** `OSF Animation Browser` (with Photo Mode poses plus optional vanilla/creature library and wheel emotes) is now packaged inside the single `OSF Animation` FOMOD installer instead of a separate archive. Remove any previous standalone Browser mod when upgrading.
+- **Scene schema additions (motion schema 2, backward-compatible):**
+  - `props.<id>.source.equippedArmor.excludeKeyword` (string or array) to exclude dual-keyword overlay items when resolving equipped armor props, plus preference for items with third-person worn models and world models.
+  - `roles[].equip` candidate lists (ordered fallback forms) and optional role `equip` entries, with improved diagnostics for unresolved required role equips.
+  - Per-clip `preserveBones` overrides (avoiding redundant mask rebuilds across stage switches when unchanged).
+  - Per-base `anchor.base` offsets (`{"form":"Plugin.esm|0xHEX","offset":{...},"optional":true}`) and `"optional": true` anchor/base plugin entries so furniture from unloaded plugins is skipped cleanly without load errors.
+
+### Fixed
+- **New Universe (Unity) and New Game world resets:** Handle `GameResetEvent` to tear down live world state, scenes, and persistence caches before world reset; re-register `OSF.*` Papyrus natives on every `GameVM` reconstruction (`BindEverythingToScript`); update CommonLibSF for packed `TESFormRefCount` deltas so retired-world forms release cleanly.
+- **SFSE plugin compatibility:** Removed hardcoded game-version pins, role-emitter prologue checks, and the requested-save `CALL5` target gate so hooks chain cleanly alongside other SFSE plugins.
+- **Anchor & import fixes:** Fixed legacy stage anchor launching, tightened anchor parsing/offset validation/form lookup types, fixed optional-skip and `declaredNodes` import accounting, and used a synthetic anchor resolver in offline `--inspect` mode.
+- Simplified fade-removal queueing in `Hook_AnimGraphUpdate` and switched condition evaluation to CommonLibSF's `ConditionCheckParams` / `TESConditionItem::next`.
+
 ## [2.0.0] - 2026-12-07
 
 This release includes the work previously planned as 1.5.0, which was superseded before
@@ -25,10 +52,10 @@ publication. The previous published release is 1.4.0. See [installing or upgradi
 
 ### Upgrade requirements and breaking changes
 
-- Install **OSF Animation 2.0.0** for the engine and, optionally, the separate
-  **OSF Animation Browser 2.0.0** archive for the Browser and emote wheel. The Browser installer
-  includes Photo Mode poses with every install and offers the full vanilla/creature library and wheel emotes as options. Replace old payloads rather than
-  merging incompatible files; preserve custom content, saves and user data.
+- Install **OSF Animation 2.0.0** via its FOMOD installer: the core engine is always installed, and
+  the separate-DLL **OSF Animation Browser** component (with Photo Mode poses plus optional vanilla/creature
+  library and wheel emotes) is an optional install step in the same archive. Replace old payloads (and remove
+  any previous standalone Browser mod) rather than merging incompatible files; preserve custom content, saves and user data.
 - **OSF Settings 1.3.0+** owns engine settings, hotkeys, launchers and Mod Issues.
   A native HUD warning names missing or outdated hosts once per launch, including when Settings itself is unavailable.
   The optional Browser additionally requires **OSF UI 2.1.0+**. Engine playback and native/Papyrus

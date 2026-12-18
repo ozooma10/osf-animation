@@ -1189,38 +1189,44 @@ int main()
 	Run("contact observations cannot cross an automatic stage change or a restart", [] {
 		PlaybackSession session;
 		session.stages = { Segment(1, 1), Segment(1) };
-		session.stages[0].handContact.emplace();
+		session.stages[0].handContacts.resize(2);
 		ContactTracking::StageContacts contacts;
-		contacts.hand.emplace();
-		contacts.hand->depth = 0.12f;
-		contacts.hand->patch = std::make_shared<SurfacePatch>();
+		contacts.hands[0].emplace();
+		contacts.hands[0]->depth = 0.12f;
+		contacts.hands[0]->patch = std::make_shared<SurfacePatch>();
+		contacts.hands[1].emplace().depth = 0.09f;
+		contacts.hands[1]->patch = std::make_shared<SurfacePatch>();
 		contacts.markers.emplace();
 		auto& tracking = session.contactTracking;
 		const auto first = session.SetSegment(0, true, contacts);
-		Check(tracking.HasHand(0, first) && tracking.liveMarkers && tracking.hand.patch == contacts.hand->patch,
+		Check(tracking.HasHand(0, first, 0) && tracking.liveMarkers && tracking.hands[0].patch == contacts.hands[0]->patch,
 			"contact stage publishes its fit and markers");
-		tracking.hand.sample.emplace();
-		tracking.hand.posed = std::make_shared<PosedSurface>();
+		Check(tracking.HasHand(0, first, 1) && tracking.hands[1].patch == contacts.hands[1]->patch &&
+			tracking.hands[1].patch != tracking.hands[0].patch, "each arm retains its own surface");
+		tracking.hands[1].sample.emplace();
+		tracking.hands[0].sample.emplace();
+		tracking.hands[0].posed = std::make_shared<PosedSurface>();
 		tracking.samples[0].emplace();
 		tracking.solution.emplace();
 		int owner = 0;
 		const auto next = session.Advance(&owner, 1.0f);
-		Check(next.stage == 1 && next.stageRevision != first && !tracking.HasHand(0, first),
+		Check(next.stage == 1 && next.stageRevision != first && !tracking.HasHand(0, first, 0),
 			"automatic boundary rejects a producer still sampling the previous stage");
-		Check(!tracking.hand.sample && !tracking.hand.posed && !tracking.hand.patch && !tracking.liveMarkers &&
+		Check(!tracking.hands[1].sample && !tracking.hands[1].patch && !tracking.hands[0].sample && !tracking.hands[0].posed && !tracking.hands[0].patch && !tracking.liveMarkers &&
 			!tracking.samples[0] && !tracking.solution, "contact-free destination clears the previous observations");
 		Check(!session.PublishStageContacts(0, first, contacts), "delayed fit cannot overwrite a new stage");
 
 		const auto previous = session.SetSegment(0, true, contacts);
 		const auto displayed = session.Advance(&owner, 0.0f);
-		tracking.hand.sample.emplace();
-		tracking.hand.posed = std::make_shared<PosedSurface>();
-		contacts.hand->depth = 0.07f;
+		tracking.hands[0].sample.emplace();
+		tracking.hands[0].posed = std::make_shared<PosedSurface>();
+		contacts.hands[0]->depth = 0.07f;
+		contacts.hands[1].reset();
 		const auto restart = session.SetSegment(0, true, contacts);
-		Check(restart != previous && displayed.stageRevision == previous && !tracking.HasHand(0, displayed.stageRevision),
+		Check(restart != previous && displayed.stageRevision == previous && !tracking.HasHand(0, displayed.stageRevision, 0),
 			"restarting the same clip invalidates its last sampled pose");
-		Check(tracking.HasHand(0, restart) && !tracking.hand.posed && !tracking.hand.sample &&
-			tracking.hand.depth == contacts.hand->depth, "restarted hand uses its new fit before accumulating observations");
+		Check(!tracking.HasHand(0, restart, 1) && tracking.HasHand(0, restart, 0) && !tracking.hands[0].posed && !tracking.hands[0].sample &&
+			tracking.hands[0].depth == contacts.hands[0]->depth, "restarted hand uses its new fit before accumulating observations");
 		Check(!session.PublishStageContacts(0, previous, contacts) && !session.PublishStageContacts(1, restart, contacts) &&
 			session.PublishStageContacts(0, restart, contacts), "only the active stage occurrence can publish a resolved fit");
 	});

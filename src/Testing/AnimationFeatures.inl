@@ -22,6 +22,7 @@ struct FeatureState
 	std::atomic<unsigned> saves{}, loads{}, reverts{}, resets{};
 	std::atomic<std::uint32_t> value{0x51A7E123}, loadedValue{}, resolvedPlayer{};
 	std::uint32_t voice{};
+	Json papyrusVoice;
 	std::string peerRun;
 	RE::NiPointer<RE::Actor> peer;
 	bool peerRetired{};
@@ -95,13 +96,13 @@ void PapyrusRetired(RE::BSScript::IVirtualMachine&, std::uint32_t, std::monostat
 {
 	std::lock_guard lock(feature.mutex); if (feature.peerRun == run.c_str()) feature.peerRetired=true;
 }
-bool PeerCommand(bool retire)
+bool PeerCommand(bool retire, std::string run = {})
 {
 	auto* game=RE::GameVM::GetSingleton(); auto* vm=game ? game->GetVM() : nullptr;
 	if (!vm) return false;
 	vm->BindNativeMethod("OSFAnimationSmoke","ReportPeer",&PapyrusPeer,true,false);
 	vm->BindNativeMethod("OSFAnimationSmoke","ReportRetired",&PapyrusRetired,true,false);
-	const std::string run=g.snapshot["runId"].get<std::string>();
+	if (run.empty()) run=g.snapshot["runId"].get<std::string>();
 	RE::NiPointer<RE::Actor> peer;
 	{ std::lock_guard lock(feature.mutex); peer=feature.peer; }
 	return vm->DispatchStaticCall("OSFAnimationSmoke",retire ? "RetirePeer" : "SpawnPeer",[run,peer,retire](RE::BSScrapArray<RE::BSScript::Variable>& args) {
@@ -109,6 +110,34 @@ bool PeerCommand(bool retire)
 		if (retire) RE::BSScript::PackVariable(args[1],peer.get()); return true;
 	},RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>(),0);
 }
+void PapyrusVoice(RE::BSScript::IVirtualMachine&, std::uint32_t, std::monostate, std::int32_t handle,
+	std::int32_t observed, float seconds, bool stopped, std::int32_t ended, bool refused, RE::BSFixedString version)
+{
+	std::lock_guard lock(feature.mutex);
+	feature.papyrusVoice = { { "handle", handle }, { "observed", observed }, { "seconds", seconds },
+		{ "stopped", stopped }, { "ended", ended }, { "refused", refused }, { "version", version.c_str() } };
+}
+
+bool ProbeVoiceScript(std::string token = {}, std::int32_t bytes = 0, bool raw = false)
+{
+	auto* game = RE::GameVM::GetSingleton();
+	auto* vm = game ? game->GetVM() : nullptr;
+	if (!vm) return false;
+	{ std::lock_guard lock(feature.mutex); feature.papyrusVoice = nullptr; }
+	static decltype(vm) bound{};
+	if (bound != vm) {
+		vm->BindNativeMethod("OSFAnimationSmoke", "ReportVoice", &PapyrusVoice, true, false);
+		bound = vm;
+	}
+	return vm->DispatchStaticCall("OSFAnimationSmoke", "ProbeVoice", [token, bytes, raw](RE::BSScrapArray<RE::BSScript::Variable>& args) {
+		args.clear(); args.resize(3);
+		RE::BSScript::PackVariable(args[0], RE::BSFixedString(token));
+		RE::BSScript::PackVariable(args[1], bytes);
+		RE::BSScript::PackVariable(args[2], raw);
+		return true;
+	}, RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>(), 0);
+}
+
 bool ProbePapyrus()
 {
 	auto* game = RE::GameVM::GetSingleton();

@@ -73,7 +73,7 @@ and are included in the browser build. Their copyright notices follow:
   [Upstream notice](https://github.com/JetBrains/JetBrainsMono/blob/master/OFL.txt).
 
 Both fonts are licensed under the SIL Open Font License, Version 1.1,
-reproduced below. This document accompanies the fonts in the Browser archive
+reproduced below. This document accompanies the fonts in the Browser FOMOD component
 under `Browser/SFSE/Plugins/OSF Animation Browser/THIRD_PARTY.md`.
 
 ```text

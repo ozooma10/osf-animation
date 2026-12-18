@@ -193,11 +193,11 @@ namespace OSF::Animation
 			(a_io.frame.applied.x != 0.0f || a_io.frame.applied.y != 0.0f || a_io.frame.applied.z != 0.0f)) {
 			PlantContactFeet(a_model, a_root, a_logicalWorld, a_io.frame);
 		}
-		if (a_stamped && participant.playbackSession &&
-			participant.playbackSession->stages[participant.appliedStage].handContact) {
-			ApplyHandContact(a_model, a_root, a_io.handEdits);
-			if (a_io.handEdits.front().locals) {
-				a_io.active = true;
+		if (a_stamped && participant.playbackSession) {
+			const auto& hands = participant.playbackSession->stages[participant.appliedStage].handContacts;
+			for (std::size_t i = 0; i < hands.size() && i < a_io.handEdits.size(); ++i) {
+				ApplyHandContact(a_model, a_root, i, a_io.handEdits[i]);
+				if (a_io.handEdits[i].front().locals) a_io.active = true;
 			}
 		}
 	}
@@ -209,8 +209,9 @@ namespace OSF::Animation
 	{
 		RestoreContactAim(a_model, a_state.frame);
 		if (a_model.rig && a_model.rig->local) {
-			for (const auto& edit : a_state.handEdits) {
-				edit.Restore(a_model.rig->local->data, a_model.rigBoneCount);
+			for (const auto& hand : a_state.handEdits) {
+				for (const auto& edit : hand)
+					edit.Restore(a_model.rig->local->data, a_model.rigBoneCount);
 			}
 		}
 		if (a_state.frame.playback && a_stillOwned) {
@@ -218,10 +219,10 @@ namespace OSF::Animation
 		}
 	}
 
-	void Graph::ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot, HandEdits& edits)
+	void Graph::ApplyHandContact(const RE::BGSModelNode& model, const RE::NiTransform& rootSlot, std::size_t handIndex, HandEdits& edits)
 	{
 		const auto& stage = participant.playbackSession->stages[participant.appliedStage];
-		const auto& spec = *stage.handContact;
+		const auto& spec = stage.handContacts[handIndex];
 		const bool  surface = static_cast<size_t>(participant.participantIndex) == spec.surfaceRole;
 		if ((!surface && static_cast<size_t>(participant.participantIndex) != spec.handRole) || !model.active ||
 			!rig.Matches(model, /*a_requireParents*/ true) || !layer.hasPose ||
@@ -230,7 +231,7 @@ namespace OSF::Animation
 		const auto root = FootPlant::Read(rootSlot);
 		if (!root)
 			return;
-		auto&      handBinding = participant.handBinding;
+		auto&      handBinding = participant.handBindings[handIndex];
 		const bool fresh = handBinding.stageRevision != layer.lastSessionTick.stageRevision ||
 			handBinding.playback != participant.playbackSession->playbackId ||
 			handBinding.stage != participant.appliedStage || handBinding.revision != rig.bindingRevision;
@@ -271,18 +272,19 @@ namespace OSF::Animation
 			}
 		}
 		if (surface) {
-			PublishHandSurface(model, *root, stage, spec, fresh);
+			PublishHandSurface(model, *root, stage, handIndex, fresh);
 		} else {
-			SolveHandContact(model, *root, stage, spec, edits);
+			SolveHandContact(model, *root, stage, handIndex, edits);
 		}
 	}
 
 	void Graph::PublishHandSurface(const RE::BGSModelNode& model, const FootPlant::Transform& root,
-		const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, bool fresh)
+		const PlaybackSession::SegmentData& stage, std::size_t handIndex, bool fresh)
 	{
 		OSF_PROFILE_SCOPE("Contact.PublishSurface");
+		const auto& spec = stage.handContacts[handIndex];
 		using namespace FootPlant;
-		auto&      handBinding = participant.handBinding;
+		auto&      handBinding = participant.handBindings[handIndex];
 		const auto upper = handBinding.bones[0];
 		auto&      tracking = participant.playbackSession->contactTracking;
 
@@ -293,8 +295,8 @@ namespace OSF::Animation
 		std::shared_ptr<const SurfacePatch> patch;
 		{
 			std::scoped_lock lock(tracking.lock);
-			auto&            hand = tracking.hand;
-			if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision))
+			auto&            hand = tracking.hands[handIndex];
+			if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision, handIndex))
 				return;
 			if (fresh)
 				hand.sample.reset();
@@ -452,8 +454,8 @@ namespace OSF::Animation
 		}
 
 		std::scoped_lock lock(tracking.lock);
-		auto&            hand = tracking.hand;
-		if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision) || hand.patchRevision != patchRevision)
+		auto&            hand = tracking.hands[handIndex];
+		if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision, handIndex) || hand.patchRevision != patchRevision)
 			return;
 		hand.tangent = worldTangent;
 		hand.bitangent = worldBitangent;
@@ -463,11 +465,12 @@ namespace OSF::Animation
 	}
 
 	void Graph::SolveHandContact(const RE::BGSModelNode& model, const FootPlant::Transform& root,
-		const PlaybackSession::SegmentData& stage, const HandContactSpec& spec, HandEdits& edits)
+		const PlaybackSession::SegmentData& stage, std::size_t handIndex, HandEdits& edits)
 	{
 		OSF_PROFILE_SCOPE("Contact.SolveHand");
+		const auto& spec = stage.handContacts[handIndex];
 		using namespace FootPlant;
-		auto&      handBinding = participant.handBinding;
+		auto&      handBinding = participant.handBindings[handIndex];
 		const auto [upper, lower, wrist] = handBinding.bones;
 		const float phase = std::clamp(layer.lastSessionTick.time / stage.duration, 0.f, 1.f);
 		if (phase < spec.start || phase > spec.end ||
@@ -503,8 +506,8 @@ namespace OSF::Animation
 		{
 			auto&            tracking = participant.playbackSession->contactTracking;
 			std::scoped_lock lock(tracking.lock);
-			const auto&      hand = tracking.hand;
-			if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision) || !hand.sample)
+			const auto&      hand = tracking.hands[handIndex];
+			if (!tracking.HasHand(participant.appliedStage, layer.lastSessionTick.stageRevision, handIndex) || !hand.sample)
 				return;
 			sample = *hand.sample;
 			surfaceTangent = hand.tangent;
@@ -534,16 +537,23 @@ namespace OSF::Animation
 			weight *= Smooth((phase - spec.start) * stage.duration / .12f);
 		if (spec.end < 1)
 			weight *= Smooth((spec.end - phase) * stage.duration / .12f);
-		const auto swing = Quaternion::FromVectors(TransformVector(end.rotation, vec(spec.palmNormal)), -normal);
-		const auto rotation = Normalize(NLerp(Quaternion::identity(), swing, weight) * end.rotation);
+		auto rotation = end.rotation;
+		if (!spec.clearanceOnly) {
+			const auto swing = Quaternion::FromVectors(TransformVector(end.rotation, vec(spec.palmNormal)), -normal);
+			rotation = Normalize(NLerp(Quaternion::identity(), swing, weight) * end.rotation);
+		}
 		const auto palm = end.position + TransformVector(rotation, vec(spec.palm) * end.scale);
-		auto       delta = contactPoint - palm;
+		// A sliding hand keeps its authored path. Query the shell at the actual
+		// animated palm, rather than at the fixed target used for a planted hand.
+		const auto origin = spec.clearanceOnly ?
+			TransformVector(parent->rotation, (palm - contactPoint) * (parent->scale / surfaceScale)) : Float3::zero();
+		auto       delta = spec.clearanceOnly ? Float3::zero() : contactPoint - palm;
 		float      seating = 0;
 		const auto worldRot = parent->rotation * rotation;
 		const float skinScale = end.scale * parent->scale / surfaceScale;
 		// A wrist-local skin point as tangent, bitangent and height over the surface origin.
 		const auto overSurface = [&](Float3 skin) {
-			const auto relative = TransformVector(worldRot, (skin - vec(spec.palm)) * skinScale);
+			const auto relative = origin + TransformVector(worldRot, (skin - vec(spec.palm)) * skinScale);
 			return Float3{ Dot(relative, vec(surfaceTangent)), Dot(relative, vec(surfaceBitangent)), Dot(relative, vec(sample.normal)) };
 		};
 		// How far a point still floats above the shell once the hand is seated.
@@ -570,11 +580,12 @@ namespace OSF::Animation
 				if (const auto gap = floats(vec(probe)))
 					required = std::max(required, -*gap);
 			if (std::isfinite(required)) {
-				seating = std::clamp(required, -spec.maxDistance, spec.maxDistance) * surfaceScale;
+				seating = std::clamp(required, spec.clearanceOnly ? 0.f : -spec.maxDistance, spec.maxDistance) * surfaceScale;
 				delta = delta + normal * (seating / parent->scale);
 				seated = true;
 			}
 		}
+		if (spec.clearanceOnly && seating <= 1e-6f) return;
 		const float distance = Length(delta);
 		const float limit = spec.maxDistance / parent->scale;
 		const auto  shift = delta * (weight * std::min(1.f, limit / std::max(distance, 1e-6f)));

@@ -6,6 +6,7 @@
 #include "Input/InputTypes.h"
 #include "Props/PropTypes.h"
 #include "API/OSFClipScene.h"
+#include "Util/FormRef.h"
 
 #include <algorithm>
 #include <atomic>
@@ -221,7 +222,7 @@ namespace OSF::Registry
 		float                    hold = -1.0f;
 		std::vector<StageClip>   clips;         // one per role, role order
 		std::optional<Animation::ContactAlignmentSpec> contactAlignment;
-		std::optional<Animation::HandContactSpec>      handContact;
+		std::vector<Animation::HandContactSpec>        handContacts;
 	};
 
 	// Equipped at scene start, removed on every end path (kEquipItem ledger). "<Plugin>|0xLOCAL" refs
@@ -360,15 +361,34 @@ namespace OSF::Registry
 
 		// Non-empty = anchor-bound: starts only on a ref matching a base form or keyword (any-of).
 		// FormIDs re-resolved at use; a cached TESForm* can dangle (forms are destroyed when unheld).
-		std::vector<RE::TESFormID>      anchorKeywords;   // BGSKeyword ids
-		std::vector<RE::TESFormID>      anchorBaseForms;
-		Animation::ParticipantPlacement anchorOffset{};
+		std::vector<RE::TESFormID>                                             anchorKeywords;   // BGSKeyword ids
+		std::vector<RE::TESFormID>                                             anchorBaseForms;
+		Animation::ParticipantPlacement                                        anchorOffset{};
+		std::vector<std::pair<RE::TESFormID, Animation::ParticipantPlacement>> anchorBaseOffsets;
 
 		bool ShouldStripLegacyApparel(std::int32_t mode) const
 		{
 			return !legacyScene.empty() && (mode == 1 || (mode != 0 && legacyStripActors));
 		}
 		[[nodiscard]] bool RequiresAnchor() const noexcept { return !anchorKeywords.empty() || !anchorBaseForms.empty(); }
+		[[nodiscard]] Animation::ParticipantPlacement AnchorOffsetFor(RE::TESFormID a_baseFormId) const noexcept
+		{
+			if (a_baseFormId != 0) {
+				for (const auto& [formId, offset] : anchorBaseOffsets) {
+					if (formId == a_baseFormId) {
+						return offset;
+					}
+				}
+			}
+			return anchorOffset;
+		}
+		[[nodiscard]] Animation::ParticipantPlacement AnchorOffsetFor(RE::TESObjectREFR* a_ref) const noexcept
+		{
+			if (const auto base = a_ref ? a_ref->GetBaseObject() : RE::NiPointer<RE::TESBoundObject>{}) {
+				return AnchorOffsetFor(base->GetFormID());
+			}
+			return anchorOffset;
+		}
 
 	};
 
@@ -397,9 +417,10 @@ namespace OSF::Registry
 		std::uint64_t bytes = 0;
 		float         parseMs = 0.0f;    // read + parse + validate wall time
 
-		std::uint32_t declaredNodes = 0; // authored, before validation
-		std::uint32_t hidden = 0;        //   ...of nodes, !clipsAvailable
-		std::uint32_t rejectedNodes = 0; // declaredNodes - nodes
+		std::uint32_t declaredNodes = 0;   // authored, before validation
+		std::uint32_t skippedOptional = 0; // cleanly omitted (unloaded optional anchor plugins)
+		std::uint32_t hidden = 0;          //   ...of nodes, !clipsAvailable
+		std::uint32_t rejectedNodes = 0;   // declaredNodes - nodes - skippedOptional
 		std::uint32_t unlisted = 0;
 		std::uint32_t anchored = 0;
 		std::uint32_t nodes = 0;
@@ -476,8 +497,11 @@ namespace OSF::Registry
 		// Pins one publication for multi-part public metadata reads during concurrent reloads.
 		std::shared_ptr<const ContentRegistrySnapshot> ReadSnapshot() const { return snapshot.load(); }
 
+		using AnchorFormResolver = std::function<Util::FormRefResolution(const std::string& a_ref, bool a_keyword)>;
+
 		// Bad scenes are skipped, logged, and recorded for LoadErrors(). Also runs on OSF.ReloadPacks().
-		void LoadAll();
+		// Empty resolver uses TESDataHandler + TESForm::LookupByID.
+		void LoadAll(const AnchorFormResolver& a_anchorResolver = {});
 		using ClipProvider = std::function<std::vector<API::ClipScene>(const ContentRegistrySnapshot&)>;
 		// Providers run synchronously under the publication lock; they must not reenter the registry.
 		bool RegisterClipProvider(std::string a_owner, ClipProvider a_provider);

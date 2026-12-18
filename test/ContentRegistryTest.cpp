@@ -10,6 +10,8 @@
 #include "Animation/PlaybackAdmission.h"
 #include "Util/Math.h"
 #include "Util/ClipPath.h"
+#include "Util/FormRef.h"
+#include "Scene/SceneFoundation.h"
 
 #include <iostream>
 #include <filesystem>
@@ -323,8 +325,9 @@ namespace
 		reg.LoadAll();
 		const auto plan = reg.BuildNodePlan(reg.Find("contact/paired"), 2);
 		if (Check(plan && plan->stages.size() == 3, "paired contact fixture builds an ordered plan")) {
-			const auto& hand = plan->stages[0].handContact;
-			Check(hand && hand->handRole == 0 && hand->surfaceRole == 1 && hand->chain[2] == "Hand" && hand->surfaceBone == "Arm" && hand->normal.z == 1 && !plan->stages[1].handContact, "hand surface binding and unit normal reach only the authored playback stage");
+			const auto& hands = plan->stages[0].handContacts;
+			const auto* hand = hands.size() == 1 && !hands.front().clearanceOnly ? &hands.front() : nullptr;
+			Check(hand && hand->handRole == 0 && hand->surfaceRole == 1 && hand->chain[2] == "Hand" && hand->surfaceBone == "Arm" && hand->normal.z == 1 && plan->stages[1].handContacts.empty(), "hand surface binding and unit normal reach only the authored playback stage");
 			Check(hand && hand->digits.size() == 1 && hand->digits[0].chain[2] == "Thumb2" && std::abs(hand->digits[0].curl[0] - 0.5235988f) < 1e-6f && hand->digits[0].curl[2] == 0 && hand->digits[0].probes.size() == 1 && hand->digits[0].probes[0].y == 0.05f,
 				"a closing digit keeps its joints, its flexion in radians and its skin probes");
 			const auto& contact = plan->stages[0].contactAlignment;
@@ -354,6 +357,12 @@ namespace
 				"an observation-only contact can also declare a single foot chain and a constant target");
 			Check(!plan->stages[2].contactAlignment, "the following unannotated stage has no alignment correction");
 		}
+		const auto pair = reg.BuildNodePlan(reg.Find("contact/clearance"), 2);
+		if (Check(pair && pair->stages[0].handContacts.size() == 2, "two independent clearance chains reach playback")) {
+			const auto& hands = pair->stages[0].handContacts;
+			Check(hands[0].clearanceOnly && hands[1].clearanceOnly && hands[0].chain[2] == "Left" &&
+				hands[1].chain[2] == "Right" && hands[1].handProbes.size() == 1, "clearance keeps ordered wrist samples");
+		}
 		const auto source = reg.BuildNodePlan(reg.Find("contact/source"), 2);
 		if (Check(source && source->stages[0].contactAlignment, "named source landmarks reach the playback plan")) {
 			const auto& spec = *source->stages[0].contactAlignment;
@@ -370,7 +379,7 @@ namespace
 		}
 		constexpr const char* invalid[]{ "source-axis-missing", "source-axis-same", "source-missing-reference", "source-with-table", "source-with-offset", "source-inline", "source-mode", "same-role", "past-cast", "fractional-role", "empty-bone", "duplicate-bones",
 			"missing-offset", "vector-size", "bad-number", "window-order", "window-range", "negative-cap", "unknown-key", "one-sample", "many-samples", "invalid-sample-shape", "nonfinite-sample", "feet-not-array", "feet-empty", "feet-over-limit", "feet-missing-joint",
-			"feet-bad-name", "hand-same-role", "feet-duplicate", "feet-overlap", "feet-unknown-key" };
+			"feet-bad-name", "hand-same-role", "arm-overlap", "extra-arm", "no-probes", "mixed-hands", "reversed-arm", "feet-duplicate", "feet-overlap", "feet-unknown-key" };
 		for (const auto* name : invalid)
 			Check(!reg.Find(std::string("invalid/") + name), std::string("bad contact data is refused: ") + name);
 		Check(reg.LoadErrors().size() == std::size(invalid), "each malformed contact definition produces one diagnostic");
@@ -789,17 +798,392 @@ namespace
 			"malformed equip options and clip preserveBones each reject their scene");
 	}
 
+	OSF::Registry::ContentRegistry::AnchorFormResolver MakeSyntheticAnchorResolver()
+	{
+		auto forms = std::make_shared<std::unordered_map<std::string, RE::TESFormID>>();
+		auto nextId = std::make_shared<RE::TESFormID>(1);
+		return [forms, nextId](const std::string& ref, bool) -> OSF::Util::FormRefResolution {
+			const auto parsed = OSF::Util::ParseFormRef(ref);
+			if (!parsed) {
+				return { OSF::Util::FormRefStatus::kMalformed, 0 };
+			}
+			const std::uint32_t top = parsed->local >> 24;
+			const std::uint32_t local = top == 0xFEu ? (parsed->local & 0x00000FFFu)
+				: top == 0xFDu ? (parsed->local & 0x0000FFFFu)
+				: (parsed->local & 0x00FFFFFFu);
+			const std::string key = OSF::Util::ToLower(parsed->plugin) + "|" + std::to_string(local);
+			auto [it, inserted] = forms->emplace(key, *nextId);
+			if (inserted) {
+				++(*nextId);
+			}
+			return { OSF::Util::FormRefStatus::kResolved, it->second };
+		};
+	}
+
+	void CheckAnchorVariantsAndOptionalPlugins()
+	{
+		using namespace OSF::Registry;
+		using Status = OSF::Util::FormRefStatus;
+		using Result = OSF::Util::FormRefResolution;
+
+		bool loadOptionalCreation = false;
+		const auto resolver = [&](const std::string& ref, bool isKeyword) -> Result {
+			const auto parsed = OSF::Util::ParseFormRef(ref);
+			if (!parsed) {
+				return { Status::kMalformed, 0 };
+			}
+			const auto plugin = OSF::Util::ToLower(parsed->plugin);
+			if (plugin == "starfield.esm") {
+				if (parsed->local == 0xDEADu) {
+					return { Status::kNotFound, 0 };
+				}
+				if (isKeyword) {
+					return parsed->local == 0x0EF961u
+						? Result{ Status::kResolved, 0x000EF961u }
+						: Result{ Status::kNotFound, 0 };
+				}
+				return { Status::kResolved, parsed->local & 0x00FFFFFFu };
+			}
+			if (plugin == "sfbgs019.esm") {
+				if (!loadOptionalCreation) {
+					return { Status::kPluginNotLoaded, 0 };
+				}
+				if (isKeyword) {
+					return parsed->local == 0xAu
+						? Result{ Status::kResolved, 0xFE01900Au }
+						: Result{ Status::kNotFound, 0 };
+				}
+				return parsed->local == 0x5u
+					? Result{ Status::kResolved, 0xFE019005u }
+					: Result{ Status::kNotFound, 0 };
+			}
+			if (plugin == "sfbgs050.esm") {
+				if (!loadOptionalCreation) {
+					return { Status::kPluginNotLoaded, 0 };
+				}
+				return { Status::kResolved, 0xFE050000u | (parsed->local & 0x0FFFu) };
+			}
+			return { Status::kPluginNotLoaded, 0 };
+		};
+
+		TempDir temp("anchor-variants-optional");
+		{
+			std::ofstream(temp.root / "Data" / "OSF" / "bunkbed.osf.json") << R"({
+				"schema": 2,
+				"anchor": {
+					"offset": { "y": 1.0 },
+					"base": [
+						"Starfield.esm|0x12A62B",
+						{ "form": "Starfield.esm|0x174A8F", "offset": { "y": -2.0 } },
+						{ "form": "Starfield.esm|0x174A91", "offset": { "y": 2.0, "heading": 180 } },
+						{ "form": "Starfield.esm|0x174A93", "offset": { "x": -2.0, "heading": 90 } },
+						{ "form": "Starfield.esm|0x174A95", "offset": { "x": 2.0, "heading": -90 } },
+						{ "form": "Starfield.esm|0x12A62C", "offset": {} },
+						{ "form": "SFBGS050.esm|0x08383B", "optional": true }
+					]
+				},
+				"nodes": [
+					{ "id": "anchor.bunk.main", "clip": "Fixture/x.glb" },
+					{
+						"id": "anchor.bunk.override",
+						"anchor": {
+							"keyword": "Starfield.esm|0x0EF961",
+							"base": [
+								"Starfield.esm|0x174A8F",
+								{ "form": "Starfield.esm|0x174A8F", "offset": { "y": 0.5 } }
+							],
+							"offset": { "y": 0.5 }
+						},
+						"clip": "Fixture/x.glb"
+					}
+				]
+			})";
+
+			std::ofstream(temp.root / "Data" / "OSF" / "deimog_s2.osf.json") << R"({
+				"schema": 2,
+				"anchor": {
+					"optional": true,
+					"keyword": "SFBGS019.esm|0x00000A",
+					"base": { "form": "SFBGS019.esm|0x000005", "offset": { "y": 2.6 } }
+				},
+				"nodes": [
+					{ "id": "anchor.deimog.s2", "clip": "Fixture/x.glb" }
+				]
+			})";
+
+			std::ofstream(temp.root / "Data" / "OSF" / "deimog_s1.osf.json") << R"({
+				"schema": 1,
+				"pack": "Optional Creation Pack",
+				"anchor": {
+					"optional": true,
+					"base": ["SFBGS019.esm|0x000005"],
+					"offset": { "y": 2.6 }
+				},
+				"scenes": [
+					{
+						"id": "anchor.deimog.s1",
+						"stages": [
+							{ "clips": ["Fixture/x.glb"] },
+							{ "clips": ["Fixture/x.glb"] }
+						]
+					}
+				]
+			})";
+
+			std::ofstream(temp.root / "Data" / "OSF" / "partial_s1.osf.json") << R"({
+				"schema": 1,
+				"scenes": [
+					{
+						"id": "anchor.partial.s1",
+						"nodes": [
+							{
+								"id": "main",
+								"stages": [{ "clips": ["Fixture/x.glb"] }],
+								"edges": [{ "when": "advance", "id": "to.opt", "label": "Next", "to": "opt" }]
+							},
+							{
+								"id": "opt",
+								"anchor": { "optional": true, "base": "SFBGS019.esm|0x000005" },
+								"stages": [{ "clips": ["Fixture/x.glb"] }]
+							}
+						]
+					}
+				]
+			})";
+
+			std::ofstream(temp.root / "Data" / "OSF" / "errors.osf.json") << R"({
+				"schema": 2,
+				"nodes": [
+					{
+						"id": "anchor.err.malformed_opt",
+						"anchor": { "optional": true, "base": ["NotAFormRef"] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.missing_in_loaded_opt",
+						"anchor": { "optional": true, "base": ["Starfield.esm|0xDEAD"] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.required_unloaded",
+						"anchor": { "base": ["SFBGS019.esm|0x000005"] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.entry_opt_false",
+						"anchor": { "optional": true, "base": [{ "form": "SFBGS019.esm|0x000005", "optional": false }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.conflict_offset",
+						"anchor": {
+							"base": [
+								{ "form": "Starfield.esm|0x174A8F", "offset": { "y": -2.0 } },
+								{ "form": "Starfield.esm|0x174A8F", "offset": { "y": 2.0 } }
+							]
+						},
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.unknown_key",
+						"anchor": { "base": [{ "form": "Starfield.esm|0x174A8F", "offsets": {} }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.anchor_unknown_key",
+						"anchor": { "bases": ["Starfield.esm|0x174A8F"] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.empty_opt",
+						"anchor": { "optional": true, "base": [] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.follow_actor_opt",
+						"placement": "followActor",
+						"anchor": { "optional": true, "base": ["SFBGS019.esm|0x000005"] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.offset_overflow",
+						"anchor": { "base": [{ "form": "Starfield.esm|0x174A8F", "offset": { "x": 1e100 } }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.offset_unknown_key",
+						"anchor": { "base": [{ "form": "Starfield.esm|0x174A8F", "offset": { "headng": 90 } }] },
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.err.offset_non_number",
+						"anchor": { "base": "Starfield.esm|0x174A8F", "offset": { "y": "2" } },
+						"clip": "Fixture/x.glb"
+					}
+				]
+			})";
+		}
+
+		auto& reg = ContentRegistry::GetSingleton();
+		// Pass 1: optional Creation plugins are NOT loaded.
+		loadOptionalCreation = false;
+		reg.LoadAll(resolver);
+
+		const auto approx = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+		if (const auto s = reg.Find("anchor.bunk.main")) {
+			Check(s->RequiresAnchor() && s->anchorBaseForms.size() == 6 && s->anchorBaseOffsets.size() == 5,
+				"mixed per-base offsets load while unloaded optional entry is skipped cleanly");
+			const auto inherited = s->AnchorOffsetFor(0x12A62Bu);
+			Check(approx(inherited.y, 1.0f) && approx(inherited.x, 0.0f) && approx(inherited.heading, 0.0f),
+				"bare string base inherits anchor.offset");
+			const auto zeroed = s->AnchorOffsetFor(0x12A62Cu);
+			Check(approx(zeroed.x, 0.0f) && approx(zeroed.y, 0.0f) && approx(zeroed.z, 0.0f) && approx(zeroed.heading, 0.0f),
+				"explicit empty base offset overrides non-zero anchor.offset");
+			const auto south = s->AnchorOffsetFor(0x174A91u);
+			Check(approx(south.y, 2.0f) && approx(south.heading, 180.0f * OSF::Util::kDegToRadF),
+				"per-base offset supplies distinct position and heading");
+			const auto east = s->AnchorOffsetFor(0x174A93u);
+			Check(approx(east.x, -2.0f) && approx(east.heading, 90.0f * OSF::Util::kDegToRadF),
+				"per-base offset preserves signed X and heading");
+			const auto composed = OSF::Scene::ComposeSceneAnchor({ true, { 10.0f, 20.0f, 5.0f }, 0.0f }, east);
+			Check(approx(composed.pos.x, 8.0f) && approx(composed.pos.y, 20.0f) && approx(composed.heading, 90.0f * OSF::Util::kDegToRadF),
+				"ComposeSceneAnchor applies the resolved per-base offset");
+			const auto fallback = s->AnchorOffsetFor(0x999999u);
+			Check(approx(fallback.y, 1.0f), "unknown base id falls back to anchor.offset");
+		} else {
+			Check(false, "anchor.bunk.main loads with per-base offsets");
+		}
+
+		if (const auto s = reg.Find("anchor.bunk.override")) {
+			Check(s->anchorBaseForms.size() == 1 && s->anchorKeywords.size() == 1 &&
+				approx(s->AnchorOffsetFor(0x174A8Fu).y, 0.5f),
+				"duplicate base forms with matching effective offsets deduplicate cleanly");
+		} else {
+			Check(false, "anchor.bunk.override loads");
+		}
+
+		Check(!reg.Find("anchor.deimog.s2") && !reg.Find("anchor.deimog.s1"),
+			"all-optional unloaded anchor scenes are omitted cleanly in both schema 2 and schema 1");
+
+		const auto files = reg.FileStats();
+		const auto findStats = [&](std::string_view a_name) -> const ContentFileStats* {
+			for (const auto& stats : files) {
+				if (stats.file == a_name) return &stats;
+			}
+			return nullptr;
+		};
+		for (const auto* name : { "deimog_s2.osf.json", "deimog_s1.osf.json" }) {
+			const auto* stats = findStats(name);
+			Check(stats && stats->declaredNodes == 1 && stats->skippedOptional == 1 &&
+				stats->errors == 0 && stats->rejectedNodes == 0 && !stats->Rejected() && stats->nodes == 0,
+				std::string("unloaded optional anchor file '") + name + "' keeps declaredNodes while reporting zero errors and zero rejected nodes");
+		}
+		if (const auto* bunk = findStats("bunkbed.osf.json")) {
+			Check(bunk->declaredNodes == 2 && bunk->skippedOptional == 0 &&
+				bunk->errors == 0 && bunk->rejectedNodes == 0 && bunk->nodes == 2,
+				"mixed optional anchor file reports zero errors");
+		} else {
+			Check(false, "bunkbed.osf.json present in FileStats");
+		}
+		if (const auto* partialS1 = findStats("partial_s1.osf.json")) {
+			Check(partialS1->declaredNodes == 1 && partialS1->skippedOptional == 0 &&
+				partialS1->nodes == 0 && partialS1->rejectedNodes == 1 && partialS1->errors == 1,
+				"partially skipped schema-1 graph scene keeps declaredNodes intact when a sibling node fails");
+		} else {
+			Check(false, "partial_s1.osf.json present in FileStats");
+		}
+		if (const auto* errs = findStats("errors.osf.json")) {
+			Check(errs->errors == 12 && errs->rejectedNodes == 12 && errs->nodes == 0,
+				"every invalid anchor scene rejects with an error rather than being silently omitted");
+		} else {
+			Check(false, "errors.osf.json present in FileStats");
+		}
+
+		const auto loadErrors = reg.LoadErrors();
+		const auto hasError = [&](std::string_view a_needle) {
+			for (const auto& err : loadErrors) {
+				if (err.find(a_needle) != std::string::npos) return true;
+			}
+			return false;
+		};
+		Check(hasError("scene 'anchor.err.malformed_opt': anchor.base 'NotAFormRef' is malformed") &&
+			hasError("scene 'anchor.err.missing_in_loaded_opt': anchor.base 'Starfield.esm|0xDEAD' did not resolve to a form") &&
+			hasError("scene 'anchor.err.required_unloaded': anchor.base 'SFBGS019.esm|0x000005' names an unloaded plugin") &&
+			hasError("scene 'anchor.err.anchor_unknown_key': anchor has unknown field 'bases'") &&
+			hasError("scene 'anchor.err.follow_actor_opt': placement 'followActor' cannot be combined with an 'anchor' requirement") &&
+			hasError("scene 'anchor.err.offset_overflow': anchor.base entry 'offset' field 'x' must be a finite number") &&
+			hasError("scene 'anchor.err.offset_unknown_key': anchor.base entry 'offset' has unknown field 'headng'") &&
+			hasError("scene 'anchor.err.offset_non_number': anchor.offset field 'y' must be a finite number"),
+			"anchor rejections report accurate status-specific diagnostics including offset overflow, unknown offset fields, and followActor");
+
+		// Pass 2: optional Creation plugins ARE loaded.
+		loadOptionalCreation = true;
+		reg.LoadAll(resolver);
+		if (const auto s = reg.Find("anchor.bunk.main")) {
+			Check(s->anchorBaseForms.size() == 7, "optional base activates once its plugin is loaded");
+		}
+		if (const auto s2 = reg.Find("anchor.deimog.s2")) {
+			Check(s2->RequiresAnchor() && s2->anchorKeywords.size() == 1 && s2->anchorKeywords[0] == 0xFE01900Au &&
+				s2->anchorBaseForms.size() == 1 && s2->anchorBaseForms[0] == 0xFE019005u &&
+				approx(s2->AnchorOffsetFor(0xFE019005u).y, 2.6f),
+				"schema-2 optional anchor scene with optional keyword and single-object base loads when its plugin is installed");
+		} else {
+			Check(false, "anchor.deimog.s2 loads when SFBGS019.esm is present");
+		}
+		if (const auto s1 = reg.Find("anchor.deimog.s1")) {
+			Check(s1->RequiresAnchor() && s1->anchorBaseForms.size() == 1 &&
+				s1->anchorBaseForms[0] == 0xFE019005u && approx(s1->AnchorOffsetFor(0xFE019005u).y, 2.6f),
+				"schema-1 optional anchor scene loads when its plugin is installed");
+		} else {
+			Check(false, "anchor.deimog.s1 loads when SFBGS019.esm is present");
+		}
+		Check(static_cast<bool>(reg.Find("anchor.partial.s1")),
+			"partially optional schema-1 graph scene loads cleanly once its optional plugin is installed");
+
+		// Pass 3: offline synthetic resolver masks pasted load-order bytes so conflicting variants still collide.
+		{
+			std::ofstream(temp.root / "Data" / "OSF" / "inspect_conflict.osf.json") << R"({
+				"schema": 2,
+				"nodes": [
+					{
+						"id": "anchor.inspect.load_order_conflict",
+						"anchor": {
+							"base": [
+								{ "form": "Starfield.esm|0x174A8F", "offset": { "y": -2.0 } },
+								{ "form": "Starfield.esm|0x01174A8F", "offset": { "y": 2.0 } }
+							]
+						},
+						"clip": "Fixture/x.glb"
+					},
+					{
+						"id": "anchor.inspect.esl_conflict",
+						"anchor": {
+							"base": [
+								{ "form": "SFBGS019.esm|0x000005", "offset": { "y": 1.0 } },
+								{ "form": "SFBGS019.esm|0xFE019005", "offset": { "y": 2.0 } }
+							]
+						},
+						"clip": "Fixture/x.glb"
+					}
+				]
+			})";
+			reg.LoadAll(MakeSyntheticAnchorResolver());
+			Check(!reg.Find("anchor.inspect.load_order_conflict") && !reg.Find("anchor.inspect.esl_conflict"),
+				"synthetic offline resolver masks pasted load-order bits to catch duplicate base offset conflicts");
+		}
+	}
+
 }
 
 int main(int argc, char** argv)
 {
 	// Inspect copied consumer JSON with the production parser, without loading the game.
-	// ResourceExists remains synthetic: this mode validates definitions, not installed assets.
+	// ResourceExists and anchor form lookup remain synthetic: this mode validates definitions, not installed assets.
 	if (argc == 3 && std::string_view(argv[1]) == "--inspect") {
 		spdlog::set_level(spdlog::level::off);
 		std::filesystem::current_path(argv[2]);
 		auto& registry = OSF::Registry::ContentRegistry::GetSingleton();
-		registry.LoadAll();
+		registry.LoadAll(MakeSyntheticAnchorResolver());
 		const auto snapshot = registry.ReadSnapshot();
 		nlohmann::json report = { { "assetAvailabilityVerified", false }, { "nodes", snapshot->nodes.size() },
 			{ "problems", registry.LoadErrors() }, { "files", nlohmann::json::array() },
@@ -1645,7 +2029,7 @@ int main(int argc, char** argv)
 		"the gender filter states its own type contract");
 	CheckError(errors, "scene 'test.err.anchor-shape': anchor.keyword must be a string or array of strings",
 		"anchor keywords accept the same string-or-array shape as role filters");
-	CheckError(errors, "scene 'test.err.anchor-entry': anchor.base entries must be strings",
+	CheckError(errors, "scene 'test.err.anchor-entry': anchor.base entries must be strings or { form, offset?, optional? } objects",
 		"a wrong-typed anchor.base element is reported against the element");
 	CheckError(errors, "node 'test.err.clip-file-type': clip 'file' must be a string",
 		"an object-form clip states its own 'file' contract");
@@ -1920,6 +2304,7 @@ int main(int argc, char** argv)
 	CheckRoleSkeletons();
 	CheckEquippedArmorProps();
 	CheckEquipFallbacksAndClipPreserveBones();
+	CheckAnchorVariantsAndOptionalPlugins();
 	CheckLegacy14();
 	return Finish("Scene registry");
 }

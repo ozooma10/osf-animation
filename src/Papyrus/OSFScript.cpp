@@ -6,6 +6,7 @@
 #include "Animation/GraphManager.h"
 #include "Animation/Scene.h"
 #include "Audio/SoundService.h"
+#include "Audio/VoiceService.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Packs/PackReload.h"
 #include "Registry/ContentRegistry.h"
@@ -329,6 +330,39 @@ namespace OSF::Papyrus
 		{
 			OSF_PROFILE_SCOPE("Papyrus.IsReady");
 			return Animation::GraphManager::GetSingleton().HooksInstalled();
+		}
+
+		std::int32_t PlayFile(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString file, float volume)
+		{
+			return Audio::VoiceService::Play(actor, file.c_str(), volume);
+		}
+
+		std::int32_t PlayFromSharedMemory(OSFVM&, uint32_t, std::monostate, RE::Actor* actor, RE::BSFixedString token,
+			std::int32_t bytes, float volume, std::int32_t sampleRate, std::int32_t channels)
+		{
+			if (bytes <= 0 || sampleRate < 0 || channels < 0) return 0;
+			return Audio::VoiceService::PlayShared(actor, token.c_str(), static_cast<std::uint32_t>(bytes), volume,
+				static_cast<std::uint32_t>(sampleRate), static_cast<std::uint32_t>(channels));
+		}
+
+		std::int32_t GetPlaybackState(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		{
+			return Audio::VoiceService::GetState(handle);
+		}
+
+		float GetDuration(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		{
+			return Audio::VoiceService::GetDuration(handle);
+		}
+
+		bool StopForActor(OSFVM&, uint32_t, std::monostate, RE::Actor* actor)
+		{
+			return Audio::VoiceService::Stop(actor);
+		}
+
+		bool StopByHandle(OSFVM&, uint32_t, std::monostate, std::int32_t handle)
+		{
+			return Audio::VoiceService::StopByHandle(handle);
 		}
 
 		bool OpenBrowser(OSFVM&, uint32_t, std::monostate)
@@ -884,7 +918,14 @@ namespace OSF::Papyrus
 			a_vm->BindNativeMethod(SCRIPT_NAME, "GetVersion", &GetVersion, true, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "OpenBrowser", &OpenBrowser, false, false);
 			a_vm->BindNativeMethod(SCRIPT_NAME, "ReportMinimumVersion", &ReportMinimumVersion, true, false);
-			REX::INFO("[Papyrus] registered natives on script '{}'", SCRIPT_NAME);
+
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "PlayFile", &PlayFile, false, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "PlayFromSharedMemory", &PlayFromSharedMemory, false, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "GetPlaybackState", &GetPlaybackState, true, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "GetDuration", &GetDuration, true, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "StopForActor", &StopForActor, false, false);
+			a_vm->BindNativeMethod(VOICE_SCRIPT_NAME, "StopByHandle", &StopByHandle, false, false);
+			REX::INFO("[Papyrus] registered natives on '{}', '{}' and '{}'", SCRIPT_NAME, ADVANCED_SCRIPT_NAME, VOICE_SCRIPT_NAME);
 			return true;
 		}
 

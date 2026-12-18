@@ -84,8 +84,8 @@ are restored, and the final XMake configuration is `releasedbg`, `build`, with
 | Native | All sixteen `xmake test` suites, including the profiler core, shared preparation/rollback, actor-state ownership/reconciliation, synthetic AF/rig/BA2 import, playback stage/mark semantics, production catalog conversion, clip-duration cache separation, depth-one byte-identical layer composition, shared scene-launch behavior and browser/engine boundary coverage. Executed suite identities and counts must match the inventory. |
 | Fixtures | Compiles the private Papyrus script; generates the live GLTF/GLB/gzip clips and WAV; decodes and samples the three clips through the production importer. |
 | Browser | Independent production addon DLL build, clean dependency install, all Vitest assertions, TypeScript check, and production Vite build. A fresh JSON receipt must include every test file, with no skipped/todo tests; individual assertions appear in the aggregate report and JUnit. |
-| Distribution | Engine and browser FOMOD ZIPs; required entries, exact production DLL hash, separation of payloads, and no test fixtures, source maps, or player values. |
-| Install matrix | Fresh sandbox installs of engine only, minimal browser, browser + library, browser + emotes, and everything. Each installs twice, verifies exact payload hashes and preserves synthetic user content/cache/settings and another mod's schema. This tests file overlays, not MO2 or gameplay migration. |
+| Distribution | Unified FOMOD ZIP; required entries across `Core`, `Browser`, `Immersion`, and `fomod`, exact engine and browser production DLL hashes, strict payload separation across FOMOD folders, and no test fixtures, source maps, or player values. |
+| Install matrix | Fresh sandbox installs of engine only, minimal browser, browser + library, browser + emotes, and everything from the unified FOMOD (verifying Step 2 flag gating). Each installs twice, verifies exact payload hashes and preserves synthetic user content/cache/settings and another mod's schema. This tests file overlays, not MO2 or gameplay migration. |
 | Runtime preflight | Harness protocol version, host modes, save/load/browser input controller and exact case inventory agree before building the instrumented DLL. An outdated harness blocks with a corrective message. |
 | Runtime build | Optional, separate instrumented DLL and live fixture content. |
 | Runtime | Optional, owned disposable game session, per-case assertions and retained native snapshots/screenshots. |
@@ -136,6 +136,99 @@ then verifies live re-engagement and loaded apparel/input/camera recovery.
 The [author example](../examples/query-handoff/README.md) is compiled from its actual
 source and its scene JSON is checked offline and loaded with the private fixtures.
 These checks do not establish visual pose quality or a real process restart.
+
+## Player compose callbacks
+
+With the sibling OSF Locomotion and OSF Test Harness checkouts, deploy both
+releasedbg builds and start the harness desktop watcher. Run from OSF Animation
+with Starfield closed.
+
+```powershell
+xmake build OSFComposeProbe
+foreach ($case in 'Both','Animation','Locomotion') {
+    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script `
+        -ScriptPath 'OSF Animation\tools\test-compose.ps1' -ScriptArgs @('-Case',$case) -TimeoutSeconds 390
+    if ($LASTEXITCODE) { throw "Compose test failed for $case" }
+}
+```
+
+Each launch uses the pinned disposable player save and checks loaded DLL hashes
+and the owner of the model update hook. The private probe registers the same
+callbacks twice through each available export. It changes a finger joint by
+1–3 mm before composition and checks its world position afterward against the
+parent transform. With Locomotion present it checks that stage 200 ran first.
+With Animation present it starts and stops a clip between idle checks.
+See `build/compose-live/<run>/` for the report, loaded modules and probe log.
+Keep the probe out of normal profiles and release packages.
+
+## Temporary audio playback
+
+Run `pwsh -NoProfile -File tools/test-one-shot.ps1` from this project with the game and MO2 closed.
+This separate background check uses the sibling harness, its disposable Animation fixture, the
+deployed hosts and an isolated instrumented engine build. It needs the CK compiler and FFmpeg
+with libmp3lame for test fixtures. The test sends no keyboard or mouse input. See
+`build/one-shot/<run>/result.json`, `events.jsonl` and `loaded-modules.json` for the results.
+
+The internal `SoundService::PlayChannel` option `FileLifetime::OneShot` reads a loose Data file
+on the audio worker each time. An owner creates and closes the channel as usual. Admission
+does not guarantee a Wwise post. The producer must finish writing before submission and keep
+the file stable while preparation is pending. [Standalone actor speech](../API.md#standalone-actor-speech)
+uses the same worker and buffer pool. The actor service resolves pending form IDs during
+frame maintenance and owns its private channels through completion or world replacement.
+Ordinary scene sounds retain their existing cache and channels.
+
+Up to 64 accepted one-shots can hold 128 MiB of posted media in total, separate from worker
+decode buffers and the permanent cache. Each post gives Wwise a unique callback cookie.
+The frame tick frees the buffer once the matching end arrives, even across channel closure
+or a world reset. After five minutes without an end the engine logs once and keeps the
+buffer until the callback. The warning is diagnostic only. A callback cannot establish
+the exact time output reaches the device.
+
+The initial 2026-12-13 run on Starfield 1.16.244 released all 262 accepted posts. It verified fresh
+decoded sizes on a rewritten WAV, replacement, explicit close, 256 distinct natural ends,
+mid-play save load, subsequent playback, disposal of a speaking actor and an MP3 replacement.
+The permanent media cache stayed at zero bytes. These checks measure Wwise events and
+buffer ownership. Audible output, positioning and dialogue mix need separate listening tests.
+
+The extended run that day added five posts through the public voice APIs. Engine services
+1.0 and 1.1 both resolved. Papyrus reported OSF 2.2.0 and agreed with C++ on the handle,
+20-second WAV duration and finished state. The run also verified pending cancellation,
+successful replacement, continued playback after a failed replacement, explicit stop and
+MP3 and PCM WEM durations. All 267 accepted posts were released. Both retained one-shot
+media and the permanent cache ended at zero bytes.
+
+The [memory playback](../VOICE_FROM_MEMORY.md) run on the same build of
+Starfield verified services 1.0, 1.1 and 1.2. A native caller submitted 10 seconds of
+raw PCM and immediately overwrote its buffer. The pending input count reached zero
+while 480,064 bytes of Wwise media remained in use. A malformed replacement failed
+without cutting off the PCM. The test also cancelled a buffer before submission.
+
+For the cross-process test, FFmpeg generated fresh audio on stdout. The harness
+published each clip in a new shared mapping and sent only its token, length and format
+mode to Papyrus. The producer closed each mapping during playback. WAV, FLAC and
+PCM16 finished with a duration of 1.000 second and MP3 with 1.056 seconds. All 273
+posts across the suite were released. Pending copies, retained media and permanent
+cache each ended at zero bytes. In `result.json`, use `memoryVoice.<format>.script`
+for the Papyrus handle and its final native state. The outer handle still tracks the
+deliberately malformed native input.
+
+On 2026-12-14 the handle-stop run resolved services 1.0 through 1.3. Papyrus and
+C++ observed the same change from posted (`2`) to interrupted (`4`) and retained the
+20-second duration. Cancelling the incoming request left the current line playing.
+Stopping the current line preserved its pending replacement. Stale and duplicate
+stops failed. Actor-wide stop, successful replacement, save load and actor removal
+also produced `4`. Cancellation before posting yielded `-2`. MP3, PCM WEM and all four
+shared-memory formats ended normally (`3`). OSF released all 276 posted clips and
+finished with zero bytes in pending copies, posted media and the permanent cache.
+This isolated run used the deployed Settings 1.2.0 host, which logged a warning
+about the 1.3.1 minimum. It exercised the voice API independently of AISS.
+
+**MO2 file visibility.** Identical MP3 bytes worked when atomically replacing a placeholder
+present at launch. A new filename created in the same mod directory after launch failed
+preparation. The bench records this environment-dependent result as `lateFilePosted`.
+For file-based AISS playback, ship a small ring of named placeholders. Write a complete temporary file and
+atomically replace an available slot before requesting playback. Keep each pending slot
+reserved until its worker has read the file. The shared-memory path bypasses MO2 file lookup.
 
 ## Results and automation
 

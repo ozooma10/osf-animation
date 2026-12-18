@@ -6,7 +6,7 @@ includes("lib/commonlibsf")
 -- never reach CommonLib's install directory, which is the normal mod.
 rule("commonlib.plugin")
     after_build(function (target)
-        if target:installdir() and not target:values("osf.profiling") and not has_config("test_asan") then
+        if target:installdir() and not target:values("osf.profiling") and not target:values("osf.test_only") and not has_config("test_asan") then
             import("core.project.task")
             task.run("install", {target = target:name()})
         end
@@ -14,7 +14,7 @@ rule("commonlib.plugin")
 rule_end()
 
 set_project("OSF Animation")
-set_version("2.0.0")
+set_version("2.2.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -28,6 +28,25 @@ add_requires("miniaudio 0.11.25")
 add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 add_includedirs("shared")
+
+if os.isfile("../OSF HotPatch/xmake/hotpatch.lua") then
+    includes("../OSF HotPatch/xmake/hotpatch.lua")
+else
+    option("hotpatch")
+        set_default(false)
+        set_showmenu(true)
+        set_description("Enable dev-only /FUNCTIONPADMIN:16 hot-patchable prologue padding (never ship)")
+    option_end()
+    rule("osf.hotpatch")
+        on_config(function (target)
+            if has_config("hotpatch") then
+                target:set("values", "osf.hotpatch", true)
+                target:add("defines", "OSF_HOTPATCH=1")
+                target:add("shflags", "/FUNCTIONPADMIN:16", "/OPT:NOREF", "/OPT:NOICF", "/DEBUG:FULL", "/INCREMENTAL:NO", { force = true })
+            end
+        end)
+    rule_end()
+end
 
 option("test_asan")
     set_default(false)
@@ -50,6 +69,7 @@ target("OSF Animation")
         description = "OSF Animation - native animations and scenes for Starfield",
         email = "98544147+ozooma10@users.noreply.github.com"
     })
+    add_rules("osf.hotpatch")
 
     add_packages("fastgltf", "ozz-animation", "zlib", "nlohmann_json", "miniaudio")
     add_files("src/**.cpp")
@@ -60,7 +80,7 @@ target("OSF Animation")
 
     -- CommonLib deploys the DLL/PDB and these payloads through its install rule. The profiling override inherits every payload from the normal mod through MO2's virtual file system.
     if not has_config("profiling") and not has_config("test_asan") then
-        for _, script in ipairs({"OSF", "OSFTypes", "OSFAdvanced"}) do
+        for _, script in ipairs({"OSF", "OSFTypes", "OSFAdvanced", "OSFVoice"}) do
             add_installfiles("dist/Scripts/" .. script .. ".pex", { prefixdir = "Scripts" })
             add_installfiles("dist/Scripts/Source/" .. script .. ".psc", { prefixdir = "Scripts/Source" })
         end

@@ -114,8 +114,11 @@ class NativePex:
 
 def verify(root):
     bindings = (root / 'src/Papyrus/OSFScript.cpp').read_text(encoding='utf-8')
+    names = (root / 'src/Papyrus/OSFScript.h').read_text(encoding='utf-8')
     total = 0
-    for script in ('OSF', 'OSFAdvanced'):
+    scripts = {'OSF': 'SCRIPT_NAME', 'OSFAdvanced': 'ADVANCED_SCRIPT_NAME', 'OSFVoice': 'VOICE_SCRIPT_NAME'}
+    for script, selector in scripts.items():
+        require(re.search(r'\b' + selector + r'\s*=\s*"' + script + r'"', names), f'{script}: wrong Papyrus script name')
         source = (root / f'dist/Scripts/Source/{script}.psc').read_text(encoding='utf-8-sig')
         source = re.sub(r';[^\n]*', '', source)
         pattern = r'^\s*(?:([\w:]+(?:\[\])?)\s+)?Function\s+(\w+)\(([^)]*)\)\s+Global\s+Native\s*$'
@@ -125,7 +128,6 @@ def verify(root):
             declarations[name.lower()] = ((result or 'none').lower(), [p.strip().split()[0].lower() for p in args.split(',') if p.strip()])
         functions = NativePex(root / f'dist/Scripts/{script}.pex').read()
         require(functions == declarations, f'{script}: compiled signatures differ from source')
-        selector = 'SCRIPT_NAME' if script == 'OSF' else 'ADVANCED_SCRIPT_NAME'
         registered = {n.lower() for n in re.findall(r'BindNativeMethod\(' + selector + r',\s*"(\w+)"', bindings)}
         require(registered == set(declarations), f'{script}: registration names differ: {registered ^ set(declarations)}')
         total += len(functions)

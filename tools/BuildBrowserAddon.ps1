@@ -28,7 +28,7 @@ Push-Location $repo
 try {
     $env:XSE_SF_MODS_PATH = Join-Path $repo ('build/packages/browser-native-' + [guid]::NewGuid().ToString('N'))
     $env:XSE_SF_GAME_PATH = $null
-    & xmake f -y -p windows -a x64 -m releasedbg -o build --animation_smoke=n --profiling=n
+    & xmake f -y -p windows -a x64 -m releasedbg -o build --animation_smoke=n --profiling=n --hotpatch=n
     if ($LASTEXITCODE) { throw 'Browser native configuration failed.' }
     & xmake build -y "-j$Jobs" 'OSF Animation Browser'
     if ($LASTEXITCODE) { throw 'Browser native build failed.' }
@@ -123,8 +123,7 @@ foreach ($name in 'OSF Animation Browser.dll','OSF Animation Browser.pdb') {
 }
 $null = Test-ReleaseBuildReceipt $repo 'browser'
 foreach ($file in (Get-ReleaseArtifacts $repo 'browser').files) {
-    $relative = if ($file.path -ceq 'windows/x64/releasedbg/OSF Animation Browser.dll') { 'SFSE/Plugins/OSF Animation Browser.dll' }
-        else { $file.path.Substring('osfui-animation-browser/'.Length) }
+    $relative = Get-BrowserInstallPath $file.path
     if ((Get-FileHash -LiteralPath (Join-Path $addon $relative)).Hash -cne $file.sha256) { throw "Deployed hash mismatch: $relative" }
 }
 Write-Host "Deployed OSF Animation Browser to $addon"

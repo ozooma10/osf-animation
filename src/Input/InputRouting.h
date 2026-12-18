@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <string_view>
 
 namespace OSF::Input
 {
@@ -29,11 +31,13 @@ namespace OSF::Input
 		bool          nativeFreeCamGamepad{ false };
 		bool          menuOwnsInput{ false };
 		bool          cursorMenuOpen{ false };
+		bool          playerLocked{ false };
 	};
 
 	struct InputRoutingDecision
 	{
 		bool engaged{ false };
+		bool blockJump{ false };
 		bool dispatchLegacyButtons{ false };
 		bool captureOrbit{ false };
 		bool captureOrbitThumbsticks{ false };
@@ -56,7 +60,8 @@ namespace OSF::Input
 		const bool captureOrbit = a_ctx.captureMouse && !a_ctx.menuOwnsInput && !suppressRawMouse && !cursorOwns;
 
 		InputRoutingDecision out{};
-		out.engaged = engaged;
+		out.blockJump = a_ctx.playerLocked && !a_ctx.menuOwnsInput && !a_ctx.cursorMenuOpen && !suppressRawMouse;
+		out.engaged = engaged || out.blockJump;
 		out.dispatchLegacyButtons = a_ctx.legacyButtons && !a_ctx.menuOwnsInput;
 		out.captureOrbit = captureOrbit;
 		out.captureOrbitThumbsticks = captureOrbit && ((a_ctx.routingFlags & kRouteSuppressOrbitThumbsticks) == 0);
@@ -73,4 +78,37 @@ namespace OSF::Input
 			!a_ctx.menuOwnsInput && ((a_ctx.routingFlags & kRouteConsumeGamepadAfterDispatch) != 0);
 		return out;
 	}
+
+	// The movement layer already blocks displacement. Also keep a scene-owned
+	// Jump press out of gameplay dispatch, including repeats across unlock.
+	class JumpButtons
+	{
+	public:
+		struct Button
+		{
+			std::uint32_t device, id;
+			std::int32_t  code;
+			bool operator==(const Button&) const = default;
+		};
+
+		bool Held() const noexcept { return count != 0; }
+		void Clear() noexcept { count = 0; }
+
+		bool Consume(Button key, bool down, bool first, std::string_view action, bool block) noexcept
+		{
+			for (std::size_t i = 0; i < count; ++i) {
+				if (held[i] != key) continue;
+				if (!down || first) held[i] = held[--count];
+				if (!first || !down) return true;
+				break;  // Fresh press after a lost release. Recheck its current mapping.
+			}
+			if (!block || !down || !first || (action != "Jump" && action != "jump") || count == held.size()) return false;
+			held[count++] = key;
+			return true;
+		}
+
+	private:
+		std::array<Button, 8> held{};
+		std::size_t count{};
+	};
 }

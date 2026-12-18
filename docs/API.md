@@ -1,217 +1,135 @@
 # OSF Animation API
 
-Call the global `OSF` script from any Papyrus script. The function signatures are in
-[OSF.psc](../dist/Scripts/Source/OSF.psc) and [OSFAdvanced.psc](../dist/Scripts/Source/OSFAdvanced.psc).
-
-
-## Readiness
-
-```papyrus
-If OSF.IsReady()                  ; hooks installed + verified
-    ...
-EndIf
-String v = OSF.GetVersion()         ; semver "major.minor.patch"
-```
-
-Mods that require v2 can call `OSF.ReportMinimumVersion("My Mod", 2, 0, 0)` at startup.
-
-## Native clip pose callback
-
-A native plugin can resolve `OSF_RegisterClipPoseV1` from the OSF Animation DLL and register a callback before the clip starts playing. The service allows one registration per clip and copies the ordered joint names (64 at most) during registration. Name the clip as scenes and `Play` calls spell it; case, slash direction and a leading `Data` folder are ignored. The callback receives the actor's form ID, clip time in seconds and borrowed local transforms after sampling and before the rig blend. A missing joint has a null slot.
-
-The callback runs on engine job threads with OSF locks held. It can run concurrently for different actors and more than once per frame for one actor, so keep it stateless per call and fast. Limit its work to the supplied pose: calling OSF or game services from it can deadlock. A callback that leaves a non-finite transform is dropped until the clip next starts, and that frame uses the sampled pose. Keep the callback loaded throughout the process. The ABI and matrix convention are in [OSFClipPose.h](../src/API/OSFClipPose.h).
-
-## Handles
-
-A start returns `0` on failure. A nonzero handle reserves the actors while OSF prepares playback.
-Register callbacks before starting. `EVENT_SCENE_BEGIN` confirms playback started. If preparation
-fails, you can receive `EVENT_SCENE_END` without a begin event. The handle stays the same across node changes.
+[Scenes](#starting-scenes) · [Callbacks](#scene-event-callbacks) · [Actor speech](#standalone-actor-speech) · [Clips](#clips-and-tools) · [Native C++](#native-c-api)
 
 ## Starting scenes
 
-Start a registered node by its global ID or by matchmaking. Pass an optional `SceneOptions` struct
-to override the defaults.
+Call [OSF.StartScene](../dist/Scripts/Source/OSF.psc) with the actors and a [global node ID](SCENE_SCHEMA.md).
+Try the built-in `"pair"` scene with two available human actors, then substitute your own ID.
 
 ```papyrus
-Actor[] actors = new Actor[2]
-actors[0] = akA
-actors[1] = akB
-
-; By global node ID
-int h = OSF.StartScene(actors, "author.scenes.demo")
-
-; Match actors to roles, then choose by priority and weight.
-string[] tags = new string[1]
-tags[0] = "takedown"
-int h2 = OSF.StartSceneByTags(actors, tags)
-
-; Boolean query form (allOf / anyOf / noneOf — pass real empty arrays, never None):
-int h3 = OSF.StartSceneByTagsQuery(actors, allOf, anyOf, noneOf)
+Int Function StartPair(Actor firstActor, Actor secondActor)
+    If !OSF.IsReady()
+        Return 0
+    EndIf
+    Actor[] actors = new Actor[2]
+    actors[0] = firstActor
+    actors[1] = secondActor
+    Return OSF.StartScene(actors, "pair")
+EndFunction
 ```
 
-Use `StartSceneByQuery` to constrain roles, `FindSceneByQuery` to return a matching ID,
-or `StartSceneAtAnchor` to match furniture. For raw one-actor clip playback, use `OSF.Play(actor, file)`.
+`0` means the start failed. Otherwise, keep the **scene handle** to control playback.
+OSF reserves the actors immediately. A [callback](#scene-event-callbacks) tells you when playback begins.
 
-### Advanced / porting API
+| To start by | Call |
+| --- | --- |
+| Tags | `OSF.StartSceneByTags(actors, tags)` |
+| Tag filters | `OSF.StartSceneByTagsQuery(actors, allOf, anyOf, noneOf)` |
+| Named roles in actor order | `OSF.StartSceneRoles(actors, nodeId, roles)` |
+| Furniture | `OSF.StartSceneAtAnchor(actors, furniture, tags)` |
 
-Dynamic starts and equipment helpers live on `OSFAdvanced`.
-
-```papyrus
-int hFiles = OSFAdvanced.StartSceneFiles(actors, files, opts)
-int hFilesPlaced = OSFAdvanced.StartSceneFilesPlaced(actors, files, x, y, z, headingDeg, opts)
-int hRoles = OSFAdvanced.StartSceneRolesEx(actors, "author.scene", roles, opts)
-int hStages = OSFAdvanced.StartSceneStages(actors, stageMajorFiles, timers, loops, blends, opts)
-int hStagesPlaced = OSFAdvanced.StartSceneStagesPlaced(actors, stageMajorFiles, timers, loops, blends, x, y, z, headingDeg, opts)
-bool ok = OSFAdvanced.PlaySequence(actor, files, loops, blends, false)
-bool hidden = OSFAdvanced.HideEquipment(hFiles, actors[0], -1)
-bool restored = OSFAdvanced.RestoreEquipment(hFiles)
-int stopped = OSFAdvanced.StopAllForActors(actors)
-string[] loadProblems = OSFAdvanced.GetSceneLoadErrors()
-string[] missingClips = OSFAdvanced.GetMissingClipRefs()
-```
-
-`naf:Path.glb` resolves under `Data/NAF`. Use `File.glb:AnimName` to select a named GLB animation.
-
-The placed variants take offsets relative to the scene anchor, with headings in degrees.
-Pass one value per actor or an empty array for zero. `StartSceneStagesPlaced` also accepts
-one value per entry in `stageMajorFiles`.
-
-`HideEquipment(scene, actor, slotMask)` hides a participant's apparel by ARMO biped slot.
-Use `-1` for all slots or `0` for none. OSF releases the claim at scene end or when you call
-`RestoreEquipment(scene)`.
+A nonempty `anyOf` requires at least one match. Pass `new String[0]` for unused filters.
+Use [OSF.StartSceneByQuery](examples/query-handoff/README.md) to combine tags and roles.
+`OSF.FindSceneByQuery` returns a matching ID without starting playback.
 
 ### Scene options
 
-| Field | Meaning |
-|---|---|
-| `Anchor`, `HeadingDeg` | Place the scene at a reference. A negative heading uses the reference's facing. |
-| `PlayerInputLockMode` | Lock player movement and combat. |
-| `SceneControlsMode` | Enable player controls for directing the scene. |
-| `FollowActorMode` | Play where the actors stand when on, or pin them to the anchor when off. |
-| `FadeMode` | Fade to black at scene start. |
-| `Camera` | Override the authored camera mode. An empty string inherits it. |
-| `LoopScale` | Multiply fixed loop counts. The default is 1.0. |
-| `Stage` | Zero-based starting segment for starts by ID and dynamic stage lists. Matchmaking starts at segment 0. |
-| `Speed` | Initial playback speed, retained across node changes. 1.0 is normal and 0 pauses. |
-| `BlendIn` | Default blend-in for dynamic file and stage starts. |
-
-For mode fields, use `OSF.INHERIT()` (default), `OSF.OFF()` or `OSF.ON()`.
-Schema-2 scenes change equipment only when requested. `StripMode` still overrides apparel handling
-for registered schema-1 scenes. Use `OSFAdvanced.StartSceneRolesEx` for named roles with options.
+Pass [SceneOptions](../dist/Scripts/Source/OSFTypes.psc) as the last argument to `StartScene` or `StartSceneByTags`.
+Omit it to use the scene defaults.
 
 ```papyrus
-; Anchor at a furniture reference
 OSFTypes:SceneOptions opts = new OSFTypes:SceneOptions
-opts.Anchor = akBed                                           ; opts.HeadingDeg stays -1.0 = bed's heading
-int h5 = OSF.StartScene(actors, "author.scenes.demo", opts)   ; by id, anchored
-int h6 = OSF.StartSceneByTags(actors, tags, opts)             ; matchmade, anchored
-
-; Bind actors to named roles
-int h7 = OSF.StartSceneRoles(actors, "author.scenes.demo", roleNames)
+opts.Anchor = furniture
+opts.FadeMode = OSF.OFF()
+Int handle = OSF.StartScene(actors, nodeId, opts)
 ```
 
-Pass a real array to array parameters. Use `new String[0]` for an empty list. Optional structs accept `None`.
+`Anchor` sets the position and facing. Set `HeadingDeg` to override the facing.
+`Stage` counts from 0. `Speed` defaults to 1.0. Set it to 0 to pause.
+Mode fields accept `OSF.ON()`, `OSF.OFF()` or `OSF.INHERIT()`.
 
-## Stopping & state
+## Controlling a scene
 
-```papyrus
-OSF.StopScene(h)                 ; by handle (fires SCENE_END + runs the undo ledger)
-OSF.StopSceneForActor(akActor)   ; by actor; false if it's in no scene
-Bool playing = OSF.IsPlaying(akActor)
-Actor[] roster = OSF.GetSceneParticipants(h)
-```
+| Task | Call |
+| --- | --- |
+| Read the current node and cast | `OSF.GetNode(handle)`, `OSF.GetSceneParticipants(handle)` |
+| Read or change the current segment | `OSF.GetSceneStage(handle)`, `OSF.SetSceneStage(handle, index)` |
+| Advance to the next segment or default branch | `OSF.AdvanceScene(handle)` |
+| List branches for a menu | `OSF.GetSceneEdgeCount(handle)`, `OSF.GetSceneEdgeId(handle, i)`, `OSF.GetSceneEdgeLabel(handle, i)` |
+| Take a branch | `OSF.NavigateScene(handle, edgeId)` |
+| Switch nodes with the same cast and handle | `OSF.ReplaceScene(handle, nodeId)` |
+| Stop and restore camera, controls and equipment | `OSF.StopScene(handle)` or `OSF.StopSceneForActor(akActor)` |
 
-OSF releases the scene's control, camera and equipment changes when the scene ends.
-
-## Navigation (def-backed scenes)
-
-```papyrus
-Bool moved = OSF.AdvanceScene(h)               ; advance a segment, then follow the default edge or end
-Bool went  = OSF.NavigateScene(h, "finish")    ; take a named branchable edge
-int n = OSF.GetSceneEdgeCount(h)               ; branchable edges (for building a menu)
-String eid = OSF.GetSceneEdgeId(h, 0)
-String lbl = OSF.GetSceneEdgeLabel(h, 0)
-```
-
-In schema 2, `GetSceneStage`/`SetSceneStage` and their actor variants address a playback segment
-within the current node. `OSF.GetNode(h)` returns the current global ID.
-Use `OSF.ReplaceScene(h, nodeId)` to request another node with the same cast and handle.
-A successful navigation or replacement queues the change. `EVENT_NODE_ENTER` confirms arrival.
+Navigation and replacement queue a change. Wait for `OSF.EVENT_NODE_ENTER()` to confirm it.
 
 ## Scene-event callbacks
 
-Register a receiver to get `OSFTypes:SceneEvent` structs (see
-[dist/Scripts/Source/OSFTypes.psc](../dist/Scripts/Source/OSFTypes.psc)). Dispatch is **asynchronous**
-— the payload is a snapshot struct (no dispatch-time getters).
-
-Recent participants remain available through `GetSceneParticipants` after a scene ends. Copy them
-in the end handler if you need them later. Loading another world clears these rosters and callbacks.
+Call `StartWatching()` once before `activeHandle = StartPair(firstActor, secondActor)`.
+The scene filter `0` subscribes to all scenes, so the handler checks the saved handle.
 
 ```papyrus
-; aiScene 0 = any scene; aiEventMask is a bitmask of OSF.EVENT_*().
-; Instance form — handler is an instance method on the receiver ScriptObject:
-int token = OSF.RegisterSceneCallback(Self, "OnSceneEvent", 0, OSF.EVENT_ALL())
+Int token
+Int activeHandle
 
-; Static form — register a GLOBAL function on a named script (no instance needed); the handler
-; must be `Function OnSceneEvent(OSFTypes:SceneEvent akEvent) Global` on the script `asScript`:
-int token2 = OSF.RegisterSceneCallbackStatic("MyQuestScript", "OnSceneEvent", 0, OSF.EVENT_ALL())
-
-OSF.UnregisterSceneCallback(token)   ; same unregister for either form
+Function StartWatching()
+    token = OSF.RegisterSceneCallback(Self, "OnSceneEvent", 0, OSF.EVENT_ALL())
+EndFunction
 
 Function OnSceneEvent(OSFTypes:SceneEvent akEvent)
-    If akEvent.eventType == OSF.EVENT_SCENE_END()
-        Actor[] roster = OSF.GetSceneParticipants(akEvent.sceneHandle)
+    If akEvent.sceneHandle == activeHandle && akEvent.eventType == OSF.EVENT_SCENE_END()
+        Debug.Trace("Scene ended with cause " + akEvent.cause)
+        activeHandle = 0
     EndIf
 EndFunction
 ```
 
-Combine event bits to select which callbacks to receive.
+- `OSF.EVENT_SCENE_BEGIN()` confirms playback. If preparation fails, you can receive an end event without a begin.
+- `OSF.EVENT_CUE()` supplies the cue ID in `akEvent.cue`. See [SceneEvent](../dist/Scripts/Source/OSFTypes.psc) for all fields.
+- On `OSF.EVENT_SCENE_END()`, compare `cause` with `OSF.CAUSE_COMPLETED()`, `OSF.CAUSE_CANCELLED()` or `OSF.CAUSE_INTERRUPTED()`.
 
-| Function | Bit | Fires when |
-|----------|----:|------------|
-| `OSF.EVENT_NODE_ENTER()` | 1 | a node is entered (also dispatches that node's enter cues) |
-| `OSF.EVENT_NODE_EXIT()` | 2 | a node is exited |
-| `OSF.EVENT_CUE()` | 4 | a `cue` track entry fires |
-| `OSF.EVENT_ACTION()` | 8 | a custom (non-`osf.*`) action fires |
-| `OSF.EVENT_SCENE_END()` | 16 | the scene ended. Read `cause` for the reason. |
-| `OSF.EVENT_SCENE_BEGIN()` | 32 | the scene started (fires once, before the entry node's `NODE_ENTER`) |
-| `OSF.EVENT_NODE_TRANSITION()` | 64 | the handle changed nodes. `node` is the new ID and `edge` is the previous ID. |
-| `OSF.EVENT_ALL()` | 65535 | every type |
+Papyrus delivers events asynchronously. Call `OSF.UnregisterSceneCallback(token)` when done.
+Register again after loading a save.
 
-Compare `akEvent.cause` with `OSF.CAUSE_COMPLETED()`, `OSF.CAUSE_CANCELLED()` or
-`OSF.CAUSE_INTERRUPTED()`. Schema-2 callbacks use global node IDs. Published schema-1
-scenes keep their local Papyrus node names.
+## Standalone actor speech
 
-`OSF.RESULT_OK()` / `RESULT_BAD_ROLE()` / `RESULT_RUNTIME_FAILURE()` / `RESULT_NO_HANDLER()` decode
-`akEvent.result`.
-
-## In-game UI, hotkeys, and the wheel tag contract
-
-The optional **OSF Animation Browser** addon provides the browser and wheel. OSF UI renders them,
-and OSF Settings handles their hotkeys. `OSF.OpenBrowser()` returns false if the browser is unavailable.
-
-A solo, free-space, self-terminating scene tagged `player.emote.<name>` appears in the browser
-and default Quick Access wheel. See [SCENE_SCHEMA.md](SCENE_SCHEMA.md).
-
-## Discovery & diagnostics
+[OSFVoice](../dist/Scripts/Source/OSFVoice.psc) requires OSF Animation 2.2.0 or later.
+Play a loose WAV or MP3 on a loaded actor without starting a scene. Paths are relative to `Data`.
+The optional volume ranges from 0 to 1 and defaults to 1.
 
 ```papyrus
-int count = OSF.ReloadPacks()  ; rescan Data/OSF/**/*.osf.json and *.sounds.json
+Int line = OSFVoice.PlayFile(speaker, "OSF/MyMod/greeting.wav", 0.8)
 ```
 
-`ReloadPacks()` rebuilds the registry, reloads sound pools, clears clip import caches, and
-returns the registered node count.
+`0` means OSF refused the request. For a positive handle, check `OSFVoice.GetPlaybackState(line)`
+on a timer while the line is pending or playing. `OSFVoice.GetDuration(line)` returns seconds or `-1` if unknown.
 
-## Primitives (advanced)
+| State | Value | Meaning |
+| --- | ---: | --- |
+| `OSFVoice.PENDING()` | 1 | Preparing the clip. Keep the file unchanged. |
+| `OSFVoice.PLAYING()` | 2 | Playback started. |
+| `OSFVoice.FINISHED()` | 3 | The line ended normally. |
+| `OSFVoice.INTERRUPTED()` | 4 | The line stopped during playback. |
+| `OSFVoice.CANCELLED()` | -2 | The request was cancelled before playback. |
+| `OSFVoice.FAILED()` | -1 | OSF could not play the clip. |
+| `OSFVoice.UNKNOWN()` | 0 | The handle is invalid or expired. |
 
-`Play` / `Stop` (solo clip), `SetSpeed` / `GetSpeed` (1.0 = authored, 0 = freeze),
-`SetAnchor` / `ClearAnchor` (pin a solo graph to a world point), and `GetCurrentAnimation`.
+Each actor can speak one line at a time. A new request cancels any pending line and replaces
+the playing line once the new clip starts. Use `OSFVoice.StopByHandle(line)` to cancel just
+your line. `OSFVoice.StopForActor(speaker)` also stops other mods' standalone speech. Discard handles on load.
 
+With MO2, use filenames that exist when the game starts. New files may be invisible until restart.
+
+## Clips and tools
+
+- Play a clip with `OSF.Play(akActor, "OSF/MyMod/wave.glb")`. Check `OSF.IsPlaying(akActor)` or call `OSF.Stop(akActor)`.
+- Use [OSFAdvanced](../dist/Scripts/Source/OSFAdvanced.psc) for synchronized files, sequences, equipment and load errors.
+- `OSF.ReloadPacks()` rescans scene and sound files and returns the registered node count.
+- `OSF.OpenBrowser()` opens the optional Animation Browser. It returns false if unavailable.
 
 ## Native C++ API
 
-SFSE plugins can copy `OSFSceneAPI.h` and request scene ABI 2.0 from `OSF Animation.dll` at runtime.
-A plugin can cache the interface at `kPostPostDataLoad`. Start, stop, and navigate scenes on the game thread.
+Copy [OSFSceneAPI.h](../src/API/OSFSceneAPI.h) into your SFSE plugin. Start, navigate and stop scenes on the game thread.
 
 ```cpp
 #include "OSFSceneAPI.h"
@@ -226,23 +144,22 @@ std::int32_t StartSolo(RE::Actor* actor, const char* nodeId)
 }
 ```
 
-A nonzero handle reserves the cast. To observe playback, register with `RegisterSceneEventCallback`
-before starting. Native callbacks run synchronously. Copy any event data you need after the callback returns.
-In `OSFStartOptions`, a finite non-negative `blendIn` overrides the initial blend-in duration for both
-registered-node and ad-hoc starts (subsequent node transitions keep their default blend). `OSF_RegisterClipPoseV1`
-callbacks also apply to first-person clips (`roles[].skeleton: "firstPerson"`).
-See [OSFSceneAPI.h](../src/API/OSFSceneAPI.h) for signatures.
+Native scene callbacks run synchronously. Register with `RegisterSceneEventCallback` before starting
+and copy any data you need to keep. Use [RequestEngineAPI](../src/API/OSFEngineAPI.h) for catalog queries,
+live playback and speech. Services 1.1 adds file and [memory playback](VOICE_FROM_MEMORY.md#native-c),
+state and duration queries, and stopping by actor or handle.
+For per-save data, see [OSFPersistenceAPI.h](../src/API/OSFPersistenceAPI.h).
 
-For catalog reads, node replacement, live playback queries, and scene preparation, request engine services with
-`OSF::API::RequestEngineAPI()`. `ReplaceNode` accepts optional `blendIn` and `startTime` overrides in
-`OSFTransitionOptions`, and `ReadScenePlayback` exposes the live stage, clip-local time, duration, and speed for a
-scene handle. `PlayRoleAudioChannelAt` lets a native cue handler pass its owned channel, the bound actor, a literal
-sound spec and the cue's `detectedNs` to play a response on the actor's moving emitter. For untimed callbacks, obtain
-a timestamp with `AudioClockNs`. Close the channel at the end of its scope. A separate channel lets authored Foley
-overlap the response. `SetSceneFollowUp` queues a one-shot destination taken instead of ending the scene on the next
-terminal completion (while intermediate bridge-chain edges still run normally). `ReadActorEquipmentVisibility` reports
-whether worn spacesuits and helmets are visually drawn on the actor, and `InputRouting` offers granular orbit-gamepad
-suppression plus opt-in `SuppressSceneMenu` (`DataMenu`/Inventory lock while keeping PauseMenu open). Per-save records
-use the separate persistence API.
-See [OSFEngineAPI.h](../src/API/OSFEngineAPI.h), [persistence](PERSISTENCE_API.md), and the
-[v2 migration guide](V2_MIGRATION.md) or [published 1.4 compatibility notes](V2_MIGRATION.md#published-14-compatibility).
+### Player compose callbacks
+
+Resolve [OSF_RegisterComposeV1](../src/API/OSFComposeAPI.h) from OSF Animation or OSF Locomotion
+after startup. On the third-person player model, edit only your own joints before composition
+or copy world transforms afterward when `world` is available.
+
+### Native clip pose callback
+
+Register [OSF_RegisterClipPoseV1](../src/API/OSFClipPose.h) before playback to edit up to 64
+joints on a specific clip. Skip missing joints (null slots).
+
+Both pose APIs run on engine jobs. Keep callbacks and user data alive for the process lifetime.
+Never block, call OSF or game services, or retain pose pointers.
