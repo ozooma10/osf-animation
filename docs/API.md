@@ -152,8 +152,9 @@ For per-save data, see [OSFPersistenceAPI.h](../src/API/OSFPersistenceAPI.h).
 
 ### Player compose callbacks
 
-Resolve [OSF_RegisterComposeV1](../src/API/OSFComposeAPI.h) from OSF Animation or OSF Locomotion
-after startup. On the third-person player model, edit only your own joints before composition
+Resolve [OSF_RegisterComposeV1](../src/API/OSFComposeAPI.h) from OSF Animation after startup.
+Plugins using OSF Locomotion can instead call `RegisterComposeCallbacks` on Character Bus v1.
+Choose one registration path. On the third-person player model, edit only your own joints before composition
 or copy world transforms afterward when `world` is available.
 
 ### Native clip pose callback

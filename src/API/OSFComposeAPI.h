@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// Resolve OSF_RegisterComposeV1 in either DLL after plugin startup.
+// Resolve OSF_RegisterComposeV1 in OSF Animation.dll after plugin startup.
 namespace OSF::API
 {
 	inline constexpr char kRegisterComposeV1[] = "OSF_RegisterComposeV1";

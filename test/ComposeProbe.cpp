@@ -4,7 +4,9 @@
 #include "API/OSFEngineAPI.h"
 #include "OSF/LocomotionAPI.h"
 
+#include <bit>
 #include <fstream>
+#include <type_traits>
 #include <process.h>
 
 namespace
@@ -161,12 +163,27 @@ namespace
 		if (locomotion) {
 			auto request = reinterpret_cast<OSF_RequestLocomotionAPI_t>(GetProcAddress(locomotion, "OSF_RequestLocomotionAPI"));
 			auto* bus = request ? request(OSF_LOCOMOTION_API_VERSION_1) : nullptr;
-			if (!bus || !bus->RegisterPoseLayer("OSFComposeProbe", kOSFPoseStage_PreComposeFinal, 0, Stage200, nullptr)) return false;
-		}
-		for (auto module : { animation, locomotion }) {
-			if (!module) continue;
-			auto add = reinterpret_cast<RegisterComposeV1>(GetProcAddress(module, kRegisterComposeV1));
+			if (!OSF_IsLocomotionAPIv1(bus) || !bus->RegisterPoseLayer || !bus->RegisterComposeCallbacks ||
+				!bus->RegisterPoseLayer("OSFComposeProbe", kOSFPoseStage_PreComposeFinal, 0, Stage200, nullptr)) return false;
+
+			// Run the same joint checks through the public bus, including when Animation owns the hook.
+			static_assert(std::is_layout_compatible_v<OSFPreComposeV1, PreComposeV1>);
+			static_assert(std::is_layout_compatible_v<OSFPostComposeV1, PostComposeV1>);
+			const OSFPreComposeCallbackV1 pre = [](const OSFPreComposeV1* pose, void* ctx) {
+				const auto view = std::bit_cast<PreComposeV1>(*pose);
+				Pre(&view, ctx);
+			};
+			const OSFPostComposeCallbackV1 post = [](const OSFPostComposeV1* pose, void* ctx) {
+				const auto view = std::bit_cast<PostComposeV1>(*pose);
+				Post(&view, ctx);
+			};
+			auto add = bus->RegisterComposeCallbacks;
+			if (add(nullptr, nullptr, nullptr) || !add(pre, post, &pairs) || !add(pre, post, &pairs)) return false;
+		} else if (animation) {
+			auto add = reinterpret_cast<RegisterComposeV1>(GetProcAddress(animation, kRegisterComposeV1));
 			if (!add || add(nullptr, nullptr, nullptr) || !add(Pre, Post, &pairs) || !add(Pre, Post, &pairs)) return false;
+		} else {
+			return false;
 		}
 		REX::INFO("[Probe] owner={} animation={} locomotion={} registration=ok", animation ? "Animation" : "Locomotion", !!animation, !!locomotion);
 		if (animation) {
