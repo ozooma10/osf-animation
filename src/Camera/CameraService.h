@@ -32,8 +32,9 @@ namespace OSF::Camera
 		void ApplySettings(const OrbitUserSettings& a_settings);
 
 		// Installs verified vfunc hooks on FreeFlyCameraState (Update/GetRotation/GetTranslation)
-		// so kSceneOrbit drives the camera in lockstep with Starfield's camera pass. Idempotent.
-		bool InstallHooks();
+		// so kSceneOrbit drives the camera in lockstep with Starfield's camera pass. Runs at plugin load:
+		// SHiFT hooks Update from kPostDataLoad on and retires its camera for good if a later hook replaces it.
+		static void InstallHooks();
 
 		// Ref-counted; each true must be matched by one false.
 		void SetStandaloneLock(bool a_enable);

@@ -1,5 +1,6 @@
 #include "Camera/StarfieldCameraBridge.h"
 #include "Util/OptionalRelocation.h"
+#include "Util/PrimaryVtable.h"
 #include "Profiling/Profile.h"
 
 #include "REL/FHookStore.h"
@@ -339,26 +340,13 @@ namespace OSF::Camera::Bridge
 		return VptrMatches<RE::VTABLE::FreeFlyCameraState[0].id()>(state) ? state : nullptr;
 	}
 
-	bool InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks)
+	void InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks)
 	{
-		if (g_freeFlyHooksInstalled.load(std::memory_order_acquire)) {
-			return true;
-		}
-		auto* camera = RE::PlayerCamera::GetSingleton();
-		void* state = camera ? camera->cameraStates[RE::CameraState::kFreeFly] : nullptr;
-		if (!state) {
-			REX::DEBUG("[Camera] FreeFlyCameraState not yet instantiated; deferring vfunc hooks");
-			return false;
-		}
-
 		constexpr REL::ID kFreeFlyVtbl = RE::VTABLE::FreeFlyCameraState[0];
-		const auto        liveVptr = *reinterpret_cast<const std::uintptr_t*>(state);
-		const auto expectedVptr = Util::MappedAddress(kFreeFlyVtbl, REX::FModule::GetExecutingModule().GetSection(".rdata"),
-			(kFreeFlyGetTranslationSlot + 1) * sizeof(std::uintptr_t));
-		if (!expectedVptr || liveVptr != expectedVptr) {
-			REX::WARN("[Camera] FreeFlyCameraState vptr {:#x} != AddressLib ID {} ({:#x}); refusing orbit vfunc hooks",
-				liveVptr, kFreeFlyVtbl.id(), expectedVptr);
-			return false;
+		if (!Util::PrimaryVtableAddress(kFreeFlyVtbl, kFreeFlyGetTranslationSlot)) {
+			REX::WARN("[Camera] AddressLib ID {} is not FreeFlyCameraState's primary vtable; refusing orbit vfunc hooks",
+				kFreeFlyVtbl.id());
+			return;
 		}
 
 		g_callbacks = a_callbacks;
@@ -368,32 +356,21 @@ namespace OSF::Camera::Bridge
 		updateHook.emplace("[Camera] FreeFlyCameraState::Update", kFreeFlyVtbl, kFreeFlyUpdateSlot, &FreeFlyUpdateThunk);
 		rotHook.emplace("[Camera] FreeFlyCameraState::GetRotation", kFreeFlyVtbl, kFreeFlyGetRotationSlot, &FreeFlyGetRotationThunk);
 		transHook.emplace("[Camera] FreeFlyCameraState::GetTranslation", kFreeFlyVtbl, kFreeFlyGetTranslationSlot, &FreeFlyGetTranslationThunk);
-
-		if (!updateHook->Enable() || !rotHook->Enable() || !transHook->Enable()) {
-			if (updateHook->GetEnabled()) updateHook->Disable();
-			if (rotHook->GetEnabled()) rotHook->Disable();
-			if (transHook->GetEnabled()) transHook->Disable();
-			updateHook.reset();
-			rotHook.reset();
-			transHook.reset();
-			g_callbacks = {};
-			REX::WARN("[Camera] failed to enable FreeFlyCameraState vfunc hooks");
-			return false;
-		}
+		// A vtable hook only refuses a null address, which the check above rules out.
+		updateHook->Enable();
+		rotHook->Enable();
+		transHook->Enable();
 
 		g_freeFlyHooksInstalled.store(true, std::memory_order_release);
 		REX::DEBUG("[Camera] installed FreeFlyCameraState vfunc hooks (Update/GetRotation/GetTranslation, vtable ID {})", kFreeFlyVtbl.id());
 
-		if (!g_checkCameraCollision.load(std::memory_order_acquire)) {
-			if (const auto addr = Util::CodeAddress(kCheckCameraCollisionId)) {
-				g_checkCameraCollision.store(
-					reinterpret_cast<CheckCameraCollision_t>(addr),
-					std::memory_order_release);
-				REX::DEBUG("[Camera] resolved PlayerCamera::CheckCameraCollision (ID {}) for orbit wall/ceiling collision",
-					kCheckCameraCollisionId.id());
-			}
+		if (const auto addr = Util::CodeAddress(kCheckCameraCollisionId)) {
+			g_checkCameraCollision.store(
+				reinterpret_cast<CheckCameraCollision_t>(addr),
+				std::memory_order_release);
+			REX::DEBUG("[Camera] resolved PlayerCamera::CheckCameraCollision (ID {}) for orbit wall/ceiling collision",
+				kCheckCameraCollisionId.id());
 		}
-		return true;
 	}
 
 	float ProbeWorldCollision(const Vec3& a_pivot, const Vec3& a_desiredPos, float a_sphereRadius, void* a_userData)

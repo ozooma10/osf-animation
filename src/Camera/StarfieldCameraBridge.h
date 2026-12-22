@@ -77,8 +77,9 @@ namespace OSF::Camera::Bridge
 
 	[[nodiscard]] void* VerifiedFreeFlyState(const RE::PlayerCamera& a_camera);
 
-	// Installs verified vfunc hooks on FreeFlyCameraState and probes CheckCameraCollision. Idempotent.
-	bool InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks);
+	// Installs hooks on FreeFlyCameraState's verified primary vtable and resolves CheckCameraCollision.
+	// Needs no live camera. Call once.
+	void InstallFreeFlyHooks(const FreeFlyHookCallbacks& a_callbacks);
 	[[nodiscard]] bool FreeFlyHooksInstalled();
 
 	// OrbitCollisionProbe backed by PlayerCamera::CheckCameraCollision (a_userData = RE::PlayerCamera*).
