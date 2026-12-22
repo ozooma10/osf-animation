@@ -2,12 +2,21 @@
 
 All notable changes to OSF Animation are documented here.
 
-## [2.2.0] - Unreleased
+## [2.2.0] - 2026-12-22
 
-- Added [player compose callbacks](docs/API.md#player-compose-callbacks) before and after native composition. Updated OSF Locomotion can share Animation's hook, including when no OSF clip is playing.
-- Added [standalone actor speech](docs/API.md#standalone-actor-speech) on `OSFVoice`. Use `PlayFile` for a fresh loose file or [`PlayFromSharedMemory`](docs/VOICE_FROM_MEMORY.md) for a complete WAV, MP3, FLAC or raw PCM16 clip. Speech follows the actor and temporary audio is released after the Wwise end callback.
-- `OSFVoice.GetPlaybackState` and `GetDuration` track each line. `StopByHandle` targets a single turn and `StopForActor` stops standalone speech on that actor. Named states distinguish `FINISHED()`, `INTERRUPTED()` and `CANCELLED()`. [AISS example](docs/examples/aiss-voice/README.md).
-- Engine services 1.1 adds all six native speech functions. Existing services 1.0 clients remain supported. Native callers of earlier 2.2.0 previews should rebuild with the current `OSFEngineAPI.h` and request 1.1. Papyrus preview callers should recompile against `OSFVoice.psc`.
+### Requirements
+- Requires **OSF Settings 1.3.1+**.
+- The optional **OSF Animation Browser** component requires **OSF UI 2.1.1+** and matching **OSF Animation 2.2.0**.
+
+### Added
+- **Shared player compose callbacks & OSF Locomotion handoff:** Added [player compose callbacks](docs/API.md#player-compose-callbacks) (`OSF_RegisterComposeV1`) before and after native composition, including when no OSF clip is playing. Added `OSF_AttachLocomotionV1` so **OSF Locomotion 1.0+** shares Animation's `BGSModelNode::Update` hook and runs stage-200 pose layers and final compose callbacks in order after scene blending, root pinning, and contact edits.
+- **Standalone actor speech (`OSFVoice` & Engine Services 1.1):** Added [standalone actor speech](docs/API.md#standalone-actor-speech) on `OSFVoice` — `PlayFile` for a fresh loose file or [`PlayFromSharedMemory`](docs/VOICE_FROM_MEMORY.md) for a complete WAV, MP3, FLAC, or raw PCM16 clip. Speech follows the actor and temporary audio is released after the Wwise end callback. `OSFVoice.GetPlaybackState` and `GetDuration` track each line; `StopByHandle` targets a single turn and `StopForActor` stops standalone speech on that actor, with named states `FINISHED()`, `INTERRUPTED()`, and `CANCELLED()` ([AISS example](docs/examples/aiss-voice/README.md)). Engine services **1.1** exposes all six native speech functions while keeping existing services **1.0** clients supported. Native callers of earlier 2.2.0 previews should rebuild with the current `OSFEngineAPI.h` and request 1.1; Papyrus preview callers should recompile against `OSFVoice.psc`.
+- **Dual-hand clearance in anchored scenes:** Added independent `handClearance` support for both hands so sliding hands clear clothing while preserving authored wrist and finger poses, keeping planted `handContact` behavior intact.
+
+### Fixed
+- **Jump input suppression during movement-locked scenes:** Consumes mapped `Jump` presses (and matching repeats/releases by device, even across unlock) while scene controls lock player movement, leaving menu input and presses that began before the lock untouched.
+- **Audio error handling:** Discards partial audio on decoder errors for loose files as well as memory buffers, and distinguishes Wwise emitter failures from actor loss before voice playback.
+- **Packaging & verification:** Keeps Settings schemas and Browser engine-version dependencies in sync with the build version and verifies Browser symbols against the build receipt when packaging or deploying.
 
 ## [2.1.0] - 2026-12-11
 
