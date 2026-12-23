@@ -7,7 +7,6 @@ All notable changes to OSF Animation are documented here.
 ### Fixed
 - **Space advances scenes again:** 2.2.0's Jump suppression also swallowed any scene control bound to the same key, so the default Advance key did nothing while a scene locked player movement. The press now reaches the scene control and still does not make the player jump.
 - **Scene hotkeys now go through OSF Settings:** 2.0.0 to 2.2.0 looked for a function OSF Settings never released, so scene keys silently used Animation's own input handling. They now use OSF Settings' contextual hotkeys: a scene key belongs to the scene only while the scene grants that control, and the controller buttons assigned to scene actions in OSF Settings work. The log states whether the hotkeys connected.
-- **SHiFT - Combat Reimagined compatibility:** SHiFT skipped most of its hooks (mirror, weapon inspect, lean, foot IK and input) because Animation had already hooked two functions it only accepts untouched, and shut down its camera when Animation later replaced its free-fly hook. Animation now installs those hooks in an order SHiFT accepts.
 
 ## [2.2.0] - 2026-12-22
 

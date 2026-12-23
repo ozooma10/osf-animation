@@ -291,12 +291,6 @@ namespace OSF::Animation
 			Util::FirstPersonSceneGraphAvailable() ? &Hook_FadeNodeUpdate : nullptr);
 	}
 
-	void GraphManager::InstallUpdateHooks()
-	{
-		Hooks::InstallUpdateHooks();
-		REX::INFO("[Feature] Main Animation Playback Hooks {}", Hooks::UpdateHooksInstalled() ? "INSTALLED" : "UNAVAILABLE");
-	}
-
 	void GraphManager::RefreshGraphCountsLocked()
 	{
 		size_t fpCount = 0;

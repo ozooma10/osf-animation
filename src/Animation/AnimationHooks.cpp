@@ -159,20 +159,13 @@ namespace OSF::Animation::Hooks
 		g_onAnimUpdate = a_onAnimUpdate;
 		g_onModelNodeUpdate = a_onModelNodeUpdate;
 		g_onFadeNodeUpdate = a_onFadeNodeUpdate;
-		auto& modelHook = ModelNodeUpdateHookSlot();
-		modelHook.emplace("[Anim] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateVFuncIdx, &ModelNodeUpdateThunk);
-		modelHook->Enable();
-	}
-
-	void InstallUpdateHooks()
-	{
-		if (!Installed() || UpdateHooksInstalled()) {
-			return;
-		}
 		// Capture the current targets so earlier plugins remain in the hook chain.
 		auto& animHook = AnimUpdateHookSlot();
+		auto& modelHook = ModelNodeUpdateHookSlot();
 		animHook.emplace("[Anim] AnimationManager::Update", kAnimationManagerVtbl, kUpdateVFuncIdx, &AnimUpdateThunk);
+		modelHook.emplace("[Anim] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateVFuncIdx, &ModelNodeUpdateThunk);
 		animHook->Enable();
+		modelHook->Enable();
 		if (g_onFadeNodeUpdate) {
 			if (Util::PrimaryVtableAddress(kBSFadeNodeVtbl, kFadeNodeUpdateSelectedVFuncIdx)) {
 				auto& fadeHook = FadeNodeUpdateHookSlot();
@@ -197,14 +190,10 @@ namespace OSF::Animation::Hooks
 
 	bool Installed()
 	{
-		const auto& modelHook = ModelNodeUpdateHookSlot();
-		return modelHook && modelHook->GetEnabled();
-	}
-
-	bool UpdateHooksInstalled()
-	{
 		const auto& animHook = AnimUpdateHookSlot();
-		return animHook && animHook->GetEnabled();
+		const auto& modelHook = ModelNodeUpdateHookSlot();
+		return animHook && animHook->GetEnabled() &&
+		       modelHook && modelHook->GetEnabled();
 	}
 
 	bool FadeHooksInstalled()

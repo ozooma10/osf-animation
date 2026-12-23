@@ -28,20 +28,13 @@ namespace OSF::Animation::Hooks
 	using FadeNodeUpdateHandler = void* (*)(
 		RE::BSFadeNode* a_fadeNode, RE::NiUpdateData* a_updateData, bool a_selected);
 
-	// Plugin load: verifies the AnimationManager and BGSModelNode primary vtables, stores the handlers and hooks
-	// BGSModelNode::Update (vfunc 2), which compose clients attach to.
+	// Installs primary-vtable-verified hooks on AnimationManager::Update (vfunc 4), BGSModelNode::Update (vfunc 2),
+	// and BSFadeNode::Update / UpdateSelected (vfuncs 73 / 74, used for first-person NiNode skeletons).
 	void Install(
 		AnimUpdateHandler      a_onAnimUpdate,
 		ModelNodeUpdateHandler a_onModelNodeUpdate,
 		FadeNodeUpdateHandler  a_onFadeNodeUpdate = nullptr);
-	// kPostPostDataLoad: hooks AnimationManager::Update (vfunc 4) and BSFadeNode::Update / UpdateSelected
-	// (vfuncs 73 / 74, used for first-person NiNode skeletons). SHiFT installs at kPostDataLoad and abandons most
-	// of its features if vfunc 4 or 73 has left game code by then; installing later chains over it instead.
-	void InstallUpdateHooks();
-
-	// Both vtables verified and the compose hook live; the update hooks follow before any world loads.
 	[[nodiscard]] bool Installed();
-	[[nodiscard]] bool UpdateHooksInstalled();
 	[[nodiscard]] bool FadeHooksInstalled();
 
 	// Freezes playback while the console is open (pauses the world without setting isGameMenuPaused).

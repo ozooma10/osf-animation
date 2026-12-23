@@ -56,8 +56,6 @@ namespace
 	int g_hookFadeCalls{};
 	int g_origFadeSelectedCalls{};
 	int g_hookFadeSelectedCalls{};
-	int g_foreignAnimCalls{};
-	int g_foreignFadeCalls{};
 	int g_origCall5Calls{};
 	int g_hookCall5Calls{};
 
@@ -82,19 +80,6 @@ namespace
 	{
 		++g_origFadeSelectedCalls;
 		return reinterpret_cast<std::byte*>(a_self) + 1;
-	}
-
-	// Another plugin's hooks, installed between Install and InstallUpdateHooks.
-	void ForeignAnimUpdate(void* a_mgr, RE::BSAnimationUpdateData* a_data)
-	{
-		++g_foreignAnimCalls;
-		OrigAnimUpdate(a_mgr, a_data);
-	}
-
-	void* ForeignFadeNodeUpdate(RE::BSFadeNode* a_self, RE::NiUpdateData* a_data)
-	{
-		++g_foreignFadeCalls;
-		return OrigFadeNodeUpdate(a_self, a_data);
 	}
 
 	void OnAnimUpdate(void* a_mgr, RE::BSAnimationUpdateData* a_data)
@@ -222,17 +207,6 @@ int main()
 
 	OSF::Animation::Hooks::Install(&OnAnimUpdate, &OnModelNodeUpdate, &OnFadeNodeUpdate);
 	CHECK(OSF::Animation::Hooks::Installed());
-
-	// SHiFT hooks these two slots at kPostDataLoad and only accepts game code there. They must still be
-	// untouched after Install, and InstallUpdateHooks must chain over whatever took them in between.
-	CHECK(g_animVtbl[kUpdateVFuncIdx] == reinterpret_cast<std::uintptr_t>(&OrigAnimUpdate));
-	CHECK(g_fadeVtbl[kFadeNodeUpdateVFuncIdx] == reinterpret_cast<std::uintptr_t>(&OrigFadeNodeUpdate));
-	CHECK(!OSF::Animation::Hooks::UpdateHooksInstalled());
-	g_animVtbl[kUpdateVFuncIdx] = reinterpret_cast<std::uintptr_t>(&ForeignAnimUpdate);
-	g_fadeVtbl[kFadeNodeUpdateVFuncIdx] = reinterpret_cast<std::uintptr_t>(&ForeignFadeNodeUpdate);
-
-	OSF::Animation::Hooks::InstallUpdateHooks();
-	CHECK(OSF::Animation::Hooks::UpdateHooksInstalled());
 	CHECK(OSF::Animation::Hooks::FadeHooksInstalled());
 
 	// 2. Invoke each hooked vtable slot and verify interception + original forwarding.
@@ -241,7 +215,7 @@ int main()
 	using FadeFn = void* (*)(RE::BSFadeNode*, RE::NiUpdateData*);
 
 	reinterpret_cast<AnimFn>(g_animVtbl[kUpdateVFuncIdx])(nullptr, nullptr);
-	CHECK(g_hookAnimCalls == 1 && g_foreignAnimCalls == 1 && g_origAnimCalls == 1);
+	CHECK(g_hookAnimCalls == 1 && g_origAnimCalls == 1);
 
 	const auto modelResult = reinterpret_cast<ModelFn>(g_modelVtbl[kModelNodeUpdateVFuncIdx])(
 		nullptr, nullptr, nullptr, nullptr);
@@ -251,7 +225,7 @@ int main()
 	auto* const fakeFadeNode = reinterpret_cast<RE::BSFadeNode*>(static_cast<std::uintptr_t>(0x1000));
 	const auto  fadeResult = reinterpret_cast<FadeFn>(g_fadeVtbl[kFadeNodeUpdateVFuncIdx])(fakeFadeNode, nullptr);
 	CHECK(fadeResult == fakeFadeNode);
-	CHECK(g_hookFadeCalls == 1 && g_foreignFadeCalls == 1 && g_origFadeCalls == 1);
+	CHECK(g_hookFadeCalls == 1 && g_origFadeCalls == 1);
 
 	const auto fadeSelectedResult = reinterpret_cast<FadeFn>(g_fadeVtbl[kFadeNodeUpdateSelectedVFuncIdx])(
 		fakeFadeNode, nullptr);

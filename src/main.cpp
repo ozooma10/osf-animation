@@ -75,6 +75,7 @@ namespace
 			}
 			OSF::Serialization::SaveSafety::RegisterLoadEventSinks();
 
+			REX::INFO("[Feature] Main Animation Playback Hooks {}", OSF::Animation::GraphManager::GetSingleton().HooksInstalled() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Main-Loop Frame Hook INSTALLED");
 			REX::INFO("[Feature] Papyrus Reset Hook {}", OSF::Papyrus::BindHookInstalled() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] First-Person Scene Graph {}",
@@ -85,7 +86,7 @@ namespace
 		case SFSE::MessagingInterface::kPostPostDataLoad:
 			OSF::API::HostRequirements::Check();
 			REX::INFO("[Feature] Input Hook {}", OSF::Input::InputService::GetSingleton().Install() ? "INSTALLED" : "UNAVAILABLE");
-			OSF::Animation::GraphManager::GetSingleton().InstallUpdateHooks();
+			OSF::Camera::CameraService::GetSingleton().InstallHooks();
 			OSF::Animation::GraphManager::GetSingleton().RegisterConsolePauseSink();
 			break;
 		default:
@@ -124,7 +125,6 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	}
 	OSF::Papyrus::InstallBindHook();
 	OSF::Animation::GraphManager::GetSingleton().InstallHooks();
-	OSF::Camera::CameraService::InstallHooks();
 	OSF::Serialization::PersistenceHost::Initialize();
 	SFSE::GetMessagingInterface()->RegisterListener(MessageCallback);
 

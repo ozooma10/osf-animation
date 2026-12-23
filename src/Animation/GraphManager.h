@@ -38,8 +38,7 @@ namespace OSF::Animation
 
 		PlaybackSinkId RegisterPlaybackSink(PlaybackSink a_sink);
 
-		void InstallHooks();        // plugin load
-		void InstallUpdateHooks();  // kPostPostDataLoad; see Hooks::InstallUpdateHooks
+		void InstallHooks();
 
 		// Freezes playback while the console is open (it pauses the world without setting isGameMenuPaused).
 		// Call once after the UI singleton exists (kPostPostDataLoad).

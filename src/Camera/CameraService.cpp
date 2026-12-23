@@ -43,14 +43,14 @@ namespace OSF::Camera
 		orbitCamera.ApplyUserSettings(a_settings);
 	}
 
-	void CameraService::InstallHooks()
+	bool CameraService::InstallHooks()
 	{
 		const Bridge::FreeFlyHookCallbacks callbacks{
 			.onUpdate = &CameraService::OnFreeFlyUpdate,
 			.onGetRotation = &CameraService::OnFreeFlyGetRotation,
 			.onGetTranslation = &CameraService::OnFreeFlyGetTranslation,
 		};
-		Bridge::InstallFreeFlyHooks(callbacks);
+		return Bridge::InstallFreeFlyHooks(callbacks);
 	}
 
 	void CameraService::OnFreeFlyUpdate(void* a_state)
@@ -403,6 +403,7 @@ namespace OSF::Camera
 					SetLiveCameraState(CameraMode::kVanityOrbit);
 					return;
 				}
+				InstallHooks();
 				camera->SetCameraState(RE::CameraState::kFreeFly);
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				{
@@ -697,7 +698,7 @@ namespace OSF::Camera
 			// First-person baseline: swoop smoothly into live C_Head eye position inside FreeFly hooks
 			// BEFORE calling ForceFirstPerson() (avoids instant body-to-arms swap mid-air).
 			if (baseline.captured && baseline.wasFirstPerson && !Bridge::PlayerIsPilot() &&
-				snap.valid && inFreeCam && Bridge::FreeFlyHooksInstalled()) {
+				snap.valid && inFreeCam && InstallHooks()) {
 				if (inFreeWalk) {
 					camera->SetCameraState(RE::CameraState::kFreeFly);
 				}
