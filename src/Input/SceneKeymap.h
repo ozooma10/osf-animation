@@ -11,7 +11,7 @@ namespace OSF::Input
 		const char* setting;
 		Verb verb;
 		std::uint32_t key;
-		bool legacyAlternate{}; // Older Settings hosts dispatch these as separate actions.
+		bool alternate{};  // Second key of an action above. OSF Settings pairs it through alternateKey.
 		constexpr const char* ActionId() const { return setting + sizeof("keys.") - 1; }
 	};
 	inline constexpr auto kSceneKeys = std::to_array<KeyDefinition>({

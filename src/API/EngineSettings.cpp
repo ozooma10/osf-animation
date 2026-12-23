@@ -5,11 +5,9 @@
 #include "Input/InputService.h"
 
 #include <spdlog/spdlog.h>
-#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <string_view>
-#include <vector>
 
 namespace OSF::API
 {
@@ -21,9 +19,7 @@ namespace OSF::API
 		OSFSettings::API::Subscription g_subscription{};
 		std::mutex g_refreshMutex;
 		Camera::OrbitUserSettings g_cameraSettings{};
-		using SetContextEnabled = Status (*)(const char*, const char*, bool) noexcept;
-		std::atomic<SetContextEnabled> g_contextEnabled{nullptr};
-		std::vector<Input::KeyDefinition> g_contextKeys;
+		std::atomic_bool g_contextualSceneHotkeys{ false };
 
 		void SetLogLevel(std::string_view a_level)
 		{
@@ -134,15 +130,37 @@ namespace OSF::API
 			g_settings.CompleteAction(invocation, false, "Could not start the test. Check that OSF.pex is installed and up to date.");
 		}
 
+		// All or nothing: after any failure every scene key stays on the engine input path.
+		Status ConnectSceneHotkeys()
+		{
+			// Ending an idle context changes nothing, so this only checks that the host knows each action.
+			for (const auto& key : Input::kSceneKeys) {
+				if (key.alternate) continue;
+				if (const auto status = g_settings.SetContextHotkeyEnabled(kModId, key.ActionId(), false); status != Status::Ok) return status;
+			}
+			for (const auto& key : Input::kSceneKeys) {
+				if (key.alternate) continue;
+				if (const auto status = g_settings.RegisterHotkey(kModId, key.ActionId(), Input::InputService::OnSceneHotkey, nullptr); status != Status::Ok) return status;
+			}
+			g_contextualSceneHotkeys.store(true);
+			return Status::Ok;
+		}
 	}
 
-	bool UsesContextualSceneHotkeys() { return g_contextEnabled.load() != nullptr; }
+	bool UsesContextualSceneHotkeys() { return g_contextualSceneHotkeys.load(); }
 
 	void SetSceneHotkeys(const Input::Grant& grant)
 	{
-		if (const auto set = g_contextEnabled.load()) {
-			for (const auto& key : g_contextKeys)
-				set(kModId, key.ActionId(), Input::CanUse(grant, key.verb));
+		if (!UsesContextualSceneHotkeys()) return;
+		auto failure = Status::Ok;
+		for (const auto& key : Input::kSceneKeys) {
+			if (key.alternate) continue;
+			const auto status = g_settings.SetContextHotkeyEnabled(kModId, key.ActionId(), Input::CanUse(grant, key.verb));
+			if (status != Status::Ok) failure = status;
+		}
+		if (failure != Status::Ok) {
+			REX::WARN("[Input] OSF Settings rejected a scene hotkey update for scene {:#010x} (status {})",
+				grant.handle, static_cast<unsigned>(failure));
 		}
 	}
 
@@ -161,25 +179,12 @@ namespace OSF::API
 		if (actionStatus != Status::Ok) {
 			REX::ERROR("[Config] Test Animation registration failed (status {}); check osf.animation.engine.json", static_cast<unsigned>(actionStatus));
 		}
-		// Probe the optional extension separately from the released Settings 1.0 ABI.
-		const auto module = REX::W32::GetModuleHandleW(OSFSettings::API::kModuleName);
-		const auto set = reinterpret_cast<SetContextEnabled>(REX::W32::GetProcAddress(module, "OSFSettings_SetContextHotkeyEnabledV1"));
-		if (set) {
-			// Keep legacy dispatch until the host recognizes the whole schema. Partial registrations stay inactive.
-			std::vector<Input::KeyDefinition> actions;
-			const auto declared = std::ranges::all_of(Input::kSceneKeys, [&](const auto& key) {
-				const auto result = set(kModId, key.ActionId(), false);
-				if (result == Status::Ok) actions.push_back(key);
-				return result == Status::Ok || (key.legacyAlternate && result == Status::UnknownHotkey);
-			});
-			if (declared && std::ranges::all_of(actions, [&](const auto& key) {
-				return g_settings.RegisterHotkey(kModId, key.ActionId(), Input::InputService::OnSceneHotkey, nullptr) == Status::Ok;
-			})) {
-				g_contextKeys = std::move(actions);
-				g_contextEnabled.store(set);
-			} else {
-				REX::WARN("[Config] Contextual scene hotkeys unavailable; using legacy scene input");
-			}
+		const auto hotkeyStatus = ConnectSceneHotkeys();
+		if (hotkeyStatus == Status::Ok) {
+			REX::INFO("[Feature] Contextual Scene Hotkeys CONNECTED");
+		} else {
+			REX::WARN("[Config] Contextual scene hotkeys unavailable (status {}); scene keys use the engine input path",
+				static_cast<unsigned>(hotkeyStatus));
 		}
 		OnSetting(nullptr, nullptr, nullptr);
 		REX::INFO("[Feature] OSF Settings connected");

@@ -41,7 +41,7 @@ Keep player and mod-author guides in `docs/`. Engine design notes and release wo
   there before UI scripts. The retired OSF UI authoring CLI is no longer required.
 - **UI / Settings SDKs:** vendored from *released* tags, never a sibling's working tree:
   `OSF UI/sdk/OSFUI.h` + `osfui.d.ts` (UI v2.0.0, native API 2.0) and
-  `OSF Settings/sdk/OSFSettings{,_Diagnostics}.h` (Settings v1.0.0).
+  `OSF Settings/sdk/OSFSettings{,_Diagnostics}.h` (Settings v1.3.1, native API 1.1).
   Re-vendor with `git show <tag>:sdk/<file>`.
   The UI API has no readiness callback: the view fetches its data on document init, and retained
   preferences go out via `SetState` immediately. OSF UI renders views; OSF Settings owns engine values,

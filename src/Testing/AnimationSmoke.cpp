@@ -16,6 +16,7 @@
 #include "API/OSFSceneAPI.h"
 #include "API/OSFEngineAPI.h"
 #include "Scene/AlignmentStore.h"
+#include "API/EngineSettings.h"
 #include "API/OSFSettings.h"
 #include "API/OSFSettings_Diagnostics.h"
 #include "Testing/BrowserProbe.h"
@@ -390,11 +391,12 @@ namespace OSF::Testing::AnimationSmoke
 			OSFSettings::API::Diagnostics::Client diagnostics;
 			std::string level;
 			if (!Check("integration.settings", settings.Init() && settings.IsReady() &&
+				API::UsesContextualSceneHotkeys() == settings.Has(OSFSettings::API::kContextHotkeysVersion) &&
 				settings.GetEnum("osf.animation.engine", "logLevel", level) == OSFSettings::API::Status::Ok &&
 				diagnostics.Init() && diagnostics.Report({ .modId = "osf.animation", .id = "smoke.integration",
 					.title = "EXPECTED TEST: Animation diagnostics", .impact = "Transient API acceptance probe" }) == OSFSettings::API::Status::Ok &&
 				diagnostics.Clear("osf.animation", "smoke.integration") == OSFSettings::API::Status::Ok,
-				"Released Settings values and diagnostics report/clear accepted")) return;
+				"Settings values, scene hotkey connection and diagnostics report/clear accepted")) return;
 			OSFUI::API::Client views;
 			if (!Check("integration.ui", views.Init() && views.Version() == OSFUI::API::kVersion &&
 				!OSFUI::API::RequestInterface(0x10000) && BrowserProbe::Available(),
