@@ -111,4 +111,21 @@ namespace OSF::Input
 		std::array<Button, 8> held{};
 		std::size_t count{};
 	};
+
+	struct ButtonRoutingDecision
+	{
+		bool dispatchSceneKey{ false };
+		bool consumeJump{ false };
+	};
+
+	// A scene key can share the Jump binding (Space advances by default). Consuming the
+	// press only hides it from gameplay, so the two decisions stay independent.
+	[[nodiscard]] inline ButtonRoutingDecision RouteButton(const InputRoutingDecision& route, JumpButtons& jump,
+		JumpButtons::Button key, bool down, bool first, std::string_view action, bool stopped) noexcept
+	{
+		return {
+			.dispatchSceneKey = route.dispatchLegacyButtons && down && first,
+			.consumeJump = jump.Consume(key, down, first, action, route.blockJump && !stopped)
+		};
+	}
 }

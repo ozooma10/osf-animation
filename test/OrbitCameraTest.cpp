@@ -1152,6 +1152,24 @@ int main()
 		jump.Consume(key, true, true, "Jump", true);
 		jump.Clear();
 		Check(!jump.Held() && !jump.Consume(key, false, false, "Jump", false), "device and world resets clear ownership");
+
+		// Space is both the default Jump and the default Advance key.
+		const auto scene = ComputeInputRouting({ .legacyButtons = true, .playerLocked = true });
+		const JumpButtons::Button space{ 0, 0, 0x20 };
+		const auto press = RouteButton(scene, jump, space, true, true, "Jump", false);
+		Check(press.dispatchSceneKey && press.consumeJump, "a scene key sharing the Jump binding still dispatches");
+		const auto repeat = RouteButton(scene, jump, space, true, false, "Jump", false);
+		const auto release = RouteButton(scene, jump, space, false, false, "Jump", false);
+		Check(!repeat.dispatchSceneKey && repeat.consumeJump && !release.dispatchSceneKey && release.consumeJump && !jump.Held(),
+			"a shared key dispatches once per press");
+		const auto other = RouteButton(scene, jump, key, true, true, "Activate", false);
+		Check(other.dispatchSceneKey && !other.consumeJump, "scene keys without a Jump binding stay unconsumed");
+		const auto noScene = RouteButton(locked, jump, space, true, true, "Jump", false);
+		Check(!noScene.dispatchSceneKey && noScene.consumeJump, "a lock without scene controls only consumes Jump");
+		jump.Clear();
+		const auto menu = ComputeInputRouting({ .legacyButtons = true, .menuOwnsInput = true, .playerLocked = true });
+		const auto inMenu = RouteButton(menu, jump, space, true, true, "Jump", false);
+		Check(!inMenu.dispatchSceneKey && !inMenu.consumeJump, "a menu keeps a key shared by Jump and a scene control");
 	}
 
 	// 22. Non-finite inputs (NaN / Inf) in Enter and Step must not corrupt OrbitCamera state.

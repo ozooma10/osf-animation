@@ -248,12 +248,9 @@ namespace OSF::Input
 			Util::NativeMainThreadQueue::Post([handler, a_verb, grant]() { handler(a_verb, grant); });
 		}
 
-		// Press edge only. Hot path stays light: copy the grant and post; scene work runs on the game thread.
-		void MaybeDispatch(const RE::ButtonEvent* a_event)
+		// Hot path stays light: copy the grant and post; scene work runs on the game thread.
+		void DispatchSceneKey(const RE::ButtonEvent* a_event)
 		{
-			if (a_event->value == 0.0f || a_event->heldDownSecs != 0.0f) {
-				return;
-			}
 			Verb verb = Verb::kNone;
 			if (a_event->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
 				verb = VerbForKeyboard(a_event->idCode);
@@ -352,13 +349,16 @@ namespace OSF::Input
 				for (const auto* event = a_queueHead; event; event = event->next) {
 					const auto et = event->eventType;
 					if (et == RE::InputEvent::EventType::kDeviceConnect) g_jumpButtons.Clear();
-					if (et == RE::InputEvent::EventType::kButton && (route.blockJump || g_jumpButtons.Held())) {
+					if (et == RE::InputEvent::EventType::kButton) {
 						const auto* btn = static_cast<const RE::ButtonEvent*>(event);
 						// QUserEvent can return DISABLED under the movement layer. The
 						// translated name still identifies Jump regardless of the binding.
-						if (g_jumpButtons.Consume({ static_cast<std::uint32_t>(btn->deviceType), btn->deviceID, btn->idCode },
-								btn->value > 0.0f, btn->heldDownSecs == 0.0f, btn->strUserEvent,
-								route.blockJump && btn->status != RE::InputEvent::Status::kStop)) {
+						const auto button = RouteButton(route, g_jumpButtons,
+							{ static_cast<std::uint32_t>(btn->deviceType), btn->deviceID, btn->idCode },
+							btn->value > 0.0f, btn->heldDownSecs == 0.0f, btn->strUserEvent,
+							btn->status == RE::InputEvent::Status::kStop);
+						if (button.dispatchSceneKey) DispatchSceneKey(btn);
+						if (button.consumeJump) {
 							const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 							continue;
 						}
@@ -381,9 +381,6 @@ namespace OSF::Input
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						const_cast<RE::InputEvent*>(event)->status = RE::InputEvent::Status::kStop;
 						continue;
-					}
-					if (route.dispatchLegacyButtons && et == RE::InputEvent::EventType::kButton) {
-						MaybeDispatch(static_cast<const RE::ButtonEvent*>(event));
 					}
 					if (!route.captureOrbit) {
 						continue;
