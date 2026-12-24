@@ -2,7 +2,11 @@
 
 All notable changes to OSF Animation are documented here.
 
-## [Unreleased]
+## [2.2.1] - 2026-12-23
+
+### Requirements
+- Requires **OSF Settings 1.3.1+**.
+- The optional **OSF Animation Browser** component requires **OSF UI 2.1.1+** and matching **OSF Animation 2.2.1**.
 
 ### Fixed
 - **Space advances scenes again:** 2.2.0's Jump suppression also swallowed any scene control bound to the same key, so the default Advance key did nothing while a scene locked player movement. The press now reaches the scene control and still does not make the player jump.
