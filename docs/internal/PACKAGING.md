@@ -4,7 +4,7 @@ The engine and the optional browser/wheel ship in one unified FOMOD release arch
 
 The packager writes the build version into the staged FOMOD `info.xml`. When bumping `set_version` in `xmake.lua`, update both Settings schema versions and the Browser dependency on `osf.animation.engine`. `Test-BrowserBoundary.ps1` checks all three against the build version.
 
-Player-facing install and upgrade notes are in the [README](../../README.md#installing-or-upgrading-to-221) and [migration guide](../V2_MIGRATION.md).
+Player-facing install and upgrade notes are in the [README](../../README.md#installing-or-upgrading-to-222) and [migration guide](../V2_MIGRATION.md).
 Release notes live in [CHANGELOG.md](../../CHANGELOG.md).
 
 ```powershell

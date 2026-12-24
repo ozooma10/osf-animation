@@ -2,10 +2,14 @@
 
 All notable changes to OSF Animation are documented here.
 
-## [Unreleased]
+## [2.2.2] - 2026-12-24
+
+### Requirements
+- Requires **OSF Settings 1.3.1+**.
+- The optional **OSF Animation Browser** component requires **OSF UI 2.1.1+** and matching **OSF Animation 2.2.2**.
 
 ### Fixed
-- **Leftover free camera in existing saves:** The game stores its camera history in the save, so saves made on 2.2.0 or earlier, or during a scene, kept the scene's free camera. Leaving a ship ladder could then send the view off to another place until the next scene ended. Loading a save now removes those leftovers.
+- **Leftover free camera in existing saves:** The game stores its camera history in the save, so saves made on 2.2.0 or earlier, or during a scene, kept the scene's free camera. That could send the view off to another place, for example after leaving a ship ladder, until another scene used the scene camera. Loading a save now removes those leftovers.
 
 ## [2.2.1] - 2026-12-23
 

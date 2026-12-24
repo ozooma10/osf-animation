@@ -3,12 +3,12 @@
   "schemaVersion": 1,
   "title": "OSF Animation Browser",
   "description": "Browser and wheel hotkeys. Configure browsing and launch preferences inside the animation browser.",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "expectedSettingsVersion": "1.3.1",
   "dependencies": {
     "osfsettings": "1.3.1",
     "osfui": "2.1.1",
-    "osf.animation.engine": "2.2.1"
+    "osf.animation.engine": "2.2.2"
   },
   "groups": {
     "General - Hotkeys": []
