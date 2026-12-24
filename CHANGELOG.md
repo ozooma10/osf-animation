@@ -2,6 +2,11 @@
 
 All notable changes to OSF Animation are documented here.
 
+## [Unreleased]
+
+### Fixed
+- **Leftover free camera in existing saves:** The game stores its camera history in the save, so saves made on 2.2.0 or earlier, or during a scene, kept the scene's free camera. Leaving a ship ladder could then send the view off to another place until the next scene ended. Loading a save now removes those leftovers.
+
 ## [2.2.1] - 2026-12-23
 
 ### Requirements

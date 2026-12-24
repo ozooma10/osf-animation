@@ -1135,27 +1135,34 @@ namespace OSF::Camera
 			const bool leaked = camera->QCameraEquals(RE::CameraState::kFreeFly) ||
 			                    camera->QCameraEquals(RE::CameraState::kFreeWalk) ||
 			                    camera->QCameraEquals(RE::CameraState::kAutoVanity);
-			if (!leaked) {
-				return;
+			// The game saves its camera state stack, so free cameras a scene left on it return with the save.
+			const auto stateStack = Bridge::CaptureBaselineFromEngine(*camera).stateStack;
+			if (leaked) {
+				Bridge::SetNativeFreeCam(false);
+				if (Bridge::PlayerIsPilot()) {
+					camera->SetCameraState(RE::CameraState::kFirstPerson);  // Force* strands a seated pilot
+					REX::INFO("[Camera] recovered a leaked scene-camera state after load (restored cockpit)");
+				} else {
+					// A saved free-camera pose survives a direct third-person handback. Re-enter
+					// first person for one game update to reset the native camera, then pull back.
+					camera->ForceFirstPerson();
+					QueueTask([this]() {
+						if (suppressBounce.load(std::memory_order_relaxed)) {
+							return;
+						}
+						if (auto* cam = RE::PlayerCamera::GetSingleton()) {
+							cam->ForceThirdPerson();
+							Bridge::ApplyThirdPersonZoom(*cam, Bridge::kThirdPersonZoomMax, Bridge::kThirdPersonZoomMax, /*a_snapCurrent*/ true);
+							REX::INFO("[Camera] recovered a leaked scene-camera state after load (reset third person)");
+						}
+					});
+				}
 			}
-			Bridge::SetNativeFreeCam(false);
-			if (Bridge::PlayerIsPilot()) {
-				camera->SetCameraState(RE::CameraState::kFirstPerson);  // Force* strands a seated pilot
-				REX::INFO("[Camera] recovered a leaked scene-camera state after load (restored cockpit)");
-			} else {
-				// A saved free-camera pose survives a direct third-person handback. Re-enter
-				// first person for one game update to reset the native camera, then pull back.
-				camera->ForceFirstPerson();
-				QueueTask([this]() {
-					if (suppressBounce.load(std::memory_order_relaxed)) {
-						return;
-					}
-					if (auto* cam = RE::PlayerCamera::GetSingleton()) {
-						cam->ForceThirdPerson();
-						Bridge::ApplyThirdPersonZoom(*cam, Bridge::kThirdPersonZoomMax, Bridge::kThirdPersonZoomMax, /*a_snapCurrent*/ true);
-						REX::INFO("[Camera] recovered a leaked scene-camera state after load (reset third person)");
-					}
-				});
+			// After the recovery, because SetCameraState pushes the leaked camera onto the stack.
+			if (const std::size_t stackSize = camera->stateStack.size; stackSize != stateStack.size()) {
+				Bridge::RestoreStateStack(*camera, stateStack);
+				REX::INFO("[Camera] removed {} leftover scene-camera entries from the camera history after load",
+					stackSize - stateStack.size());
 			}
 		});
 	}
