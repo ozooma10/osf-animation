@@ -7,11 +7,13 @@
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
 #include "Matchmaking/Matchmaker.h"
+#include "Player/PlayerInputLockService.h"
 #include "Props/PropService.h"
 #include "Registry/SoundRegistry.h"
 #include "Scene/SceneEventRelay.h"
 #include "UI/FadeService.h"
 #include "UI/Subtitle.h"
+#include "Util/NativeMainThreadQueue.h"
 #include "RE/B/BSScriptUtil.h"
 #include "API/OSFSceneAPI.h"
 #include "API/OSFEngineAPI.h"
@@ -30,6 +32,7 @@
 #undef ERROR
 #endif
 #include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
@@ -88,6 +91,7 @@ namespace OSF::Testing::AnimationSmoke
 			std::array<std::uint64_t, 8> oneShotChannels{};
 			unsigned oneShotFiles{}, worldResets{};
 			std::int32_t voiceHandle{}, previousVoice{}, teardownVoice{};
+			float peakHeight{};
 		};
 		State g;
 		std::atomic<bool> g_worldReset{ false };
@@ -891,6 +895,58 @@ namespace OSF::Testing::AnimationSmoke
 				{ "inputBytes", Audio::VoiceBuffer::PendingBytes() }, { "cachedBytes", Audio::Wwise::CachedBytesForSmoke() } };
 		}
 
+		// Without a conversation the engine leaves its dialogue camera within a few frames. Re-enter it first in each
+		// drain until the scene owns the camera, so the scene captures its baseline from dialogue.
+		void HoldDialogueCamera()
+		{
+			auto* camera = RE::PlayerCamera::GetSingleton();
+			if (!camera || camera->QCameraEquals(RE::CameraState::kFreeFly) || camera->QCameraEquals(RE::CameraState::kFreeWalk)) return;
+			// The engine's own dialogue-camera entry ends in this call.
+			if (!camera->QCameraEquals(RE::CameraState::kDialogue)) camera->SetCameraState(RE::CameraState::kDialogue);
+			Util::NativeMainThreadQueue::Post(HoldDialogueCamera);
+		}
+
+		// Focused checks that need a real key press or an engine-owned special camera.
+		Json SceneTrial(const std::string& action)
+		{
+			if (g.running) throw std::runtime_error("Scene trial cannot overlap the full smoke suite");
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* camera = RE::PlayerCamera::GetSingleton();
+			auto* api = API::RequestSceneAPI();
+			if (!player || !camera || !api || !api->IsReady()) throw std::runtime_error("Scene trial requires loaded gameplay");
+			if (action == "start" || action == "start-from-dialogue") {
+				if (action == "start-from-dialogue") {
+					// Record the camera handback before the harness ends the game.
+					spdlog::default_logger()->set_level(spdlog::level::debug);
+					spdlog::default_logger()->flush_on(spdlog::level::debug);
+					Util::NativeMainThreadQueue::Post(HoldDialogueCamera);
+				}
+				auto options = Options();
+				options.playerInputLockMode = options.sceneControlsMode = 1;
+				std::memcpy(options.camera, "scene_orbit", 12);
+				RE::Actor* actor = player;
+				g.scene = api->StartScene(&actor, 1, "osf.smoke.linear", options);
+				if (!g.scene) throw std::runtime_error("Scene start was rejected");
+			} else if (action == "stop") {
+				if (!api->StopScene(g.scene)) throw std::runtime_error("Scene stop was rejected");
+			} else if (action == "track-height") {
+				g.peakHeight = player->GetPositionZ();
+			} else if (action != "status") throw std::runtime_error("Unknown scene trial action");
+
+			const auto stateIndex = [&](const void* state) {
+				return std::ranges::find(camera->cameraStates, state) - std::ranges::begin(camera->cameraStates);
+			};
+			Json stack = Json::array();
+			for (const void* state : camera->stateStack.GetStates()) stack.push_back(stateIndex(state));
+			return { { "scene", api->GetSceneForActor(player) }, { "stage", api->GetSceneStage(g.scene) },
+				{ "settled", g.scene && SceneSettled(g.scene) }, { "playing", api->IsPlaying(player) },
+				{ "movementEnabled", (InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)) != 0 },
+				{ "inputLocked", Player::PlayerInputLockService::GetSingleton().IsPlayerInputLocked() },
+				{ "contextualHotkeys", API::UsesContextualSceneHotkeys() },
+				{ "height", player->GetPositionZ() }, { "peakHeight", g.peakHeight },
+				{ "camera", stateIndex(camera->currentState) }, { "cameraStack", stack } };
+		}
+
 		void PollMailbox()
 		{
 			if (Clock::now() < g.nextPoll) return;
@@ -914,6 +970,7 @@ namespace OSF::Testing::AnimationSmoke
 				if (command == "start") Start(request.at("args").at("runId").get<std::string>());
 				else if (command == "one-shot") response["data"] = OneShotTrial(request.at("args").at("runId").get<std::string>());
 				else if (command == "voice") response["data"] = VoiceTrial(request.at("args").at("runId").get<std::string>());
+				else if (command == "scene-trial") response["data"] = SceneTrial(request.at("args").at("runId").get<std::string>());
 				else if (command.starts_with("d3-")) {
 					if (g.running) throw std::runtime_error("D3 cannot overlap the full smoke suite");
 					response["data"] = D3AudioProbe::Command(command, request.value("args", Json::object()));
@@ -944,6 +1001,7 @@ namespace OSF::Testing::AnimationSmoke
 					g.actor.reset(); g.scene = 0; g.soloOwned = false;
 				} else Finish("blocked", "Unexpected world replacement interrupted the run", true);
 			}
+			if (const auto* player = RE::PlayerCharacter::GetSingleton()) g.peakHeight = (std::max)(g.peakHeight, player->GetPositionZ());
 			PollMailbox();
 			D3AudioProbe::Tick();
 			if (g.running) AdvanceRun();

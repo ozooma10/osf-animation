@@ -13,32 +13,6 @@ foreach ($file in 'scripts/Common','scripts/Environment','scripts/Animation','sc
     . (Join-Path $Harness "$file.ps1")
 }
 
-function Build-OneShotEngine([string]$Destination) {
-    $oldMods = $env:XSE_SF_MODS_PATH
-    $oldGame = $env:XSE_SF_GAME_PATH
-    Push-Location $AnimationProject
-    try {
-        $env:XSE_SF_MODS_PATH = Split-Path $Destination -Parent
-        $env:XSE_SF_GAME_PATH = $null
-        [IO.Directory]::CreateDirectory($env:XSE_SF_MODS_PATH) | Out-Null
-        xmake f -y -p windows -a x64 -m releasedbg -o build/smoke-native --animation_smoke=y --profiling=n
-        if ($LASTEXITCODE) { throw 'Private configuration failed' }
-        xmake build -y -j6 'OSF Animation'
-        if ($LASTEXITCODE) { throw 'Private build failed' }
-        xmake install -y -o $Destination 'OSF Animation'
-        if ($LASTEXITCODE) { throw 'Private staging failed' }
-        $dll = 'OSF Animation.dll'
-        if ((Get-FileHash "build/smoke-native/windows/x64/releasedbg/$dll").Hash -ne
-            (Get-FileHash (Join-Path $Destination "SFSE/Plugins/$dll")).Hash) { throw 'Private DLL mismatch' }
-    } finally {
-        $env:XSE_SF_MODS_PATH = $oldMods
-        $env:XSE_SF_GAME_PATH = $oldGame
-        xmake f -y -p windows -a x64 -m releasedbg -o build --animation_smoke=n --profiling=n
-        Pop-Location
-        if ($LASTEXITCODE) { throw 'Production configuration restore failed' }
-    }
-}
-
 function Write-OneShotWave([string]$Path, [int]$Frames, [int]$Period = 60, [switch]$Wem) {
     # 24 kHz mono PCM, low level. Replacing a file changes its frequency and decoded byte count.
     $wave = [byte[]]::new(2 * $Frames)
@@ -195,7 +169,7 @@ try {
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $root 'scenario-source')
     $AnimationStagedModRoot = Join-Path $root 'mods/OSF Animation'
     $AnimationSourceHash = (Get-SmokeSourceIdentity $AnimationProject).sha256
-    Build-OneShotEngine $AnimationStagedModRoot
+    Build-PrivateSmokeEngine $AnimationProject $AnimationStagedModRoot
     if ((Get-SmokeSourceIdentity $AnimationProject).sha256 -ne $AnimationSourceHash) { throw 'Source changed during build' }
     $fixtures = Join-Path $root 'fixtures'
     & (Join-Path $PSScriptRoot 'BuildSmokeFixtures.ps1') -OutputRoot $fixtures

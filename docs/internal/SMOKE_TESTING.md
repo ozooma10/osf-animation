@@ -161,6 +161,16 @@ With Animation present it starts and stops a clip between idle checks.
 See `build/compose-live/<run>/` for the report, loaded modules and probe log.
 Keep the probe out of normal profiles and release packages.
 
+## Scene keys and dialogue camera
+
+Run `pwsh -NoProfile -File tools/test-scene-input.ps1 -Interactive` with the game and MO2 closed. It
+uses the same private setup as the temporary audio check, but focuses the game and sends real Space
+presses. Space must jump outside a scene, advance a locked scene by one stage without jumping, and jump
+again afterwards. The test then holds the engine in its dialogue camera state until an orbit scene takes
+over, and requires the player's own view and camera history back. It opens no conversation, so a scene that
+ends while `DialogueMenu` is still open needs a manual check. Furniture and bleedout starts do too.
+Results are in `build/scene-input/<run>/`.
+
 ## Temporary audio playback
 
 Run `pwsh -NoProfile -File tools/test-one-shot.ps1` from this project with the game and MO2 closed.

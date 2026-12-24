@@ -510,3 +510,30 @@ function Test-SmokeInstall([string]$ArchiveDirectory, [string]$Destination) {
         @{name=$variant.name;status='passed';payloadFiles=$expected.Count;overlays=2;preserved=$sentinels;directory=$root}
     }
 }
+
+# Build the instrumented engine into a private mod root, then restore the production configuration.
+function Build-PrivateSmokeEngine([string]$Repository, [string]$Destination) {
+    $oldMods = $env:XSE_SF_MODS_PATH
+    $oldGame = $env:XSE_SF_GAME_PATH
+    Push-Location $Repository
+    try {
+        $env:XSE_SF_MODS_PATH = Split-Path $Destination -Parent
+        $env:XSE_SF_GAME_PATH = $null
+        [IO.Directory]::CreateDirectory($env:XSE_SF_MODS_PATH) | Out-Null
+        xmake f -y -p windows -a x64 -m releasedbg -o build/smoke-native --animation_smoke=y --profiling=n
+        if ($LASTEXITCODE) { throw 'Private configuration failed' }
+        xmake build -y -j6 'OSF Animation'
+        if ($LASTEXITCODE) { throw 'Private build failed' }
+        xmake install -y -o $Destination 'OSF Animation'
+        if ($LASTEXITCODE) { throw 'Private staging failed' }
+        $dll = 'OSF Animation.dll'
+        if ((Get-FileHash "build/smoke-native/windows/x64/releasedbg/$dll").Hash -ne
+            (Get-FileHash (Join-Path $Destination "SFSE/Plugins/$dll")).Hash) { throw 'Private DLL mismatch' }
+    } finally {
+        $env:XSE_SF_MODS_PATH = $oldMods
+        $env:XSE_SF_GAME_PATH = $oldGame
+        xmake f -y -p windows -a x64 -m releasedbg -o build --animation_smoke=n --profiling=n
+        Pop-Location
+        if ($LASTEXITCODE) { throw 'Production configuration restore failed' }
+    }
+}
