@@ -7,6 +7,7 @@ All notable changes to OSF Animation are documented here.
 ### Fixed
 - **Space advances scenes again:** 2.2.0's Jump suppression also swallowed any scene control bound to the same key, so the default Advance key did nothing while a scene locked player movement. The press now reaches the scene control and still does not make the player jump.
 - **Scene hotkeys now go through OSF Settings:** 2.0.0 to 2.2.0 looked for a function OSF Settings never released, so scene keys silently used Animation's own input handling. They now use OSF Settings' contextual hotkeys: a scene key belongs to the scene only while the scene grants that control, and the controller buttons assigned to scene actions in OSF Settings work. The log states whether the hotkeys connected.
+- **Camera handback after scenes started from dialogue, a seat, or bleedout:** The scene orbit left its free camera waiting in the game's camera history. When that conversation, seat, or bleedout camera closed, the game returned to the abandoned free camera instead of the player's view. Scene end now puts the camera history back as it was and leaves a dialogue camera whose conversation has already ended.
 
 ## [2.2.0] - 2026-12-22
 

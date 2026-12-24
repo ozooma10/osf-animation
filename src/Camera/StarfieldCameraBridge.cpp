@@ -137,6 +137,54 @@ namespace OSF::Camera::Bridge
 			}
 		}
 
+		// Returns kTotal for a state the camera does not own.
+		std::uint32_t StateIndexOf(const RE::PlayerCamera& camera, const void* state)
+		{
+			const auto it = std::ranges::find(camera.cameraStates, state);
+			return static_cast<std::uint32_t>(it - std::ranges::begin(camera.cameraStates));
+		}
+
+		void RestoreBaselineView(RE::PlayerCamera& camera, const CameraBaseline& baseline)
+		{
+			if (baseline.wasFirstPerson) {
+				if (!camera.IsInFirstPerson()) {
+					if (PlayerIsPilot()) {
+						// ForceFirstPerson bails for a seated pilot; set the cockpit state directly.
+						camera.SetCameraState(RE::CameraState::kFirstPerson);
+						REX::DEBUG("[Camera] restored cockpit first person after scene camera release (pilot)");
+					} else {
+						camera.ForceFirstPerson();
+						REX::DEBUG("[Camera] restored to first person after scene camera release");
+					}
+				}
+				return;
+			}
+
+			// Preserve prior null-player guard when restoring a bleedout camera baseline.
+			if (baseline.stateIndex == RE::CameraState::kBleedout && !RE::PlayerCharacter::GetSingleton()) {
+				return;
+			}
+			const std::uint32_t priorState = ResolveEffectivePriorState(baseline);
+			if (IsEngineAltState(priorState)) {
+				if (!camera.QCameraEquals(static_cast<RE::CameraState>(priorState))) {
+					camera.SetCameraState(static_cast<RE::CameraState>(priorState));
+					REX::DEBUG("[Camera] restored prior camera state {} after scene camera release", priorState);
+				}
+				return;
+			}
+
+			if (!camera.IsInThirdPerson()) {
+				camera.ForceThirdPerson();
+				REX::DEBUG("[Camera] restored to third person after scene camera release");
+			}
+			if (baseline.hasThirdPersonZoom) {
+				// Native free-camera entry and POV changes reset these fields. Restore after the
+				// mode handback, including when the engine already returned to third person.
+				ApplyThirdPersonZoom(camera, baseline.currentZoom, baseline.targetZoom, /*a_snapCurrent*/ true);
+				REX::DEBUG("[Camera] restored third-person zoom {} (target {})", baseline.currentZoom, baseline.targetZoom);
+			}
+		}
+
 		void FreeFlyUpdateThunk(void* a_this, void* a_nextState)
 		{
 			if (g_callbacks.onUpdate) {
@@ -685,11 +733,12 @@ namespace OSF::Camera::Bridge
 		CameraBaseline out;
 		out.captured = true;
 		out.wasFirstPerson = a_camera.IsInFirstPerson();
-		out.stateIndex = 0xFFFFFFFFu;
-		for (std::uint32_t i = 0; i < RE::CameraState::kTotal; ++i) {
-			if (a_camera.QCameraEquals(static_cast<RE::CameraState>(i))) {
-				out.stateIndex = i;
-				break;
+		out.stateIndex = StateIndexOf(a_camera, a_camera.currentState);
+		for (const void* state : a_camera.stateStack.GetStates()) {
+			const auto index = StateIndexOf(a_camera, state);
+			// The engine never waits on a free camera, so one here is left over from an unfinished handback.
+			if (index < RE::CameraState::kTotal && index != RE::CameraState::kFreeFly && index != RE::CameraState::kFreeWalk) {
+				out.stateStack.push_back(index);
 			}
 		}
 		// Restarting a scene during a third-person exit transition should capture third person, never kPCTransition.
@@ -738,42 +787,28 @@ namespace OSF::Camera::Bridge
 
 	void RestoreBaselineToEngine(RE::PlayerCamera& a_camera, const CameraBaseline& a_baseline)
 	{
-		if (a_baseline.wasFirstPerson) {
-			if (!a_camera.IsInFirstPerson()) {
-				if (PlayerIsPilot()) {
-					// ForceFirstPerson bails for a seated pilot; set the cockpit state directly.
-					a_camera.SetCameraState(RE::CameraState::kFirstPerson);
-					REX::DEBUG("[Camera] restored cockpit first person after scene camera release (pilot)");
-				} else {
-					a_camera.ForceFirstPerson();
-					REX::DEBUG("[Camera] restored to first person after scene camera release");
-				}
-			}
-			return;
-		}
+		RestoreBaselineView(a_camera, a_baseline);
+		RestoreStateStack(a_camera, a_baseline.stateStack);
 
-		// Preserve prior null-player guard when restoring a bleedout camera baseline.
-		if (a_baseline.stateIndex == RE::CameraState::kBleedout && !RE::PlayerCharacter::GetSingleton()) {
-			return;
-		}
-		const std::uint32_t priorState = ResolveEffectivePriorState(a_baseline);
-		if (IsEngineAltState(priorState)) {
-			if (!a_camera.QCameraEquals(static_cast<RE::CameraState>(priorState))) {
-				a_camera.SetCameraState(static_cast<RE::CameraState>(priorState));
-				REX::DEBUG("[Camera] restored prior camera state {} after scene camera release", priorState);
+		// The conversation can end while the scene owns the camera. The engine then skips its own dialogue-camera
+		// exit, so run it now instead of leaving the player in a camera with no speaker.
+		if (a_camera.QCameraEquals(RE::CameraState::kDialogue)) {
+			auto* ui = RE::UI::GetSingleton();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (ui && player && !ui->IsMenuOpen("DialogueMenu")) {
+				player->StopDialogueCamera(false, false);
+				REX::DEBUG("[Camera] left the dialogue camera after scene camera release; the conversation is over");
 			}
-			return;
 		}
+	}
 
-		if (!a_camera.IsInThirdPerson()) {
-			a_camera.ForceThirdPerson();
-			REX::DEBUG("[Camera] restored to third person after scene camera release");
+	void RestoreStateStack(RE::PlayerCamera& a_camera, std::span<const std::uint32_t> a_stateIndices)
+	{
+		while (a_camera.stateStack.size != 0) {
+			a_camera.PopCameraState();
 		}
-		if (a_baseline.hasThirdPersonZoom) {
-			// Native free-camera entry and POV changes reset these fields. Restore after the
-			// mode handback, including when the engine already returned to third person.
-			ApplyThirdPersonZoom(a_camera, a_baseline.currentZoom, a_baseline.targetZoom, /*a_snapCurrent*/ true);
-			REX::DEBUG("[Camera] restored third-person zoom {} (target {})", a_baseline.currentZoom, a_baseline.targetZoom);
+		for (const auto index : a_stateIndices) {
+			a_camera.PushCameraState(static_cast<RE::CameraState>(index));
 		}
 	}
 

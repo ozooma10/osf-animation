@@ -570,19 +570,21 @@ namespace OSF::Camera
 		}
 		ExitNativeFreeCamHardware();
 
+		Bridge::CameraBaseline baseline{};
 		{
 			std::scoped_lock l{ lock };
 			if (ownership.holdCount > 0 || ownership.overrideCount > 0) {
 				return;
 			}
-			ownership.baseline = {};
+			baseline = std::exchange(ownership.baseline, {});
 		}
-		if (auto* camera = RE::PlayerCamera::GetSingleton();
-			camera && camera->QCameraEquals(RE::CameraState::kFreeFly)) {
-			if (Bridge::PlayerIsPilot()) {
-				camera->SetCameraState(RE::CameraState::kFirstPerson);
+		if (auto* camera = RE::PlayerCamera::GetSingleton(); camera && baseline.captured) {
+			if (camera->QCameraEquals(RE::CameraState::kFreeFly) || camera->IsInFirstPerson()) {
+				Bridge::RestoreBaselineToEngine(*camera, baseline);
 			} else {
-				camera->ForceFirstPerson();
+				// The engine took the camera mid-glide; leave first person beneath it as the state to return to.
+				baseline.stateStack.push_back(RE::CameraState::kFirstPerson);
+				Bridge::RestoreStateStack(*camera, baseline.stateStack);
 			}
 		}
 		REX::DEBUG("[Camera] completed seamless first-person exit glide");
@@ -739,6 +741,7 @@ namespace OSF::Camera
 					float syncedYaw = 0.0f;
 					if (Bridge::StartThirdPersonExitTransition(*camera, snap.pos, snap.quat, snap.yaw, snap.pitch,
 							baseline.hasThirdPersonZoom, baseline.currentZoom, baseline.targetZoom, syncedYaw)) {
+						Bridge::RestoreStateStack(*camera, baseline.stateStack);
 						ArmPendingThirdPersonSync(syncedYaw, baseline.hasThirdPersonZoom, baseline.currentZoom, baseline.targetZoom);
 						REX::DEBUG("[Camera] seamless exit glide to third person ({} ms, yaw={:.2f}, restoreZoom={})",
 							Bridge::kExitThirdPersonGlideMs, syncedYaw, baseline.hasThirdPersonZoom);

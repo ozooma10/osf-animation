@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace RE
@@ -38,6 +39,7 @@ namespace OSF::Camera::Bridge
 		float         currentZoom{ 0.0f };
 		float         targetZoom{ 0.0f };
 		std::uint32_t stateIndex{ 0xFFFFFFFFu };  // >= kTotal = unknown
+		std::vector<std::uint32_t> stateStack;    // engine states waiting beneath stateIndex, bottom to top
 	};
 
 	struct CastSample
@@ -124,6 +126,9 @@ namespace OSF::Camera::Bridge
 	[[nodiscard]] std::uint32_t  ResolveEffectivePriorState(const CameraBaseline& a_baseline);
 	[[nodiscard]] bool           IsEngineAltState(std::uint32_t a_stateIndex);
 	void RestoreBaselineToEngine(RE::PlayerCamera& a_camera, const CameraBaseline& a_baseline);
+	// Every SetCameraState during a scene leaves an entry on the engine's state stack. Dialogue, furniture and
+	// bleedout cameras exit to the top entry, so a leftover free-camera state strands the player there.
+	void RestoreStateStack(RE::PlayerCamera& a_camera, std::span<const std::uint32_t> a_stateIndices);
 
 	bool       SamplePlayerEyeTarget(const RE::PlayerCharacter* a_player, Vec3& a_outPos, Quat4& a_outQuat);
 	CastSample SampleCastGeometry(
