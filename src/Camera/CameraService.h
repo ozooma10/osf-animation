@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Camera/OrbitCamera.h"
+#include "Camera/ShipOrbitFallback.h"
 #include "Camera/StarfieldCameraBridge.h"
 
 #include <atomic>
@@ -59,6 +60,7 @@ namespace OSF::Camera
 
 		// Absolute-world camera transforms are unusable while the player's ship is in space. Game thread only.
 		[[nodiscard]] bool SceneOrbitAvailable() const;
+		void SetShipOrbitFallback(bool active) { m_shipOrbitFallback.SetRequested(active); }
 
 		// Last pose DriveSceneOrbit wrote; false when not driving or the drive lock is busy (callers skip, don't stall).
 		bool SceneOrbitPose(float (&a_pos)[3], float (&a_fwd)[3]);
@@ -234,6 +236,7 @@ namespace OSF::Camera
 		static bool OnFreeFlyGetRotation(void* a_state, Quat4& a_outQuat);
 		static bool OnFreeFlyGetTranslation(void* a_state, Vec3& a_outPos);
 
+		ShipOrbitFallback           m_shipOrbitFallback;
 		std::mutex                  lock;
 		OwnershipState              ownership;                       // guarded by lock
 		PendingThirdPersonSync      pendingThirdPersonSync;          // guarded by lock

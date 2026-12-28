@@ -194,21 +194,27 @@ namespace OSF::Scene
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — no player participant, no-op", a_handle, stateName);
 			return;
 		}
+		auto& camera = Camera::CameraService::GetSingleton();
+		if (a_state == Registry::CameraState::kSceneOrbit && !camera.SceneOrbitAvailable()) {
+			// A previous authored free camera must hand back to the engine-owned ship camera.
+			UndoMechanism(a_handle, Mechanism::kCameraState);
+			RecordMechanism(a_handle, Mechanism::kShipOrbitFallback);
+			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — scene orbit skipped aboard a ship in space", a_handle, stateName);
+			return;
+		}
+		UndoMechanism(a_handle, Mechanism::kShipOrbitFallback);
 		if (a_state == Registry::CameraState::kThirdPersonHold) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — third-person hold engaged", a_handle, stateName);
 			RecordMechanism(a_handle, Mechanism::kCamera);
 			// After the lock, so the seed lands in the live third-person state. 0 = max zoom-out,
 			// < 0 = don't seed. Not ledger-tracked; scene end restores the POV.
-			Camera::CameraService::GetSingleton().SeedThirdPersonZoom(a_distance);
+			camera.SeedThirdPersonZoom(a_distance);
 		} else if (a_state == Registry::CameraState::kFreeFly) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — free-fly engaged (native, ToggleFreeCameraMode)", a_handle, stateName);
 			RecordCameraState(a_handle, Camera::CameraMode::kFreeFly);
 		} else if (a_state == Registry::CameraState::kSceneOrbit) {
-			if (RecordCameraState(a_handle, Camera::CameraMode::kSceneOrbit)) {
-				REX::DEBUG("[Scene] scene {:#010x} camera '{}' — scene orbit engaged (mouse-steered)", a_handle, stateName);
-			} else {
-				REX::DEBUG("[Scene] scene {:#010x} camera '{}' — scene orbit skipped aboard a ship in space", a_handle, stateName);
-			}
+			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — scene orbit engaged (mouse-steered)", a_handle, stateName);
+			RecordCameraState(a_handle, Camera::CameraMode::kSceneOrbit);
 		} else if (a_state == Registry::CameraState::kVanityOrbit) {
 			REX::DEBUG("[Scene] scene {:#010x} camera '{}' — vanity orbit engaged", a_handle, stateName);
 			RecordCameraState(a_handle, Camera::CameraMode::kVanityOrbit);

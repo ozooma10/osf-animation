@@ -1094,6 +1094,8 @@ namespace OSF::Camera
 
 	void CameraService::OnStopAll()
 	{
+		// Reset can bypass scene-end undo and discard queued tasks. The next camera tick restores collision.
+		m_shipOrbitFallback.SetRequested(false);
 		taskEpoch.fetch_add(1, std::memory_order_acq_rel);
 		modeEpoch.fetch_add(1, std::memory_order_acq_rel);
 		Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
@@ -1169,6 +1171,7 @@ namespace OSF::Camera
 
 	void CameraService::Tick()
 	{
+		m_shipOrbitFallback.Tick(Bridge::PlayerShipInSpace, Bridge::ThirdPersonCameraCollision);
 		const DriverMode mode = driverMode.load(std::memory_order_acquire);
 		if (mode == DriverMode::kSceneOrbit && !Bridge::FreeFlyHooksInstalled()) {
 			DriveSceneOrbit();

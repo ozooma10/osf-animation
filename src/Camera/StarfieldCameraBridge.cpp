@@ -935,6 +935,18 @@ namespace OSF::Camera::Bridge
 		return false;
 	}
 
+	RE::Setting* ThirdPersonCameraCollision()
+	{
+		// Like the Controls settings below, the object lives for the process. Only change its live value.
+		static auto* const setting = []() -> RE::Setting* {
+			auto* value = RE::GetINISetting("b3rdPersonCameraCollision:Camera");
+			if (value && value->Is<bool>()) return value;
+			REX::WARN("[Camera] b3rdPersonCameraCollision:Camera unavailable, keeping native ship camera collision");
+			return nullptr;
+		}();
+		return setting;
+	}
+
 	bool InvertLookY()
 	{
 		// Cache the object, not the value: the Controls menu updates it in place.

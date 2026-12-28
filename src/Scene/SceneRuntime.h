@@ -234,6 +234,7 @@ namespace OSF::Scene
 			kEquipItem,     // undo = unequip + remove-if-added
 			kCamera,        // third-person camera lock
 			kCameraState,   // free-fly / orbit state override
+			kShipOrbitFallback,  // third-person collision while scene orbit is unavailable in space
 			kWeapon,
 			kInputChannel,
 			kProps
@@ -482,7 +483,7 @@ namespace OSF::Scene
 
 		void RecordSheathedWeapon(std::int32_t a_handle, RE::Actor* a_actor);
 
-		bool RecordCameraState(std::int32_t a_handle, Camera::CameraMode a_mode);
+		void RecordCameraState(std::int32_t a_handle, Camera::CameraMode a_mode);
 
 		void RecordInputChannel(std::int32_t a_handle, const Input::Grant& a_grant);
 

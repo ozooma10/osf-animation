@@ -2,6 +2,8 @@
 
 When a scene includes the player and uses OSF's default `scene_orbit` posture, the camera frames the cast automatically, avoids walls and ceilings, and glides smoothly back into third-person or first-person when the scene ends.
 
+**Aboard a ship in space**, OSF skips `scene_orbit` and keeps the native camera. It temporarily disables third-person camera collision so you can turn and zoom in tight spaces such as bunks. Collision returns to its previous setting when the scene ends, the camera policy changes, or you leave space. This change is in memory only. Landed ships use normal orbit.
+
 ## Controls
 
 | Action | Mouse & Keyboard | Controller |

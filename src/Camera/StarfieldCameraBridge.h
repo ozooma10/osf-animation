@@ -14,6 +14,7 @@ namespace RE
 {
 	class PlayerCamera;
 	class PlayerCharacter;
+	class Setting;
 }
 
 namespace OSF::Camera::Bridge
@@ -138,6 +139,7 @@ namespace OSF::Camera::Bridge
 
 	[[nodiscard]] bool  PlayerIsPilot();
 	[[nodiscard]] bool  PlayerShipInSpace();
+	[[nodiscard]] RE::Setting* ThirdPersonCameraCollision();
 	[[nodiscard]] bool  InvertLookY();
 	[[nodiscard]] float MouseSensitivityScale();
 }

@@ -661,6 +661,7 @@ namespace OSF::Scene
 					EngageDefaultPlayerInputLock(p->context.scene, p->playerInputLock, p->cast);
 					if (!p->old.cameraOverridden) {
 						// The new node owns its camera policy. A caller's explicit camera remains session-owned.
+						UndoMechanism(p->context.scene, Mechanism::kShipOrbitFallback);
 						UndoMechanism(p->context.scene, Mechanism::kCameraState);
 						UndoMechanism(p->context.scene, Mechanism::kCamera);
 						EngageDefaultCamera(p->context.scene, p->playerInputLock, {}, p->cast);

@@ -1,6 +1,7 @@
 #include "Check.h"
 
 #include "Camera/OrbitCamera.h"
+#include "Camera/ShipOrbitFallback.h"
 #include "Input/InputRouting.h"
 
 #include <cmath>
@@ -1215,6 +1216,64 @@ int main()
 		Check(std::isfinite(p2.position.x) && std::isfinite(p2.position.y) && std::isfinite(p2.position.z) &&
 			std::isfinite(cam.PanOffset().x) && std::isfinite(cam.PanOffset().y) && std::isfinite(cam.PanOffset().z),
 			"NaN/Inf pan inputs never poison OrbitCamera pan offset");
+	}
+
+	// 23. A skipped scene orbit must not leave collision disabled after the bunk scene.
+	{
+		struct CollisionSetting
+		{
+			bool enabled{ true };
+			int writes{};
+			bool GetBool() const { return enabled; }
+			void SetBool(bool value) { enabled = value; ++writes; }
+		} collision;
+		OSF::Camera::ShipOrbitFallback fallback;
+		bool inSpace = false;
+		bool available = true;
+		int lookups = 0;
+		const auto tick = [&] {
+			fallback.Tick([&] { return inSpace; }, [&] {
+				++lookups;
+				return available ? &collision : nullptr;
+			});
+		};
+
+		fallback.SetRequested(true);
+		tick();
+		Check(lookups == 0 && collision.enabled, "a landed ship keeps native collision");
+		inSpace = true;
+		available = false;
+		tick();
+		Check(collision.writes == 0, "an unavailable camera setting leaves the scene alone");
+		available = true;
+		tick();
+		fallback.SetRequested(true);
+		tick();
+		Check(!collision.enabled && collision.writes == 1, "repeated orbit cues keep the original value without redundant writes");
+		collision.enabled = true;
+		tick();
+		Check(!collision.enabled, "collision stays off while the fallback owns the camera");
+		inSpace = false;
+		tick();
+		Check(collision.enabled, "landing during the scene releases collision");
+
+		inSpace = true;
+		tick();
+		fallback.SetRequested(false);
+		tick();
+		Check(collision.enabled, "release restores collision even while still in space");
+		collision.enabled = false;
+		const int before = collision.writes;
+		fallback.SetRequested(true);
+		tick();
+		fallback.SetRequested(false);
+		tick();
+		Check(!collision.enabled && collision.writes == before, "a pre-disabled setting stays untouched on entry and exit");
+		collision.enabled = true;
+		fallback.SetRequested(true);
+		fallback.SetRequested(false);
+		tick();
+		Check(collision.enabled && collision.writes == before, "reset before the first tick cancels the pending override");
 	}
 
 	return Finish("OrbitCamera");

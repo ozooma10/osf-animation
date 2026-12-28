@@ -14,29 +14,22 @@ namespace OSF::Scene
 {
 	void SceneRuntime::RecordMechanism(std::int32_t a_handle, Mechanism a_mech)
 	{
-		bool engagePlayerInputLock = false;
-		bool engageCamera = false;
 		{
 			std::lock_guard l{ _lock };
-			Slot* s = Resolve(a_handle);
-			if (!s) {
+			auto* s = Resolve(a_handle);
+			if (!s || !s->AddLedger(a_mech)) {
 				return;
 			}
-			if (!s->AddLedger(a_mech)) {
+			if (a_mech == Mechanism::kShipOrbitFallback) {
+				// Publish the request before Clear can retire the slot. Only Tick touches the setting.
+				Camera::CameraService::GetSingleton().SetShipOrbitFallback(true);
 				return;
 			}
-			if (a_mech == Mechanism::kPlayerInputLock) {
-				engagePlayerInputLock = true;
-			} else if (a_mech == Mechanism::kCamera) {
-				engageCamera = true;  // ref-counted by CameraService
-			}
-			// kFade: RunAction already posted the fade-out.
 		}
-		if (engagePlayerInputLock) {
+		if (a_mech == Mechanism::kPlayerInputLock) {
 			Player::PlayerInputLockService::GetSingleton().SetPlayerInputLock(true);
 			Camera::CameraService::GetSingleton().SetStandaloneLock(true);
-		}
-		if (engageCamera) {
+		} else if (a_mech == Mechanism::kCamera) {
 			Camera::CameraService::GetSingleton().SetStandaloneLock(true);
 		}
 	}
@@ -57,6 +50,10 @@ namespace OSF::Scene
 				return;
 			}
 			s->ledger.erase(it);
+			if (a_mech == Mechanism::kShipOrbitFallback) {
+				Camera::CameraService::GetSingleton().SetShipOrbitFallback(false);
+				return;
+			}
 			scope = s->equipmentScope;
 			if (a_mech == Mechanism::kWeapon) {
 				weapon.swap(s->sheathedWeapon);
@@ -92,6 +89,8 @@ namespace OSF::Scene
 			REX::TRACE("[Scene] scene {:#010x} camera-state undo — releasing the camera override", a_handle);
 			Camera::CameraService::GetSingleton().ReleaseStateOverride();
 			break;
+		case Mechanism::kShipOrbitFallback:
+			break;  // released under _lock above
 		case Mechanism::kWeapon:
 			REX::TRACE("[Scene] scene {:#010x} weapon undo — re-drawing {} actor(s)", a_handle, weapon.size());
 			for (auto* actor : weapon) {
@@ -223,19 +222,16 @@ namespace OSF::Scene
 		s->AddLedger(Mechanism::kWeapon);
 	}
 
-	bool SceneRuntime::RecordCameraState(std::int32_t a_handle, Camera::CameraMode a_mode)
+	void SceneRuntime::RecordCameraState(std::int32_t a_handle, Camera::CameraMode a_mode)
 	{
 		auto& cam = Camera::CameraService::GetSingleton();
-		if (a_mode == Camera::CameraMode::kSceneOrbit && !cam.SceneOrbitAvailable()) {
-			return false;  // keep the engine-owned ship camera
-		}
 		bool firstForScene = false;
 		std::vector<std::uint32_t> cast;
 		{
 			std::lock_guard l{ _lock };
 			Slot* s = Resolve(a_handle);
 			if (!s) {
-				return false;
+				return;
 			}
 			if (a_mode == Camera::CameraMode::kSceneOrbit) {
 				// Form IDs, so the service frames the cast at live post-placement positions.
@@ -254,7 +250,6 @@ namespace OSF::Scene
 			cam.AcquireStateOverride();
 		}
 		cam.SetLiveCameraState(a_mode);  // every call, for per-node switches
-		return true;
 	}
 
 	void SceneRuntime::RecordInputChannel(std::int32_t a_handle, const Input::Grant& a_grant)
