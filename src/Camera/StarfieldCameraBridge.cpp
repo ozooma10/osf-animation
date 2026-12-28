@@ -1,4 +1,5 @@
 #include "Camera/StarfieldCameraBridge.h"
+#include "Camera/ShipCamera.h"
 #include "Util/OptionalRelocation.h"
 #include "Profiling/Profile.h"
 
@@ -27,6 +28,20 @@ namespace OSF::Camera::Bridge
 		// PlayerCamera free-cam flags: +0x2dd = authoritative active gate, +0x2e5 = entered.
 		constexpr std::ptrdiff_t kFreeCamGateOffset = 0x2dd;
 		constexpr std::ptrdiff_t kFreeCamEnteredOffset = 0x2e5;
+
+		// FreeWalk::Begin and Flight::End use the same ship-light dispatcher.
+		// Missing from the CommonLib pin. See OSF RE camera.state_machine (1.16.244).
+		void SetShipLighting(RE::TESObjectREFR& ship, ShipLightingMode mode)
+		{
+			using SetLighting = void (*)(RE::TESObjectREFR*, ShipLightingMode);
+			static const auto setLighting = [] {
+				constexpr REL::ID kSetShipLighting{ 119932 };
+				const auto address = Util::CodeAddress(kSetShipLighting);
+				if (!address) REX::WARN("[Camera] Ship lighting control unavailable, keeping native free camera lighting");
+				return reinterpret_cast<SetLighting>(address);
+			}();
+			if (setLighting) setLighting(&ship, mode);
+		}
 
 		// FreeFly state: position NiPoint3 world meters @+0x70, NiQuaternion (w,x,y,z) @+0x7c.
 		constexpr std::ptrdiff_t kFreeFlyPosOffset = 0x70;
@@ -497,23 +512,28 @@ namespace OSF::Camera::Bridge
 		return std::clamp(hitDist, 0.0f, desiredDist);
 	}
 
-	void SetNativeFreeCam(bool a_on)
+	void EnterFreeWalk(RE::PlayerCamera& camera, FreeWalkEntry entry)
 	{
-		auto* camera = RE::PlayerCamera::GetSingleton();
-		if (!camera) {
-			return;
+		constexpr auto freeWalk = RE::CameraState::kFreeWalk;
+		if (entry == FreeWalkEntry::kHandoff) {
+			camera.SetCameraState(freeWalk);
+		} else {
+			const auto* base = reinterpret_cast<const std::byte*>(&camera);
+			if (base[kFreeCamEnteredOffset] != std::byte{}) return;
+			camera.ToggleFreeCameraMode(freeWalk, false);
 		}
-		auto* base = reinterpret_cast<std::byte*>(camera);
-		auto* gate = reinterpret_cast<std::uint8_t*>(base + kFreeCamGateOffset);
-		auto* entered = reinterpret_cast<std::uint8_t*>(base + kFreeCamEnteredOffset);
-		if (a_on) {
-			if (*entered == 0) {
-				camera->ToggleFreeCameraMode(kNativeFreeCamState, false);
-			}
-			return;
+		if (!camera.currentState || !camera.QCameraEquals(freeWalk)) return;
+
+		RestoreFreeWalkLighting(RE::PlayerCharacter::GetSingleton(), SetShipLighting);
+	}
+
+	void ClearNativeFreeCamFlags()
+	{
+		if (auto* camera = RE::PlayerCamera::GetSingleton()) {
+			auto* base = reinterpret_cast<std::byte*>(camera);
+			base[kFreeCamGateOffset] = std::byte{};
+			base[kFreeCamEnteredOffset] = std::byte{};
 		}
-		*gate = 0;
-		*entered = 0;
 	}
 
 	Quat4 OrientationQuat(float a_yaw, float a_pitch)
@@ -926,7 +946,6 @@ namespace OSF::Camera::Bridge
 	{
 		if (auto* player = RE::PlayerCharacter::GetSingleton()) {
 			if (auto* ship = player->GetSpaceship()) {
-				// Not IsSpaceshipLanded/Docked: placeholder-0 IDs in this CommonLibSF (crash on lookup).
 				if (ship->IsInSpace(true)) {
 					return true;
 				}

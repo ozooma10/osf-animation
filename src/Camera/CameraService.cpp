@@ -131,7 +131,7 @@ namespace OSF::Camera
 	{
 		nativeFreeCamActive.store(false, std::memory_order_release);
 		Input::InputService::GetSingleton().SetNativeFreeCamGamepad(false);
-		Bridge::SetNativeFreeCam(false);
+		Bridge::ClearNativeFreeCamFlags();
 		// tfc sets the player AI-driven; toggling off doesn't reliably clear it for a pinned participant.
 		Player::PlayerInputLockService::GetSingleton().ClearAIDriven();
 	}
@@ -496,6 +496,8 @@ namespace OSF::Camera
 			if (!suppressBounce.load(std::memory_order_relaxed)) {
 				return;
 			}
+			auto* camera = RE::PlayerCamera::GetSingleton();
+			if (!camera) return;
 			Input::InputService::GetSingleton().SetNativeFreeCamGamepad(a_gamepadPassthrough);
 			OrbitPoseSnapshot handoffPose{};
 			if (a_gamepadPassthrough) {
@@ -515,25 +517,22 @@ namespace OSF::Camera
 			if (nativeFreeCamActive.exchange(true, std::memory_order_relaxed)) {
 				// orbit -> pure freefly must restore kFreeWalk; freefly -> orbit is finished by the caller's FreeFly task.
 				if (a_gamepadPassthrough) {
-					if (auto* camera = RE::PlayerCamera::GetSingleton()) {
-						if (handoffPose.valid) {
-							Bridge::WriteFreeWalkPose(
-								camera->cameraStates[RE::CameraState::kFreeWalk],
-								handoffPose.pos, handoffPose.yaw, handoffPose.pitch);
-						}
-						camera->SetCameraState(RE::CameraState::kFreeWalk);
+					if (handoffPose.valid) {
+						Bridge::WriteFreeWalkPose(
+							camera->cameraStates[RE::CameraState::kFreeWalk],
+							handoffPose.pos, handoffPose.yaw, handoffPose.pitch);
 					}
+					Bridge::EnterFreeWalk(*camera, Bridge::FreeWalkEntry::kHandoff);
 				}
 				return;  // toggling again would exit
 			}
 			// Switch the on-foot player model before TFC changes the camera state.
 			// After TFC, IsInFirstPerson() is false even if the first-person skin (floating arms) is still selected.
-			if (auto* camera = RE::PlayerCamera::GetSingleton(); camera && camera->IsInFirstPerson() && !Bridge::PlayerIsPilot()) {
+			if (camera->IsInFirstPerson() && !Bridge::PlayerIsPilot()) {
 				camera->ForceThirdPerson();
 			}
-			Bridge::SetNativeFreeCam(true);
-			REX::DEBUG("[Camera] native free camera entered (ToggleFreeCameraMode, state {}, input={})",
-				Bridge::kNativeFreeCamState, a_gamepadPassthrough ? "native" : "OSF orbit");
+			Bridge::EnterFreeWalk(*camera, Bridge::FreeWalkEntry::kToggle);
+			REX::DEBUG("[Camera] native free camera entered (input={})", a_gamepadPassthrough ? "native" : "OSF orbit");
 		});
 	}
 
@@ -1001,7 +1000,7 @@ namespace OSF::Camera
 						Bridge::WriteFreeWalkPose(
 							camera->cameraStates[RE::CameraState::kFreeWalk], snap.pos, snap.yaw, snap.pitch);
 					}
-					camera->SetCameraState(RE::CameraState::kFreeWalk);
+					Bridge::EnterFreeWalk(*camera, Bridge::FreeWalkEntry::kHandoff);
 				});
 			} else {
 				CancelExitHandback();
@@ -1116,7 +1115,7 @@ namespace OSF::Camera
 			orbitCamera.Reset();
 		}
 		if (nativeFreeCamActive.exchange(false, std::memory_order_relaxed)) {
-			QueueTask([]() { Bridge::SetNativeFreeCam(false); });
+			QueueTask([]() { Bridge::ClearNativeFreeCamFlags(); });
 		}
 		playerFreeCamHeld.store(false, std::memory_order_relaxed);
 		playerFreeCamReturn.store(PlayerFreeCamReturn::kNone, std::memory_order_relaxed);
@@ -1140,7 +1139,7 @@ namespace OSF::Camera
 			// The game saves its camera state stack, so free cameras a scene left on it return with the save.
 			const auto stateStack = Bridge::CaptureBaselineFromEngine(*camera).stateStack;
 			if (leaked) {
-				Bridge::SetNativeFreeCam(false);
+				Bridge::ClearNativeFreeCamFlags();
 				if (Bridge::PlayerIsPilot()) {
 					camera->SetCameraState(RE::CameraState::kFirstPerson);  // Force* strands a seated pilot
 					REX::INFO("[Camera] recovered a leaked scene-camera state after load (restored cockpit)");

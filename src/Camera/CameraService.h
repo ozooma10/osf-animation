@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Camera/OrbitCamera.h"
-#include "Camera/ShipOrbitFallback.h"
+#include "Camera/ShipCamera.h"
 #include "Camera/StarfieldCameraBridge.h"
 
 #include <atomic>

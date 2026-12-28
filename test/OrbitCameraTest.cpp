@@ -1,7 +1,7 @@
 #include "Check.h"
 
 #include "Camera/OrbitCamera.h"
-#include "Camera/ShipOrbitFallback.h"
+#include "Camera/ShipCamera.h"
 #include "Input/InputRouting.h"
 
 #include <cmath>
@@ -1274,6 +1274,46 @@ int main()
 		fallback.SetRequested(false);
 		tick();
 		Check(collision.enabled && collision.writes == before, "reset before the first tick cancels the pending override");
+	}
+
+	// 24. FreeWalk selects the flight lights on entry, even inside a ship.
+	{
+		struct Player;
+		struct Ship
+		{
+			bool inSpace{};
+			Player* pilot{};
+			bool IsInSpace(bool) const { return inSpace; }
+			Player* GetSpaceshipPilot() const { return pilot; }
+		} ship;
+		struct Player
+		{
+			Ship* ship{};
+			Ship* GetSpaceship() const { return ship; }
+		} player, crew;
+
+		int changes = 0;
+		const auto apply = [&](Ship& target, OSF::Camera::ShipLightingMode mode) {
+			++changes;
+			Check(&target == &ship && static_cast<unsigned>(mode) == 1,
+				"FreeWalk restores the current ship's native on-foot space lighting mode");
+		};
+		using OSF::Camera::RestoreFreeWalkLighting;
+		RestoreFreeWalkLighting(static_cast<Player*>(nullptr), apply);
+		RestoreFreeWalkLighting(&player, apply);
+		player.ship = &ship;
+		RestoreFreeWalkLighting(&player, apply);
+		Check(changes == 0, "missing player, no ship and landed ship leave lighting untouched");
+		ship.inSpace = true;
+		ship.pilot = &player;
+		RestoreFreeWalkLighting(&player, apply);
+		Check(changes == 0, "pilot keeps flight lighting");
+		ship.pilot = nullptr;
+		RestoreFreeWalkLighting(&player, apply);
+		Check(changes == 1, "on-foot entry restores the cabin lights once");
+		ship.pilot = &crew;
+		RestoreFreeWalkLighting(&player, apply);
+		Check(changes == 2, "another pilot still leaves the player in the cabin on re-entry");
 	}
 
 	return Finish("OrbitCamera");

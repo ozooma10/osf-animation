@@ -4,6 +4,8 @@ When a scene includes the player and uses OSF's default `scene_orbit` posture, t
 
 **Aboard a ship in space**, OSF skips `scene_orbit` and keeps the native camera. It temporarily disables third-person camera collision so you can turn and zoom in tight spaces such as bunks. Collision returns to its previous setting when the scene ends, the camera policy changes, or you leave space. This change is in memory only. Landed ships use normal orbit.
 
+When you enter free camera through OSF on foot aboard a ship in space, OSF restores the cabin lights that Starfield switches off for the flight view. This applies to the free-camera hotkey and authored `freefly` scenes. Piloting and the game's own `tfc` command are unchanged.
+
 ## Controls
 
 | Action | Mouse & Keyboard | Controller |

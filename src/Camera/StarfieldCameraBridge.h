@@ -19,7 +19,6 @@ namespace RE
 
 namespace OSF::Camera::Bridge
 {
-	inline constexpr std::uint32_t kNativeFreeCamState = 13u;  // RE::CameraState::kFreeWalk
 	// Normalized zoom [0..2], not meters; <= 0 trips ForceFirstPerson.
 	inline constexpr float         kThirdPersonZoomMin = 0.1f;
 	inline constexpr float         kThirdPersonZoomMax = 2.0f;
@@ -87,8 +86,10 @@ namespace OSF::Camera::Bridge
 	// OrbitCollisionProbe backed by PlayerCamera::CheckCameraCollision (a_userData = RE::PlayerCamera*).
 	float ProbeWorldCollision(const Vec3& a_pivot, const Vec3& a_desiredPos, float a_sphereRadius, void* a_userData);
 
-	// Enter calls ToggleFreeCameraMode(kFreeWalk); exit clears flags only so caller handback owns POV.
-	void SetNativeFreeCam(bool a_on);
+	enum class FreeWalkEntry { kToggle, kHandoff };
+	void EnterFreeWalk(RE::PlayerCamera& camera, FreeWalkEntry entry);
+	// The caller owns POV handback, so exit only clears the TFC flags.
+	void ClearNativeFreeCamFlags();
 
 	[[nodiscard]] Quat4 OrientationQuat(float a_yaw, float a_pitch);
 	void WriteFreeFlyPose(void* a_state, const Vec3& a_pos, const Quat4& a_quat);
