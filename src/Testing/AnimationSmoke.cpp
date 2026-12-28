@@ -6,6 +6,7 @@
 #include "API/OSFPersistenceAPI.h"
 #include "Audio/SoundService.h"
 #include "Camera/CameraService.h"
+#include "Camera/StarfieldCameraBridge.h"
 #include "Matchmaking/Matchmaker.h"
 #include "Player/PlayerInputLockService.h"
 #include "Props/PropService.h"
@@ -926,6 +927,53 @@ namespace OSF::Testing::AnimationSmoke
 			throw std::runtime_error("Missing trial key mapping");
 		}
 
+		Json ShipView(RE::PlayerCharacter& player, RE::PlayerCamera& camera)
+		{
+			auto* ship = player.GetSpaceship();
+			auto* collision = Camera::Bridge::ThirdPersonCameraCollision();
+			if (!collision) throw std::runtime_error("Ship camera collision setting unavailable");
+			Json view{ { "ship", ship ? ship->GetFormID() : 0 }, { "space", ship && ship->IsInSpace(false) },
+				{ "pilot", ship && ship->GetSpaceshipPilot() == &player }, { "collision", collision->GetBool() } };
+			if (const auto* ui = RE::UI::GetSingleton()) {
+				view["sleep"] = ui->IsMenuOpen(RE::BSFixedString("SleepWaitMenu"));
+			}
+			Camera::Vec3 position{}, forward{};
+			if (Camera::Bridge::ReadLiveCameraRay(camera, position, forward)) {
+				view["eye"] = { position.x, position.y, position.z };
+				view["forward"] = { forward.x, forward.y, forward.z };
+			}
+			float yaw{}, zoom{}, target{};
+			bool hasZoom{};
+			if (camera.QCameraEquals(RE::CameraState::kThirdPerson) &&
+				Camera::Bridge::ReadThirdPersonTransitionLive(camera, yaw, zoom, target, hasZoom) && hasZoom) {
+				view["zoom"] = zoom;
+			}
+			return view;
+		}
+
+		bool IsBunk(RE::TESObjectREFR& ref)
+		{
+			if (ref.IsDisabled() || ref.IsDeleted()) return false;
+			const auto base = ref.GetBaseObject();
+			auto* furniture = base ? base->As<RE::TESFurniture>() : nullptr;
+			return furniture && furniture->HasKeywordString("AnimFurnBed");
+		}
+
+		Json ShipBunks(RE::PlayerCharacter& player)
+		{
+			if (!player.GetSpaceship() || !player.parentCell) throw std::runtime_error("Not aboard a ship");
+			Json rows = Json::array();
+			player.parentCell->ForEachReference([&](const RE::NiPointer<RE::TESObjectREFR>& ref) {
+				if (ref && IsBunk(*ref)) {
+					const auto pos = ref->GetPosition();
+					rows.push_back({ { "id", ref->GetFormID() }, { "base", ref->GetBaseObject()->GetFormID() },
+						{ "x", pos.x }, { "y", pos.y }, { "z", pos.z }, { "yaw", ref->GetAngleZ() } });
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return { { "bunks", std::move(rows) } };
+		}
+
 		// Focused checks that need a real key press or an engine-owned special camera.
 		Json SceneTrial(const std::string& action)
 		{
@@ -935,7 +983,10 @@ namespace OSF::Testing::AnimationSmoke
 			auto* api = API::RequestSceneAPI();
 			if (!player || !camera || !api || !api->IsReady()) throw std::runtime_error("Scene trial requires loaded gameplay");
 			if (action == "register") return RegisterTrialHotkey();
-			if (action == "start" || action == "start-from-dialogue" ||
+			if (action == "bunks") return ShipBunks(*player);
+			if (action == "ship") return ShipView(*player, *camera);
+			const bool bunk = action.starts_with("bunk-");
+			if (bunk || action == "start" || action == "start-from-dialogue" ||
 				action == "thirdperson_hold" || action == "vanity_orbit" || action == "freefly") {
 				if (action == "start-from-dialogue") {
 					// Record the camera handback before the harness ends the game.
@@ -945,7 +996,16 @@ namespace OSF::Testing::AnimationSmoke
 				}
 				auto options = Options();
 				options.playerInputLockMode = options.sceneControlsMode = 1;
-				const auto* posture = action.starts_with("start") ? "scene_orbit" : action.c_str();
+				if (bunk) {
+					const auto id = static_cast<std::uint32_t>(std::stoul(action.substr(5)));
+					auto* bed = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+					if (!bed || !player->GetSpaceship() || bed->parentCell != player->parentCell || !IsBunk(*bed)) {
+						throw std::runtime_error("Ship bunk unavailable");
+					}
+					options.followActorMode = 0;
+					options.anchorRef = bed;
+				}
+				const auto* posture = bunk || action.starts_with("start") ? "scene_orbit" : action.c_str();
 				strcpy_s(options.camera, posture);
 				RE::Actor* actor = player;
 				g.scene = api->StartScene(&actor, 1, "osf.smoke.linear", options);

@@ -1,10 +1,11 @@
 #requires -Version 7.2
-# Real Space presses and dialogue-camera handback, in the sibling harness's disposable save and private mod.
+# Test scene controls or a ship bunk in the sibling harness's disposable save and private mod.
 [CmdletBinding()]
 param([switch]$Interactive, [string]$Harness = (Join-Path $PSScriptRoot '../../OSF Test Harness'),
-    [string]$AnimationSettingsCandidate)
+    [string]$AnimationSettingsCandidate, [switch]$ShipBunk, [string]$ShipObserver)
 $ErrorActionPreference = 'Stop'
 if (-not $Interactive) { throw '[blocked] This test sends keys to the game and requires explicit -Interactive.' }
+if ($ShipBunk -and !$AnimationSettingsCandidate) { throw '[blocked] The bunk test requires private Settings for the regular callback probe.' }
 $Scenario = 'AnimationSmoke'
 $AnimationProject = Split-Path $PSScriptRoot -Parent
 $AnimationHosts = if ($AnimationSettingsCandidate) { 'Isolated' } else { 'Deployed' }
@@ -72,40 +73,7 @@ function Test-SceneCallbacks {
     Test-RegularPress 'restored gameplay'
 }
 
-$lock = $null
-$outcome = 'blocked'
-$message = 'Scene input acceptance incomplete'
-try {
-    [IO.Directory]::CreateDirectory((Join-Path $Harness 'state')) | Out-Null
-    $lock = [IO.File]::Open((Join-Path $Harness 'state/runner.lock'),'OpenOrCreate','ReadWrite','None')
-    if (@(Get-GameProcess).Count) { throw 'An existing game is running' }
-    $script:ArtifactRoot = Join-Path $AnimationProject 'build/scene-input'
-    $root = Start-RunArtifacts 'SceneInput'
-    $AnimationStagedModRoot = Join-Path $root 'mods/OSF Animation'
-    $AnimationSourceHash = (Get-SmokeSourceIdentity $AnimationProject).sha256
-    Build-PrivateSmokeEngine $AnimationProject $AnimationStagedModRoot
-    if ((Get-SmokeSourceIdentity $AnimationProject).sha256 -ne $AnimationSourceHash) { throw 'Source changed during build' }
-    $fixtures = Join-Path $root 'fixtures'
-    & (Join-Path $PSScriptRoot 'BuildSmokeFixtures.ps1') -OutputRoot $fixtures
-    Copy-Tree (Join-Path $AnimationProject 'test/smoke/Data') $AnimationStagedModRoot
-    Copy-Tree $fixtures $AnimationStagedModRoot
-    if ($AnimationSettingsCandidate) {
-        Write-JsonFile (Join-Path $AnimationStagedModRoot 'SFSE/Plugins/OSF/Settings/schemas/osf.inputtrial.json') @{
-            groups=@{};hotkeys=@{regular=@{label='Regular callback';default='F6'}}
-        }
-    }
-    Initialize-AnimationHarness
-    $null = Start-TestGame -RefocusAfterLoad
-    $identity = Get-ProcessIdentity (Get-OwnedGame)
-    $script:AnimationSession = Wait-Observed 'Animation private handshake' {
-        Read-JsonFile (Join-Path $script:AnimationMailbox 'session.json')
-    } { param($s) Test-AnimationSession $s $identity $script:AnimationLaunchToken } 15
-    $modules = @((Get-OwnedGame).Modules | Where-Object { $_.ModuleName -in @($script:Run.animationExpectedModules.name) -or $_.ModuleName -match '^OSF' } | ForEach-Object {
-        @{name=$_.ModuleName;path=$_.FileName;sha256=(Get-FileHash -LiteralPath $_.FileName).Hash}
-    })
-    Write-JsonFile (Join-Path $root 'loaded-modules.json') $modules
-    Assert-AnimationLoadedModules $modules $script:Run.animationExpectedModules
-
+function Test-OnFootInput {
     # Control: the same key must make the player jump, otherwise "no jump" below proves nothing.
     # Gameplay can ignore keys briefly after a load. OSF must never be the reason, so check its lock each time.
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -148,8 +116,54 @@ try {
     $returned = Invoke-SceneTrial 'status'
     $null = Save-Capture 'dialogue-after-scene'
     Assert-Test ($returned.camera -eq $baseline.camera -and (@($returned.cameraStack) -join ',') -ceq (@($baseline.cameraStack) -join ',')) 'A scene started from the dialogue camera hands back the player view and camera history' @{before=$talking;after=$returned}
-    $message = 'Space, jump suppression and dialogue-camera handback passed.'
-    if ($AnimationSettingsCandidate) { $message += ' Regular hotkeys passed in all four locked cameras and stayed silent in Pause.' }
+}
+
+$lock = $null
+$outcome = 'blocked'
+$message = 'Scene input acceptance incomplete'
+try {
+    [IO.Directory]::CreateDirectory((Join-Path $Harness 'state')) | Out-Null
+    $lock = [IO.File]::Open((Join-Path $Harness 'state/runner.lock'),'OpenOrCreate','ReadWrite','None')
+    if (@(Get-GameProcess).Count) { throw 'An existing game is running' }
+    $script:ArtifactRoot = Join-Path $AnimationProject 'build/scene-input'
+    $root = Start-RunArtifacts 'SceneInput'
+    $AnimationStagedModRoot = Join-Path $root 'mods/OSF Animation'
+    $AnimationSourceHash = (Get-SmokeSourceIdentity $AnimationProject).sha256
+    Build-PrivateSmokeEngine $AnimationProject $AnimationStagedModRoot
+    if ((Get-SmokeSourceIdentity $AnimationProject).sha256 -ne $AnimationSourceHash) { throw 'Source changed during build' }
+    $fixtures = Join-Path $root 'fixtures'
+    & (Join-Path $PSScriptRoot 'BuildSmokeFixtures.ps1') -OutputRoot $fixtures
+    Copy-Tree (Join-Path $AnimationProject 'test/smoke/Data') $AnimationStagedModRoot
+    Copy-Tree $fixtures $AnimationStagedModRoot
+    if ($ShipBunk) {
+        . (Join-Path $PSScriptRoot 'ShipCameraTrial.ps1')
+        Copy-Item -LiteralPath $ShipObserver -Destination "$AnimationStagedModRoot/SFSE/Plugins/ShipObserver.dll"
+    }
+    if ($AnimationSettingsCandidate) {
+        Write-JsonFile (Join-Path $AnimationStagedModRoot 'SFSE/Plugins/OSF/Settings/schemas/osf.inputtrial.json') @{
+            groups=@{};hotkeys=@{regular=@{label='Regular callback';default='F6'}}
+        }
+    }
+    Initialize-AnimationHarness
+    $null = Start-TestGame -RefocusAfterLoad
+    $identity = Get-ProcessIdentity (Get-OwnedGame)
+    $script:AnimationSession = Wait-Observed 'Animation private handshake' {
+        Read-JsonFile (Join-Path $script:AnimationMailbox 'session.json')
+    } { param($s) Test-AnimationSession $s $identity $script:AnimationLaunchToken } 15
+    $modules = @((Get-OwnedGame).Modules | Where-Object { $_.ModuleName -in @($script:Run.animationExpectedModules.name) -or $_.ModuleName -match '^OSF' } | ForEach-Object {
+        @{name=$_.ModuleName;path=$_.FileName;sha256=(Get-FileHash -LiteralPath $_.FileName).Hash}
+    })
+    Write-JsonFile (Join-Path $root 'loaded-modules.json') $modules
+    Assert-AnimationLoadedModules $modules $script:Run.animationExpectedModules
+
+    if ($ShipBunk) {
+        Invoke-ShipCameraTrial
+        $message = 'Ship camera checks complete. Inspect cabin captures for lighting.'
+    } else {
+        Test-OnFootInput
+        $message = 'Space, jump suppression and dialogue-camera handback passed.'
+        if ($AnimationSettingsCandidate) { $message += ' Regular hotkeys passed in all four locked cameras and stayed silent in Pause.' }
+    }
     $outcome = 'passed'
 } catch {
     $message = $_.Exception.Message
