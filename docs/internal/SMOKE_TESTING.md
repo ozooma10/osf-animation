@@ -163,6 +163,15 @@ Keep the probe out of normal profiles and release packages.
 
 ## Scene keys and dialogue camera
 
+For a manual ship test, compile `test/ship-bunk/OSFBunk.psc` with the CK compiler, importing
+`dist/Scripts/Source` and the vanilla sources. Install the PEX under `Scripts` in a separate test mod.
+With OSF Animation and Settings enabled, take off, leave the pilot seat and stand beside an empty
+bunk in third person. Run `cgf "OSFBunk.Start"` and close the console. The built-in solo scene anchors
+to the nearest bed and requests scene orbit with the player locked. Check that mouse look and wheel
+zoom work, then toggle OSF free camera twice (default middle mouse) and check the cabin stays lit.
+End the scene (default End, with a 90-second timeout) and activate the bed to check the sleep prompt.
+Use `getini "b3rdPersonCameraCollision:Camera"` before, during and after to verify restoration.
+
 Queue `OSF Animation\tools\test-scene-input.ps1` with `-Interactive` through the local game queue. It
 uses the same private setup as the temporary audio check, but focuses the game and sends real Space
 presses. Space must jump outside a scene, advance a locked scene by one stage without jumping, and jump
