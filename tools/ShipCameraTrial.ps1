@@ -74,6 +74,39 @@ function Stop-BunkScene([string]$Name) {
     Assert-Test ($restored.collision -and $restored.space -and !$restored.pilot) "Collision restored after $Name" $restored
 }
 
+function Test-BunkActivation($Bed, [double]$TurnRadians) {
+    # Calibrate from the earlier mouse turn. Approach the mattress from the player's
+    # shoulder and check the engine's actual target after each movement.
+    $scale = 155 / $TurnRadians
+    $view = Invoke-SceneTrial 'ship'
+    foreach ($offset in 0,-0.45,0.45,[Math]::PI) {
+        foreach ($down in 0.85,0.5,1.15) {
+            if ($view.crosshair -eq $Bed.id) { break }
+            if ($view.forward.Count -ne 3 -or !$view.collision -or $null -eq $view.zoom) {
+                throw '[blocked] Cannot aim without the restored third-person view'
+            }
+            $f = $view.forward
+            $yaw = $Bed.yaw + $offset - [Math]::Atan2($f[0], $f[1])
+            $dx = [int]($scale * [Math]::IEEERemainder($yaw, 2 * [Math]::PI))
+            $dy = [int]($scale * ($down + [Math]::Asin($f[2])))
+            $null = Invoke-Input 'move' @('--dx',[string]$dx,'--dy',[string]$dy)
+            Start-Sleep -Milliseconds 600
+            $view = Invoke-SceneTrial 'ship'
+            Add-Evidence 'aim' 'bunk' $view
+        }
+        if ($view.crosshair -eq $Bed.id) { break }
+    }
+    $null = Save-Capture 'bed-target'
+    $target = Invoke-SceneTrial 'ship'
+    if ($target.crosshair -ne $Bed.id) { throw '[blocked] Could not target the original bunk in third person' }
+    Assert-Test ($target.collision -and !$target.sleep) 'Reticle on the original bunk with collision restored' $target
+    Send-Key 0x45 # E, normal Activate
+    Start-Sleep -Seconds 2
+    $null = Save-Capture 'bed-activation'
+    $menu = Invoke-SceneTrial 'ship'
+    Assert-Test ($menu.sleep -eq $true) 'E opened SleepWaitMenu at the same bunk after both scenes' $menu
+}
+
 function Invoke-ShipCameraTrial {
     $binding = Invoke-SceneTrial 'register'
     Assert-Test ($binding.key -eq 0x75) 'Starfield bound the regular callback to F6' $binding
@@ -108,6 +141,8 @@ function Invoke-ShipCameraTrial {
     $dot = 0.0
     foreach ($i in 0..2) { $dot += $locked.forward[$i]*$turn.forward[$i] }
     Add-Evidence 'motion' 'third person' @{dot=$dot;before=$turn.zoom;after=$zoom.zoom}
+    Assert-Test ($dot -lt 0.9999) 'Mouse movement turned the third-person view' $dot
+    Assert-Test ([Math]::Abs($turn.zoom-$zoom.zoom) -gt 0.01) 'Mouse wheel changed third-person zoom' $zoom
     Switch-BunkCamera $freeWalk
     $null = Get-BunkView 'free-camera'
     Test-RegularPress 'OSF free camera in the cabin'
@@ -123,12 +158,5 @@ function Invoke-ShipCameraTrial {
     $null = Get-BunkView 'second-free-camera'
     Stop-BunkScene 'free-camera-exit'
 
-    # Target the same reference directly. This checks the sleep menu separately from aiming at the prompt.
-    Send-ShipCommand "$id.activate player"
-    Start-Sleep -Seconds 2
-    $null = Save-Capture 'bed-activation'
-    $menu = Invoke-SceneTrial 'ship'
-    Assert-Test ($menu.sleep -eq $true) 'The same bunk opened SleepWaitMenu after both scenes' $menu
-    Assert-Test ($dot -lt 0.9999) 'Mouse movement turned the third-person view' $dot
-    Assert-Test ([Math]::Abs($turn.zoom-$zoom.zoom) -gt 0.01) 'Mouse wheel changed third-person zoom' $zoom
+    Test-BunkActivation $bed ([Math]::Acos($dot))
 }

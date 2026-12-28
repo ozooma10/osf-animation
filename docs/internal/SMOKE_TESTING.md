@@ -183,10 +183,11 @@ home ship. This test takes focus and sends keyboard and mouse input.
 ```
 
 The trial takes off, leaves the pilot seat, finds an `AnimFurnBed` reference and anchors the locked
-scene there. It checks native camera direction and zoom, regular F6 callbacks, collision restoration
-from both third person and free camera, and the sleep menu after activating the bed by reference.
+scene there. It checks native camera direction and zoom, regular F6 callbacks and collision restoration
+from both third person and free camera. It aims with the mouse, verifies the original bed is under the
+reticle, presses E once and checks for the sleep menu. A missing target blocks the activation check.
 Check `locked.png`, `free-camera-settled.png`, `back-in-third.png` and the exit captures for lighting.
-Direct activation does not test aiming at the interaction prompt. The manual check above covers that.
+The prompt and sleep menu are in `bed-target.png` and `bed-activation.png`.
 
 Queue `OSF Animation\tools\test-scene-input.ps1` with `-Interactive` through the local game queue. It
 uses the same private setup as the temporary audio check, but focuses the game and sends real Space

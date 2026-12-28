@@ -934,6 +934,8 @@ namespace OSF::Testing::AnimationSmoke
 			if (!collision) throw std::runtime_error("Ship camera collision setting unavailable");
 			Json view{ { "ship", ship ? ship->GetFormID() : 0 }, { "space", ship && ship->IsInSpace(false) },
 				{ "pilot", ship && ship->GetSpaceshipPilot() == &player }, { "collision", collision->GetBool() } };
+			const auto* targetRef = player.crosshairRef;
+			view["crosshair"] = targetRef ? targetRef->GetFormID() : 0;
 			if (const auto* ui = RE::UI::GetSingleton()) {
 				view["sleep"] = ui->IsMenuOpen(RE::BSFixedString("SleepWaitMenu"));
 			}
