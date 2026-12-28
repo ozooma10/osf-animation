@@ -906,6 +906,26 @@ namespace OSF::Testing::AnimationSmoke
 			Util::NativeMainThreadQueue::Post(HoldDialogueCamera);
 		}
 
+		// Regular callbacks are independent of Animation's contextual scene controls.
+		std::atomic_uint g_trialPresses{};
+		Json RegisterTrialHotkey()
+		{
+			OSFSettings::API::Client settings;
+			if (!settings.Init() || !settings.IsReady()) throw std::runtime_error("Settings unavailable");
+			const auto status = settings.RegisterHotkey("osf.inputtrial", "regular",
+				[](const char*, const char*, void*) noexcept { ++g_trialPresses; }, nullptr);
+			if (status != OSFSettings::API::Status::Ok) throw std::runtime_error("Trial hotkey registration failed");
+			const auto* map = RE::ControlMap::GetSingleton();
+			if (!map) throw std::runtime_error("Control map unavailable");
+			for (const auto& row : map->GetMappings(RE::ControlMap::InputContextID::kMainGameplay,
+				RE::InputEvent::DeviceType::kKeyboard)) {
+				if (row.eventID == "osf.inputtrial/regular" && row.bindingSlot == RE::ControlMap::BindingSlot::kMain) {
+					return { { "key", row.keyCode }, { "mask", row.contextMask } };
+				}
+			}
+			throw std::runtime_error("Missing trial key mapping");
+		}
+
 		// Focused checks that need a real key press or an engine-owned special camera.
 		Json SceneTrial(const std::string& action)
 		{
@@ -914,7 +934,9 @@ namespace OSF::Testing::AnimationSmoke
 			auto* camera = RE::PlayerCamera::GetSingleton();
 			auto* api = API::RequestSceneAPI();
 			if (!player || !camera || !api || !api->IsReady()) throw std::runtime_error("Scene trial requires loaded gameplay");
-			if (action == "start" || action == "start-from-dialogue") {
+			if (action == "register") return RegisterTrialHotkey();
+			if (action == "start" || action == "start-from-dialogue" ||
+				action == "thirdperson_hold" || action == "vanity_orbit" || action == "freefly") {
 				if (action == "start-from-dialogue") {
 					// Record the camera handback before the harness ends the game.
 					spdlog::default_logger()->set_level(spdlog::level::debug);
@@ -923,7 +945,8 @@ namespace OSF::Testing::AnimationSmoke
 				}
 				auto options = Options();
 				options.playerInputLockMode = options.sceneControlsMode = 1;
-				std::memcpy(options.camera, "scene_orbit", 12);
+				const auto* posture = action.starts_with("start") ? "scene_orbit" : action.c_str();
+				strcpy_s(options.camera, posture);
 				RE::Actor* actor = player;
 				g.scene = api->StartScene(&actor, 1, "osf.smoke.linear", options);
 				if (!g.scene) throw std::runtime_error("Scene start was rejected");
@@ -940,6 +963,7 @@ namespace OSF::Testing::AnimationSmoke
 			for (const void* state : camera->stateStack.GetStates()) stack.push_back(stateIndex(state));
 			return { { "scene", api->GetSceneForActor(player) }, { "stage", api->GetSceneStage(g.scene) },
 				{ "settled", g.scene && SceneSettled(g.scene) }, { "playing", api->IsPlaying(player) },
+				{ "presses", g_trialPresses.load() },
 				{ "movementEnabled", (InputFlags() & static_cast<std::uint32_t>(RE::USER_EVENT_FLAG::Movement)) != 0 },
 				{ "inputLocked", Player::PlayerInputLockService::GetSingleton().IsPlayerInputLocked() },
 				{ "contextualHotkeys", API::UsesContextualSceneHotkeys() },

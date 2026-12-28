@@ -225,7 +225,7 @@ By default, `prop` also names the template. Use `"prop":"spare","use":"helmet"` 
 | `fade` | Defaults to `false`. Set `true` for a brief fade to black and back at the start of a player-participant scene. |
 | `camera` | Defaults to `scene_orbit`, framing the participants (see [SCENE_CAMERA.md](SCENE_CAMERA.md) for player controls and settings). Other postures are `freefly`, `vanity_orbit`, and `thirdperson_hold`. Use `none` to leave the camera alone. Camera changes apply to player-participant scenes. |
 
-With OSF Settings native API 1.2 or later, regular mod hotkeys can still fire while `playerInputLock` holds the player in place, including in third person and vanity. Active scene bindings take priority. Other movement locks can still suppress hotkeys. Older versions of Settings keep their existing behavior.
+OSF Settings controls regular mod hotkeys during `playerInputLock`. Updated Settings builds keep them available in every scene camera while movement stays locked. Active scene bindings take priority. Settings 1.4.0 can still suppress regular hotkeys in third person and vanity.
 
 A camera string sets the opening posture. To change posture during a node, provide a camera track, such as `"camera": [{"at":0.5,"state":"thirdperson_hold","distance":1.5}]`. A track replaces the file's opening posture. Its `state` must be one of the four active postures. For `thirdperson_hold`, `distance` uses the third-person zoom axis from `0` to `2`. Zero or omission opens fully zoomed out.
 

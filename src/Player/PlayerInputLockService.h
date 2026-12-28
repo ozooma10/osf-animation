@@ -51,7 +51,6 @@ namespace OSF::Player
 		std::atomic<std::uint64_t> taskEpoch{ 1 };
 		InputLockState state;
 		RE::BSInputEnableLayer* inputLayer = nullptr;
-		std::uint64_t m_hotkeyLayerToken{};
 		// kSceneUserEvents / kSceneOtherEvents, fixed at construction.
 		const uint32_t userMask;
 		const uint32_t otherMask;

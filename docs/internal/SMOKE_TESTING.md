@@ -163,13 +163,16 @@ Keep the probe out of normal profiles and release packages.
 
 ## Scene keys and dialogue camera
 
-Run `pwsh -NoProfile -File tools/test-scene-input.ps1 -Interactive` with the game and MO2 closed. It
+Queue `OSF Animation\tools\test-scene-input.ps1` with `-Interactive` through the local game queue. It
 uses the same private setup as the temporary audio check, but focuses the game and sends real Space
 presses. Space must jump outside a scene, advance a locked scene by one stage without jumping, and jump
 again afterwards. The test then holds the engine in its dialogue camera state until an orbit scene takes
 over, and requires the player's own view and camera history back. It opens no conversation, so a scene that
 ends while `DialogueMenu` is still open needs a manual check. Furniture and bleedout starts do too.
-Results are in `build/scene-input/<run>/`.
+To check regular mod callbacks too, pass `-AnimationSettingsCandidate <directory>` with a private
+Settings build under `settings/OSF Settings` and its `settings-receipt.json`. This adds F6 and Escape
+presses. F6 must fire once in ordinary gameplay, third person, vanity, free camera and scene orbit,
+stay silent in Pause, and work again after the lock releases. Results are in `build/scene-input/<run>/`.
 
 ## Temporary audio playback
 
