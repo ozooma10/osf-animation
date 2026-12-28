@@ -2,6 +2,16 @@
 
 All notable changes to OSF Animation are documented here.
 
+## [2.2.3] - 2026-12-28
+
+### Fixed
+- **Third-person camera at ship bunks.** When a scene skips orbit aboard a ship in space, you can now turn and zoom in tight quarters. OSF temporarily disables third-person camera collision and restores your previous setting when the scene ends, including if you end it in free camera. Landed ships still use normal orbit.
+- **Dark cabins in free camera.** Cabin lights stay on when you enter OSF free camera on foot aboard a ship in space. This covers the free-camera hotkey and scenes that request `freefly`. Piloting and the game's `tfc` command are unchanged.
+
+### Requirements
+- **OSF Settings 1.3.1+** is still supported. Install [OSF Settings 1.4.1 or newer](https://github.com/ozooma10/osf-settings/releases/tag/v1.4.1) for the separate fix that keeps regular mod hotkeys working while movement is locked.
+- The optional **OSF Animation Browser** requires **OSF UI 2.1.1+** and the matching **OSF Animation 2.2.3** engine.
+
 ## [2.2.2] - 2026-12-24
 
 ### Requirements
