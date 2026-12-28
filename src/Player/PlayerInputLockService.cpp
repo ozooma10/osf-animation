@@ -145,6 +145,7 @@ namespace OSF::Player
 		}
 
 		RE::BSInputEnableLayer* layer = nullptr;
+		// OSF Settings identifies this layer by name to keep callback hotkeys usable during scenes.
 		if (!manager->AllocateNewLayer(&layer, "OSF player input lock")) {
 			return false;
 		}
