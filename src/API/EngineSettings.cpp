@@ -9,6 +9,22 @@
 #include <mutex>
 #include <string_view>
 
+// The pinned release SDK ends at 1.1. Use the two appended slots only after
+// negotiation. Switch to Client's helpers when the 1.2 SDK is tagged.
+namespace OSFSettings::API
+{
+	inline constexpr std::uint32_t kHotkeyLayersVersion = 0x00010002u;
+	using HotkeyLayer = std::uint64_t;
+	struct ISettings12 : ISettings
+	{
+		virtual Status AllowHotkeysForInputLayer(std::uint32_t layerID, HotkeyLayer* out) noexcept = 0;
+		virtual Status ReleaseHotkeyLayer(HotkeyLayer token) noexcept = 0;
+
+	protected:
+		~ISettings12() = default;
+	};
+}
+
 namespace OSF::API
 {
 	namespace
@@ -16,6 +32,7 @@ namespace OSF::API
 		using OSFSettings::API::Status;
 		constexpr const char* kModId = "osf.animation.engine";
 		OSFSettings::API::Client g_settings;
+		OSFSettings::API::ISettings12* g_hotkeyLayers{};
 		OSFSettings::API::Subscription g_subscription{};
 		std::mutex g_refreshMutex;
 		Camera::OrbitUserSettings g_cameraSettings{};
@@ -149,6 +166,25 @@ namespace OSF::API
 
 	bool UsesContextualSceneHotkeys() { return g_contextualSceneHotkeys.load(); }
 
+	std::uint64_t AllowHotkeysForInputLayer(std::uint32_t layerID)
+	{
+		if (!g_hotkeyLayers) return 0;
+		OSFSettings::API::HotkeyLayer token{};
+		const auto status = g_hotkeyLayers->AllowHotkeysForInputLayer(layerID, &token);
+		if (status != Status::Ok) {
+			REX::WARN("[Input] OSF Settings rejected hotkeys for input layer {} (status {})",
+				layerID, static_cast<unsigned>(status));
+			return 0;
+		}
+		return token;
+	}
+
+	void ReleaseHotkeyLayer(std::uint64_t token)
+	{
+		// Settings may already have expired this token on world replacement.
+		if (token && g_hotkeyLayers) g_hotkeyLayers->ReleaseHotkeyLayer(token);
+	}
+
 	void SetSceneHotkeys(const Input::Grant& grant)
 	{
 		if (!UsesContextualSceneHotkeys()) return;
@@ -169,6 +205,11 @@ namespace OSF::API
 		if (!g_settings.Init()) {
 			REX::WARN("[Config] OSF Settings unavailable; engine settings use defaults");
 			return;
+		}
+		if (g_settings.Has(OSFSettings::API::kHotkeyLayersVersion)) {
+			g_hotkeyLayers = static_cast<OSFSettings::API::ISettings12*>(g_settings.Raw());
+		} else {
+			REX::DEBUG("[Input] OSF Settings predates input layer registration. Regular hotkeys follow vanilla movement restrictions");
 		}
 		const auto status = g_settings.Subscribe(kModId, &OnSetting, nullptr, &g_subscription);
 		if (status != Status::Ok) {

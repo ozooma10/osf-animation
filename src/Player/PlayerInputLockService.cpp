@@ -1,3 +1,4 @@
+#include "API/EngineSettings.h"
 #include "Util/NativeMainThreadQueue.h"
 #include "Player/PlayerInputLockService.h"
 
@@ -145,7 +146,6 @@ namespace OSF::Player
 		}
 
 		RE::BSInputEnableLayer* layer = nullptr;
-		// OSF Settings identifies this layer by name to keep callback hotkeys usable during scenes.
 		if (!manager->AllocateNewLayer(&layer, "OSF player input lock")) {
 			return false;
 		}
@@ -160,8 +160,11 @@ namespace OSF::Player
 			a_owned, a_saving, a_suppressMenu,
 			[this] { return EnsureLayer(); },
 			[this](bool disabled) {
+				// Scope permission to the applied lock, including temporary suspension during a save.
+				if (!disabled) API::ReleaseHotkeyLayer(std::exchange(m_hotkeyLayerToken, 0));
 				inputLayer->EnableUserEvent(static_cast<RE::USER_EVENT_FLAG>(userMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
 				inputLayer->EnableOtherEvent(static_cast<RE::OTHER_EVENT_FLAG>(otherMask), !disabled, RE::USER_EVENT_SENDER_ID::Script);
+				if (disabled) m_hotkeyLayerToken = API::AllowHotkeysForInputLayer(inputLayer->GetLayerID());
 			},
 			[this](bool menuDisabled) {
 				inputLayer->EnableUserEvent(kMenuUserEvents, !menuDisabled, RE::USER_EVENT_SENDER_ID::Script);
