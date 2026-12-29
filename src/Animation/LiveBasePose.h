@@ -10,6 +10,31 @@
 
 namespace OSF::Animation::LiveBasePose
 {
+	// An attachment can reorder the table without changing the number of bones.
+	template <class Nodes, class Binding>
+	[[nodiscard]] bool MatchesNodes(const Nodes& nodes, const Binding& binding)
+	{
+		for (const auto& bone : binding) {
+			if (bone.nodeIndex >= nodes.size()) return false;
+			const auto& entry = nodes[bone.nodeIndex];
+			if (entry.rigIndex != bone.rigIndex || !entry.node || entry.node->name != bone.name) return false;
+		}
+		return true;
+	}
+
+	template <class Transform>
+	void WriteRigLocal(Transform& local, const float* pose, Transform* nodeLocal)
+	{
+		static_assert(sizeof(Transform) == 16 * sizeof(float));
+		std::memcpy(&local, pose, sizeof(local));
+		if (nodeLocal) {
+			// A scene-graph update or rig rebuild can read the node between normal composes.
+			// Keep its own scale, including any character or equipment scaling.
+			nodeLocal->rotate = local.rotate;
+			nodeLocal->translate = local.translate;
+		}
+	}
+
 	class Cache
 	{
 	public:

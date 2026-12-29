@@ -39,9 +39,11 @@ namespace OSF::Animation
 	private:
 		struct BoundBone
 		{
-			uint16_t rigIndex;
-			uint16_t jointIndex;
-			float    weight;
+			uint16_t          rigIndex;
+			uint16_t          jointIndex;
+			float             weight;
+			std::uint32_t     nodeIndex;
+			RE::BSFixedString name;
 		};
 
 		struct BoundNode
@@ -151,7 +153,7 @@ namespace OSF::Animation
 			[[nodiscard]] bool Matches(const RE::BGSModelNode& a_model, bool a_requireParents = false) const noexcept
 			{
 				const auto* liveRig = a_model.rig;
-				return liveRig && liveRig->local && liveRig->local->data == cachedLocalData &&
+				return liveRig && liveRig == cachedRig && liveRig->local && liveRig->local->data == cachedLocalData &&
 				       a_model.rigBoneCount == cachedRigBoneCount &&
 				       (!a_requireParents || liveRig->parents != nullptr);
 			}

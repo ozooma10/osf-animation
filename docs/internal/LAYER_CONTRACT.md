@@ -24,6 +24,11 @@ Today the rig slot array (`rig->local->data`) is simultaneously **the engine-bas
 the bytes OSF last wrote there. A matching slot keeps its joint's previously proven engine
 base. Other slots capture their fresh transforms independently.
 
+For third-person override masks that leave the legs free, `StampPose` also copies the blended
+rotation and translation to each written bone's scene node. Starfield can use these locals
+between composes when it attaches a prop or rebuilds the rig. The node keeps its own scale.
+The graph checks node names and rig indices before writing, even when the table size is unchanged.
+
 Layer *N* must read what layer *N-1* wrote this frame. Keeping that intermediate pose in OSF
 memory preserves the distinction between an evaluated engine base and a layer's output.
 

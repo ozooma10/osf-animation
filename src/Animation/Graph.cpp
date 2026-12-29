@@ -473,10 +473,9 @@ namespace OSF::Animation
 		}
 
 		const auto* previousModelNode = rig.cachedModelNode.load(std::memory_order_relaxed);
-		// Identity includes the buffer base and rigBoneCount: a modelNode reused at the same address with a
-		// smaller buffer would otherwise keep rig indices past its end.
-		if (modelNode == previousModelNode && liveRig == rig.cachedRig && !rig.IsStale(*modelNode)) {
-			return !rig.binding.empty();
+		// A compose-time recovery already found a stale or missing binding, even if the counts match.
+		if (!a_expectedModelNode && modelNode == previousModelNode && !rig.binding.empty() && !rig.IsStale(*modelNode)) {
+			return true;
 		}
 
 		// Different modelNode = 3D rebuilt under us (e.g. equipment restore at scene end).
@@ -551,7 +550,7 @@ namespace OSF::Animation
 				if (boneWeight <= 0.0f && !retiring) {
 					continue;
 				}
-				rig.binding.push_back({ entry.rigIndex, iter->second, boneWeight });
+				rig.binding.push_back({ entry.rigIndex, iter->second, boneWeight, i, entry.node->name });
 			}
 		}
 		if (++rig.bindingRevision == 0) {
@@ -886,9 +885,17 @@ namespace OSF::Animation
 			layer.outputPose.size() != layer.skeleton->referencePose.size()) {
 			return false;
 		}
+		float weight = 1.0f;
+		if (!SampleOutputPose(weight)) {
+			return false;
+		}
+
+		// Locomotion can leave its own pose on the nodes before the upper-body override runs.
+		const bool mirrorNodes = !IsFirstPerson() && layer.poseMode == PoseMode::kOverride &&
+			!BoneMask::DrivesLowerBody(layer.boneMask);
 		// Helmet/prop patches mutate the node table (and may remap rig slots) at the same address before
 		// Sample notices; stamping the old binding would scramble the frame, so re-bind now.
-		if (rig.IsStale(*a_modelNode)) {
+		if (rig.IsStale(*a_modelNode) || (mirrorNodes && !LiveBasePose::MatchesNodes(a_modelNode->nodes, rig.binding))) {
 			OSF_PROFILE_SCOPE("Anim.Stamp.StaleRebind");
 			const auto prevNodes = rig.cachedBoneCount;
 			rig.staleStampRebindCount++;
@@ -901,18 +908,8 @@ namespace OSF::Animation
 				target ? target->formID : 0, rig.staleStampRebindCount, prevNodes, rig.cachedBoneCount, rig.binding.size());
 		}
 
-		// Slots hold the engine's live pose for this frame, so blends are against what the actor would do.
 		OSF_PROFILE_GAUGE("Anim.Stamp.BoundBones", rig.binding.size());
-		float weight = 1.0f;
-		if (!SampleOutputPose(weight)) {
-			return false;
-		}
-
-		// Bound every write: the rig can shrink between bind and stamp.
-		if (!rig.Matches(*a_modelNode)) {
-			return false;
-		}
-		float* buf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
+		auto* locals = a_modelNode->rig->local->data;
 		const uint16_t rigBoneCount = a_modelNode->rigBoneCount;
 
 		// Read the evaluated rig before writing any joints. Repeated composes in one update
@@ -934,14 +931,14 @@ namespace OSF::Animation
 		const bool allHaveBase = ComposeDisplayedPose(rig.binding, weight,
 			[rigBoneCount](const BoundBone& a_bound) { return a_bound.rigIndex < rigBoneCount; });
 
-		// L0 Pass 2: flush composed joints to the engine rig buffer in a single contiguous pass.
+		// L0 Pass 2: the rig and the fallback node update must see the same blended pose.
 		for (const auto& bound : rig.binding) {
 			if (!layer.stagedWrite[bound.jointIndex] || bound.rigIndex >= rigBoneCount) {
 				continue;
 			}
 			const float* src = reinterpret_cast<const float*>(&layer.displayedPose[bound.jointIndex]);
-			float*       slot = buf + static_cast<std::size_t>(bound.rigIndex) * 16;
-			std::memcpy(slot, src, 16 * sizeof(float));
+			auto* nodeLocal = mirrorNodes ? &a_modelNode->nodes[bound.nodeIndex].node->local : nullptr;
+			LiveBasePose::WriteRigLocal(locals[bound.rigIndex], src, nodeLocal);
 			rig.liveBaseCache.RecordWrite(bound.rigIndex, src);
 #ifdef OSF_ANIMATION_SMOKE
 			if (!rig.stampProbeValid) {

@@ -10,10 +10,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <string_view>
 #include <vector>
 
 using OSF::Test::Check;
@@ -291,6 +293,41 @@ int main()
 		for (const int index : { 0, 1, 4, 5 }) {
 			Check(Near(stageA[index], stageB[index]), "stage change uses its new rotation reference");
 		}
+	}
+
+	// A prop attach can rebuild the flat rig from the node locals between two animation updates.
+	{
+		using OSF::Animation::LiveBasePose::MatchesNodes;
+		using OSF::Animation::LiveBasePose::WriteRigLocal;
+		struct Local { std::array<float, 12> rotate; std::array<float, 3> translate; float scale; };
+		struct Node { std::string_view name; Local local; };
+		struct Entry { std::uint16_t rigIndex; Node* node; };
+		struct Bone { std::uint16_t rigIndex; std::uint32_t nodeIndex; std::string_view name; };
+		const auto rest = Transform({}, 0.1f, 0.2f, 0.3f, 1.25f);
+		const auto lifted = Transform(AxisAngle(0, 0, 1, kHalfPi), 0.5f, 0.4f, 0.3f);
+		auto local = std::bit_cast<Local>(rest);
+		Node wrist{ "R_Wrist", local }, prop{ "OSF_SceneProp", local };
+		std::array entries{ Entry{ 7, &prop }, Entry{ 3, &wrist } };
+		const std::array binding{ Bone{ 3, 1, wrist.name } };
+		Check(MatchesNodes(entries, binding), "node index and rig index can differ");
+		WriteRigLocal(local, lifted.data(), &entries[binding[0].nodeIndex].node->local);
+		Check(std::bit_cast<Matrix>(local) == lifted, "normal compose uses the displayed pose");
+		const Local rebuilt = wrist.local;
+		Check(rebuilt.rotate == local.rotate && rebuilt.translate == local.translate,
+			"rebuilding the rig during a helmet lift keeps the displayed wrist pose");
+		Check(rebuilt.scale == 1.25f && std::bit_cast<Matrix>(prop.local) == rest,
+			"the wrist retains its node scale and the attached prop keeps its own transform");
+
+		WriteRigLocal<Local>(local, rest.data(), nullptr);
+		Check(std::bit_cast<Matrix>(local) == rest && wrist.local.rotate == rebuilt.rotate,
+			"rig-only writes leave scene nodes alone");
+		entries[1] = { 3, &prop };
+		Check(!MatchesNodes(entries, binding), "a replacement prop can reuse the same rig slot");
+		entries[1] = { 4, &wrist };
+		Check(!MatchesNodes(entries, binding), "a remapped wrist must rebind before writing");
+		entries[1] = { 3, nullptr };
+		Check(!MatchesNodes(entries, binding), "a detached wrist is never dereferenced");
+		Check(!MatchesNodes(std::array{ entries[0] }, binding), "a smaller table invalidates the old index");
 	}
 
 	// The engine can refresh one bound joint while a neighbour still contains OSF's stamp.
